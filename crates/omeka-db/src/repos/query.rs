@@ -267,9 +267,10 @@ impl QueryFilter {
         Ok(())
     }
 
-    /// The visibility test on a media alias, mirroring the SQL visibility
-    /// filter `ItemAdapter::buildQuery` relies on.
-    fn push_media_visibility<'q, DB: Backend>(
+    /// The visibility test on the alias that carries a media's `is_public` and
+    /// `owner_id`, mirroring the SQL visibility filter `ItemAdapter::buildQuery`
+    /// relies on.
+    pub(super) fn push_media_visibility<'q, DB: Backend>(
         &self,
         statement: &mut Statement<'q, DB>,
         alias: &str,

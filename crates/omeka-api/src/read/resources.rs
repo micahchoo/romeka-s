@@ -508,16 +508,23 @@ pub async fn search_media(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
     let window = Window::from_params(params);
     let limit = Limit::from_params(params);
     let sort = ResourceSort::read(api, params).await?;
-    let (rows, matches) = listed_media(api, params).await?;
-    let (total, page) = match (&matches, params.sort_by_is_default()) {
-        (Some(hits), true) => relevance_page(
-            rows,
-            sort.descending,
-            &limit,
-            |row| row.id().0,
-            |row| hits.get(&row.id().0).copied().unwrap_or(0.0),
-        ),
-        _ => order_page(api, rows, &sort, &limit, |row| &row.resource).await?,
+    let search = media_search(api, params).await?;
+    let fixity = params.get("romeka_fixity").is_some();
+    let (total, page) = if window::media_eligible(&search, &sort, &limit, fixity) {
+        let read = window::read_media(api, &media_filter(params), &search, &sort, &limit).await?;
+        (read.total, read.rows)
+    } else {
+        let (rows, matches) = matching_media(api, params, &search).await?;
+        match (&matches, params.sort_by_is_default()) {
+            (Some(hits), true) => relevance_page(
+                rows,
+                sort.descending,
+                &limit,
+                |row| row.id().0,
+                |row| hits.get(&row.id().0).copied().unwrap_or(0.0),
+            ),
+            _ => order_page(api, rows, &sort, &limit, |row| &row.resource).await?,
+        }
     };
     let mut relations = Relations::load(
         api,
@@ -544,6 +551,20 @@ pub async fn search_media(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
     ))
 }
 
+/// The advanced search half of a media query, as [`item_search`] is for items.
+async fn media_search(api: &Api<'_>, params: &Params) -> Result<SearchQuery, ApiError> {
+    if !params.rows("property").is_empty() {
+        // A `property[i][property]` row names a term the page's own rows need
+        // not name, so the term table is loaded before the query resolves it.
+        api.fill_catalog().await?;
+    }
+    Ok(SearchQuery::parse(
+        params,
+        api.catalog(),
+        media_visibility(api.actor()),
+    ))
+}
+
 /// Every media a media search matches for the caller, before the page is cut, with the fulltext
 /// scores when the search has a fulltext term. The fixity counts read this too, so each count is
 /// the total of the list it opens.
@@ -551,13 +572,17 @@ pub(crate) async fn listed_media(
     api: &Api<'_>,
     params: &Params,
 ) -> Result<(Vec<MediaRow>, Option<std::collections::BTreeMap<u64, f64>>), ApiError> {
+    let search = media_search(api, params).await?;
+    matching_media(api, params, &search).await
+}
+
+/// [`listed_media`] for a search already parsed.
+async fn matching_media(
+    api: &Api<'_>,
+    params: &Params,
+    search: &SearchQuery,
+) -> Result<(Vec<MediaRow>, Option<std::collections::BTreeMap<u64, f64>>), ApiError> {
     let filter = media_filter(params);
-    if !params.rows("property").is_empty() {
-        // A `property[i][property]` row names a term the page's own rows need
-        // not name, so the term table is loaded before the query resolves it.
-        api.fill_catalog().await?;
-    }
-    let search = SearchQuery::parse(params, api.catalog(), media_visibility(api.actor()));
     let rows = with_db!(api.pool(), |db| MediaRepo::new(db)
         .list_filtered(&filter, &search.filter, &Paging::default())
         .await)

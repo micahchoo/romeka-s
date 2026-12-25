@@ -88,7 +88,7 @@ pub use item_history::ItemHistoryRepo;
 pub use item_saves::{ItemSave, ItemWrite, Membership};
 pub use item_sites::ItemSiteRepo;
 pub use jobs::{JobFilter, JobRepo};
-pub use media::{MediaFileOwner, MediaFilter, MediaRepo};
+pub use media::{MediaFileOwner, MediaFilter, MediaPage, MediaRepo};
 pub use media_annotations::{
     ChangeOutcome, Cue, FtsQuery, InsertOutcome, MediaAnnotationRepo, MediaAnnotationRow,
     MediaAnnotationWrite, RestoredCue, SearchScope, TrackOutcome, UndoOutcome,

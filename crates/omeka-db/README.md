@@ -127,8 +127,8 @@ upgrade and uninstall. `item_site` is `ItemSiteRepo`: `create` attaches an item 
 `password_creation` and `site_block_attachment` carry the reads and writes their callers make.
 `RelationRepo` reads one relation (media, memberships, values, reverse references, thumbnails,
 template properties) for a whole page of resources in one statement. `TermRepo` reads the
-vocabulary prefixes and the property and class terms a request can print. `ItemRepo::window` reads
-one page of items and the total its filter matches in one statement. `DatabaseRepo` holds the
+vocabulary prefixes and the property and class terms a request can print. `ItemRepo::window` and
+`MediaRepo::window` read one page and the total its filter matches in one statement. `DatabaseRepo` holds the
 whole-database operations: the readiness ping, a table's row count and the backup snapshot. The rest
 of the evidence is in `tests/`, one file per repository group.
 
