@@ -310,13 +310,15 @@ impl QueryFilter {
                 statement.push(" AND ");
             }
             // A positive row keeps the comparison in the subquery's `WHERE`; a
-            // negative row puts the same comparison there under `NOT EXISTS`,
+            // negative row puts the same comparison there under `NOT IN`,
             // which is `buildPropertyQuery`'s `LEFT JOIN ... WHERE alias.id IS
-            // NULL` for a row that must not have such a value.
+            // NULL` for a row that must not have such a value. `value.resource_id`
+            // is never null, so `NOT IN` keeps every such row. The subquery names
+            // no outer column, so it runs once and not once per resource.
             statement.push(if row.negated {
-                "NOT EXISTS (SELECT 1 FROM value v WHERE v.resource_id = resource.id"
+                "resource.id NOT IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
             } else {
-                "EXISTS (SELECT 1 FROM value v WHERE v.resource_id = resource.id"
+                "resource.id IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
             });
             if let Some(property) = row.property {
                 statement.push(" AND v.property_id = ");
@@ -426,7 +428,7 @@ where
     Ok(())
 }
 
-/// The predicate of one property row, inside its `EXISTS` subquery.
+/// The predicate of one property row, inside its `IN` subquery.
 fn push_predicate<'q, DB: Backend>(
     statement: &mut Statement<'q, DB>,
     row: &ValueQuery,
@@ -551,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_row_is_one_contains_exists() {
+    fn a_search_row_is_one_contains_subquery() {
         let filter = QueryFilter {
             value: vec![ValueQuery {
                 property: None,
@@ -564,7 +566,7 @@ mod tests {
         };
         let sql = item_sql(&filter);
         assert!(
-            sql.contains("EXISTS (SELECT 1 FROM value v WHERE v.resource_id = resource.id"),
+            sql.contains("resource.id IN (SELECT v.resource_id FROM value v WHERE 1 = 1"),
             "sql was {sql}"
         );
         assert!(sql.contains("v.value LIKE ? ESCAPE '\\'"), "sql was {sql}");
@@ -587,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn negative_rows_render_not_exists() {
+    fn negative_rows_render_not_in() {
         let filter = QueryFilter {
             value: vec![ValueQuery {
                 property: None,
@@ -600,7 +602,7 @@ mod tests {
         };
         let sql = item_sql(&filter);
         assert!(
-            sql.contains("NOT EXISTS (SELECT 1 FROM value v"),
+            sql.contains("resource.id NOT IN (SELECT v.resource_id FROM value v"),
             "sql was {sql}"
         );
     }
@@ -620,12 +622,82 @@ mod tests {
         };
         let sql = item_sql(&filter);
         assert_eq!(
-            sql.matches("EXISTS (SELECT 1 FROM value").count(),
+            sql.matches("IN (SELECT v.resource_id FROM value").count(),
             3,
             "sql was {sql}"
         );
-        assert_eq!(sql.matches(") OR EXISTS").count(), 1, "sql was {sql}");
-        assert_eq!(sql.matches(") AND EXISTS").count(), 1, "sql was {sql}");
+        assert_eq!(
+            sql.matches(") OR resource.id IN").count(),
+            1,
+            "sql was {sql}"
+        );
+        assert_eq!(
+            sql.matches(") AND resource.id IN").count(),
+            1,
+            "sql was {sql}"
+        );
+    }
+
+    /// SQLite picks a poor index for a subquery it runs once per resource, so the values that match
+    /// a row are read once for the whole list, whoever asks. (The title check inside a text search
+    /// does run once per linked resource.)
+    #[tokio::test]
+    async fn a_property_row_never_reads_the_values_once_per_resource() {
+        let pool = crate::open_memory().await.unwrap();
+        crate::migrate(&pool).await.unwrap();
+        let kinds = [
+            MatchKind::Eq,
+            MatchKind::In,
+            MatchKind::StartsWith,
+            MatchKind::EndsWith,
+            MatchKind::Resource,
+            MatchKind::Exists,
+            MatchKind::DataType,
+        ];
+        let callers = [
+            MediaVisibility::Actor(None),
+            MediaVisibility::Actor(Some(UserId(1))),
+            MediaVisibility::All,
+        ];
+        for (kind, visibility) in kinds
+            .into_iter()
+            .flat_map(|kind| callers.map(|caller| (kind, caller)))
+        {
+            for negated in [false, true] {
+                let filter = QueryFilter {
+                    value: vec![ValueQuery {
+                        property: Some(PropertyId(1)),
+                        kind,
+                        negated,
+                        text: "1".to_string(),
+                        joiner: Joiner::And,
+                    }],
+                    visibility,
+                    ..Default::default()
+                };
+                let mut statement = Statement::<Sqlite>::new(
+                    "EXPLAIN QUERY PLAN SELECT resource.id FROM resource \
+                     JOIN item ON item.id = resource.id WHERE 1 = 1",
+                );
+                filter.push_item(&mut statement).unwrap();
+                let (sql, arguments) = statement.into_parts();
+                let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(&sql, arguments)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+                let reads_values = steps
+                    .iter()
+                    .find(|step| step.3.starts_with("SEARCH v ") || step.3.starts_with("SCAN v"))
+                    .expect("a step reads the value rows");
+                let once_per_resource = steps
+                    .iter()
+                    .any(|step| step.0 == reads_values.1 && step.3.contains("CORRELATED"));
+                assert!(
+                    !once_per_resource,
+                    "{kind:?}, negated {negated}, {visibility:?}: {steps:?}"
+                );
+            }
+        }
     }
 
     #[test]
