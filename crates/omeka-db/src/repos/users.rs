@@ -7,6 +7,7 @@
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::sessions::{NewPassword, end_sessions};
 use super::{Paging, Statement, bind_id, fetch_rows, insert_id, push_paging};
 use crate::DbError;
 use crate::backend::Backend;
@@ -166,6 +167,36 @@ where
         let (sql, arguments) = statement.into_parts();
         let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
         rows.iter().map(UserRow::from_db_row::<DB>).collect()
+    }
+}
+
+/// Apart from the block above, because only this binds bytes.
+impl<DB: Backend> UserRepo<'_, DB>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
+{
+    /// Set the user's password and end their sessions, in one transaction. False when the user
+    /// is gone.
+    pub async fn set_password(
+        &self,
+        id: UserId,
+        password: &NewPassword<'_>,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let done = sqlx::query("UPDATE user SET modified = ?, password_hash = ? WHERE id = ?")
+            .bind(time::format(time::now()))
+            .bind(password.hash)
+            .bind(bind_id(id))
+            .execute(&mut *tx)
+            .await?;
+        end_sessions::<DB>(&mut tx, password).await?;
+        tx.commit().await?;
+        Ok(DB::rows_affected(&done) > 0)
     }
 }
 

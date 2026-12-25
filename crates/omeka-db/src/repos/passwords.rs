@@ -9,6 +9,7 @@ use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::bind_id;
+use super::sessions::{NewPassword, end_sessions};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::UserId;
@@ -30,6 +31,7 @@ where
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+    for<'x> Vec<u8>: Encode<'x, DB> + Type<DB>,
 {
     pub fn new(pool: &'a Pool<DB>) -> Self {
         Self { pool }
@@ -91,14 +93,14 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
-    /// Use the key: delete it and, in the same transaction, set the user's `password_hash` and
+    /// Use the key: delete it and, in the same transaction, set the user's password and
     /// `is_active` where given, leaving every other user column as it is now. False, with nothing
     /// written, when the key is already gone, so two requests with one key set one password.
     pub async fn consume(
         &self,
         id: &str,
         user_id: UserId,
-        password_hash: Option<&str>,
+        password: Option<NewPassword<'_>>,
         is_active: Option<bool>,
     ) -> Result<bool, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
@@ -111,7 +113,7 @@ where
             return Ok(false);
         }
         let mut columns = String::from("modified = ?");
-        if password_hash.is_some() {
+        if password.is_some() {
             columns.push_str(", password_hash = ?");
         }
         if is_active.is_some() {
@@ -119,13 +121,16 @@ where
         }
         let sql = format!("UPDATE user SET {columns} WHERE id = ?");
         let mut query = sqlx::query(&sql).bind(time::format(time::now()));
-        if let Some(hash) = password_hash {
-            query = query.bind(hash);
+        if let Some(password) = &password {
+            query = query.bind(password.hash);
         }
         if let Some(active) = is_active {
             query = query.bind(active);
         }
         query.bind(bind_id(user_id)).execute(&mut *tx).await?;
+        if let Some(password) = &password {
+            end_sessions::<DB>(&mut tx, password).await?;
+        }
         tx.commit().await?;
         Ok(true)
     }
