@@ -426,14 +426,29 @@ impl<'a> Loader<'a> {
         Ok(())
     }
 
-    /// Learn the titles a list of resources prints, in a fixed number of queries whatever its
-    /// length: each resource's own, each item's media and item sets, every resource a value of
-    /// one points at, and every resource whose value points at one. `items` are the listed
-    /// resources that are items.
+    /// Learn the titles the full views of a list read, in a fixed number of queries whatever its
+    /// length: [`Self::learn_card_titles`], and every resource whose value points at one. `items`
+    /// are the listed resources that are items.
     pub(crate) async fn learn_list_titles(
         &self,
         ids: &[db::ResourceId],
         items: &[db::ItemId],
+    ) -> Result<(), DbError> {
+        let pointing = with_db!(self.pool, |db| RelationRepo::new(db)
+            .values_pointing_at(ids, MediaVisibility::Actor(None))
+            .await)?;
+        let pointing: Vec<db::ResourceId> =
+            pointing.iter().map(|value| value.resource_id).collect();
+        self.learn_card_titles(ids, items, &pointing).await
+    }
+
+    /// Learn the titles the cards of a list print: each resource's own, each item's media and item
+    /// sets, and every resource a value of one points at. `more` are learned in the same query.
+    async fn learn_card_titles(
+        &self,
+        ids: &[db::ResourceId],
+        items: &[db::ItemId],
+        more: &[db::ResourceId],
     ) -> Result<(), DbError> {
         let media = with_db!(self.pool, |db| RelationRepo::new(db)
             .media_of_items(items)
@@ -444,24 +459,22 @@ impl<'a> Loader<'a> {
         let values = with_db!(self.pool, |db| RelationRepo::new(db)
             .values_of(ids, MediaVisibility::Actor(None))
             .await)?;
-        let pointing = with_db!(self.pool, |db| RelationRepo::new(db)
-            .values_pointing_at(ids, MediaVisibility::Actor(None))
-            .await)?;
         self.learn_titles(
             ids.iter()
                 .copied()
                 .chain(media.iter().map(|media| media.resource.id))
                 .chain(item_sets.iter().map(|(_, set)| set.as_resource()))
                 .chain(values.iter().filter_map(|value| value.value_resource_id))
-                .chain(pointing.iter().map(|value| value.resource_id)),
+                .chain(more.iter().copied()),
         )
         .await
     }
 
-    /// [`Self::learn_list_titles`] for loaded rows.
+    /// [`Self::learn_card_titles`] for loaded rows. No card names the records that link to it, so
+    /// they are not read.
     async fn learn_page_titles(&self, rows: &[LoadedRow]) -> Result<(), DbError> {
         let ids: Vec<db::ResourceId> = rows.iter().map(|row| row.resource().id).collect();
-        self.learn_list_titles(&ids, &item_ids(rows)).await
+        self.learn_card_titles(&ids, &item_ids(rows), &[]).await
     }
 
     /// The caller's visibility facts for this site render.
