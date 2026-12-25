@@ -1036,6 +1036,9 @@ async fn a_session_upsert_and_a_job_log_use_the_mysql_spelling() {
         .expect("session is there");
     assert_eq!(stored.data, b"user=2", "the repeat replaced the data");
     assert_eq!(stored.modified, 1001, "and the time");
+    // MySQL can count only changed rows. The same time again must still find the session.
+    assert!(sessions.touch("sess-1", 1001).await.expect("same time"));
+    assert!(!sessions.touch("gone", 1001).await.expect("no such row"));
 
     let jobs = JobRepo::<MySql>::new(&db.pool);
     let job = jobs

@@ -22,11 +22,15 @@ interface Loaded {
 }
 
 const load = async (siteId: SiteId, pageId: PageId | null): Promise<Loaded> => {
+  // The option lists need only the site id, so they load beside the site. They are
+  // awaited after it, so a missing site or page shows its own error, not a list's.
+  const optionLists = loadEditorOptions(siteId);
+  optionLists.catch(() => undefined);
   const [site, page] = await Promise.all([
     api.getSite(siteId),
     pageId === null ? Promise.resolve(null) : api.getSitePage(pageId),
   ]);
-  const options = await loadEditorOptions(siteId);
+  const options = await optionLists;
   return {
     site,
     page,

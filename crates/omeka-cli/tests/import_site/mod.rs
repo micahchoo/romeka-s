@@ -202,16 +202,35 @@ impl Store for GatedStore {
 }
 
 /// Runs each job on the test's runtime, as `romeka job run` would in a
-/// child, and keeps the task so a test can kill the worker.
+/// child, and keeps the task so a test can kill the worker. The jobs have
+/// their own connections, as a child does.
 pub struct InProcess {
-    pool: omeka_db::DbPool,
+    database: PathBuf,
+    pool: Mutex<SqlitePool>,
     env: JobEnv,
     pub tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
+impl InProcess {
+    /// End every job as the death of its process would. The connections close
+    /// too: a job cancelled while it opens a transaction can leave the write
+    /// lock held on its connection, and a dead process holds no lock.
+    pub async fn kill(&self) {
+        let tasks = std::mem::take(&mut *self.tasks.lock().unwrap());
+        for task in tasks {
+            task.abort();
+            let _ = task.await;
+        }
+        let fresh = omeka_db::open_file(&self.database).await.unwrap();
+        let dead = std::mem::replace(&mut *self.pool.lock().unwrap(), fresh);
+        dead.close().await;
+    }
+}
+
 impl JobDispatch for InProcess {
     fn start(&self, job: JobId) -> Result<(), DispatchError> {
-        let (pool, env) = (self.pool.clone(), self.env.clone());
+        let pool = self.pool.lock().unwrap().clone().into();
+        let env = self.env.clone();
         let task = tokio::spawn(async move {
             let _ = Runner::with_env(&pool, env).run(job).await;
         });
@@ -306,7 +325,8 @@ pub async fn site_with(store: impl FnOnce(&Path) -> Arc<dyn Store>) -> Site {
         jobs: None,
     };
     let jobs = Arc::new(InProcess {
-        pool: pool.clone().into(),
+        pool: Mutex::new(omeka_db::open_file(&database).await.unwrap()),
+        database,
         env: env.clone(),
         tasks: Mutex::new(Vec::new()),
     });

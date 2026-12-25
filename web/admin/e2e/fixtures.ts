@@ -7,7 +7,7 @@
  * which is what the page-load spec asserts on.
  */
 import { expect, test as base } from '@playwright/test';
-import type { ConsoleMessage, Request, Response } from '@playwright/test';
+import type { ConsoleMessage, Frame, Request, Response } from '@playwright/test';
 
 import { readHarness } from './harness/state';
 
@@ -63,6 +63,9 @@ export const test = base.extend<Fixtures>({
     const failedRequests: string[] = [];
     const pending = new Map<Request, string>();
     let lastChange = Date.now();
+    // The request for a new document, from when it is sent until that document
+    // takes over the page.
+    let navigation: Request | null = null;
     const onConsole = (message: ConsoleMessage): void => {
       if (message.type() === 'error' && !isSessionProbe(message.location().url)) {
         consoleErrors.push(message.text());
@@ -70,13 +73,35 @@ export const test = base.extend<Fixtures>({
     };
     const onRequest = (request: Request): void => {
       pending.set(request, request.url());
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        navigation = request;
+      }
       lastChange = Date.now();
     };
     const onRequestDone = (request: Request): void => {
       pending.delete(request);
       lastChange = Date.now();
     };
+    // The old page goes on asking until the new document takes over: an image it
+    // starts in that gap is answered, and the browser never reports it finished.
+    // So the old page's requests are dropped here, not when the navigation starts.
+    // A move within the page also fires this, and drops nothing.
+    const onFrameNavigated = (frame: Frame): void => {
+      if (frame !== page.mainFrame() || navigation === null) {
+        return;
+      }
+      for (const request of pending.keys()) {
+        if (request !== navigation) {
+          pending.delete(request);
+        }
+      }
+      navigation = null;
+      lastChange = Date.now();
+    };
     const onRequestFailed = (request: Request): void => {
+      if (request === navigation) {
+        navigation = null;
+      }
       failedRequests.push(
         `${request.method()} ${request.url()} ${request.failure()?.errorText ?? 'failed'}`,
       );
@@ -92,6 +117,7 @@ export const test = base.extend<Fixtures>({
     page.on('requestfailed', onRequestDone);
     page.on('requestfailed', onRequestFailed);
     page.on('response', onResponse);
+    page.on('framenavigated', onFrameNavigated);
     await use({
       consoleErrors,
       failedRequests,

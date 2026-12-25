@@ -45,13 +45,17 @@ const PROPERTIES: &str = "SELECT p.id AS id, p.vocabulary_id AS vocabulary_id, \
      p.local_name AS local_name, p.label AS label, v.label AS vocabulary_label \
      FROM property p JOIN vocabulary v ON v.id = p.vocabulary_id";
 
-const REFERENCED_PROPERTIES: &str = " WHERE p.id IN (SELECT property_id FROM value \
-     UNION SELECT property_id FROM resource_template_property)";
+// A document needs this list on every request, so it must not cost one step per stored row. Each
+// subquery probes the foreign key index once per term. `IN` walks the whole index, and so does
+// `EXISTS` on MySQL and MariaDB, which rewrite it as a join; `LIMIT 1` stops that rewrite.
+const REFERENCED_PROPERTIES: &str = " WHERE (SELECT 1 FROM value \
+     WHERE value.property_id = p.id LIMIT 1) = 1 \
+     OR (SELECT 1 FROM resource_template_property tp WHERE tp.property_id = p.id LIMIT 1) = 1";
 
 const CLASSES: &str = "SELECT id, vocabulary_id, local_name FROM resource_class";
 
-const REFERENCED_CLASSES: &str = " WHERE id IN (SELECT resource_class_id FROM resource \
-     WHERE resource_class_id IS NOT NULL)";
+const REFERENCED_CLASSES: &str = " WHERE (SELECT 1 FROM resource r \
+     WHERE r.resource_class_id = resource_class.id LIMIT 1) = 1 ORDER BY id";
 
 /// The term catalogue.
 pub struct TermRepo<'a, DB: Backend = Sqlite> {

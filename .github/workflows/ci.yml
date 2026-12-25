@@ -1,5 +1,6 @@
 # The product's CI. Five jobs: the Rust workspace, the admin SPA, the browser suite that
-# drives the two together, the generated documentation, and the container image.
+# drives the two together, the generated documentation, and the container image (not
+# on a push to main, where image.yml builds it).
 name: ci
 
 on:
@@ -7,6 +8,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A new push to a pull request stops the run of the push before it. A run on main or
+# by hand has its own group, so it is never queued or cancelled. Do not group by ref:
+# a newer run on main would then replace one that waits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -114,6 +122,8 @@ jobs:
 
   image:
     name: image (docker build)
+    # On a push to main image.yml builds and publishes the same stage.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

@@ -10,7 +10,7 @@
 //!
 //! The window is read in SQL only when the request's filter is one
 //! [`ItemWindow`] carries: the [`ItemFilter`] fields, `item_set_id`, the
-//! caller's visibility, the default `id` ascending order, and no fulltext.
+//! caller's visibility, the `id` order in either direction, and no fulltext.
 //! Everything else keeps the in-memory path, which stays the documented
 //! fallback in [`super::params::sorted_page`]. `tests/list_window.rs` runs both
 //! paths over the same seeded database and asserts they answer the same page
@@ -35,14 +35,17 @@ pub(crate) struct ListPage {
 /// Whether this request's filter is one the SQL window renders.
 ///
 /// A window that applies no `LIMIT` keeps the in-memory path, which reads every
-/// row and slices it without a `LIMIT` of its own.
+/// row and slices it without a `LIMIT` of its own. So does a negative `limit` or
+/// `offset`, which the slice clamps to zero: SQLite reads `LIMIT -1` as every
+/// row, and MySQL refuses it.
 pub(crate) fn eligible(
     filter: &ItemFilter,
     search: &SearchQuery,
     sort: &ResourceSort,
     limit: &Limit,
 ) -> bool {
-    limit.max.is_some()
+    limit.max.is_some_and(|max| max >= 0)
+        && limit.offset >= 0
         && filter.item_set_id.is_none()
         && search.fulltext.is_none()
         && search.filter.value.is_empty()
@@ -53,7 +56,7 @@ pub(crate) fn eligible(
         && search.filter.not_item_set_ids.is_empty()
         && search.filter.ids.is_none()
         && search.filter.work == WorkFilters::default()
-        && *sort == ResourceSort::ID_ASCENDING
+        && sort.key == ResourceSort::ID_ASCENDING.key
 }
 
 /// Read the total and one window, as the caller may see them.
@@ -61,6 +64,7 @@ pub(crate) async fn read(
     api: &Api<'_>,
     filter: &ItemFilter,
     search: &SearchQuery,
+    sort: &ResourceSort,
     limit: &Limit,
 ) -> Result<ListPage, ApiError> {
     let window = ItemWindow {
@@ -68,6 +72,7 @@ pub(crate) async fn read(
         filter: filter.clone(),
         item_set_ids: search.filter.item_set_ids.clone(),
         visibility: media_visibility(api.actor()),
+        descending: sort.descending,
     };
     let page = with_db!(api.pool(), |db| ItemRepo::new(db)
         .window(&window, limit.max.unwrap_or(0), limit.offset)
@@ -84,7 +89,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use crate::read::order::{Shelved, SortKey};
+    use crate::read::order::{Column, Shelved, SortKey};
 
     fn no_sort() -> ResourceSort {
         ResourceSort::ID_ASCENDING
@@ -109,6 +114,36 @@ mod tests {
     }
 
     #[test]
+    fn the_id_order_is_eligible_in_both_directions() {
+        let descending = ResourceSort {
+            descending: true,
+            ..ResourceSort::ID_ASCENDING
+        };
+        assert!(eligible(
+            &ItemFilter::default(),
+            &SearchQuery::default(),
+            &descending,
+            &bounded()
+        ));
+    }
+
+    #[test]
+    fn a_negative_limit_or_offset_is_not_eligible() {
+        for (max, offset) in [(-1, 0), (25, -1)] {
+            let limit = Limit {
+                max: Some(max),
+                offset,
+            };
+            assert!(!eligible(
+                &ItemFilter::default(),
+                &SearchQuery::default(),
+                &no_sort(),
+                &limit
+            ));
+        }
+    }
+
+    #[test]
     fn a_fulltext_other_sort_or_unbounded_request_is_not() {
         let fulltext = SearchQuery {
             fulltext: Some("cat".to_string()),
@@ -130,14 +165,14 @@ mod tests {
             &title,
             &bounded()
         ));
-        let descending = ResourceSort {
+        let created = ResourceSort {
+            key: SortKey::Column(Column::Created),
             descending: true,
-            ..ResourceSort::ID_ASCENDING
         };
         assert!(!eligible(
             &ItemFilter::default(),
             &SearchQuery::default(),
-            &descending,
+            &created,
             &bounded()
         ));
         // A non-numeric `page` keeps no `LIMIT`, so the window is read in
