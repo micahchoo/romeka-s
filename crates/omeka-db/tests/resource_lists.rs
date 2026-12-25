@@ -285,7 +285,19 @@ on_both!(a_media_window_reads_one_page_and_the_filter_total, |pool| {
     };
     let page = media.window(&png, &either, false, 10, 0).await.unwrap();
     let ids: Vec<_> = page.rows.iter().map(|row| row.id()).collect();
-    assert_eq!((page.total, ids), (2, public));
+    assert_eq!((page.total, ids), (2, public.clone()));
+
+    let named = |ids: Vec<i64>| QueryFilter {
+        ids: Some(ids),
+        ..QueryFilter::default()
+    };
+    let wanted = named(vec![public[0].0 as i64, -1]);
+    let page = media.window(&png, &wanted, false, 10, 0).await.unwrap();
+    let ids: Vec<_> = page.rows.iter().map(|row| row.id()).collect();
+    assert_eq!((page.total, ids), (1, vec![public[0]]));
+    let none = named(Vec::new());
+    let page = media.window(&png, &none, false, 10, 0).await.unwrap();
+    assert_eq!(page.total, 0, "an empty id list matches no media");
 });
 
 on_both!(a_kind_list_and_the_page_list_read_every_row, |pool| {

@@ -22,8 +22,8 @@ use super::order::{ResourceSort, order_page};
 use super::paging::{Limit, Window, ordered_page};
 use super::params::Sort;
 use super::query::{
-    SearchQuery, fulltext_matches, id_filter, id_matches, item_filter, item_set_filter,
-    media_filter, media_visibility, relevance_page, work_filters,
+    Reach, SearchQuery, fulltext_matches, id_filter, id_matches, item_filter, item_set_filter,
+    media_filter, media_visibility, reach, relevance_page, work_filters,
 };
 use super::relations::{Page, Relations};
 use super::response::link_header;
@@ -151,8 +151,15 @@ async fn matching_rows(
     search: &SearchQuery,
     fulltext: Option<&std::collections::BTreeMap<u64, f64>>,
 ) -> Result<Vec<ItemRow>, ApiError> {
+    let mut query = search.filter.clone();
+    // A chunk of [`matching_item_ids`] stands in the filter; any other caller's ids do not.
+    match reach(fulltext, query.ids.as_deref().or(search.ids.as_deref())) {
+        Reach::Nothing => return Ok(Vec::new()),
+        Reach::Ids(ids) => query.ids = Some(ids),
+        Reach::Filter => {}
+    }
     let rows = with_db!(api.pool(), |db| ItemRepo::new(db)
-        .list_filtered(filter, &search.filter, &Paging::default())
+        .list_filtered(filter, &query, &Paging::default())
         .await)
     .map_err(db_error)?;
     Ok(rows
@@ -583,11 +590,17 @@ async fn matching_media(
     search: &SearchQuery,
 ) -> Result<(Vec<MediaRow>, Option<std::collections::BTreeMap<u64, f64>>), ApiError> {
     let filter = media_filter(params);
+    let matches = fulltext_matches(api, "media", search.fulltext.as_deref()).await?;
+    let mut query = search.filter.clone();
+    match reach(matches.as_ref(), search.ids.as_deref()) {
+        Reach::Nothing => return Ok((Vec::new(), matches)),
+        Reach::Ids(ids) => query.ids = Some(ids),
+        Reach::Filter => {}
+    }
     let rows = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .list_filtered(&filter, &search.filter, &Paging::default())
+        .list_filtered(&filter, &query, &Paging::default())
         .await)
     .map_err(db_error)?;
-    let matches = fulltext_matches(api, "media", search.fulltext.as_deref()).await?;
     let fixity = crate::fixity::view::media_filter(
         api,
         params.get("romeka_fixity"),

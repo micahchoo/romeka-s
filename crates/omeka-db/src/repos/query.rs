@@ -129,7 +129,7 @@ pub struct QueryFilter {
     /// `not_item_set_id`: items in none of these sets.
     pub not_item_set_ids: Vec<ItemSetId>,
     /// `id`, as the PHP integer casts of the values the query sent: items with one of these ids.
-    /// `None` adds nothing; an empty list matches no item. Only the item kind renders it.
+    /// `None` adds nothing; an empty list matches no row. The item and media kinds render it.
     pub ids: Option<Vec<i64>>,
     /// Romeka's own item filters, which upstream has no parameter for
     /// ([`super::work_filters`]). Only the item kind renders them.
@@ -162,13 +162,7 @@ impl QueryFilter {
     {
         self.push_value(statement)?;
         if let Some(ids) = &self.ids {
-            // The leading NULL keeps an empty list valid SQL; it never equals an id.
-            statement.push(" AND resource.id IN (NULL");
-            for id in ids {
-                statement.push(", ");
-                statement.bind(*id)?;
-            }
-            statement.push(")");
+            push_ids(statement, ids)?;
         }
         if let Some(site_id) = self.site_id {
             statement.push(
@@ -259,6 +253,9 @@ impl QueryFilter {
         for<'x> String: Encode<'x, DB> + Type<DB>,
     {
         self.push_value(statement)?;
+        if let Some(ids) = &self.ids {
+            push_ids(statement, ids)?;
+        }
         if let Some(site_id) = self.site_id {
             statement.push(
                 " AND EXISTS (SELECT 1 FROM item_site
@@ -344,6 +341,21 @@ impl QueryFilter {
         }
         Ok(())
     }
+}
+
+/// `resource.id` is one of `ids`.
+fn push_ids<'q, DB: Backend>(statement: &mut Statement<'q, DB>, ids: &[i64]) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    // The leading NULL keeps an empty list valid SQL; it never equals an id.
+    statement.push(" AND resource.id IN (NULL");
+    for id in ids {
+        statement.push(", ");
+        statement.bind(*id)?;
+    }
+    statement.push(")");
+    Ok(())
 }
 
 /// A filter on the port's media kind: the kind names to keep, and the stored
