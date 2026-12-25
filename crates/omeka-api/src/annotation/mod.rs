@@ -27,8 +27,8 @@ pub use model::{
 };
 pub use tracks::{TrackError, TrackFormat};
 pub use undo::{
-    KeptCue, KeptEdition, KeptEditions, KeptSummary, NoKeptEditions, TrackUndo, decode, encode,
-    none as no_kept, storage_path,
+    KeptCue, KeptEdition, KeptEditions, KeptSummary, NoKeptEditions, PREFIX as KEPT_EDITIONS,
+    TrackUndo, decode, encode, folder as kept_folder, none as no_kept, storage_path,
 };
 pub use wadm::{Iris, iso, render};
 

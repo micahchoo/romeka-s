@@ -690,6 +690,11 @@ pub(crate) async fn remove_with_item(api: &Api<'_>, row: &MediaRow) -> Result<()
     if let (Some(store), Some(storage_id)) = (api.store(), row.storage_id.as_deref()) {
         crate::write::files::drop_tiles(store.as_ref(), storage_id);
     }
+    // The captions an undo would bring back. A folder the store keeps is found
+    // by `romeka media sweep`, as with the tiles.
+    if let Some(store) = api.store() {
+        let _ = store.delete_folder(&crate::annotation::kept_folder(row.id()));
+    }
     fulltext::remove(api, "media", row.resource.id).await
 }
 

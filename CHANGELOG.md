@@ -36,6 +36,8 @@ semantic versioning.
 - Tiles made for the zoom viewer are now removed with their picture, and are no longer part of a backup, because the server
   makes them again. `romeka media sweep` lists tile folders whose picture is gone: run it once after the upgrade. Backups
   made before this version are not changed.
+- The captions kept for the undo of a replace are now removed with their media. The trash keeps them, because a record can
+  come back from it. `romeka media sweep` lists those whose media is gone.
 - The zoom viewer shows a camera file or a special TIFF at full size once its full-size copy is ready, also when somebody
   looked at it before.
 - The media page shows a new preview when it is ready, with no reload.

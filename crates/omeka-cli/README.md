@@ -328,6 +328,11 @@ its picture; a folder can be left when the store refuses. Each is one line, `orp
 a second summary line counts them. The age, import and trash rules do not apply,
 because the server makes a tile again when somebody looks at the picture.
 
+Last, the run lists the folders of captions kept for the undo of a replace
+(`caption-undo/<media id>/`) whose media has no row and is not in the trash. The
+lines are `orphan captions <folder>` and `removed captions <folder>`, with a
+summary line of their own.
+
 Idempotent. The decision comes from the rows and the store as they are now, so
 a second `--delete` finds nothing to remove. The `--store DIR` root defaults to
 `files` beside the database.

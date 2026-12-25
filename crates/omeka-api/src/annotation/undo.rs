@@ -181,7 +181,15 @@ pub fn none() -> &'static dyn KeptEditions {
 #[must_use]
 pub fn storage_path(media: MediaId, lang: Option<&str>) -> String {
     let name = lang.filter(|tag| !tag.is_empty()).unwrap_or(NO_LANGUAGE);
-    format!("{PREFIX}/{}/{name}.json", media.0)
+    format!("{}/{name}.json", folder(media))
+}
+
+/// The folder of one media's kept editions, in every language. It goes with the
+/// media: at a delete, and at the purge of the trash, not before, because a
+/// record that comes back can still have its replace undone.
+#[must_use]
+pub fn folder(media: MediaId) -> String {
+    format!("{PREFIX}/{}", media.0)
 }
 
 /// The kept edition as the store holds it.
