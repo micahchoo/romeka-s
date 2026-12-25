@@ -470,6 +470,12 @@ where
     Ok(())
 }
 
+/// The linked record in [`push_predicate`], for [`push_row_visibility`]: a search uses its title only
+/// for a caller who may see that record, as upstream's `ResourceVisibilityFilter` does in a subquery
+/// too. The unary plus keeps SQLite off the index on `is_public`, which nearly every record matches.
+/// The lists pass their alias without it and keep their plans.
+const LINKED: &str = "+r2";
+
 /// The predicate of one property row, inside its `IN` subquery.
 fn push_predicate<'q, DB: Backend>(
     statement: &mut Statement<'q, DB>,
@@ -502,6 +508,7 @@ where
             statement
                 .push(" AND (v.value_resource_id IN (SELECT id FROM resource r2 WHERE r2.title = ");
             statement.bind(row.text.clone())?;
+            push_row_visibility(statement, visibility, LINKED)?;
             bind_title_visible_by_set(statement, visibility, "r2")?;
             statement.push(") OR v.value = ");
             statement.bind(row.text.clone())?;
@@ -517,6 +524,7 @@ where
             );
             statement.bind(pattern.clone())?;
             statement.push(escape);
+            push_row_visibility(statement, visibility, LINKED)?;
             bind_title_visible_by_set(statement, visibility, "r2")?;
             statement.push(") OR v.value LIKE ");
             statement.bind(pattern.clone())?;
@@ -771,6 +779,13 @@ mod tests {
                         .iter()
                         .any(|step| step.3.starts_with("SEARCH v ") || step.3.starts_with("SCAN v")),
                     "a step reads the value rows: {steps:?}"
+                );
+                // Nearly every record is public, so that index would read nearly every record.
+                assert!(
+                    !steps
+                        .iter()
+                        .any(|step| step.3.starts_with("SEARCH r2 USING INDEX is_public")),
+                    "{kind:?}, negated {negated}, {visibility:?}: {steps:?}"
                 );
                 for step in &steps {
                     let reads = step.3.starts_with("SEARCH ") || step.3.starts_with("SCAN ");

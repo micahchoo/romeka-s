@@ -695,8 +695,10 @@ impl<'a> Loader<'a> {
             let Some(info) = self.catalog.property(value.property_id) else {
                 continue;
             };
-            if info.term == term {
-                return Ok(Some(self.value_text(&value).await?));
+            if info.term == term
+                && let Some(text) = self.value_text(&value).await?
+            {
+                return Ok(Some(text));
             }
         }
         Ok(None)
@@ -2041,33 +2043,33 @@ impl<'a> Loader<'a> {
     }
 
     /// The value text for its data type: a literal, a URI, or the display title
-    /// of the resource a `resource*` value points at.
-    async fn value_text(&self, value: &ValueRow) -> Result<String, DbError> {
+    /// of the resource a `resource*` value points at. `None` when the caller
+    /// cannot see that resource (upstream `ValueRepresentation::isHidden`).
+    async fn value_text(&self, value: &ValueRow) -> Result<Option<String>, DbError> {
         if term_list::list_id(&value.r#type).is_some() {
             // `CustomVocab::toString` is the stored value unless the value is
             // an item, which reads as the item's title here as it does for the
             // core resource types.
             return match value.value_resource_id {
                 Some(id) => self.resource_title(id).await,
-                None => Ok(value.value.clone().unwrap_or_default()),
+                None => Ok(Some(value.value.clone().unwrap_or_default())),
             };
         }
         match value.r#type.as_str() {
-            "uri" => Ok(value.uri.clone().unwrap_or_default()),
+            "uri" => Ok(Some(value.uri.clone().unwrap_or_default())),
             name if name.starts_with("resource") => match value.value_resource_id {
                 Some(id) => self.resource_title(id).await,
-                None => Ok(String::new()),
+                None => Ok(None),
             },
-            _ => Ok(value.value.clone().unwrap_or_default()),
+            _ => Ok(Some(value.value.clone().unwrap_or_default())),
         }
     }
 
-    async fn resource_title(&self, id: db::ResourceId) -> Result<String, DbError> {
-        let mut row = with_db!(self.pool, |db| ResourceRepo::new(db).get(id).await)?;
+    async fn resource_title(&self, id: db::ResourceId) -> Result<Option<String>, DbError> {
+        let mut row = with_db!(self.pool, |db| ResourceRepo::new(db).get(id).await)?
+            .filter(|row| self.access.sees_resource(row.is_public, row.owner_id));
         self.show_public_titles(row.iter_mut()).await?;
-        Ok(row
-            .map(|row| display_title(&row, self.messages()))
-            .unwrap_or_default())
+        Ok(row.map(|row| display_title(&row, self.messages())))
     }
 
     /// The item sets the caller can see of each item, by item set id. The number

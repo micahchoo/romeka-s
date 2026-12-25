@@ -30,22 +30,26 @@ enum Field {
 }
 use Field::{Name, Note, Title};
 
-/// One linked item titled [`TEXT`]: whether it has the template, and its values that hold the text.
-/// Then whether a caller who may see only public values may see that its title is [`TEXT`].
-type Linked = (bool, &'static [(Field, bool)], bool);
+/// One linked item titled [`TEXT`]: whether it is public, whether it has the template, and its
+/// values that hold the text. Then whether a caller who sees only what is public may see the item
+/// and that its title is [`TEXT`].
+type Linked = (bool, bool, &'static [(Field, bool)], bool);
 
-const LINKED: [Linked; 9] = [
-    (false, &[], true),
-    (false, &[(Title, PUBLIC)], true),
-    (false, &[(Title, PRIVATE)], false),
-    (false, &[(Title, PRIVATE), (Title, PUBLIC)], true),
+const LINKED: [Linked; 11] = [
+    (PUBLIC, false, &[], true),
+    (PUBLIC, false, &[(Title, PUBLIC)], true),
+    (PUBLIC, false, &[(Title, PRIVATE)], false),
+    (PUBLIC, false, &[(Title, PRIVATE), (Title, PUBLIC)], true),
     // A public note with the same text does not make a private title public.
-    (false, &[(Title, PRIVATE), (Note, PUBLIC)], false),
-    (false, &[(Title, PUBLIC), (Note, PRIVATE)], true),
+    (PUBLIC, false, &[(Title, PRIVATE), (Note, PUBLIC)], false),
+    (PUBLIC, false, &[(Title, PUBLIC), (Note, PRIVATE)], true),
     // With the template, `dcterms:title` is a property like any other.
-    (true, &[(Name, PRIVATE), (Title, PUBLIC)], false),
-    (true, &[(Name, PUBLIC), (Title, PRIVATE)], true),
-    (true, &[(Title, PRIVATE)], true),
+    (PUBLIC, true, &[(Name, PRIVATE), (Title, PUBLIC)], false),
+    (PUBLIC, true, &[(Name, PUBLIC), (Title, PRIVATE)], true),
+    (PUBLIC, true, &[(Title, PRIVATE)], true),
+    // A search uses a private item's title only for a caller who may see the item.
+    (PRIVATE, false, &[], false),
+    (PRIVATE, false, &[(Title, PUBLIC)], false),
 ];
 
 fn value(resource: ResourceId, property: PropertyId, is_public: bool) -> NewValue {
@@ -123,13 +127,13 @@ on_both!(a_linked_title_is_found_only_by_who_may_see_it, |pool| {
 
     // For each linked item one item without a title that points at it.
     let mut linkers = Vec::new();
-    for (has_template, values, _) in LINKED {
+    for (is_public, has_template, values, _) in LINKED {
         let linked = NewItem {
             resource: NewResource {
                 owner_id: Some(users[0]),
                 resource_template_id: has_template.then_some(template),
                 title: Some(TEXT.to_string()),
-                is_public: true,
+                is_public,
                 ..NewResource::default()
             },
             primary_media_id: None,
@@ -199,7 +203,7 @@ on_both!(a_linked_title_is_found_only_by_who_may_see_it, |pool| {
                         .iter()
                         .map(|item| item.resource.id)
                         .collect();
-                    for (index, (_, _, public)) in LINKED.iter().enumerate() {
+                    for (index, (_, _, _, public)) in LINKED.iter().enumerate() {
                         assert_eq!(
                             found.contains(&linkers[index]),
                             (*public || sees_private) != negated,
