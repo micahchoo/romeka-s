@@ -69,14 +69,14 @@ impl SearchQuery {
         }
         // `buildQuery` appends a second property query for `search`: one row
         // with no property and type `in`, which matches any value text, URI or
-        // referenced resource title.
+        // referenced resource title, whatever the `property` rows join with.
         if let Some(text) = params.get("search").filter(|text| is_present(text)) {
             filter.value.push(ValueQuery {
                 property: None,
                 kind: MatchKind::In,
                 negated: false,
                 text: text.trim().to_string(),
-                joiner: Joiner::And,
+                joiner: Joiner::AndGroup,
             });
         }
         filter.site_id = params.id::<SiteId>("site_id");

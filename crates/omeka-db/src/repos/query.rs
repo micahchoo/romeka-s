@@ -28,14 +28,17 @@ use crate::ids::{ItemSetId, PropertyId, SiteId, UserId};
 /// How one property row joins the row before it.
 ///
 /// `AbstractResourceEntityAdapter::buildPropertyQuery` builds the clause as
-/// `$where = row1; $where .= " OR row2"` / `" AND row3"`, so the operators
-/// apply left to right with SQL's own precedence (`AND` binds tighter than
-/// `OR`) and no grouping parentheses. The rendered SQL keeps that shape.
+/// `$where = row1; $where .= " OR row2"` / `" AND row3"`, so inside a group SQL's
+/// own precedence applies (`AND` binds tighter than `OR`). `andWhere` then puts
+/// the group in brackets, so an `or` row widens the rows and no other filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Joiner {
     #[default]
     And,
     Or,
+    /// The row starts a group of its own, as `buildQuery`'s second
+    /// `buildPropertyQuery` call does for `search`.
+    AndGroup,
 }
 
 /// The comparison one property row applies.
@@ -301,32 +304,43 @@ impl QueryFilter {
         for<'x> i64: Encode<'x, DB> + Type<DB>,
         for<'x> String: Encode<'x, DB> + Type<DB>,
     {
-        for (index, row) in self.value.iter().enumerate() {
-            if index == 0 {
-                statement.push(" AND ");
-            } else if row.joiner == Joiner::Or {
-                statement.push(" OR ");
-            } else {
-                statement.push(" AND ");
+        for group in self
+            .value
+            .chunk_by(|_, next| next.joiner != Joiner::AndGroup)
+        {
+            // Without an `or` the brackets change nothing, so the SQL goes without them.
+            let has_or = group.iter().skip(1).any(|row| row.joiner == Joiner::Or);
+            statement.push(if has_or { " AND (" } else { " AND " });
+            for (index, row) in group.iter().enumerate() {
+                if index > 0 {
+                    statement.push(if row.joiner == Joiner::Or {
+                        " OR "
+                    } else {
+                        " AND "
+                    });
+                }
+                // A positive row keeps the comparison in the subquery's `WHERE`; a
+                // negative row puts the same comparison there under `NOT IN`,
+                // which is `buildPropertyQuery`'s `LEFT JOIN ... WHERE alias.id IS
+                // NULL` for a row that must not have such a value. `value.resource_id`
+                // is never null, so `NOT IN` keeps every such row. The subquery names
+                // no outer column, so it runs once and not once per resource.
+                statement.push(if row.negated {
+                    "resource.id NOT IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
+                } else {
+                    "resource.id IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
+                });
+                if let Some(property) = row.property {
+                    statement.push(" AND v.property_id = ");
+                    statement.bind(bind_id(property))?;
+                }
+                bind_value_visibility(statement, self.visibility, "v")?;
+                push_predicate(statement, row, self.visibility)?;
+                statement.push(")");
             }
-            // A positive row keeps the comparison in the subquery's `WHERE`; a
-            // negative row puts the same comparison there under `NOT IN`,
-            // which is `buildPropertyQuery`'s `LEFT JOIN ... WHERE alias.id IS
-            // NULL` for a row that must not have such a value. `value.resource_id`
-            // is never null, so `NOT IN` keeps every such row. The subquery names
-            // no outer column, so it runs once and not once per resource.
-            statement.push(if row.negated {
-                "resource.id NOT IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
-            } else {
-                "resource.id IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
-            });
-            if let Some(property) = row.property {
-                statement.push(" AND v.property_id = ");
-                statement.bind(bind_id(property))?;
+            if has_or {
+                statement.push(")");
             }
-            bind_value_visibility(statement, self.visibility, "v")?;
-            push_predicate(statement, row, self.visibility)?;
-            statement.push(")");
         }
         Ok(())
     }
@@ -636,6 +650,45 @@ mod tests {
             1,
             "sql was {sql}"
         );
+    }
+
+    /// The rows as letters: each property subquery is cut down to `row`.
+    fn grouping(joiners: &[Joiner]) -> String {
+        let filter = QueryFilter {
+            value: joiners
+                .iter()
+                .map(|joiner| ValueQuery {
+                    property: None,
+                    kind: MatchKind::Exists,
+                    negated: false,
+                    text: String::new(),
+                    joiner: *joiner,
+                })
+                .collect(),
+            visibility: MediaVisibility::All,
+            ..Default::default()
+        };
+        item_sql(&filter).replace(
+            "resource.id IN (SELECT v.resource_id FROM value v WHERE 1 = 1)",
+            "row",
+        )
+    }
+
+    #[test]
+    fn each_group_with_an_or_has_its_own_brackets() {
+        use Joiner::{And, AndGroup, Or};
+        for (joiners, sql) in [
+            (&[And, Or, AndGroup][..], " AND (row OR row) AND row"),
+            (
+                &[And, Or, And, AndGroup, Or],
+                " AND (row OR row AND row) AND (row OR row)",
+            ),
+            // A first row joins nothing, and a group without an `or` needs no brackets.
+            (&[Or], " AND row"),
+            (&[Or, And, AndGroup], " AND row AND row AND row"),
+        ] {
+            assert_eq!(grouping(joiners), format!("SELECT 1{sql}"), "{joiners:?}");
+        }
     }
 
     /// SQLite picks a poor index for a subquery it runs once per resource, so the values that match
