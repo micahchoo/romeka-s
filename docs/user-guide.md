@@ -417,10 +417,12 @@ The admin's query page and the public search forms build the advanced search the
 resource, with the source function that reads each, are in [`api.md`](api.md#routes).
 
 A write keeps the fulltext index in step, so a value you save is findable immediately. The whole
-index is rebuilt by the `IndexFulltextSearch` job, which is a `job` row with class
-`Omeka\Job\IndexFulltextSearch`; the API's job create is not built at this commit, so there is no
-supported command that enqueues one, and `romeka job run <id>` runs a row that already exists
-([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md), Jobs). Its ranking is SQLite
+index is rebuilt by the `IndexFulltextSearch` job
+([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md), Jobs), which **Rebuild the
+full-text search index** on the settings page starts. The index holds what everyone who
+may open a record may read: not its private values, and not the title of a private record that a
+public one links to. After you change the title or the visibility of records that others link to,
+rebuild the index to bring the linking records up to date. Its ranking is SQLite
 FTS5's, which differs from MySQL's ([`compat.md`](compat.md)).
 
 ## What is limited, and why

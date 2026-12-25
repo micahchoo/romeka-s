@@ -319,18 +319,6 @@ where
         Ok(shown)
     }
 
-    /// The title a resource shows to anyone: its stored title, unless that came from a private
-    /// value. The fulltext index answers every caller, so it holds this title.
-    pub async fn public_title(&self, row: &ResourceRow) -> Result<Option<String>, DbError> {
-        let hidden = self
-            .hidden_titles(&[row.id], MediaVisibility::Actor(None))
-            .await?;
-        Ok(match hidden.into_iter().next() {
-            Some((_, shown)) => shown,
-            None => row.title.clone(),
-        })
-    }
-
     /// The `(template, property)` pairs of the templates, by template, then position, then id.
     pub async fn template_properties(
         &self,
@@ -429,33 +417,76 @@ where
 }
 
 /// The statement [`RelationRepo::hidden_titles`] runs for one chunk of ids.
-fn hidden_titles_statement<'q, DB: Backend>(
+pub(super) fn hidden_titles_statement<'q, DB: Backend>(
     ids: &[ResourceId],
     visibility: MediaVisibility,
 ) -> Result<Statement<'q, DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
-    let mut statement = Statement::<DB>::new(&format!(
-        "SELECT r.id AS id, (SELECT v.value FROM value v WHERE v.resource_id = r.id \
+    let mut statement = Statement::<DB>::new("SELECT r.id AS id, ");
+    push_first_title(&mut statement, visibility)?;
+    statement.push(" AS shown FROM resource r WHERE r.title IS NOT NULL AND r.id IN (");
+    push_ids(&mut statement, ids)?;
+    statement.push(") AND NOT (1 = 1");
+    bind_title_visible(&mut statement, visibility, "r")?;
+    statement.push(")");
+    Ok(statement)
+}
+
+/// The title a visitor is shown of each of `ids` that `readers` may open; the others have no row.
+pub(super) fn open_titles_statement<'q, DB: Backend>(
+    ids: &[ResourceId],
+    readers: MediaVisibility,
+) -> Result<Statement<'q, DB>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let visitor = MediaVisibility::Actor(None);
+    let mut statement = Statement::<DB>::new("SELECT r.id AS id, CASE WHEN (1 = 1");
+    bind_title_visible(&mut statement, visitor, "r")?;
+    statement.push(") THEN r.title ELSE ");
+    push_first_title(&mut statement, visitor)?;
+    statement.push(" END AS shown FROM resource r WHERE r.id IN (");
+    push_ids(&mut statement, ids)?;
+    statement.push(")");
+    push_row_visibility(&mut statement, readers, "r")?;
+    bind_item_seen(&mut statement, readers, "r", Rows::Named)?;
+    Ok(statement)
+}
+
+/// The first non-empty value of the title property of `r` that `visibility` may see.
+fn push_first_title<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    visibility: MediaVisibility,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    statement.push(&format!(
+        "(SELECT v.value FROM value v WHERE v.resource_id = r.id \
          AND v.value IS NOT NULL AND v.value <> '' AND +v.property_id = {}",
         title_property("r")
     ));
-    bind_value_visibility(&mut statement, visibility, "v")?;
-    statement.push(
-        " ORDER BY v.id LIMIT 1) AS shown FROM resource r \
-         WHERE r.title IS NOT NULL AND r.id IN (",
-    );
+    bind_value_visibility(statement, visibility, "v")?;
+    statement.push(" ORDER BY v.id LIMIT 1)");
+    Ok(())
+}
+
+fn push_ids<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    ids: &[ResourceId],
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
     for (index, id) in ids.iter().enumerate() {
         if index > 0 {
             statement.push(", ");
         }
         statement.bind(bind_id(*id))?;
     }
-    statement.push(") AND NOT (1 = 1");
-    bind_title_visible(&mut statement, visibility, "r")?;
-    statement.push(")");
-    Ok(statement)
+    Ok(())
 }
 
 #[cfg(test)]

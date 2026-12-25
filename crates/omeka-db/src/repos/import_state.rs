@@ -11,6 +11,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::resources::{insert_resource, update_resource_columns};
+use super::value_visibility::title_property;
 use super::values::insert_value;
 use super::{bind_id, new_id};
 use crate::DbError;
@@ -184,27 +185,14 @@ where
     /// The title follows `ResourceTitleHydrator`: the first non-empty text of the template's title
     /// property, else of `dcterms:title`. A link has no text.
     pub(super) async fn write_title(&mut self, id: ResourceId) -> Result<(), DbError> {
-        let template_title: Option<i64> = sqlx::query_scalar::<DB, Option<i64>>(
-            "SELECT resource_template.title_property_id FROM resource
-             JOIN resource_template ON resource_template.id = resource.resource_template_id
-             WHERE resource.id = ?",
-        )
+        let property: Option<i64> = sqlx::query_scalar::<DB, Option<i64>>(&format!(
+            "SELECT {} FROM resource WHERE id = ?",
+            title_property("resource")
+        ))
         .bind(bind_id(id))
         .fetch_optional(&mut *self.conn)
         .await?
         .flatten();
-        let property = match template_title {
-            Some(property) => Some(property),
-            None => {
-                sqlx::query_scalar::<DB, i64>(
-                    "SELECT property.id FROM property
-                 JOIN vocabulary ON vocabulary.id = property.vocabulary_id
-                 WHERE vocabulary.prefix = 'dcterms' AND property.local_name = 'title'",
-                )
-                .fetch_optional(&mut *self.conn)
-                .await?
-            }
-        };
         let title: Option<String> = match property {
             Some(property) => sqlx::query_scalar::<DB, Option<String>>(TITLE_TEXT)
                 .bind(bind_id(id))

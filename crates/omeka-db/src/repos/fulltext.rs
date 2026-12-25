@@ -10,15 +10,17 @@
 //!
 //! `FulltextSearch::save` and `::delete` are the write half
 //! (`application/src/Stdlib/FulltextSearch.php`). `Module::saveFulltext` calls `save` after a
-//! create or update and `deleteFulltext` after a delete; the caller builds the row because the text
-//! comes from the data types and the block layouts, which do not live in this crate.
+//! create or update and `deleteFulltext` after a delete. [`FulltextRepo::index`] and
+//! [`FulltextRepo::index_page`] build the row and save it.
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::ResourceId;
-use crate::rows::FulltextSearchRow;
+use crate::fulltext::collect_strings;
+use crate::ids::{PageId, ResourceId};
+use crate::repos::{ImportWrites, SiteRepo};
+use crate::rows::{FulltextSearchRow, ImportResource};
 
 /// One index match: the resource id and its relevance score.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,6 +112,49 @@ where
                 })
             })
             .collect()
+    }
+
+    /// Write the row of an item, an item set or a media as it is stored now. A record that is
+    /// gone gets none.
+    pub async fn index(&self, target: ImportResource) -> Result<(), DbError> {
+        let mut conn = self.pool.acquire().await?;
+        ImportWrites::<DB> { conn: &mut *conn }
+            .index_row(target)
+            .await?;
+        Ok(())
+    }
+
+    /// Write the row of a site page: `SitePageAdapter::getFulltextOwner`, `::getFulltextIsPublic`,
+    /// `::getFulltextTitle` and `::getFulltextText`. The page is public only when the page and its
+    /// site are both public, and the owner is the site's owner.
+    pub async fn index_page(&self, id: PageId) -> Result<(), DbError> {
+        let sites = SiteRepo::<DB>::new(self.pool);
+        let Some(page) = sites.get_page(id).await? else {
+            return Ok(());
+        };
+        let Some(site) = sites.get(page.site_id).await? else {
+            return Ok(());
+        };
+        let mut texts = Vec::new();
+        for block in sites.list_blocks(id).await? {
+            // `SitePageAdapter::getFulltextText` asks each layout for its text. The layouts live
+            // in `omeka-site`, so the port reads every string in the stored `data` and strips
+            // markup, which reaches the same words for the text-bearing layouts (html, media
+            // caption, table of contents).
+            collect_strings(&block.data, &mut texts);
+            if let Some(layout_data) = &block.layout_data {
+                collect_strings(layout_data, &mut texts);
+            }
+        }
+        self.save(&FulltextSearchRow {
+            id: ResourceId(id.0),
+            resource: "site_pages".to_string(),
+            owner_id: site.owner_id,
+            is_public: page.is_public && site.is_public,
+            title: Some(page.title),
+            text: Some(texts.join("\n")),
+        })
+        .await
     }
 
     /// `FulltextSearch::save`: insert or overwrite the row for one resource.

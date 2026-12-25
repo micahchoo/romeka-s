@@ -430,7 +430,7 @@ synchronous strategy), and records `completed`, `stopped` or `error`. Jobs read
   before, as an API update does; an item removed from a site by hand stays out
   until an edit makes it newly match.
 - `IndexFulltextSearch`: no arguments. Clears `fulltext_search` and indexes
-  items, item sets and media.
+  items, item sets, media and site pages, each with the row a save writes.
 - `UpdateSiteItems`: `action` (`add`, `replace`, `remove`, `remove_all`) and
   `sites`, an object keyed by site id whose values are item queries or null. The
   query selects what `GET /api/items` lists for a global administrator, because

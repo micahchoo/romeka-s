@@ -1,21 +1,51 @@
-//! The `fulltext_search` row of a resource an import wrote, built on the record's transaction.
+//! The `fulltext_search` row of an item, an item set or a media. Every writer of the index builds
+//! it here, so a record has one row whoever wrote it last.
 //!
-//! This is the text `omeka-api`'s `write/fulltext.rs` builds after an api write, read through the
-//! transaction so the row commits with the record: `AbstractResourceEntityAdapter::getFulltextText`
-//! joins the text of every public value and the public values of its annotation,
-//! `ItemAdapter::getFulltextText` appends each media's text, and `MediaAdapter::getFulltextText`
-//! appends the html renderer's text. A media write re-saves its item, whose text includes it.
+//! An import, a bulk edit and their undo write it on the record's transaction, so the row commits
+//! with the record. An api write and the job `IndexFulltextSearch` write it after the record,
+//! through [`FulltextRepo::index`](super::FulltextRepo::index).
+//!
+//! `AbstractResourceEntityAdapter::getFulltextText` joins the text of every public value and the
+//! public values of its annotation, `ItemAdapter::getFulltextText` appends each media's text, and
+//! `MediaAdapter::getFulltextText` appends the html renderer's text. A media write re-saves its
+//! item, whose text includes it.
+//!
+//! One row answers every caller, so it holds only what everyone who may open the record may read:
+//! a visitor for a public record, its owner for a private one. The title of a linked record and
+//! the text of an item's media are in it only when those readers may open them. A title or a value
+//! that is private is in no row. Upstream asks this of the values alone.
+
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
-use super::{bind_id, bind_opt_id};
+use super::query::push_row_visibility;
+use super::relations::{hidden_titles_statement, open_titles_statement};
+use super::{MediaVisibility, Statement, bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::fulltext::{linked_resource, strip_tags, value_text};
-use crate::ids::{ItemId, MediaId, ResourceId};
-use crate::rows::{ImportResource, ValueRow};
+use crate::ids::{ItemId, ResourceId};
+use crate::rows::{ImportResource, ResourceRow, ValueRow};
+
+/// The caller who may read the least of those who may open the record: `view-all` reads all.
+fn readers(row: &ResourceRow) -> MediaVisibility {
+    match (row.is_public, row.owner_id) {
+        (true, _) => MediaVisibility::Actor(None),
+        (false, Some(owner)) => MediaVisibility::Actor(Some(owner)),
+        (false, None) => MediaVisibility::All,
+    }
+}
+
+/// A media as the index reads it.
+struct IndexedMedia {
+    id: ResourceId,
+    item: ItemId,
+    /// `Renderer\Html::getFulltextText`. No other renderer has text.
+    text: String,
+}
 
 impl<'t, DB: Backend> ImportWrites<'t, DB>
 where
@@ -56,97 +86,159 @@ where
         let Some(row) = self.resource_row(id).await? else {
             return Ok(None);
         };
-        let mut texts = self.value_texts(id).await?;
+        let owner_id = row.owner_id;
+        let is_public = row.is_public;
+        let readers = readers(&row);
+        let values = self.values_of(id).await?;
+        let title = self.public_title(row, &values).await?;
+        let mut texts = self.value_texts(values, readers).await?;
         let mut item = None;
         match target {
-            ImportResource::Item(item_id) => {
-                for media in self.media_order(item_id).await? {
-                    let text = self.media_text(media).await?;
-                    if !text.is_empty() {
-                        texts.push(text);
-                    }
+            ImportResource::Item(_) => {
+                for media in self.media_rows("media.item_id", id, readers).await? {
+                    let values = self.values_of(media.id).await?;
+                    texts.extend(
+                        self.value_texts(values, readers)
+                            .await?
+                            .into_iter()
+                            .chain([media.text])
+                            .filter(|text| !text.is_empty()),
+                    );
                 }
             }
-            ImportResource::Media(media) => {
-                let (owner, text) = self.renderer_text(media).await?;
-                if !text.is_empty() {
-                    texts.push(text);
+            ImportResource::Media(_) => {
+                for media in self
+                    .media_rows("media.id", id, MediaVisibility::All)
+                    .await?
+                {
+                    item = Some(media.item);
+                    if !media.text.is_empty() {
+                        texts.push(media.text);
+                    }
                 }
-                item = owner;
             }
             ImportResource::ItemSet(_) => {}
         }
         sqlx::query(DB::upsert_fulltext_search())
             .bind(bind_id(id))
             .bind(target.index_name())
-            .bind(bind_opt_id(row.owner_id))
-            .bind(row.is_public)
-            .bind(row.title)
+            .bind(bind_opt_id(owner_id))
+            .bind(is_public)
+            .bind(title)
             .bind(texts.join("\n"))
             .execute(&mut *self.conn)
             .await?;
         Ok(item)
     }
 
+    /// The title a visitor is shown: the stored one, unless it came from a private value. A
+    /// record with no private value needs no query to know.
+    async fn public_title(
+        &mut self,
+        row: ResourceRow,
+        values: &[ValueRow],
+    ) -> Result<Option<String>, DbError> {
+        if values.iter().all(|value| value.is_public) {
+            return Ok(row.title);
+        }
+        let (sql, arguments) =
+            hidden_titles_statement::<DB>(&[row.id], MediaVisibility::Actor(None))?.into_parts();
+        let hidden = sqlx::query_with::<DB, _>(&sql, arguments)
+            .fetch_optional(&mut *self.conn)
+            .await?;
+        match hidden {
+            Some(shown) => DB::opt_text(&shown, "shown"),
+            None => Ok(row.title),
+        }
+    }
+
     /// The text of each public value, then the public values of its annotation.
-    async fn value_texts(&mut self, id: ResourceId) -> Result<Vec<String>, DbError> {
-        let mut texts = Vec::new();
-        for value in self.values_of(id).await? {
-            if !value.is_public {
-                continue;
+    async fn value_texts(
+        &mut self,
+        values: Vec<ValueRow>,
+        readers: MediaVisibility,
+    ) -> Result<Vec<String>, DbError> {
+        let mut public = Vec::new();
+        for value in values.into_iter().filter(|value| value.is_public) {
+            let annotation = value.value_annotation_id;
+            public.push(value);
+            if let Some(annotation) = annotation {
+                let inner = self.values_of(annotation.as_resource()).await?;
+                public.extend(inner.into_iter().filter(|value| value.is_public));
             }
-            texts.push(self.value_text(&value).await?);
-            if let Some(annotation) = value.value_annotation_id {
-                for inner in self.values_of(annotation.as_resource()).await? {
-                    if inner.is_public {
-                        texts.push(self.value_text(&inner).await?);
-                    }
+        }
+        let titles = self
+            .open_titles(public.iter().filter_map(linked_resource).collect(), readers)
+            .await?;
+        Ok(public
+            .iter()
+            .map(|value| {
+                let title = linked_resource(value).and_then(|id| titles.get(&id).cloned());
+                value_text(value, title)
+            })
+            .collect())
+    }
+
+    /// The public titles of the linked records that `readers` may open.
+    async fn open_titles(
+        &mut self,
+        ids: BTreeSet<ResourceId>,
+        readers: MediaVisibility,
+    ) -> Result<HashMap<ResourceId, String>, DbError> {
+        const IDS_PER_STATEMENT: usize = 1000;
+        let ids: Vec<ResourceId> = ids.into_iter().collect();
+        let mut titles = HashMap::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let (sql, arguments) = open_titles_statement::<DB>(chunk, readers)?.into_parts();
+            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+                .fetch_all(&mut *self.conn)
+                .await?;
+            for row in &rows {
+                if let Some(title) = DB::opt_text(row, "shown")? {
+                    titles.insert(DB::id(row, "id")?, title);
                 }
             }
         }
-        Ok(texts)
+        Ok(titles)
     }
 
-    /// The value's text by [`crate::fulltext::value_text`], with the linked title read here.
-    async fn value_text(&mut self, value: &ValueRow) -> Result<String, DbError> {
-        let linked_title = match linked_resource(value) {
-            Some(linked) => self.resource_row(linked).await?.and_then(|row| row.title),
-            None => None,
-        };
-        Ok(value_text(value, linked_title))
-    }
-
-    async fn media_text(&mut self, media: MediaId) -> Result<String, DbError> {
-        let mut texts = self.value_texts(media.as_resource()).await?;
-        texts.push(self.renderer_text(media).await?.1);
-        Ok(texts
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"))
-    }
-
-    /// The media's item, and `Renderer\Html::getFulltextText`: the `html` member of `data` with
-    /// its tags stripped. No other renderer has text.
-    async fn renderer_text(&mut self, media: MediaId) -> Result<(Option<ItemId>, String), DbError> {
-        let Some(row) = sqlx::query("SELECT item_id, renderer, data FROM media WHERE id = ?")
-            .bind(bind_id(media))
-            .fetch_optional(&mut *self.conn)
-            .await?
-        else {
-            return Ok((None, String::new()));
-        };
-        let item: ItemId = DB::id(&row, "item_id")?;
-        if DB::text(&row, "renderer")? != "html" {
-            return Ok((Some(item), String::new()));
-        }
-        let data = DB::opt_json(&row, "data")?;
-        let html = data
-            .as_ref()
-            .and_then(|data| data.get("html"))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        Ok((Some(item), strip_tags(html)))
+    /// The media whose `column` is `id` and that `readers` may see, in the item's order.
+    async fn media_rows(
+        &mut self,
+        column: &'static str,
+        id: ResourceId,
+        readers: MediaVisibility,
+    ) -> Result<Vec<IndexedMedia>, DbError> {
+        // `CROSS JOIN` keeps SQLite from reading every public resource first.
+        let mut statement = Statement::<DB>::new(&format!(
+            "SELECT media.id, media.item_id, media.renderer, media.data \
+             FROM media CROSS JOIN resource ON resource.id = media.id WHERE {column} = "
+        ));
+        statement.bind(bind_id(id))?;
+        push_row_visibility(&mut statement, readers, "resource")?;
+        statement.push(" ORDER BY media.position, media.id");
+        let (sql, arguments) = statement.into_parts();
+        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            .fetch_all(&mut *self.conn)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let data = match DB::text(row, "renderer")?.as_str() {
+                    "html" => DB::opt_json(row, "data")?,
+                    _ => None,
+                };
+                let html = data
+                    .as_ref()
+                    .and_then(|data| data.get("html"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                Ok(IndexedMedia {
+                    id: DB::id(row, "id")?,
+                    item: DB::id(row, "item_id")?,
+                    text: strip_tags(html),
+                })
+            })
+            .collect()
     }
 }
 
@@ -155,7 +247,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strip_tags_matches_the_api_index() {
+    fn strip_tags_drops_markup_and_decodes_entities() {
         assert_eq!(strip_tags("<p>Bronze &amp; iron</p>"), "Bronze & iron");
         assert_eq!(strip_tags("a < b"), "a ");
         assert_eq!(strip_tags("caf&#233;"), "café");
