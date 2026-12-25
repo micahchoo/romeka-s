@@ -6,16 +6,16 @@
 //! `center`. Each is stored as a JPEG under its own prefix, so the file is
 //! `files/<type>/<storage_id>.jpg` (`File/TempFile.php:280`).
 //!
-//! The port decodes and resizes with the `image` crate and keeps GD's two
-//! strategies. [`ImageThumbnailer::derivative_bytes`] is the pure transform
-//! from source bytes to the three derivative byte strings;
-//! [`generate_thumbnails`] writes them through [`crate::store::Store`] and
-//! is idempotent.
+//! The port decodes with the `image` crate, resizes with `fast_image_resize`
+//! (`resize`) and keeps GD's two strategies.
+//! [`ImageThumbnailer::derivative_bytes`] is the pure transform from source
+//! bytes to the three derivative byte strings; [`generate_thumbnails`] writes
+//! them through [`crate::store::Store`] and is idempotent.
 //!
 //! The formats that reach the decoder are the four GD decodes (gif, jpeg, png,
 //! webp), tiff, JPEG 2000 and SVG. TIFF, JPEG 2000 and SVG are deliberate
-//! additions for modern masters: GD has neither decoder, so upstream makes no
-//! thumbnail for a `.tif`, `.jp2` or `.svg` unless ImageMagick is configured.
+//! additions for modern masters: GD has none of the three decoders, so
+//! upstream set to GD makes no thumbnail for a `.tif`, `.jp2` or `.svg`.
 //! An SVG is drawn by `resvg` at its own size, capped at the large derivative
 //! ([`crate::svg::rasterized`]). A video, a PDF, an AVIF and a HEIC have no
 //! decoder here either; their still comes from `ffmpeg` or `pdftoppm` through
@@ -33,12 +33,12 @@
 
 mod jp2;
 mod large;
+mod resize;
 
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder as _};
 use thiserror::Error;
@@ -403,7 +403,7 @@ fn scale_to_fit(source: &DynamicImage, constraint: u32) -> DynamicImage {
     } else {
         (constraint, constraint)
     };
-    source.resize_exact(target_width, target_height, FilterType::Triangle)
+    resize::part(source, (0, 0, width, height), (target_width, target_height))
 }
 
 /// PHP `round($value * $constraint / $limit)`. GD computes this in floating
@@ -421,9 +421,7 @@ fn square(source: &DynamicImage, constraint: u32) -> DynamicImage {
     let size = width.min(height);
     let x = (width - size) / 2;
     let y = (height - size) / 2;
-    source
-        .crop_imm(x, y, size, size)
-        .resize_exact(constraint, constraint, FilterType::Triangle)
+    resize::part(source, (x, y, size, size), (constraint, constraint))
 }
 
 /// `Gd::createTempImage` plus `imagejpeg`: the source is flattened onto white

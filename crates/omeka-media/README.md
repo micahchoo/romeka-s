@@ -77,7 +77,8 @@ benches that take a fresh case per unit (`ingest/*`, `put/*`, `generate_thumbnai
 region. One row is later than the rest: `media_render/html` was re-measured after the HTML renderer began purifying the
 stored fragment, on a much busier box (load average 22), so its absolute value is an upper bound. The store rows
 predate the `Store` trait: `put` now writes a sibling and renames it, as `put_atomic` did, `put_atomic` is gone, and
-`uri` is now the `url` bench, so `put_1KiB`, `put_atomic_1KiB` and `uri` wait for a re-measure.
+`uri` is now the `url` bench, so `put_1KiB`, `put_atomic_1KiB` and `uri` wait for a re-measure. The thumbnail rows predate `fast_image_resize`: the
+three `resize_only` rows still time the `image` crate's filter, and the transform rows are now upper bounds.
 
 | bench | median | 95% CI | sd | samples | iterations | limiter |
 | --- | --- | --- | --- | --- | --- | --- |

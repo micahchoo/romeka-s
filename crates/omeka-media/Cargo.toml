@@ -21,9 +21,9 @@ getrandom = "0.2"
 # compound file of a legacy Office document (doc, xls, ppt).
 infer = "0.22"
 sha2 = "0.10"
-# Decoding and resizing for the thumbnailer (`File/Thumbnailer/Gd.php`): the
-# four source formats GD accepts (gif, jpeg, png, webp) plus tiff, a deliberate
-# addition for archive masters.
+# Decoding for the thumbnailer (`File/Thumbnailer/Gd.php`): the four source
+# formats GD accepts (gif, jpeg, png, webp) plus tiff, a deliberate addition for
+# archive masters.
 image = { version = "0.25", default-features = false, features = [
     "gif",
     "jpeg",
@@ -31,6 +31,11 @@ image = { version = "0.25", default-features = false, features = [
     "tiff",
     "webp",
 ] }
+# The resize behind the thumbnails (`thumbnailer/resize.rs`): the triangle filter
+# of the `image` crate with SIMD instructions. MIT OR Apache-2.0. Not below 6.2:
+# earlier versions can read out of bounds in a cropped enlargement. `image` is
+# the adapter for its picture type and needs `std`; `rayon` stays off.
+fast_image_resize = { version = "6.2", default-features = false, features = ["image"] }
 # JPEG 2000 thumbnails (`thumbnailer/jp2.rs`): pure Rust, MIT OR Apache-2.0.
 # Without its default features it has no dependencies; it decodes at a reduced
 # resolution, so a large master costs a fraction of its pixels.
