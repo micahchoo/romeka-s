@@ -106,6 +106,9 @@ const cssRefusals = (errors: ApiErrors | null, sourceErrors: ApiErrors | null): 
   });
 };
 
+/** How long an edit waits before the preview is asked for. */
+const PREVIEW_DELAY_MS = 300;
+
 type Tab = 'design' | 'css';
 
 /** Export, import and reset: the theme as a file, and the way back to the preset. */
@@ -221,8 +224,9 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
   }, [site]);
 
   // A short debounce keeps a slider drag or a burst of typing from firing one
-  // request per change. A refused CSS draft keeps the last good render and
-  // marks the CSS instead.
+  // request per change. A page or sample not asked for yet does not wait, so
+  // the first preview starts at once, and always under the current draft. A
+  // refused CSS draft keeps the last good render and marks the CSS instead.
   // A resource target sends the section order too; the page target leaves it
   // out, so a section edit does not re-render a page that cannot show it.
   const body = useMemo(() => {
@@ -231,16 +235,25 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
     }
     return sample.status === 'ready' ? resourcePreviewBody(sample, withBlocks) : null;
   }, [page, sample, settings, withBlocks]);
+  const subject = sample ?? page;
+  // The last request sent: an answer to any other one is late, and is ignored.
+  const asked = useRef<{ readonly subject: typeof subject } | null>(null);
 
   useEffect(() => {
     if (body === null) {
+      asked.current = null;
       setPreview((current) => ({ ...current, html: null, status: 'idle' }));
       return;
     }
     setPreview((current) => ({ ...current, status: 'loading' }));
     const timer = setTimeout(() => {
+      const request = { subject };
+      asked.current = request;
       requestPreview(site.slug, body).then(
         (result) => {
+          if (asked.current !== request) {
+            return;
+          }
           if (result.kind === 'html') {
             setCssErrors([]);
             setPreview({ html: result.html, status: 'ready', message: null });
@@ -254,6 +267,9 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
           }
         },
         (error: unknown) => {
+          if (asked.current !== request) {
+            return;
+          }
           setPreview({
             html: null,
             status: 'error',
@@ -261,11 +277,11 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
           });
         },
       );
-    }, 300);
+    }, asked.current?.subject === subject ? PREVIEW_DELAY_MS : 0);
     return () => {
       clearTimeout(timer);
     };
-  }, [body, site.slug]);
+  }, [body, subject, site.slug]);
 
   const submit = (event: { preventDefault: () => void }): void => {
     event.preventDefault();
