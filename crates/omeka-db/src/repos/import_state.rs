@@ -22,6 +22,13 @@ use crate::rows::{
 };
 use crate::time;
 
+/// The first text of one resource in one property. The plus sign keeps SQLite on the index of the
+/// resource: without `ANALYZE` it takes the index of the property, and reads every title.
+pub(super) const TITLE_TEXT: &str = "SELECT value FROM value
+     WHERE resource_id = ? AND +property_id = ? AND type NOT LIKE 'resource%'
+       AND value IS NOT NULL AND value <> ''
+     ORDER BY id LIMIT 1";
+
 impl<'t, DB: Backend> ImportWrites<'t, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -199,17 +206,12 @@ where
             }
         };
         let title: Option<String> = match property {
-            Some(property) => sqlx::query_scalar::<DB, Option<String>>(
-                "SELECT value FROM value
-                     WHERE resource_id = ? AND property_id = ? AND type NOT LIKE 'resource%'
-                       AND value IS NOT NULL AND value <> ''
-                     ORDER BY id LIMIT 1",
-            )
-            .bind(bind_id(id))
-            .bind(property)
-            .fetch_optional(&mut *self.conn)
-            .await?
-            .flatten(),
+            Some(property) => sqlx::query_scalar::<DB, Option<String>>(TITLE_TEXT)
+                .bind(bind_id(id))
+                .bind(property)
+                .fetch_optional(&mut *self.conn)
+                .await?
+                .flatten(),
             None => None,
         };
         sqlx::query("UPDATE resource SET title = ? WHERE id = ?")

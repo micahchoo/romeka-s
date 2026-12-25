@@ -26,6 +26,30 @@ use crate::rows::{
     ResourceRow, Slot, ValueContent, ValueRow,
 };
 
+/// The delete [`ImportWrites::delete_values`] runs. The plus sign keeps SQLite on the index of the
+/// resource: without `ANALYZE`, and with one term, it takes the index of the property.
+pub(super) fn delete_values_statement<'q, DB: Backend>(
+    id: ResourceId,
+    terms: Option<&[PropertyId]>,
+) -> Result<Statement<'q, DB>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let mut statement = Statement::<DB>::new("DELETE FROM value WHERE resource_id = ");
+    statement.bind(bind_id(id))?;
+    if let Some(terms) = terms {
+        statement.push(" AND +property_id IN (");
+        for (index, term) in terms.iter().enumerate() {
+            if index > 0 {
+                statement.push(", ");
+            }
+            statement.bind(bind_id(*term))?;
+        }
+        statement.push(")");
+    }
+    Ok(statement)
+}
+
 /// The writes of one import record, on the record's transaction.
 pub struct ImportWrites<'t, DB: Backend = Sqlite> {
     pub(super) conn: &'t mut DB::Connection,
@@ -333,19 +357,7 @@ where
             .filter(|value| terms.is_none_or(|terms| terms.contains(&value.property_id)))
             .filter_map(|value| value.value_annotation_id.map(|id| id.as_resource()))
             .collect();
-        let mut statement = Statement::<DB>::new("DELETE FROM value WHERE resource_id = ");
-        statement.bind(bind_id(id))?;
-        if let Some(terms) = terms {
-            statement.push(" AND property_id IN (");
-            for (index, term) in terms.iter().enumerate() {
-                if index > 0 {
-                    statement.push(", ");
-                }
-                statement.bind(bind_id(*term))?;
-            }
-            statement.push(")");
-        }
-        let (sql, arguments) = statement.into_parts();
+        let (sql, arguments) = delete_values_statement::<DB>(id, terms)?.into_parts();
         sqlx::query_with::<DB, _>(&sql, arguments)
             .execute(&mut *self.conn)
             .await?;

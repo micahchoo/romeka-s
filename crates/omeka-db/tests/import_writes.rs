@@ -10,12 +10,15 @@ mod import_writes_db;
 
 use import_db::on_both;
 use import_writes_db::{link, literal, uri, world};
+use omeka_db::ids::ItemId;
 use omeka_db::repos::{
-    FulltextRepo, ImportWrites, ItemRepo, ItemSetRepo, MediaRepo, ResourceRepo, SiteRepo, ValueRepo,
+    FulltextRepo, ImportWrites, ItemRepo, ItemSetRepo, MediaRepo, ResourceRepo, SiteRepo,
+    ValueRepo, ValueRewriteRepo,
 };
 use omeka_db::rows::{
-    BeforeImage, ImageMemberships, ImportAction, ImportFields, ImportResource, ItemSlots,
-    NewImportItem, NewImportItemSet, NewImportMedia, Slot, StoredFile,
+    BeforeImage, HistorySource, HistoryStamp, ImageMemberships, ImportAction, ImportFields,
+    ImportResource, ItemSlots, MergeWrite, NewImportItem, NewImportItemSet, NewImportMedia, Slot,
+    StoredFile,
 };
 
 fn stored(name: &str) -> StoredFile {
@@ -361,6 +364,88 @@ on_both!(revise_replaces_only_slots_with_values, |pool| {
         "old text left the index"
     );
 });
+
+// The title is the first text of the item's own title values: not a link, not an empty text, and
+// not a title of an item made before it.
+on_both!(
+    a_title_stays_through_an_import_a_revise_and_a_merge,
+    |pool| {
+        let w = world!(pool);
+        let before = seeded!(pool, w);
+        let titles = [
+            link(w.title, w.other),
+            literal(w.title, "", None),
+            literal(w.title, "First", None),
+            literal(w.title, "Second", None),
+        ];
+        let mut values = titles.to_vec();
+        values.push(literal(w.subject, "Post", None));
+        let mut tx = pool.begin().await.unwrap();
+        let id = ImportWrites::<Db>::new(&mut tx)
+            .create_item(&NewImportItem {
+                fields: w.fields(values),
+                item_sets: Vec::new(),
+                sites: Vec::new(),
+            })
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let title = async |item: ItemId| {
+            let row = ItemRepo::<Db>::new(pool).get(item).await.unwrap().unwrap();
+            row.resource.title
+        };
+        assert_eq!(title(id).await.as_deref(), Some("First"), "import");
+
+        let fields = ImportFields {
+            values: vec![literal(w.subject, "Mail", None)],
+            mapped_terms: vec![w.subject],
+            ..ImportFields::default()
+        };
+        apply!(pool, id, ImportAction::Revise, fields, ItemSlots::default());
+        assert_eq!(title(id).await.as_deref(), Some("First"), "revise");
+
+        let repo = ValueRepo::<Db>::new(pool);
+        let subjects = repo
+            .list_for_property(id.as_resource(), w.subject)
+            .await
+            .unwrap();
+        assert_eq!(subjects.len(), 1, "revise replaced the one subject");
+        let merge = MergeWrite {
+            rewrite: vec![subjects[0].id],
+            to: "Letters".to_string(),
+            of_type: "literal".to_string(),
+            delete: Vec::new(),
+            list_terms: None,
+            terms_read: None,
+            list_states: None,
+            resources: vec![before.as_resource(), id.as_resource()],
+            default_title_property: Some(w.title),
+        };
+        let stamp = HistoryStamp {
+            user: None,
+            source: HistorySource::Edit,
+        };
+        ValueRewriteRepo::<Db>::new(pool)
+            .merge(&merge, &stamp)
+            .await
+            .unwrap();
+        assert_eq!(title(id).await.as_deref(), Some("First"), "merge");
+        assert_eq!(title(before).await.as_deref(), Some("Old"), "merge");
+
+        let kept: Vec<_> = repo
+            .list_for_property(id.as_resource(), w.title)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.value_resource_id, row.value))
+            .collect();
+        let written: Vec<_> = titles
+            .into_iter()
+            .map(|value| (value.value_resource_id, value.value))
+            .collect();
+        assert_eq!(kept, written);
+    }
+);
 
 on_both!(
     update_clears_mapped_empty_slots_and_keeps_unmapped,

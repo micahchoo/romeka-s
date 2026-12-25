@@ -91,17 +91,7 @@ where
             return Ok(found);
         }
         for chunk in items.chunks(CHUNK) {
-            let mut statement = Statement::<DB>::new("SELECT * FROM value");
-            push_ids(&mut statement, " WHERE resource_id IN (", chunk)?;
-            statement.push(" AND property_id IN (");
-            for (index, property) in properties.iter().enumerate() {
-                if index > 0 {
-                    statement.push(", ");
-                }
-                statement.bind(bind_id(*property))?;
-            }
-            statement.push(") ORDER BY id");
-            let (sql, arguments) = statement.into_parts();
+            let (sql, arguments) = values_statement::<DB>(chunk, properties)?.into_parts();
             let rows = sqlx::query_with::<DB, _>(&sql, arguments)
                 .fetch_all(self.pool)
                 .await?;
@@ -203,4 +193,27 @@ where
         }
         Ok(members)
     }
+}
+
+/// The statement [`BulkRepo::values`] runs for one chunk of items. The plus sign keeps SQLite on
+/// the index of the resource: without `ANALYZE` it takes the index of the property, and reads the
+/// whole archive's values of these properties once per chunk.
+pub(super) fn values_statement<'q, DB: Backend>(
+    items: &[ItemId],
+    properties: &[PropertyId],
+) -> Result<Statement<'q, DB>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let mut statement = Statement::<DB>::new("SELECT * FROM value");
+    push_ids(&mut statement, " WHERE resource_id IN (", items)?;
+    statement.push(" AND +property_id IN (");
+    for (index, property) in properties.iter().enumerate() {
+        if index > 0 {
+            statement.push(", ");
+        }
+        statement.bind(bind_id(*property))?;
+    }
+    statement.push(") ORDER BY id");
+    Ok(statement)
 }

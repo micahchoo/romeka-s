@@ -202,18 +202,7 @@ where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
 {
-    let table = DB::quote_identifier("value");
-    let sql = format!(
-        "UPDATE resource SET title = (
-             SELECT v.value FROM {table} v
-             WHERE v.resource_id = resource.id
-               AND v.property_id = COALESCE(
-                   (SELECT t.title_property_id FROM resource_template t
-                    WHERE t.id = resource.resource_template_id), ?)
-               AND v.value IS NOT NULL AND v.value <> '' AND v.value_resource_id IS NULL
-             ORDER BY v.id LIMIT 1)
-         WHERE id = ?"
-    );
+    let sql = retitle_statement::<DB>();
     for resource in resources {
         sqlx::query(&sql)
             .bind(bind_opt_id(default_title_property))
@@ -222,6 +211,23 @@ where
             .await?;
     }
     Ok(())
+}
+
+/// The plus sign keeps SQLite on the index of the resource: without `ANALYZE` it takes the index
+/// of the property, and reads every title for each resource.
+pub(super) fn retitle_statement<DB: Backend>() -> String {
+    let table = DB::quote_identifier("value");
+    format!(
+        "UPDATE resource SET title = (
+             SELECT v.value FROM {table} v
+             WHERE v.resource_id = resource.id
+               AND +v.property_id = COALESCE(
+                   (SELECT t.title_property_id FROM resource_template t
+                    WHERE t.id = resource.resource_template_id), ?)
+               AND v.value IS NOT NULL AND v.value <> '' AND v.value_resource_id IS NULL
+             ORDER BY v.id LIMIT 1)
+         WHERE id = ?"
+    )
 }
 
 /// Lock the list's row and refuse with [`DbError::Conflict`] when its `terms` are not `read`.

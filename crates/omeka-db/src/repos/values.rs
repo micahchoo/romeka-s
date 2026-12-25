@@ -25,6 +25,12 @@ pub struct SortValue {
     pub is_public: bool,
 }
 
+/// Every value of one resource in one property. The plus sign keeps SQLite on the index of the
+/// resource: without `ANALYZE` it takes the index of the property, and reads the whole archive's
+/// values of that property.
+const VALUES_OF_PROPERTY: &str =
+    "SELECT * FROM value WHERE resource_id = ? AND +property_id = ? ORDER BY id";
+
 /// `value` rows.
 pub struct ValueRepo<'a, DB: Backend = Sqlite> {
     pub(super) pool: &'a Pool<DB>,
@@ -179,13 +185,11 @@ where
         resource_id: ResourceId,
         property_id: PropertyId,
     ) -> Result<Vec<ValueRow>, DbError> {
-        let rows = sqlx::query(
-            "SELECT * FROM value WHERE resource_id = ? AND property_id = ? ORDER BY id",
-        )
-        .bind(bind_id(resource_id))
-        .bind(bind_id(property_id))
-        .fetch_all(self.pool)
-        .await?;
+        let rows = sqlx::query(VALUES_OF_PROPERTY)
+            .bind(bind_id(resource_id))
+            .bind(bind_id(property_id))
+            .fetch_all(self.pool)
+            .await?;
         rows.iter().map(ValueRow::from_db_row::<DB>).collect()
     }
 
@@ -375,4 +379,73 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use crate::repos::bulk_reads::values_statement;
+    use crate::repos::import_state::TITLE_TEXT;
+    use crate::repos::import_writes::delete_values_statement;
+    use crate::repos::rewrites::retitle_statement;
+    use crate::{migrate, open_memory};
+
+    /// A database has no planner statistics unless someone runs `ANALYZE`, and without them SQLite
+    /// is free to read every value of a property in the archive to find those of one resource.
+    #[tokio::test]
+    async fn the_values_of_a_resource_in_a_property_are_read_through_the_resource() {
+        let pool = open_memory().await.expect("open in-memory database");
+        migrate(&pool).await.expect("apply migrations");
+        let title = PropertyId(1);
+        let items: Vec<ItemId> = (1..=500).map(ItemId).collect();
+        for (name, sql) in [
+            ("list_for_property", VALUES_OF_PROPERTY.to_string()),
+            ("write_title", TITLE_TEXT.to_string()),
+            ("retitle", retitle_statement::<Sqlite>()),
+            (
+                "delete_values",
+                delete_values_statement::<Sqlite>(ResourceId(1), Some(&[title]))
+                    .unwrap()
+                    .into_parts()
+                    .0,
+            ),
+            (
+                "bulk values, one property",
+                values_statement::<Sqlite>(&items, &[title])
+                    .unwrap()
+                    .into_parts()
+                    .0,
+            ),
+            (
+                "bulk values, three properties",
+                values_statement::<Sqlite>(&items, &[title, PropertyId(2), PropertyId(3)])
+                    .unwrap()
+                    .into_parts()
+                    .0,
+            ),
+        ] {
+            // The plan does not depend on what is bound, so nothing is.
+            let rows = sqlx::query(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            let plan: Vec<String> = rows
+                .iter()
+                .map(|row| Sqlite::text(row, "detail").unwrap())
+                .collect();
+            assert!(
+                plan.iter()
+                    .any(|step| step.contains("USING INDEX ix_value_resource_id (resource_id=?)")),
+                "{name}: {plan:#?}"
+            );
+            assert!(
+                !plan
+                    .iter()
+                    .any(|step| step.contains("ix_value_property_id")),
+                "{name}: {plan:#?}"
+            );
+        }
+    }
 }
