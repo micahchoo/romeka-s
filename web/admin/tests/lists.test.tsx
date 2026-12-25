@@ -21,6 +21,25 @@ import { first, installFetch, jsonResponse, linkHeader, listResponse, route, url
 const users = (): Response => jsonResponse(loadFixture('users-page.json'));
 const classes = (): Response => jsonResponse(loadFixture('resource-classes-page.json'));
 
+const itemTypeCounts = (counts: readonly (readonly [number, number])[]): Response =>
+  jsonResponse({
+    item_types: counts.map(([id, items]) => ({ id, items })),
+    no_item_type: 0,
+    with_class: 0,
+  });
+
+const itemType = (id: number): Record<string, unknown> => ({
+  '@id': `http://localhost/api/resource_templates/${String(id)}`,
+  '@type': 'o:ResourceTemplate',
+  'o:id': id,
+  'o:label': `Type ${String(id)}`,
+  'o:owner': null,
+  'o:resource_class': null,
+  'o:title_property': null,
+  'o:description_property': null,
+  'o:resource_template_property': [],
+});
+
 describe('assets page', () => {
   it('asset_browse_shows_name_filename_media_type_and_owner', async () => {
     installFetch(
@@ -206,8 +225,7 @@ describe('item types page', () => {
       route({
         '/api/resource_templates': () =>
           listResponse(loadFixture('resource-templates-page.json'), 2),
-        '/api/items': (url) =>
-          listResponse([], url.searchParams.get('resource_template_id') === '2' ? 41 : 0),
+        '/api/romeka/item-types/counts': () => itemTypeCounts([[1, 0], [2, 41]]),
         '/api/resource_classes': classes,
       }),
     );
@@ -225,6 +243,29 @@ describe('item types page', () => {
       'Photograph or picture dctype:StillImage',
     ]);
     expect(Array.from(document.cells, (cell) => cell.textContent)).toEqual(['Document', '0', '0', 'None']);
+  });
+
+  it('a_page_of_many_item_types_asks_for_their_item_counts_once', async () => {
+    const ids = Array.from({ length: 25 }, (_, index) => index + 1);
+    const fetchMock = installFetch(
+      route({
+        '/api/resource_templates': () => listResponse(ids.map(itemType), 26),
+        // The route answers every item type, so one of another page (26) is in it too.
+        '/api/romeka/item-types/counts': () =>
+          itemTypeCounts([...ids, 26].map((id) => [id, id * 10])),
+        '/api/resource_classes': classes,
+      }),
+    );
+    render(<ItemTypesPage />);
+
+    await screen.findByRole('link', { name: 'Type 1' });
+    const shown = ids.map((id) => {
+      const row = screen.getByRole('link', { name: `Type ${String(id)}` }).closest('tr');
+      return row?.cells[2]?.textContent;
+    });
+    expect(shown).toEqual(ids.map((id) => String(id * 10)));
+    expect(urlsFor(fetchMock, '/api/romeka/item-types/counts')).toHaveLength(1);
+    expect(urlsFor(fetchMock, '/api/items')).toHaveLength(0);
   });
 });
 
