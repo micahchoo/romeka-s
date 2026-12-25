@@ -19,7 +19,7 @@ use sqlx::{Encode, Type};
 
 use super::Statement;
 use super::bind_id;
-use super::value_visibility::{bind_title_visible, bind_value_visibility};
+use super::value_visibility::{bind_title_visible_by_set, bind_value_visibility};
 use super::work_filters::WorkFilters;
 use crate::DbError;
 use crate::backend::Backend;
@@ -486,7 +486,7 @@ where
             statement
                 .push(" AND (v.value_resource_id IN (SELECT id FROM resource r2 WHERE r2.title = ");
             statement.bind(row.text.clone())?;
-            bind_title_visible(statement, visibility, "r2")?;
+            bind_title_visible_by_set(statement, visibility, "r2")?;
             statement.push(") OR v.value = ");
             statement.bind(row.text.clone())?;
             statement.push(" OR v.uri = ");
@@ -501,7 +501,7 @@ where
             );
             statement.bind(pattern.clone())?;
             statement.push(escape);
-            bind_title_visible(statement, visibility, "r2")?;
+            bind_title_visible_by_set(statement, visibility, "r2")?;
             statement.push(") OR v.value LIKE ");
             statement.bind(pattern.clone())?;
             statement.push(escape);
@@ -703,9 +703,9 @@ mod tests {
         }
     }
 
-    /// SQLite picks a poor index for a subquery it runs once per resource, so the values that match
-    /// a row are read once for the whole list, whoever asks. (The title check inside a text search
-    /// does run once per linked resource.)
+    /// SQLite picks a poor index for a subquery it runs once per resource, and opens that subquery's
+    /// tables again each time. So every table a row reads is read once for the whole list, whoever
+    /// asks. The one exception is `value_owner`: a single lookup by id, for a private value only.
     #[tokio::test]
     async fn a_property_row_never_reads_the_values_once_per_resource() {
         let pool = crate::open_memory().await.unwrap();
@@ -750,17 +750,26 @@ mod tests {
                     .fetch_all(&pool)
                     .await
                     .unwrap();
-                let reads_values = steps
-                    .iter()
-                    .find(|step| step.3.starts_with("SEARCH v ") || step.3.starts_with("SCAN v"))
-                    .expect("a step reads the value rows");
-                let once_per_resource = steps
-                    .iter()
-                    .any(|step| step.0 == reads_values.1 && step.3.contains("CORRELATED"));
                 assert!(
-                    !once_per_resource,
-                    "{kind:?}, negated {negated}, {visibility:?}: {steps:?}"
+                    steps
+                        .iter()
+                        .any(|step| step.3.starts_with("SEARCH v ") || step.3.starts_with("SCAN v")),
+                    "a step reads the value rows: {steps:?}"
                 );
+                for step in &steps {
+                    let reads = step.3.starts_with("SEARCH ") || step.3.starts_with("SCAN ");
+                    if !reads || step.3.starts_with("SEARCH value_owner ") {
+                        continue;
+                    }
+                    let mut parent = step.1;
+                    while let Some(outer) = steps.iter().find(|outer| outer.0 == parent) {
+                        assert!(
+                            !outer.3.contains("CORRELATED"),
+                            "{kind:?}, negated {negated}, {visibility:?}, {step:?}: {steps:?}"
+                        );
+                        parent = outer.1;
+                    }
+                }
             }
         }
     }
