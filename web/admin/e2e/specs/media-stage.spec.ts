@@ -89,6 +89,8 @@ test('a video shows its poster in a native player', async ({ page, diagnostics }
   await expect(player).toBeVisible();
   await expect(player).toHaveAttribute('controls', '');
   await expect(player).toHaveAttribute('preload', 'metadata');
+  // The page may open before the worker has made the poster; it arrives with no reload.
+  await expect(player).toHaveAttribute('poster', /\/files\/large\//);
   const poster = await player.getAttribute('poster');
   expect(poster?.startsWith(`${readHarness().baseUrl}/files/large/`), String(poster)).toBe(true);
   const still = await page.request.get(poster ?? '');

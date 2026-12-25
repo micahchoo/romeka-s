@@ -84,6 +84,14 @@ const derivativeUrl = (media: Media, kind: DerivativeKind): string | null =>
 const ACCESS_POLL_MS = 5000;
 
 /**
+ * The first wait while only the preview is being made. The worker takes a
+ * fraction of a second for most files, so a curator who opens a media at once
+ * sees its picture arrive. The wait doubles up to `ACCESS_POLL_MS`, for a long
+ * file or a worker that never ran.
+ */
+const PREVIEW_POLL_MS = 1000;
+
+/**
  * `Admin/MediaController::showAction`: one media, its stage, the metadata the
  * API carries, the file derivatives, and its values.
  */
@@ -110,8 +118,9 @@ export const MediaDetail = ({
   const [claimed, setClaimed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
-  const accessState =
-    edited?.access?.state ?? (state.status === 'ready' ? state.data.access?.state : null);
+  const current = edited ?? (state.status === 'ready' ? state.data : null);
+  const copyPending = current?.access?.state === 'pending';
+  const previewPending = current?.preview?.state === 'pending';
   const itemId = state.status === 'ready' ? (state.data.item?.id ?? null) : null;
   // The item's title for the "Part of item" link; until it answers, or if it
   // cannot be read, the link names the item by its id.
@@ -128,14 +137,15 @@ export const MediaDetail = ({
     [templateId],
   );
 
-  // A copy in flight is the one thing this page reads again on its own. The
-  // read replaces the document, so a percentage, a settled copy, or a failure
-  // reaches the line above the stage without a reload.
+  // A copy or a preview in flight is all this page reads again on its own. The
+  // read replaces the document, so a percentage, a settled copy, a picture or a
+  // failure reaches the page without a reload.
   useEffect(() => {
-    if (accessState !== 'pending') {
+    if (!copyPending && !previewPending) {
       return;
     }
     let live = true;
+    let wait = copyPending ? ACCESS_POLL_MS : PREVIEW_POLL_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async (): Promise<void> => {
       try {
@@ -147,17 +157,18 @@ export const MediaDetail = ({
         // A read that fails leaves the line as it is; the next poll tries again.
       }
       if (live) {
-        timer = setTimeout(() => void poll(), ACCESS_POLL_MS);
+        wait = Math.min(wait * 2, ACCESS_POLL_MS);
+        timer = setTimeout(() => void poll(), wait);
       }
     };
-    timer = setTimeout(() => void poll(), ACCESS_POLL_MS);
+    timer = setTimeout(() => void poll(), wait);
     return () => {
       live = false;
       if (timer !== undefined) {
         clearTimeout(timer);
       }
     };
-  }, [accessState, mediaId]);
+  }, [copyPending, previewPending, mediaId]);
 
   if (state.status === 'loading') {
     return <p role="status">{t('loading.media')}</p>;
