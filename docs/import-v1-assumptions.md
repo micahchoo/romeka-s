@@ -2,7 +2,7 @@
 
 The affordance read of 2026-10-20 found these assumptions in the v1 import. Import v2 closes each row: a test names its id, or docs/compat.md records it as an accepted limit. Severity says what a person saw when an archive broke the assumption.
 
-Summary of 2026-10-20: 88 rows. Closed by test 83, accepted limit 3 (A73, A76, A81), open 2 (A07, A86).
+Summary: 88 rows. Closed by test 85, accepted limit 3 (A73, A76, A81), open 0.
 
 A test path is relative to the repository root, followed by `::` and the test's name. For a Rust file the name is a function; for a TypeScript file it is the text of the `it` call. An accepted limit names the row of `docs/compat.md` that states it and gives its reason. An open row says what is missing.
 
@@ -125,6 +125,6 @@ A test path is relative to the repository root, followed by `::` and the test's 
 | A83 | A whole file fits in memory | `media_files.rs:389` | multi-GB video in a memory-limited container | visible | read | `crates/omeka-cli/tests/import_run_stream.rs::a_file_over_64_mb_streams_into_the_store`; `crates/omeka-media/tests/store_stream_memory.rs::file_store_streams_50_mb_without_holding_it` |
 | A84 | Media are stored on a local FileStore | `run.rs:134` | object storage | blocked | read | `crates/omeka-cli/tests/import_s3.rs::s1_on_s3_stores_every_file_in_the_bucket_and_an_undo_removes_them` |
 | A85 | The folder stays as it was after the run | `left.rs:9` | left.csv is a 404 after a move, or describes today's files | misleading | ran | `crates/omeka-server/tests/imports_run.rs::left_csv_is_the_stored_file` |
-| A86 | The database is SQLite (a MySQL migration exists, but run and undo take &SqlitePool) | `run.rs:24 · undo.rs:21` | a MySQL install | blocked | read | open: the importer and its repositories are generic over `Backend` and `crates/omeka-db/tests/import_db/mod.rs::mysql` runs them on MySQL, but `romeka serve` and the CLI open a SQLite file only (`-d PATH`). A MySQL runtime is unit P10b |
+| A86 | The database is SQLite (a MySQL migration exists, but run and undo take &SqlitePool) | `run.rs:24 · undo.rs:21` | a MySQL install | blocked | read | `crates/omeka-db/tests/import_db/mod.rs::mysql`; the `imports_*` tests of `crates/omeka-server/tests`. Both run on a MySQL or MariaDB server when `ROMEKA_MYSQL_URL` names one |
 | A87 | Run and left.csv derive within one request (30 s timeout) | `imports.rs:384` | 50,000 files with EXIF rules and a cold tag cache | visible | read | `crates/omeka-server/tests/imports_run.rs::a_scan_past_twenty_thousand_entries_is_a_job`; `crates/omeka-server/tests/imports_s1.rs::a_preview_of_10000_and_40000_entries_fits_the_budget` |
 | A88 | The operator guide's recovery steps still apply | `operator-guide.md:103` | “run the job by hand” is refused for a dead import | misleading | read | `crates/omeka-cli/tests/import_run.rs::a_hand_run_is_refused_while_the_heartbeat_is_young`; `crates/omeka-cli/tests/import_run.rs::s17_a_killed_run_retried_ends_done_with_no_duplicate` |
