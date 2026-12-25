@@ -30,7 +30,7 @@ use omeka_db::rows::{
     NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
 };
 use serde_json::json;
-use sqlx::MySql;
+use sqlx::{Connection, MySql};
 
 const EDIT: omeka_db::rows::HistoryStamp = omeka_db::rows::HistoryStamp {
     user: None,
@@ -1193,4 +1193,65 @@ fn mysql_migration_versions() -> Vec<i64> {
         .collect();
     versions.sort_unstable();
     versions
+}
+
+/// A request dropped while `BEGIN` is on its way leaves the server inside a transaction that sqlx
+/// does not know of. The next write on that connection must still be committed.
+#[tokio::test]
+async fn a_write_after_a_dropped_begin_is_committed() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let options = (*db.pool.connect_options()).clone();
+    let other = sqlx::MySqlPool::connect_with(options).await.unwrap();
+
+    for round in 0..10 {
+        for polls in 1..=4 {
+            common::drop_after(db.pool.begin(), polls).await;
+            common::settled(&db.pool).await;
+            let name = format!("saved-{round}-{polls}");
+            SettingRepo::<MySql>::new(&db.pool)
+                .set(&name, &json!(1))
+                .await
+                .unwrap();
+            let read = SettingRepo::<MySql>::new(&other).get(&name).await.unwrap();
+            assert!(read.is_some(), "{name} was answered as saved and is not");
+        }
+    }
+    other.close().await;
+    db.cleanup().await;
+}
+
+/// The pool asks for a `ROLLBACK` where sqlx would ping, so that has to notice a dead connection
+/// too: after a server restart or an idle timeout, the next request gets a new one and no error.
+#[tokio::test]
+async fn a_connection_the_server_closed_is_replaced() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let options = (*db.pool.connect_options()).clone();
+    let mut other = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    common::settled(&db.pool).await;
+
+    let pooled: Vec<u64> = sqlx::query_scalar(
+        "SELECT ID FROM information_schema.PROCESSLIST
+         WHERE DB = DATABASE() AND ID <> CONNECTION_ID()",
+    )
+    .fetch_all(&mut other)
+    .await
+    .unwrap();
+    assert!(!pooled.is_empty(), "the pool holds no connection to close");
+    for id in pooled {
+        sqlx::query(&format!("KILL {id}"))
+            .execute(&mut other)
+            .await
+            .unwrap();
+    }
+
+    let written = SettingRepo::<MySql>::new(&db.pool)
+        .set("after", &json!(1))
+        .await;
+    assert!(written.is_ok(), "the next request failed: {written:?}");
+    other.close().await.unwrap();
+    db.cleanup().await;
 }

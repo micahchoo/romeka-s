@@ -57,6 +57,27 @@ pub fn remove_db(path: &Path) {
     }
 }
 
+/// Poll `future` at most `polls` times, then drop it, as a disconnect does.
+pub async fn drop_after<F: Future>(future: F, polls: usize) {
+    let mut future = Box::pin(future);
+    let mut left = polls;
+    std::future::poll_fn(|cx| {
+        left -= 1;
+        match future.as_mut().poll(cx) {
+            std::task::Poll::Pending if left > 0 => std::task::Poll::Pending,
+            _ => std::task::Poll::Ready(()),
+        }
+    })
+    .await;
+}
+
+/// Wait until every connection the pool holds is back in it, so the next call reuses one.
+pub async fn settled<DB: sqlx::Database>(pool: &sqlx::Pool<DB>) {
+    while pool.num_idle() < pool.size() as usize {
+        tokio::task::yield_now().await;
+    }
+}
+
 /// One index sqlite reports for a table: its name, its uniqueness and its columns in order.
 pub struct PortIndex {
     pub name: String,
