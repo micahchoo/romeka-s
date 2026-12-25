@@ -64,6 +64,24 @@ where
             .collect()
     }
 
+    /// The stored name of the asset that holds `storage_id` now, compared as the column compares.
+    pub async fn stored_name(
+        &self,
+        storage_id: &str,
+    ) -> Result<Option<(String, Option<String>)>, DbError> {
+        let row = sqlx::query("SELECT storage_id, extension FROM asset WHERE storage_id = ?")
+            .bind(storage_id.to_string())
+            .fetch_optional(self.pool)
+            .await?;
+        row.map(|row| {
+            Ok((
+                DB::text(&row, "storage_id")?,
+                DB::opt_text(&row, "extension")?,
+            ))
+        })
+        .transpose()
+    }
+
     pub async fn create(&self, new: &NewAsset) -> Result<AssetRow, DbError> {
         let query = sqlx::query(
             "INSERT INTO asset (owner_id, name, media_type, storage_id, extension, alt_text)
