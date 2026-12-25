@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
-import { Suspense, lazy } from 'react';
+import { lazy } from 'react';
 import { pageIdFromParam, siteIdFromParam } from '../../api/parse';
 import type { SiteId } from '../../api/types';
+import { DeferredView } from '../../app/deferred-view';
 import { useTranslator } from '../../i18n';
 import { SiteCreatePage } from './create';
 import { SiteDetail } from './detail';
@@ -93,13 +94,13 @@ const SiteScreenView = ({
   const { t } = useTranslator(sites);
   if (view.kind === 'page') {
     return (
-      <Suspense fallback={<p role="status">{t('loading.page')}</p>}>
+      <DeferredView id="page" loading={<p role="status">{t('loading.page')}</p>}>
         <SitePageEditor
           key={view.pageId === null ? `${String(siteId)}-new` : String(view.pageId)}
           siteId={siteId}
           pageId={view.pageId}
         />
-      </Suspense>
+      </DeferredView>
     );
   }
   switch (view.screen) {
@@ -107,33 +108,33 @@ const SiteScreenView = ({
       return <SiteDetail key={String(siteId)} siteId={siteId} />;
     case 'navigation':
       return (
-        <Suspense fallback={<p role="status">{t('loading.site')}</p>}>
+        <DeferredView id="navigation" loading={<p role="status">{t('loading.site')}</p>}>
           <SiteNavigationPage key={String(siteId)} siteId={siteId} />
-        </Suspense>
+        </DeferredView>
       );
     case 'resources':
       return (
-        <Suspense fallback={<p role="status">{t('loading.site')}</p>}>
+        <DeferredView id="resources" loading={<p role="status">{t('loading.site')}</p>}>
           <SiteResourcesPage key={String(siteId)} siteId={siteId} />
-        </Suspense>
+        </DeferredView>
       );
     case 'users':
       return (
-        <Suspense fallback={<p role="status">{t('loading.site')}</p>}>
+        <DeferredView id="users" loading={<p role="status">{t('loading.site')}</p>}>
           <SiteUsersPage key={String(siteId)} siteId={siteId} />
-        </Suspense>
+        </DeferredView>
       );
     case 'theme':
       return (
-        <Suspense fallback={<p role="status">{t('loading.site')}</p>}>
+        <DeferredView id="theme" loading={<p role="status">{t('loading.site')}</p>}>
           <SiteThemePage key={String(siteId)} siteId={siteId} />
-        </Suspense>
+        </DeferredView>
       );
     case 'settings':
       return (
-        <Suspense fallback={<p role="status">{t('loading.site')}</p>}>
+        <DeferredView id="settings" loading={<p role="status">{t('loading.site')}</p>}>
           <SiteSettingsPage key={String(siteId)} siteId={siteId} />
-        </Suspense>
+        </DeferredView>
       );
   }
 };

@@ -1111,3 +1111,44 @@ The English table is its own 1021 B lazy chunk. The largest catalogue chunk is n
 History, beside the panel's own chunk. The editor's first paint fetches about 0.7 KB less.
 
 **Budget.** No ceiling moves.
+
+## Decision 34: a first visit no longer waits out React's 300 ms fallback hold (accepted, no budget change)
+
+**Hypothesis.** The first visit to a screen shows its rows about 330 ms after the click, with the
+network idle for most of it. React keeps a Suspense boundary that has shown its fallback on screen
+for 300 ms before it shows the content (`FALLBACK_THROTTLE_MS` in react-dom 19.3.1). A route's
+chunk arrives in about 10 ms, so the visit pays the hold and not the chunk.
+
+**Change.** `src/app/deferred-view.tsx` shows the loading line as content and renders the view with
+`useDeferredValue`. The shell's boundary then never falls back for a new route, and the view
+commits when its chunk and its message table are in. The shell uses it inside its error boundary
+and its Suspense; the site tabs and the page editor use it in place of their own Suspense, because
+a boundary between it and the view brings the hold back. The routes keep `React.lazy`.
+
+**Measured.** Release server, production builds of both sides behind one local HTTP/2 origin with
+gzip, 14 interleaved visits a cell, each in a new page, load average 50 to 70 from other work.
+Milliseconds from the hash change (cold: from the navigation) to the first row, form or preview
+frame, median (min to max):
+
+| Visit | English before | English after | Hindi before | Hindi after |
+| --- | --- | --- | --- | --- |
+| Jobs | 341 (317 to 378) | 77 (28 to 160) | 319 (314 to 344) | 45 (28 to 80) |
+| Items | 357 (339 to 421) | 152 (63 to 290) | 350 (327 to 382) | 100 (45 to 273) |
+| site Navigation tab | 329 (315 to 372) | 39 (21 to 89) | 317 (311 to 331) | 22 (13 to 83) |
+| site Theme tab | 357 (336 to 505) | 97 (50 to 161) | 348 (334 to 446) | 76 (46 to 165) |
+| page editor, cold | 794 (624 to 943) | 512 (355 to 1107) | 647 (558 to 808) | 367 (275 to 676) |
+| Jobs, cold | 459 (396 to 528) | 175 (126 to 430) | 404 (382 to 516) | 120 (97 to 370) |
+
+In 448 further navigations over 29 routes, one in four of them cut short by the next within 40 ms,
+no visit stuck. With a chunk held for 700 ms, focus, the heading and the loading line are as before,
+and leaving for another page mid-load drew no blank frame.
+
+**Limitation.** Fields and the new item and new item set forms in a translated locale read the
+vocabulary comments table only after their data arrives. That read falls back to the shell's
+boundary and pays one hold, once per page load: the visit takes about 340 ms, where it paid two
+holds, about 630 ms, before. English does not read that table.
+
+**Guard.** `tests/first-visit.test.tsx` renders with a copy of react-dom whose timers never fire, so
+a view that waits for the hold never appears. It does not depend on the speed of the machine.
+
+**Budget.** No ceiling moves. Initial js 87007 B before, 87062 B after, against 87552 B.

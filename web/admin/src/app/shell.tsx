@@ -5,6 +5,7 @@ import { currentUser, setSession } from '../api/session';
 import { LOCALES, parseLocale, setLocale, useLocale, useTranslator } from '../i18n';
 import { AuthBadge, SignInPanel, useApiKey, useSession, useSessionAnswered } from './auth';
 import { loadInstallation, useInstallation } from './installation';
+import { DeferredView } from './deferred-view';
 import { JumpBox } from './jump-box';
 import { offeredTo, PAGE_GROUPS, PAGES } from './pages';
 import type { AdminPageId } from './pages';
@@ -351,7 +352,7 @@ export const Shell = (): ReactElement => {
             : 'app-main'
         }
       >
-        {page === null ? (
+        {page === null || route === null ? (
           <p role="alert">{t('shell.noPage')}</p>
         ) : settings.status === 'loading' ? (
           // A list asks for its first page at the stored page size, so the
@@ -364,7 +365,12 @@ export const Shell = (): ReactElement => {
                 heading comes from the table, so it paints before the chunk does. */}
             <RouteBoundary key={activeId}>
               <Suspense fallback={<p role="status">{t('loading.page')}</p>}>
-                <page.element param={route === null ? null : route.param} rest={route?.rest ?? []} />
+                <DeferredView
+                  id={`${route.page}${route.param === null ? '' : '/'}`}
+                  loading={<p role="status">{t('loading.page')}</p>}
+                >
+                  <page.element param={route.param} rest={route.rest} />
+                </DeferredView>
               </Suspense>
             </RouteBoundary>
           </>
