@@ -104,7 +104,7 @@ pub use relations::RelationRepo;
 pub use resource_reads::{ItemPage, ItemWindow};
 pub use resources::{ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, ResourceRepo, SortLabel};
 pub use rewrites::ValueRewriteRepo;
-pub use sessions::SessionRepo;
+pub use sessions::{NewPassword, SessionRepo};
 pub use settings::{SettingRepo, SiteSettingRepo, UserSettingRepo};
 pub use sites::{SiteFilter, SiteRepo};
 pub use templates::TemplateRepo;

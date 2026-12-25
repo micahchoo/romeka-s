@@ -188,13 +188,18 @@ async fn current_user(State(state): State<AppState>, headers: HeaderMap) -> Resp
 }
 
 /// `LoginController::createPasswordAction`.
-async fn set_password(State(state): State<AppState>, body: crate::limits::Payload) -> Response {
+async fn set_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: crate::limits::Payload,
+) -> Response {
     let Some(request) = from_json::<SetPasswordBody>(&body.0) else {
         return bad_body();
     };
     match login::set_password(
         &state.pool,
         &PasswordRules::default(),
+        session_token(&headers),
         &request.key,
         &request.password,
     )

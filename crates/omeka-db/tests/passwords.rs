@@ -5,7 +5,7 @@
 mod common;
 
 use omeka_db::ids::UserId;
-use omeka_db::repos::{PasswordCreationRepo, UserRepo};
+use omeka_db::repos::{NewPassword, PasswordCreationRepo, UserRepo};
 use omeka_db::rows::{NewPasswordCreation, NewUser};
 use sqlx::SqlitePool;
 
@@ -22,6 +22,14 @@ async fn a_user(pool: &SqlitePool, email: &str) -> UserId {
         .await
         .unwrap()
         .id
+}
+
+fn new_password(hash: &str) -> NewPassword<'_> {
+    NewPassword {
+        hash,
+        session_data: b"{}",
+        keep_session: None,
+    }
 }
 
 #[tokio::test]
@@ -136,13 +144,13 @@ async fn a_key_sets_one_password_and_keeps_the_other_columns() {
     users.update(&demoted).await.unwrap();
 
     assert!(
-        keys.consume("key-1", user, Some("hash-1"), None)
+        keys.consume("key-1", user, Some(new_password("hash-1")), None)
             .await
             .unwrap()
     );
     assert!(
         !keys
-            .consume("key-1", user, Some("hash-2"), Some(true))
+            .consume("key-1", user, Some(new_password("hash-2")), Some(true))
             .await
             .unwrap()
     );

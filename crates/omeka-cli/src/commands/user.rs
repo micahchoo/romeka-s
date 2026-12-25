@@ -16,7 +16,7 @@
 use omeka_api::login;
 use omeka_api::password;
 use omeka_db::Location;
-use omeka_db::repos::{Paging, UserFilter, UserRepo};
+use omeka_db::repos::{NewPassword, Paging, UserFilter, UserRepo};
 use omeka_db::rows::{NewUser, UserRow};
 use omeka_db::with_db;
 
@@ -144,16 +144,22 @@ pub async fn list(options: &ListOptions) -> Result<Vec<UserRow>, CliError> {
     .map_err(CliError::from)
 }
 
-/// Replace a user's password hash.
+/// Replace a user's password hash and end every session they have.
 ///
 /// # Errors
 /// A [`CliError::Message`] when no account has this email.
 pub async fn set_password(options: &SetPasswordOptions) -> Result<UserRow, CliError> {
     let pool = options.database.open().await?;
-    let mut user = find_by_email(&pool, &options.email).await?;
-    user.password_hash = Some(password::hash(&options.password)?);
-    with_db!(&pool, |db| UserRepo::new(db).update(&user).await)?;
-    Ok(user)
+    let user = find_by_email(&pool, &options.email).await?;
+    let new = NewPassword {
+        hash: &password::hash(&options.password)?,
+        session_data: &omeka_api::session::session_data(user.id)?,
+        keep_session: None,
+    };
+    with_db!(&pool, |db| UserRepo::new(db)
+        .set_password(user.id, &new)
+        .await)?;
+    find_by_email(&pool, &options.email).await
 }
 
 /// Set a user's role to `global_admin`.
@@ -290,6 +296,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn set_password_ends_that_users_sessions_and_no_other() {
+        let db = temp_db().await;
+        let mut tokens = Vec::new();
+        for email in ["pw@example.org", "other@example.org"] {
+            let added = add(&add_options(db.path.clone(), email, "researcher"))
+                .await
+                .expect("add");
+            let store = omeka_api::session::SessionStore::new(&db.db_pool);
+            tokens.push(store.create(added.user.id).await.expect("session"));
+        }
+        set_password(&SetPasswordOptions {
+            database: db.path.clone().into(),
+            email: "pw@example.org".to_string(),
+            password: "new-secret".to_string(),
+        })
+        .await
+        .expect("set password");
+        let mut live = Vec::new();
+        for token in &tokens {
+            let user = omeka_api::login::current_user(&db.db_pool, Some(token)).await;
+            live.push(user.expect("resolve").map(|user| user.email));
+        }
+        assert_eq!(live, [None, Some("other@example.org".to_string())]);
+    }
+
+    #[tokio::test]
     async fn set_password_fails_for_an_unknown_user() {
         let db = temp_db().await;
         let error = set_password(&SetPasswordOptions {
@@ -370,6 +402,7 @@ mod tests {
         let spent = omeka_api::login::set_password(
             &db.db_pool,
             &omeka_api::password::PasswordRules::default(),
+            None,
             &invite.key,
             "hunter2",
         )
@@ -385,6 +418,7 @@ mod tests {
         let again = omeka_api::login::set_password(
             &db.db_pool,
             &omeka_api::password::PasswordRules::default(),
+            None,
             &invite.key,
             "hunter3",
         )
