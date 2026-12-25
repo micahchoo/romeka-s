@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -233,6 +233,9 @@ pub(crate) struct Loader<'a> {
     extents: &'a dyn ExtentSource,
     /// The public titles this render has learned ([`Loader::show_public_titles`]).
     titles: Mutex<PublicTitles>,
+    /// The property rows of each template this render has read: the cards of a list mostly share
+    /// one template.
+    templates: Mutex<HashMap<u64, Arc<[TemplatePropertyRow]>>>,
 }
 
 /// The titles a visitor is shown, learned a batch at a time and kept for the render.
@@ -363,6 +366,7 @@ impl<'a> Loader<'a> {
             settings,
             extents,
             titles: Mutex::default(),
+            templates: Mutex::default(),
         }
     }
 
@@ -1827,7 +1831,7 @@ impl<'a> Loader<'a> {
             // `resource-values.phtml`: `alternate_label ?: $translate(label)`.
             let alternate = template
                 .iter()
-                .flatten()
+                .flat_map(|rows| rows.iter())
                 .find(|entry| entry.property_id == value.property_id)
                 .and_then(|entry| entry.alternate_label.as_deref())
                 .filter(|label| !label.is_empty());
@@ -1938,14 +1942,29 @@ impl<'a> Loader<'a> {
     async fn template_properties(
         &self,
         template_id: Option<db::TemplateId>,
-    ) -> Result<Option<Vec<TemplatePropertyRow>>, DbError> {
+    ) -> Result<Option<Arc<[TemplatePropertyRow]>>, DbError> {
         let Some(template_id) = template_id else {
             return Ok(None);
         };
-        let properties = with_db!(self.pool, |db| TemplateRepo::new(db)
-            .list_properties(template_id)
-            .await)?;
+        if let Some(read) = self.read_templates().get(&template_id.0) {
+            return Ok(Some(Arc::clone(read)));
+        }
+        let properties: Arc<[TemplatePropertyRow]> =
+            with_db!(self.pool, |db| TemplateRepo::new(db)
+                .list_properties(template_id)
+                .await)?
+            .into();
+        self.read_templates()
+            .insert(template_id.0, Arc::clone(&properties));
         Ok(Some(properties))
+    }
+
+    fn read_templates(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u64, Arc<[TemplatePropertyRow]>>> {
+        self.templates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The value text for its data type: a literal, a URI, or the display title
