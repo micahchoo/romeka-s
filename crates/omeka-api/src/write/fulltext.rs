@@ -16,7 +16,7 @@
 //! included that media (`Module::deleteFulltextMedia`).
 
 use omeka_db::fulltext::{linked_resource, strip_tags, value_text as text_of};
-use omeka_db::ids::{AnnotationId, PageId, ResourceId};
+use omeka_db::ids::{AnnotationId, MediaId, PageId, ResourceId};
 use omeka_db::repos::{
     FulltextRepo, MediaFilter, MediaRepo, Paging, RelationRepo, ResourceRepo, SiteRepo, ValueRepo,
 };
@@ -76,7 +76,9 @@ async fn index_row(
             }
         }
     } else if resource == "media" {
-        let text = renderer_text(api, id).await?;
+        let media = with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(id.0)).await)
+            .map_err(db_error)?;
+        let text = media.as_ref().map(renderer_text).unwrap_or_default();
         if !text.is_empty() {
             texts.push(text);
         }
@@ -204,7 +206,7 @@ async fn media_of(api: &Api<'_>, item: ResourceId) -> Result<Vec<MediaRow>, ApiE
 /// text.
 async fn media_text(api: &Api<'_>, media: &MediaRow) -> Result<String, ApiError> {
     let mut texts = value_texts(api, media.resource.id).await?;
-    texts.push(renderer_text(api, media.resource.id).await?);
+    texts.push(renderer_text(media));
     Ok(texts
         .into_iter()
         .filter(|text| !text.is_empty())
@@ -214,24 +216,17 @@ async fn media_text(api: &Api<'_>, media: &MediaRow) -> Result<String, ApiError>
 
 /// `Renderer\Html::getFulltextText`: the `html` member of `data` with its tags
 /// stripped. No other renderer implements the interface at this SHA.
-async fn renderer_text(api: &Api<'_>, id: ResourceId) -> Result<String, ApiError> {
-    let Some(row) = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .get(omeka_db::ids::MediaId(id.0))
-        .await)
-    .map_err(db_error)?
-    else {
-        return Ok(String::new());
-    };
-    if row.renderer != "html" {
-        return Ok(String::new());
+fn renderer_text(media: &MediaRow) -> String {
+    if media.renderer != "html" {
+        return String::new();
     }
-    let html = row
+    let html = media
         .data
         .as_ref()
         .and_then(|data| data.get("html"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    Ok(strip_tags(html))
+    strip_tags(html)
 }
 
 /// Every string inside a block's stored `data`, markup removed.
