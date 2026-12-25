@@ -42,7 +42,7 @@ use std::sync::Arc;
 use chrono::NaiveDateTime;
 use omeka_db::DbError;
 use omeka_db::DbPool;
-use omeka_db::ids::{SiteId, UserId};
+use omeka_db::ids::{ItemId, SiteId, UserId};
 use omeka_db::with_db;
 use omeka_media::store::{FileUrls, Store};
 use omeka_plugin::{AdapterReply, AdapterRequest, Registry};
@@ -168,6 +168,17 @@ impl<'a> Api<'a> {
             "resources" => resources_generic::search_resources(self, params).await,
             other => Err(unimplemented_operation(other, Operation::Search)),
         }
+    }
+
+    /// The id and title of every item an items query selects for the caller, in id order, with no
+    /// page window. The title is the one the caller is shown, so a caller that prints only titles
+    /// need not build the documents [`Self::search`] answers with.
+    pub async fn item_titles(
+        &self,
+        params: &Params,
+    ) -> Result<Vec<(ItemId, Option<String>)>, ApiError> {
+        self.allow("items", Operation::Search)?;
+        resources::item_titles(self, params).await
     }
 
     /// `ApiController::get` for one member of one resource.
