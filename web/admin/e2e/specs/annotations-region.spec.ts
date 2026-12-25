@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { expect, expectClean, test } from '../fixtures';
+import { png } from '../harness/png';
 import { isRecord, numberField, record } from '../harness/json';
 import { settled } from '../harness/preview';
 import { readHarness, REPO_ROOT } from '../harness/state';
@@ -41,11 +42,12 @@ type Shape = Rect | Polygon;
 const corpus = (name: string): Buffer =>
   readFileSync(join(REPO_ROOT, 'fixtures', 'media-kinds', name));
 
-/** Upload one corpus file as the only media of a new public item, its preview settled. */
+/** Upload one file as the only media of a new public item, its preview settled. */
 const uploadItem = async (
   request: APIRequestContext,
   name: string,
   mediaType: string,
+  buffer = corpus(name),
 ): Promise<number> => {
   const answer = await request.post('/api/items', {
     multipart: {
@@ -54,7 +56,7 @@ const uploadItem = async (
         'dcterms:title': [{ type: 'literal', '@value': name }],
         'o:media': [{ 'o:ingester': 'upload', file_index: 0, 'o:is_public': true }],
       }),
-      file: { name, mimeType: mediaType, buffer: corpus(name) },
+      file: { name, mimeType: mediaType, buffer },
     },
   });
   expect(answer.status(), await answer.text()).toBe(200);
@@ -367,4 +369,37 @@ test('a reader sees the numbered shapes and holds no tool at all', async ({
   await expect(reader.locator('.region-toolbar, .region-advanced, .region-hint')).toHaveCount(0);
   await expect(reader.locator('.region-overlay')).toHaveAttribute('role', 'presentation');
   await anonymous.close();
+});
+
+test('a picture wider than the server sends stays visible at every zoom step', async ({
+  page,
+  baseURL,
+}) => {
+  const media = await uploadItem(page.request, 'map.png', 'image/png', png(6000, 1500));
+  await signIn(page, baseURL);
+  const refused: string[] = [];
+  page.on('response', (answer) => {
+    if (answer.url().includes('/iiif/image/') && !answer.ok()) {
+      refused.push(answer.url());
+    }
+  });
+  await page.goto(`/#/media/${String(media)}`);
+  await overlayBox(page);
+
+  const zoomIn = page.getByRole('button', { name: 'Zoom in' });
+  const picture = page.locator('.region-figure img');
+  while (await zoomIn.isEnabled()) {
+    await zoomIn.click();
+    await expect(picture).toHaveAttribute('src', /\/iiif\/image\//);
+    await expect
+      .poll(() =>
+        picture.evaluate((image: HTMLImageElement) => (image.complete ? image.naturalWidth : null)),
+      )
+      .not.toBeNull();
+    expect(
+      await picture.evaluate((image: HTMLImageElement) => image.naturalWidth),
+      (await picture.getAttribute('src')) ?? '',
+    ).toBeGreaterThan(0);
+  }
+  expect(refused).toEqual([]);
 });

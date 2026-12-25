@@ -117,6 +117,15 @@ describe('the picture the overlay draws', () => {
     expect(renditionUrl(service, CANVAS, 2000, 2)).toBe(`${service}/full/!4000,3000/0/default.jpg`);
   });
 
+  it('never asks for an edge the server refuses, wide or tall', () => {
+    const wide: CanvasSize = { width: 6000, height: 1500 };
+    const tall: CanvasSize = { width: 3000, height: 9000 };
+    expect(renditionUrl(service, wide, 8000, 1)).toBe(`${service}/full/!4096,1024/0/default.jpg`);
+    expect(renditionUrl(service, wide, 1000, 1)).toBe(`${service}/full/!1000,250/0/default.jpg`);
+    expect(renditionUrl(service, tall, 2000, 2)).toBe(`${service}/full/!1365,4095/0/default.jpg`);
+    expect(renditionUrl(service, wide, 0, 1)).toBe(`${service}/full/!4096,1024/0/default.jpg`);
+  });
+
   it('asks for the whole canvas before the box is measured', () => {
     expect(renditionUrl(service, CANVAS, 0, 1)).toBe(`${service}/full/!4000,3000/0/default.jpg`);
   });

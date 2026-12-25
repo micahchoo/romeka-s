@@ -242,10 +242,14 @@ export const boundsOf = (region: Region): Bounds => {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 };
 
+/** The longest edge the Image API sends: `MAX_EDGE` in `iiif_image.rs`. */
+const MAX_EDGE = 4096;
+
 /**
  * The rendition for a picture shown `shownWidth` CSS pixels wide at `dpr`, which
- * is the box times the zoom. Never larger than the canvas: the Image API does
- * not upscale, and a size past the region is a 400.
+ * is the box times the zoom. Never larger than the canvas or than an edge the
+ * Image API sends, because it answers a larger size with a 400. Past that the
+ * browser enlarges the picture.
  */
 export const renditionUrl = (
   service: string,
@@ -254,8 +258,11 @@ export const renditionUrl = (
   dpr: number,
 ): string => {
   const wanted = Math.round(shownWidth * dpr);
-  const width = wanted > 0 ? Math.min(size.width, Math.max(1, wanted)) : size.width;
-  const height = Math.min(size.height, Math.max(1, Math.round((width * size.height) / size.width)));
+  const scale = Math.min(1, MAX_EDGE / Math.max(size.width, size.height));
+  const widest = Math.max(1, Math.round(size.width * scale));
+  const highest = Math.max(1, Math.round(size.height * scale));
+  const width = wanted > 0 ? Math.min(widest, wanted) : widest;
+  const height = Math.min(highest, Math.max(1, Math.round((width * size.height) / size.width)));
   return `${service}/full/!${String(width)},${String(height)}/0/default.jpg`;
 };
 
