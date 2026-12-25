@@ -259,6 +259,7 @@ fn header_of<R: BufRead + Seek>(mut reader: R) -> Option<Header> {
     let height = tags.get("Height")?.values.first()?.parse().ok()?;
     Some(Header {
         size: (width, height),
+        alpha: false,
         decode_bytes: 0,
     })
 }

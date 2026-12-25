@@ -134,6 +134,40 @@ pub struct Plan {
     pub height: u32,
 }
 
+impl Plan {
+    /// The region and size segments `info.json` offers this answer under when it
+    /// is a tile of an image of `width` by `height` pixels, `None` when it is
+    /// not. However a request spells a tile, this is the one form of it, and the
+    /// form a viewer asks for: a tile that holds the whole image is `full`.
+    #[must_use]
+    pub fn offered_tile(&self, width: u32, height: u32) -> Option<String> {
+        let offered = scale_factors(width, height).any(|factor| {
+            let edge = TILE * factor;
+            self.x.is_multiple_of(edge)
+                && self.y.is_multiple_of(edge)
+                && self.crop_width == edge.min(width - self.x)
+                && self.crop_height == edge.min(height - self.y)
+                && self.width == self.crop_width.div_ceil(factor)
+                && self.height == self.crop_height.div_ceil(factor)
+        });
+        let size = format!("{},{}", self.width, self.height);
+        offered.then(|| {
+            if self.is_whole(width, height) {
+                format!("full/{size}")
+            } else {
+                let (x, y) = (self.x, self.y);
+                format!("{x},{y},{},{}/{size}", self.crop_width, self.crop_height)
+            }
+        })
+    }
+
+    /// Whether the region is the whole of an image of `width` by `height`.
+    #[must_use]
+    pub fn is_whole(&self, width: u32, height: u32) -> bool {
+        (self.crop_width, self.crop_height) == (width, height)
+    }
+}
+
 impl ImageRequest {
     /// Parse the four path segments after the identifier.
     ///
@@ -385,18 +419,20 @@ pub fn render(
     Ok(bytes)
 }
 
+/// The scale factors offered for an image: down to the one where the whole of it
+/// fits in one tile.
+fn scale_factors(width: u32, height: u32) -> impl Iterator<Item = u32> {
+    let largest = width.max(height);
+    SCALE_FACTORS
+        .into_iter()
+        .take_while(move |factor| *factor == 1 || largest.div_ceil(factor / 2) > TILE)
+}
+
 /// The `info.json` of an image service at `id` over an image of `width` by
 /// `height` pixels.
 #[must_use]
 pub fn info(id: &str, width: u32, height: u32) -> Value {
-    let largest = width.max(height);
-    let mut scale_factors = Vec::new();
-    for factor in SCALE_FACTORS {
-        scale_factors.push(factor);
-        if largest.div_ceil(factor) <= TILE {
-            break;
-        }
-    }
+    let scale_factors: Vec<u32> = scale_factors(width, height).collect();
     json!({
         "@context": "http://iiif.io/api/image/3/context.json",
         "id": id,
@@ -578,6 +614,36 @@ mod tests {
         assert_eq!(info["profile"], "level1");
         assert_eq!(info["width"], 2000);
         assert_eq!(info["tiles"][0]["scaleFactors"], json!([1, 2, 4]));
+    }
+
+    /// A tile has one form, however it is spelled, and nothing else has any.
+    #[test]
+    fn only_the_tiles_of_info_json_are_offered() {
+        let offered = |region: &str, size: &str| {
+            plan(region, size, 1000, 800)
+                .expect("a plan")
+                .offered_tile(1000, 800)
+        };
+        for (region, size, wanted) in [
+            ("0,0,512,512", "512,512", "0,0,512,512/512,512"),
+            ("0,0,0512,512", "max", "0,0,512,512/512,512"),
+            ("512,512,512,512", "488,", "512,512,488,288/488,288"),
+            ("full", "500,400", "full/500,400"),
+            ("0,0,1024,1024", "pct:50", "full/500,400"),
+        ] {
+            assert_eq!(offered(region, size).as_deref(), Some(wanted), "{region}");
+        }
+        for (region, size) in [
+            ("full", "max"),
+            ("full", "499,400"),
+            ("full", "250,200"),
+            ("0,0,512,512", "511,512"),
+            ("1,0,512,512", "512,512"),
+            ("0,0,500,512", "500,512"),
+            ("square", "400,400"),
+        ] {
+            assert_eq!(offered(region, size), None, "{region}/{size}");
+        }
     }
 
     fn corpus(name: &str) -> Vec<u8> {
