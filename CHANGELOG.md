@@ -27,8 +27,16 @@ semantic versioning.
 - A record with no title is "[Untitled] #12" wherever a number tells it apart; the bulk preview, bulk
   delete and History each worded it differently.
 
+### Fixed
+
+- `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
+  annotations from the search index. It now writes the rows a save writes.
+
 ### Security
 
+- The full-text search index holds only what everyone who may open a record may read. A save, an import, a bulk edit, an undo
+  and the index job now write the same row for a record. Rows written before this version stay as they are
+  until the index is rebuilt: run the job once after the upgrade (operator guide, "Upgrade and roll back").
 - `PUT /api/users/<id>` checks `update`, `change-role`, `change-role-admin` and `activate-user` as upstream's
   `UserAdapter` does. Before, any signed-in user could set their own `o:role` (to `global_admin` too) or
   `o:is_active`, and a site admin could edit a global admin's account.

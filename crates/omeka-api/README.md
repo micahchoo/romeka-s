@@ -485,13 +485,15 @@ applies that rule in `omeka-db` (`repos/value_visibility.rs`) to the values a do
 its `@reverse` references, the property search (`eq`, `in`, `ex`, `nex`, `res` and the rest, and
 `search`), the field and link counts, and the media alt text drawn from a value. The CSV is built
 from the documents, so it follows. The fulltext index holds public values only, as upstream's
-`getFulltextText` does.
+`getFulltextText` does. Every writer of the index builds a record's row in one place, `omeka-db`'s
+`repos/import_index.rs`.
 
 `o:title` differs from upstream. Upstream stores the first title value whatever its visibility
 and prints it to everyone. The port shows a caller the first title value they may see
 (`RelationRepo::hidden_titles`): in `o:title`, a reverse reference, a linked value's
 `display_title`, a title match in the property search and `GET /api/resources?search`. The
-fulltext index holds the public title. `tests/private_values.rs` in `omeka-server` reads all of
+fulltext index holds the public title, and the public title of a linked record only when everyone
+who may open the linking record may open that one. `tests/private_values.rs` in `omeka-server` reads all of
 this as five callers.
 
 ## Auth

@@ -469,6 +469,11 @@ Two things to know before you write one.
 5. To roll back, restore `before-upgrade.tar` with `--force` into the same paths, put the old binary
    back, and start it.
 
+If the version you come from is 0.2.1 or older, rebuild the search index once after the upgrade: tick
+**Rebuild the full-text search index** on the admin's settings page and save, or send
+`PATCH /api/settings` with `{"index_fulltext_search": true}`. The rows written before hold words that
+the index no longer takes. The job clears the index first, so a search finds less until it ends.
+
 A migration that only adds cannot be undone by the old binary, which is why the rollback step is the
 restore and not just an older binary.
 

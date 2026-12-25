@@ -30,7 +30,7 @@ mod error;
 mod time;
 
 pub mod backend;
-pub mod fulltext;
+mod fulltext;
 pub mod ids;
 mod pool;
 mod read_scope;

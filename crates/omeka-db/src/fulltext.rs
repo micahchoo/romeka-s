@@ -1,9 +1,8 @@
-//! The text rules of the `fulltext_search` index, shared by the two writers of
-//! its rows: `omeka-api`'s `write/fulltext.rs` after an api write, and the
-//! import's `repos/import_index.rs` on the record's transaction.
-//!
-//! Each writer reads the rows its own way; these functions turn what it read
-//! into the indexed text, so both writers index the same words.
+//! The text rules of the `fulltext_search` index: how a stored value, a body
+//! of html and a page block turn into the indexed words. `repos/import_index.rs`
+//! and `repos/fulltext.rs` read the rows and write the index.
+
+use serde_json::Value;
 
 use crate::ids::ResourceId;
 use crate::rows::ValueRow;
@@ -17,7 +16,7 @@ const CUSTOM_VOCAB: &str = "customvocab:";
 /// space separated, and `AbstractResource::getFulltextText` is the referenced resource's title,
 /// the title of [`linked_resource`]. `CustomVocab::getFulltextText` is the
 /// stored value whatever the shape: a term, a URI's label, nothing for an item.
-pub fn value_text(value: &ValueRow, linked_title: Option<String>) -> String {
+pub(crate) fn value_text(value: &ValueRow, linked_title: Option<String>) -> String {
     let custom = value
         .r#type
         .strip_prefix(CUSTOM_VOCAB)
@@ -42,7 +41,7 @@ pub fn value_text(value: &ValueRow, linked_title: Option<String>) -> String {
 
 /// The resource whose title is the value's text: the linked resource of a resource-typed value.
 /// The caller reads its title and passes it to [`value_text`].
-pub fn linked_resource(value: &ValueRow) -> Option<ResourceId> {
+pub(crate) fn linked_resource(value: &ValueRow) -> Option<ResourceId> {
     value
         .value_resource_id
         .filter(|_| value.r#type.starts_with("resource"))
@@ -50,7 +49,7 @@ pub fn linked_resource(value: &ValueRow) -> Option<ResourceId> {
 
 /// PHP `strip_tags` plus `html_entity_decode` for the entities a body carries. The full HTML5
 /// named-entity table is not ported; the numeric forms and the five XML entities are.
-pub fn strip_tags(html: &str) -> String {
+pub(crate) fn strip_tags(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
     for ch in html.chars() {
@@ -99,5 +98,46 @@ fn decode_entity(entity: &str) -> Option<char> {
             };
             char::from_u32(code)
         }
+    }
+}
+
+/// Every string inside a block's stored `data`, markup removed.
+pub(crate) fn collect_strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            let text = strip_tags(text);
+            if !text.trim().is_empty() {
+                out.push(text);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_strings(item, out);
+            }
+        }
+        Value::Object(members) => {
+            for member in members.values() {
+                collect_strings(member, out);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_strings_walks_arrays_and_objects() {
+        let data = serde_json::json!({
+            "html": "<p>One</p>",
+            "caption": "Two",
+            "nested": ["Three", 4, null, true],
+        });
+        let mut out = Vec::new();
+        collect_strings(&data, &mut out);
+        out.sort();
+        assert_eq!(out, ["One", "Three", "Two"]);
     }
 }
