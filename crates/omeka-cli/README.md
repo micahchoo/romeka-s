@@ -274,9 +274,12 @@ a ready copy again, of every target kind or of one (`--redo video`, `audio`,
 `image`, `document`); the old copy stays in `access/` until the worker writes
 the new one over it, so a failed redo leaves the copy that played.
 
-The summary line is `queued Q, retried R, waiting W, already ready A, nothing to
-do N`, one line per row after the run, and the exit code is 1 when any row ended
-failed. `--media ID` narrows the run to one media.
+The report has one line per row of each media the run queued, retried, made
+again or decided, and of each media with a row that still waits or failed. The
+last line counts everything: `queued Q, retried R, redone D, waiting W, already
+ready A, nothing to do N`. A pass that finds nothing to do prints that line
+alone. The exit code is 1 when any row ended failed. `--media ID` narrows the
+run to one media and always prints its rows.
 
 ## Media sweep
 

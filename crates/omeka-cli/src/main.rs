@@ -919,7 +919,9 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// What `romeka media derivatives` found and did, one line per media and kind.
+/// What `romeka media derivatives` found and did: a line per row of each media the
+/// report names, then the totals. The office worker logs this every hour, so a
+/// pass that did nothing prints the totals alone.
 fn print_derivative_report(report: &DerivativeReport) {
     for row in &report.rows {
         let name = row.file.as_deref().unwrap_or("-");

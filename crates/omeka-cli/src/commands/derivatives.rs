@@ -121,7 +121,8 @@ pub struct DerivativeReport {
     pub ready: usize,
     /// Media with no derivative to make, or a row this run left settled.
     pub skipped: usize,
-    /// Every derivative row of the selected media after the run.
+    /// The derivative rows after the run, of each media this run worked on or
+    /// that still waits or failed. With `--media`, that media's rows always.
     pub rows: Vec<DerivativeResultRow>,
 }
 
@@ -171,13 +172,17 @@ pub async fn run_with_store(
     let pool = options.database.open().await?;
     let media = selected(&pool, options.media).await?;
     let mut report = DerivativeReport::default();
+    let mut shown = Vec::new();
     for row in &media {
-        queue(&pool, &store, row, options, &mut report).await?;
+        let named = queue(&pool, &store, row, options, &mut report).await?;
+        if named || options.media.is_some() {
+            shown.push(row);
+        }
     }
     if report.queued + report.retried + report.redone > 0 {
         run_worker(&pool, Arc::clone(&store)).await?;
     }
-    report.rows = finished(&pool, &media).await?;
+    report.rows = finished(&pool, &shown).await?;
     Ok(report)
 }
 
@@ -199,15 +204,19 @@ async fn selected(pool: &DbPool, media: Option<u64>) -> Result<Vec<MediaRow>, Cl
 ///
 /// An audio file has no preview kind and still has an access rule, so the
 /// access row is handled before the preview count returns.
+///
+/// `true` when the report names this media: the run changed one of its rows, or
+/// one still waits or failed. A settled media is only counted.
 async fn queue(
     pool: &DbPool,
     store: &Arc<dyn Store>,
     media: &MediaRow,
     options: &DerivativeOptions,
     report: &mut DerivativeReport,
-) -> Result<(), CliError> {
-    access(pool, store, media, options, report).await?;
-    preview(pool, store, media, options.retry, report).await
+) -> Result<bool, CliError> {
+    let access = access(pool, store, media, options, report).await?;
+    let preview = preview(pool, store, media, options.retry, report).await?;
+    Ok(access || preview)
 }
 
 /// Decide what a browser needs for this original, record it, and count the row
@@ -218,7 +227,7 @@ async fn access(
     media: &MediaRow,
     options: &DerivativeOptions,
     report: &mut DerivativeReport,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
     let id = media.id();
     let before = with_db!(pool, |db| MediaDerivativeRepo::new(db)
         .get(id, DerivativeKind::AccessCopy)
@@ -234,14 +243,14 @@ async fn access(
         None => {
             // A new row is queued when it waits for a command, and settled when
             // the original stands or the command is missing.
-            match decided {
+            match &decided {
                 Some(decision) if decision.state == DerivativeState::Pending => {
                     report.queued += 1;
                 }
                 Some(_) => report.skipped += 1,
                 None => {}
             }
-            return Ok(());
+            return Ok(decided.is_some());
         }
     };
     if options.retry {
@@ -250,11 +259,11 @@ async fn access(
             .await)?
         {
             report.retried += 1;
-            return Ok(());
+            return Ok(true);
         }
         if row.state == DerivativeState::Failed {
             report.given_up += 1;
-            return Ok(());
+            return Ok(true);
         }
     }
     if let Some(redo) = options.redo
@@ -264,10 +273,9 @@ async fn access(
             .await)?
     {
         report.redone += 1;
-        return Ok(());
+        return Ok(true);
     }
-    count(report, row.state);
-    Ok(())
+    Ok(count(report, row.state) || decided.is_some())
 }
 
 /// Whether a row settled on the original names another reader than its type has
@@ -286,10 +294,10 @@ async fn preview(
     media: &MediaRow,
     retry: bool,
     report: &mut DerivativeReport,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
     let Some(kind) = preview_kind(media) else {
         report.skipped += 1;
-        return Ok(());
+        return Ok(false);
     };
     let id = media.id();
     let existing = with_db!(pool, |db| MediaDerivativeRepo::new(db).get(id, kind).await)?;
@@ -298,13 +306,13 @@ async fn preview(
         // store decides whether it needs anything.
         if files_stored(store.as_ref(), media) {
             report.ready += 1;
-            return Ok(());
+            return Ok(false);
         }
         with_db!(pool, |db| MediaDerivativeRepo::new(db)
             .enqueue(&NewDerivative { media_id: id, kind })
             .await)?;
         report.queued += 1;
-        return Ok(());
+        return Ok(true);
     };
     if retry && row.state == DerivativeState::Failed {
         if with_db!(pool, |db| MediaDerivativeRepo::new(db)
@@ -315,10 +323,9 @@ async fn preview(
         } else {
             report.given_up += 1;
         }
-        return Ok(());
+        return Ok(true);
     }
-    count(report, row.state);
-    Ok(())
+    Ok(count(report, row.state))
 }
 
 /// Whether this media's copy is the kind a `--redo` value names.
@@ -334,13 +341,15 @@ fn redo_matches(media: &MediaRow, redo: Redo) -> bool {
     kind.matches(target)
 }
 
-/// Count one row's state in the report's totals.
-fn count(report: &mut DerivativeReport, state: DerivativeState) {
+/// Count one row's state in the report's totals. `true` when the row is not
+/// settled: it waits, or it failed.
+fn count(report: &mut DerivativeReport, state: DerivativeState) -> bool {
     match state {
         DerivativeState::Ready => report.ready += 1,
         DerivativeState::Pending | DerivativeState::Running => report.waiting += 1,
         DerivativeState::Failed | DerivativeState::None => report.skipped += 1,
     }
+    !matches!(state, DerivativeState::Ready | DerivativeState::None)
 }
 
 /// Whether the three thumbnail files are in the store for this media.
@@ -373,8 +382,11 @@ async fn run_worker(pool: &DbPool, store: Arc<dyn Store>) -> Result<(), CliError
     Ok(())
 }
 
-/// Every derivative row of the selected media after the run.
-async fn finished(pool: &DbPool, media: &[MediaRow]) -> Result<Vec<DerivativeResultRow>, CliError> {
+/// Every derivative row of the media the report names, after the run.
+async fn finished(
+    pool: &DbPool,
+    media: &[&MediaRow],
+) -> Result<Vec<DerivativeResultRow>, CliError> {
     let mut rows = Vec::new();
     for row in media {
         let derivatives = with_db!(pool, |db| MediaDerivativeRepo::new(db)
