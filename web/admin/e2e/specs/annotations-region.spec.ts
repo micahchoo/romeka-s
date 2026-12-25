@@ -375,7 +375,8 @@ test('a picture wider than the server sends stays visible at every zoom step', a
   page,
   baseURL,
 }) => {
-  const media = await uploadItem(page.request, 'map.png', 'image/png', png(6000, 1500));
+  // Past the longest edge the server sends, and low, so each size is made fast.
+  const media = await uploadItem(page.request, 'map.png', 'image/png', png(4800, 300));
   await signIn(page, baseURL);
   const refused: string[] = [];
   page.on('response', (answer) => {
@@ -388,18 +389,26 @@ test('a picture wider than the server sends stays visible at every zoom step', a
 
   const zoomIn = page.getByRole('button', { name: 'Zoom in' });
   const picture = page.locator('.region-figure img');
-  while (await zoomIn.isEnabled()) {
+  for (const step of ['1.5', '2', '3', '4', '8']) {
     await zoomIn.click();
-    await expect(picture).toHaveAttribute('src', /\/iiif\/image\//);
+    // The page asks for the new size a frame after the click, and an image has
+    // no width while its next file loads. So all of it is read at one moment:
+    // the file is the one for this step, and it is there.
     await expect
       .poll(() =>
-        picture.evaluate((image: HTMLImageElement) => (image.complete ? image.naturalWidth : null)),
+        picture.evaluate((image: HTMLImageElement) => {
+          const asked = Number(/\/full\/!(\d+),/.exec(image.src)?.[1] ?? 0);
+          const shown = image.getBoundingClientRect().width;
+          return {
+            step: image.closest('.region-scroll')?.getAttribute('data-zoom'),
+            // One pixel for rounding; 4096 is the longest edge the server sends.
+            fileForTheStep: asked + 1 >= Math.min(4096, shown),
+            visible: image.complete && image.naturalWidth > 0,
+          };
+        }),
       )
-      .not.toBeNull();
-    expect(
-      await picture.evaluate((image: HTMLImageElement) => image.naturalWidth),
-      (await picture.getAttribute('src')) ?? '',
-    ).toBeGreaterThan(0);
+      .toEqual({ step, fileForTheStep: true, visible: true });
   }
+  await expect(zoomIn).toBeDisabled();
   expect(refused).toEqual([]);
 });
