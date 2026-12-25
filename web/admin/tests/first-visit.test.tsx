@@ -12,6 +12,7 @@ import { screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LOCALE_STORAGE } from '../src/i18n';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, listResponse, meJson } from './stub';
 import type { Handler } from './stub';
@@ -86,7 +87,15 @@ const render = (node: ReactNode): void => {
 const open = async (hash: string, locale = 'en'): Promise<void> => {
   window.location.hash = hash;
   installFetch(answers(locale));
-  const { Shell } = await import('../src/app/shell');
+  // As `main.tsx` does: the stored locale is active before the first render. A
+  // locale that only `/api/me` names can arrive under a view already on screen,
+  // whose next table then suspends the shell's boundary, which is another wait.
+  window.localStorage.setItem(LOCALE_STORAGE, locale);
+  const [{ Shell }, { restoreLocale }] = await Promise.all([
+    import('../src/app/shell'),
+    import('../src/i18n'),
+  ]);
+  await restoreLocale();
   render(<Shell />);
 };
 
