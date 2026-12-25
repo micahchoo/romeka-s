@@ -4,14 +4,14 @@
 
 mod common;
 
-use omeka_db::ids::{PropertyId, ResourceId, TemplateId};
+use omeka_db::ids::{ItemId, PropertyId, ResourceId, TemplateId};
 use omeka_db::repos::{
     CustomVocabRepo, ItemRepo, MediaVisibility, PropertyRepo, ValueRepo, ValueRewriteRepo,
     VocabularyRepo,
 };
 use omeka_db::rows::{
-    MergeWrite, NewCustomVocab, NewItem, NewProperty, NewValue, NewVocabulary, PromoteList,
-    PromoteWrite,
+    ImportResource, MergeWrite, NewCustomVocab, NewItem, NewProperty, NewValue, NewVocabulary,
+    PromoteList, PromoteWrite,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -134,7 +134,7 @@ async fn a_merge_rewrites_only_values_of_the_type_it_names() {
             delete: vec![value],
             list_terms: None,
             list_states: None,
-            resources: vec![item],
+            resources: vec![ImportResource::Item(ItemId(item.0))],
             default_title_property: None,
             terms_read: None,
         },

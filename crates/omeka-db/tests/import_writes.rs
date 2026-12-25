@@ -418,7 +418,7 @@ on_both!(
             list_terms: None,
             terms_read: None,
             list_states: None,
-            resources: vec![before.as_resource(), id.as_resource()],
+            resources: vec![ImportResource::Item(before), ImportResource::Item(id)],
             default_title_property: Some(w.title),
         };
         let stamp = HistoryStamp {

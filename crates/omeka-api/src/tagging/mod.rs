@@ -25,9 +25,11 @@ pub mod promote;
 use std::collections::{BTreeMap, BTreeSet};
 
 use omeka_core::term_list::{self, TermList, TermListKind, php_trim};
-use omeka_db::ids::{CustomVocabId, MediaId, PropertyId, ResourceId, TemplateId};
-use omeka_db::repos::{CustomVocabRepo, MediaRepo, SettingRepo, TemplateRepo, ValueRewriteRepo};
-use omeka_db::rows::{CustomVocabRow, MergeWrite, TextValueRow, resource_type};
+use omeka_db::ids::{
+    CustomVocabId, ItemId, ItemSetId, MediaId, PropertyId, ResourceId, TemplateId,
+};
+use omeka_db::repos::{CustomVocabRepo, SettingRepo, TemplateRepo, ValueRewriteRepo};
+use omeka_db::rows::{CustomVocabRow, ImportResource, MergeWrite, TextValueRow, resource_type};
 use omeka_db::with_db;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
@@ -39,7 +41,6 @@ use crate::read::query::media_visibility;
 use crate::read::response::serialize;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::routes::Operation;
-use crate::write::fulltext;
 
 /// The property a tag is stored on.
 pub const TAG_PROPERTY: &str = "dcterms:subject";
@@ -323,7 +324,6 @@ async fn merge_once(api: &Api<'_>, scope: Scope, bytes: &[u8]) -> Result<ApiResp
     if body.dry_run || (plan.changed.is_empty() && list_terms.is_none() && list_states.is_none()) {
         return Ok(ApiResponse::document(serialize(&answer)?));
     }
-    let resources: Vec<ResourceId> = plan.changed.iter().copied().collect();
     with_db!(api.pool(), |db| ValueRewriteRepo::new(db)
         .merge(
             &MergeWrite {
@@ -333,7 +333,7 @@ async fn merge_once(api: &Api<'_>, scope: Scope, bytes: &[u8]) -> Result<ApiResp
                 delete: plan.delete,
                 list_terms,
                 list_states,
-                resources: resources.clone(),
+                resources: by_kind(&rows, &plan.changed),
                 default_title_property: api.catalog().property_id("dcterms:title"),
                 terms_read,
             },
@@ -347,7 +347,6 @@ async fn merge_once(api: &Api<'_>, scope: Scope, bytes: &[u8]) -> Result<ApiResp
             Merged::Refused(db_error(error))
         }
     })?;
-    reindex(api, &rows, &resources).await?;
     Ok(ApiResponse::document(serialize(&answer)?))
 }
 
@@ -392,31 +391,21 @@ fn words_of(row: &CustomVocabRow) -> Option<Vec<String>> {
     }
 }
 
-/// Bring the search index up to date for each changed resource (`Module::saveFulltext`); a
-/// media's text is part of its item's, so the item follows.
-async fn reindex(
-    api: &Api<'_>,
-    rows: &[TextValueRow],
-    changed: &[ResourceId],
-) -> Result<(), ApiError> {
+/// The changed resources, each as the kind it is, in id order.
+fn by_kind(rows: &[TextValueRow], changed: &BTreeSet<ResourceId>) -> Vec<ImportResource> {
     let kinds: BTreeMap<ResourceId, &str> = rows
         .iter()
         .map(|row| (row.resource_id, row.resource_type.as_str()))
         .collect();
-    for id in changed {
-        let Some(kind) = kinds.get(id).copied().and_then(adapter_of) else {
-            continue;
-        };
-        fulltext::reindex(api, kind, *id).await?;
-        if kind == "media"
-            && let Some(media) =
-                with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(id.0)).await)
-                    .map_err(db_error)?
-        {
-            fulltext::reindex(api, "items", ResourceId(media.item_id.0)).await?;
-        }
-    }
-    Ok(())
+    changed
+        .iter()
+        .filter_map(|id| match *kinds.get(id)? {
+            resource_type::ITEM => Some(ImportResource::Item(ItemId(id.0))),
+            resource_type::ITEM_SET => Some(ImportResource::ItemSet(ItemSetId(id.0))),
+            resource_type::MEDIA => Some(ImportResource::Media(MediaId(id.0))),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]

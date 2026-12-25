@@ -6,21 +6,29 @@
 //! row leaves no list, value or template row half changed. Each statement re-checks the type it
 //! expects, so a value another writer changed after the read is left as that writer left it.
 
-use serde_json::Value;
-use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
+use std::collections::{BTreeMap, HashMap};
 
+use serde_json::Value;
+use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Transaction, Type};
+
+use super::import_writes::ImportWrites;
 use super::item_history::{images_before, record_each};
 use super::media_item::{Rows, push_item_seen};
 use super::resource_reads::push_visibility;
 use super::resources::touch_modified;
-use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text};
+use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text, new_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{CustomVocabId, PropertyId, TemplateId};
+use crate::ids::{CustomVocabId, ItemId, PropertyId, ResourceId, TemplateId};
 use crate::rows::{
-    HistoryStamp, MergeWrite, PromoteList, PromoteWrite, PublicationTarget, TextValueRow,
-    resource_type,
+    HistoryStamp, ImportResource, MergeWrite, PromoteList, PromoteWrite, PublicationTarget,
+    TextValueRow, ValueRow, resource_type,
 };
+use crate::time;
+
+/// How many records a merge reads the values of in one statement. Read for each record and each
+/// file, they would be most of the statements under the write lock.
+const RECORDS_PER_READ: usize = 200;
 
 /// Bulk rewrites over `value`.
 pub struct ValueRewriteRepo<'a, DB: Backend = Sqlite> {
@@ -143,11 +151,25 @@ where
         Ok(list)
     }
 
-    /// Write one merge. Each item it changes gains a history entry under `stamp`.
+    /// Write one merge with its search rows. Each item it changes gains a history entry under
+    /// `stamp`.
     pub async fn merge(&self, write: &MergeWrite, stamp: &HistoryStamp) -> Result<(), DbError> {
         let table = DB::quote_identifier("value");
-        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        let before = images_before::<DB>(&mut tx, &write.resources).await?;
+        // By id, so two merges take their row locks in one order.
+        let mut indexed: BTreeMap<_, _> = write.resources.iter().map(|t| (t.id(), *t)).collect();
+        for item in self.items_of_media(&write.resources).await? {
+            indexed.insert(item.as_resource(), ImportResource::Item(item));
+        }
+        let mut tx = self.begin_locked(&indexed).await?;
+        let resources: Vec<_> = write.resources.iter().map(|target| target.id()).collect();
+        let changing: Vec<_> = write.rewrite.iter().chain(&write.delete).copied().collect();
+        let mut touched: HashMap<ResourceId, Vec<ValueRow>> = HashMap::new();
+        for value in ImportWrites::<DB>::new(&mut tx)
+            .values_where("id", &changing)
+            .await?
+        {
+            touched.entry(value.resource_id).or_default().push(value);
+        }
         if let (Some((list, _)), Some(read)) = (&write.list_terms, &write.terms_read) {
             check_terms::<DB>(&mut tx, *list, read.as_ref()).await?;
         }
@@ -181,19 +203,94 @@ where
             .execute(&mut *tx)
             .await?;
         }
-        retitle::<DB>(&mut tx, &write.resources, write.default_title_property).await?;
-        record_each::<DB>(&mut tx, &before, stamp).await?;
-        touch_modified::<DB>(&mut tx, &write.resources).await?;
+        retitle::<DB>(&mut tx, &resources, write.default_title_property).await?;
+        // The search rows commit with the values: a merge that stops leaves neither.
+        let mut writes = ImportWrites::<DB>::new(&mut tx);
+        let indexed: Vec<_> = indexed.into_values().collect();
+        for targets in indexed.chunks(RECORDS_PER_READ) {
+            let mut read = writes.values_for_rows(targets).await?;
+            for target in targets {
+                if let ImportResource::Item(item) = target
+                    && let Some(old) = touched.remove(&target.id())
+                {
+                    let new = read.get(&target.id()).map_or(&[][..], Vec::as_slice);
+                    writes.record_values(*item, old, new, stamp).await?;
+                }
+                writes.index_row_from(*target, &mut read).await?;
+            }
+        }
         tx.commit().await?;
         Ok(())
     }
+
+    /// Begin the merge's transaction with every record of `indexed` locked. A save that links two
+    /// of them can hold one and wait for another; the engine then ends one of the two writes, and
+    /// a merge that holds only locks begins again.
+    async fn begin_locked(
+        &self,
+        indexed: &BTreeMap<ResourceId, ImportResource>,
+    ) -> Result<Transaction<'a, DB>, DbError> {
+        const ATTEMPTS: usize = 10;
+        let mut attempt = 1;
+        loop {
+            let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+            match lock_resources::<DB>(&mut tx, indexed.keys()).await {
+                Ok(()) => return Ok(tx),
+                Err(error) if error.is_deadlock() && attempt < ATTEMPTS => attempt += 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// The items whose search rows hold the text of the media among `resources`. Read before the
+    /// write lock: a media never moves to another item.
+    async fn items_of_media(&self, resources: &[ImportResource]) -> Result<Vec<ItemId>, DbError> {
+        let mut items = Vec::new();
+        for target in resources {
+            let ImportResource::Media(media) = target else {
+                continue;
+            };
+            let item: Option<i64> = sqlx::query_scalar("SELECT item_id FROM media WHERE id = ?")
+                .bind(bind_id(*media))
+                .fetch_optional(self.pool)
+                .await?;
+            items.extend(item.map(new_id).transpose()?.map(ItemId));
+        }
+        Ok(items)
+    }
 }
 
-/// `ResourceTitleHydrator`: each resource's title becomes the first non-empty text of its title
-/// property, or of `default_title_property` when its template names none.
+/// Lock each resource's row, before the first plain read: MySQL and MariaDB answer every plain read
+/// of a transaction as of its first one, so a save that ends between that read and a later lock
+/// would be missing from the history and the search rows. SQLite holds its one lock already.
+async fn lock_resources<DB: Backend>(
+    conn: &mut DB::Connection,
+    resources: impl Iterator<Item = &ResourceId>,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    if DB::for_update().is_empty() {
+        return Ok(());
+    }
+    let sql = format!("SELECT id FROM resource WHERE id = ?{}", DB::for_update());
+    for resource in resources {
+        sqlx::query(&sql)
+            .bind(bind_id(*resource))
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// `ResourceTitleHydrator` and `updateTimestamps`: each resource's title becomes the first non-empty
+/// text of its title property, or of `default_title_property` when its template names none, and its
+/// `modified` moves to now.
 async fn retitle<DB: Backend>(
     conn: &mut DB::Connection,
-    resources: &[crate::ids::ResourceId],
+    resources: &[ResourceId],
     default_title_property: Option<PropertyId>,
 ) -> Result<(), DbError>
 where
@@ -201,11 +298,14 @@ where
     for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
 {
     let sql = retitle_statement::<DB>();
+    let now = time::format(time::now());
     for resource in resources {
         sqlx::query(&sql)
             .bind(bind_opt_id(default_title_property))
+            .bind(now.clone())
             .bind(bind_id(*resource))
             .execute(&mut *conn)
             .await?;
@@ -225,7 +325,8 @@ pub(super) fn retitle_statement<DB: Backend>() -> String {
                    (SELECT t.title_property_id FROM resource_template t
                     WHERE t.id = resource.resource_template_id), ?)
                AND v.value IS NOT NULL AND v.value <> '' AND v.value_resource_id IS NULL
-             ORDER BY v.id LIMIT 1)
+             ORDER BY v.id LIMIT 1),
+             modified = ?
          WHERE id = ?"
     )
 }

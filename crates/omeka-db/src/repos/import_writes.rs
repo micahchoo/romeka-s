@@ -14,6 +14,7 @@ use std::collections::HashSet;
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Sqlite, Transaction, Type};
 
+use super::relations::push_ids;
 use super::resources::update_resource_columns;
 use super::values::insert_value;
 use super::{ItemRepo, ItemSetRepo, MediaRepo, Statement, bind_id, bind_opt_id};
@@ -322,11 +323,31 @@ where
 
     /// A resource's values in upstream's order.
     pub(super) async fn values_of(&mut self, id: ResourceId) -> Result<Vec<ValueRow>, DbError> {
-        let rows = sqlx::query("SELECT * FROM value WHERE resource_id = ? ORDER BY id")
-            .bind(bind_id(id))
-            .fetch_all(&mut *self.conn)
-            .await?;
-        rows.iter().map(ValueRow::from_db_row::<DB>).collect()
+        self.values_where("resource_id", &[id]).await
+    }
+
+    /// The values whose `column` is one of `ids`, each resource's in upstream's order.
+    pub(super) async fn values_where(
+        &mut self,
+        column: &'static str,
+        ids: &[impl Copy + Into<u64>],
+    ) -> Result<Vec<ValueRow>, DbError> {
+        const IDS_PER_STATEMENT: usize = 500;
+        let mut values = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let mut statement =
+                Statement::<DB>::new(&format!("SELECT * FROM value WHERE {column} IN ("));
+            push_ids(&mut statement, chunk)?;
+            statement.push(") ORDER BY resource_id, id");
+            let (sql, arguments) = statement.into_parts();
+            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+                .fetch_all(&mut *self.conn)
+                .await?;
+            for row in &rows {
+                values.push(ValueRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(values)
     }
 
     pub(super) async fn insert_values(

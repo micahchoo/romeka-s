@@ -12,8 +12,10 @@ use super::{bind_id, bind_opt_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ItemId, ResourceId};
-use crate::rows::item_history::{changes_json, diff, fold};
-use crate::rows::{BeforeImage, HistoryEntryRow, HistoryStamp, ImportResource};
+use crate::rows::item_history::{changes_json, diff, fold, value_changes};
+use crate::rows::{
+    BeforeImage, FieldChange, HistoryEntryRow, HistoryStamp, ImportResource, ValueRow,
+};
 use crate::time;
 
 impl<DB: Backend> ImportWrites<'_, DB>
@@ -47,7 +49,44 @@ where
         let Some(after) = self.before_image(ImportResource::Item(item)).await? else {
             return Ok(false);
         };
-        let changes = diff(before, &after);
+        self.record_changes(item, diff(before, &after), stamp).await
+    }
+
+    /// [`Self::record_history`] for a write that rewrote or deleted some values of `item` and
+    /// changed nothing else: `touched` are those values as they were, `after` all values as they
+    /// are.
+    pub(super) async fn record_values(
+        &mut self,
+        item: ItemId,
+        touched: Vec<ValueRow>,
+        after: &[ValueRow],
+        stamp: &HistoryStamp,
+    ) -> Result<bool, DbError> {
+        let after: Vec<ValueRow> = after
+            .iter()
+            .filter(|row| touched.iter().any(|old| old.property_id == row.property_id))
+            .cloned()
+            .collect();
+        let mut before = touched;
+        for row in &after {
+            if before.iter().all(|old| old.id != row.id) {
+                before.push(row.clone());
+            }
+        }
+        before.sort_by_key(|row| row.id);
+        let before = self.images_of(before).await?;
+        let after = self.images_of(after).await?;
+        self.record_changes(item, value_changes(&before, &after), stamp)
+            .await
+    }
+
+    /// Store one entry of `changes`. No changes, no entry.
+    async fn record_changes(
+        &mut self,
+        item: ItemId,
+        changes: Vec<FieldChange>,
+        stamp: &HistoryStamp,
+    ) -> Result<bool, DbError> {
         if changes.is_empty() {
             return Ok(false);
         }
