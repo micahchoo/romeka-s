@@ -43,16 +43,28 @@ pub(crate) fn router() -> Router<AppState> {
 /// server runs it at start and after each read of the recent list.
 pub async fn purge_due_trash(pool: &DbPool, store: &dyn Store) {
     match bulk::purge(pool, store, PurgeScope::Due).await {
-        Ok(purged) if purged != Purged::default() => {
-            tracing::info!(
-                runs = purged.runs,
-                items = purged.items,
-                media = purged.media,
-                item_sets = purged.item_sets,
-                "emptied due bulk trash"
-            );
+        Ok(purged) => {
+            if let Some(reason) = &purged.first_failure {
+                tracing::warn!(
+                    failed = purged.failed,
+                    "cannot empty all of the bulk trash, the next purge tries again: {reason}"
+                );
+            }
+            let emptied = Purged {
+                failed: 0,
+                first_failure: None,
+                ..purged
+            };
+            if emptied != Purged::default() {
+                tracing::info!(
+                    runs = emptied.runs,
+                    items = emptied.items,
+                    media = emptied.media,
+                    item_sets = emptied.item_sets,
+                    "emptied due bulk trash"
+                );
+            }
         }
-        Ok(_) => {}
         Err(error) => tracing::warn!("cannot empty the bulk trash: {error}"),
     }
 }

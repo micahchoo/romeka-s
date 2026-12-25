@@ -512,4 +512,5 @@ says what that means for a compatibility claim.
 | The admin application answers 404 for everything | the static origin is not forwarding `/api` to the process |
 | The public site renders without styling | the origin is serving the SPA's `assets` files instead of forwarding `/assets/` to the process |
 | `/ready` answers 503 | the database is unreachable. `/health` still answers 200, because it touches no shared state |
+| The log says "cannot empty all of the bulk trash" | the store refused to delete a file of some records whose trash days are over. The line gives their number and the first reason. The purge emptied the others. Repair the file or its permissions. The next purge, at most an hour later, tries again |
 | `romeka serve` exits with an address error | the port is in use, or `--host` is not an address |
