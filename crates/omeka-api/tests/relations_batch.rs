@@ -16,6 +16,7 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use log::LevelFilter;
+use omeka_api::auth::Actor;
 use omeka_api::read::response::ApiResponse;
 use omeka_api::read::{Api, Params};
 use omeka_db::migrate;
@@ -184,6 +185,28 @@ async fn the_perf_dataset_page_runs_a_fixed_few_queries() {
         "the perf-shaped page should run seven queries"
     );
     eprintln!("perf shape: 1 row {one} queries, 25 rows {twenty_five} queries");
+    pool.close().await;
+}
+
+/// A caller that prints only titles reads the rows and the titles hidden from it, whatever the
+/// size of the set. The actor is an author: a role with `view-all` has no hidden title to ask for.
+#[tokio::test]
+async fn item_titles_run_two_queries_for_a_set_larger_than_a_page() {
+    let _gate = GATE.lock().await;
+    let pool = logged_pool().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let seed = seed_plain(&pool, 120).await;
+    let author = Actor::new(seed.user, "author");
+    let api = Api::load(&db, base(), author).await.unwrap();
+    let params = Params::parse(&format!("item_set_id={}", seed.item_set.0));
+
+    QUERIES.store(0, Ordering::Relaxed);
+    let titles = api.item_titles(&params).await.unwrap();
+    let count = QUERIES.load(Ordering::Relaxed);
+
+    let ids: Vec<_> = titles.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, seed.items);
+    assert_eq!(count, 2, "120 titles ran {count} queries");
     pool.close().await;
 }
 

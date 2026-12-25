@@ -208,27 +208,14 @@ async fn item_set_collection(
         return not_found();
     };
     let base = state.base.as_str();
-    let mut items = Vec::new();
-    for page in 1.. {
-        let params = Params::from_decoded(vec![
-            ("item_set_id".to_string(), id.to_string()),
-            ("per_page".to_string(), PAGE.to_string()),
-            ("page".to_string(), page.to_string()),
-        ]);
-        let Ok(answer) = api.search("items", &params).await else {
-            return crate::empty_internal_error();
-        };
-        let found: Vec<Value> = serde_json::from_str(&answer.body).unwrap_or_default();
-        let last = found.len() < PAGE;
-        for item in found {
-            if let Some(item_id) = item.get("o:id").and_then(Value::as_u64) {
-                items.push((format!("{base}/iiif/3/item/{item_id}/manifest"), item));
-            }
-        }
-        if last {
-            break;
-        }
-    }
+    let params = Params::from_decoded(vec![("item_set_id".to_string(), id.to_string())]);
+    let Ok(titles) = api.item_titles(&params).await else {
+        return crate::empty_internal_error();
+    };
+    let items: Vec<(String, Option<String>)> = titles
+        .into_iter()
+        .map(|(item, title)| (format!("{base}/iiif/3/item/{}/manifest", item.0), title))
+        .collect();
     let collection_id = format!("{base}/iiif/3/item-set/{id}/collection");
     document(&manifest::item_set_collection(
         &collection_id,
@@ -236,9 +223,6 @@ async fn item_set_collection(
         &items,
     ))
 }
-
-/// The search page size the collection reads with.
-const PAGE: usize = 100;
 
 /// The read surface for the request's session, or a visitor's when it has
 /// none. `None` only when the session store fails.
