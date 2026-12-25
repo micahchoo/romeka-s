@@ -43,6 +43,7 @@ use super::work::{Ground, Step, assignable, chunks, permitted};
 use crate::errors::ApiError;
 use crate::messages;
 use crate::read::Api;
+use crate::read::query::media_visibility;
 use crate::write::access::resource_entity;
 use crate::write::files::media_paths;
 use crate::write::fulltext;
@@ -197,12 +198,13 @@ async fn named(api: &Api<'_>, kind: TrashKind, ids: &[ItemId]) -> Result<Vec<Sel
     let mut selected = Vec::new();
     for id in ids {
         let found = match kind {
-            TrashKind::Media => {
-                with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(id)).await)?.map(|row| {
-                    let bytes = row.size.and_then(|size| u64::try_from(size).ok());
-                    (row.resource, bytes.unwrap_or(0))
-                })
-            }
+            TrashKind::Media => with_db!(api.pool(), |db| MediaRepo::new(db)
+                .get_visible(MediaId(id), media_visibility(api.actor()))
+                .await)?
+            .map(|row| {
+                let bytes = row.size.and_then(|size| u64::try_from(size).ok());
+                (row.resource, bytes.unwrap_or(0))
+            }),
             TrashKind::ItemSet | TrashKind::Item => {
                 with_db!(api.pool(), |db| ItemSetRepo::new(db)
                     .get(ItemSetId(id))

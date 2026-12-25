@@ -19,6 +19,7 @@ use sqlx::{Encode, Type};
 
 use super::Statement;
 use super::bind_id;
+use super::media_item::{Rows, bind_item_seen};
 use super::value_visibility::{bind_title_visible_by_set, bind_value_visibility};
 use super::work_filters::WorkFilters;
 use crate::DbError;
@@ -191,6 +192,8 @@ impl QueryFilter {
                 "NOT EXISTS (SELECT 1 FROM item_site WHERE item_site.item_id = resource.id)"
             });
         }
+        // The item is the row itself, which its list tests, so only the media's own half of its
+        // visibility is asked here.
         if let Some(has_media) = self.has_media {
             statement
                 .push(" AND ")
@@ -200,7 +203,7 @@ impl QueryFilter {
                        JOIN resource mr ON mr.id = media.id
                        WHERE media.item_id = resource.id",
                 );
-            self.push_media_visibility(statement, "mr")?;
+            push_row_visibility(statement, self.visibility, "mr")?;
             statement.push(")");
         }
         if let Some(kinds) = &self.has_media_kind {
@@ -209,7 +212,7 @@ impl QueryFilter {
                    JOIN resource mr ON mr.id = media.id
                    WHERE media.item_id = resource.id",
             );
-            self.push_media_visibility(statement, "mr")?;
+            push_row_visibility(statement, self.visibility, "mr")?;
             push_media_kind(statement, kinds)?;
             statement.push(")");
         }
@@ -265,20 +268,6 @@ impl QueryFilter {
             statement.push(")");
         }
         Ok(())
-    }
-
-    /// The visibility test on the alias that carries a media's `is_public` and
-    /// `owner_id`, mirroring the SQL visibility filter `ItemAdapter::buildQuery`
-    /// relies on.
-    pub(super) fn push_media_visibility<'q, DB: Backend>(
-        &self,
-        statement: &mut Statement<'q, DB>,
-        alias: &str,
-    ) -> Result<(), DbError>
-    where
-        for<'x> i64: Encode<'x, DB> + Type<DB>,
-    {
-        push_row_visibility(statement, self.visibility, alias)
     }
 
     /// The `value` table clause from the property rows.
@@ -506,11 +495,21 @@ where
     Ok(())
 }
 
-/// The linked record in [`push_predicate`], for [`push_row_visibility`]: a search uses its title only
-/// for a caller who may see that record, as upstream's `ResourceVisibilityFilter` does in a subquery
-/// too. The unary plus keeps SQLite off the index on `is_public`, which nearly every record matches.
-/// The lists pass their alias without it and keep their plans.
-const LINKED: &str = "+r2";
+/// The linked record in [`push_predicate`]: a search uses its title only for a caller who may see that
+/// record, as upstream's `ResourceVisibilityFilter` does in a subquery too, and for a media only when
+/// they may see its item, as the document that shows the link does. The unary plus keeps SQLite off
+/// the index on `is_public`, which nearly every record matches. The lists pass their alias without it
+/// and keep their plans.
+fn push_linked_seen<DB: Backend>(
+    statement: &mut Statement<'_, DB>,
+    visibility: MediaVisibility,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    push_row_visibility(statement, visibility, "+r2")?;
+    bind_item_seen(statement, visibility, "r2", Rows::List)
+}
 
 /// The predicate of one property row, inside its `IN` subquery.
 fn push_predicate<'q, DB: Backend>(
@@ -544,7 +543,7 @@ where
             statement
                 .push(" AND (v.value_resource_id IN (SELECT id FROM resource r2 WHERE r2.title = ");
             statement.bind(row.text.clone())?;
-            push_row_visibility(statement, visibility, LINKED)?;
+            push_linked_seen(statement, visibility)?;
             bind_title_visible_by_set(statement, visibility, "r2")?;
             statement.push(") OR v.value = ");
             statement.bind(row.text.clone())?;
@@ -560,7 +559,7 @@ where
             );
             statement.bind(pattern.clone())?;
             statement.push(escape);
-            push_row_visibility(statement, visibility, LINKED)?;
+            push_linked_seen(statement, visibility)?;
             bind_title_visible_by_set(statement, visibility, "r2")?;
             statement.push(") OR v.value LIKE ");
             statement.bind(pattern.clone())?;

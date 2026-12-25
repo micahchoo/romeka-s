@@ -14,6 +14,7 @@
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::media::{MEDIA_FROM, MEDIA_PROJECTION};
+use super::media_item::{Rows, bind_item_seen};
 use super::query::push_row_visibility;
 use super::resources::{ITEM_FROM, ITEM_PROJECTION, ITEM_SET_COLUMNS};
 use super::value_visibility::{bind_title_visible, bind_value_visibility, title_property};
@@ -70,20 +71,21 @@ where
         rows.iter().map(ItemSetRow::from_db_row::<DB>).collect()
     }
 
-    /// The media with these ids, in no particular order.
-    pub async fn media(&self, ids: &[MediaId]) -> Result<Vec<MediaRow>, DbError> {
-        let rows = self
-            .rows_in(
-                &format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id IN ("),
-                ")",
-                ids.iter().copied().map(bind_id),
-            )
-            .await?;
+    /// The media with these ids that `visibility` sees, in no particular order
+    /// (`MediaRepo::get_visible` for many).
+    pub async fn media(
+        &self,
+        ids: &[MediaId],
+        visibility: MediaVisibility,
+    ) -> Result<Vec<MediaRow>, DbError> {
+        let head = format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id IN (");
+        let ids = ids.iter().copied().map(bind_id);
+        let rows = self.seen_rows_in(&head, ids, visibility).await?;
         rows.iter().map(MediaRow::from_db_row::<DB>).collect()
     }
 
     /// The first media of each item, by position then id, that `visibility` may see. An item
-    /// without one is absent.
+    /// without one is absent. `visibility` sees the items: only the media are tested.
     ///
     /// The database picks it, because reading every file of a page of albums to keep one each
     /// holds them all in memory.
@@ -273,6 +275,20 @@ where
         rows.iter().map(ResourceRow::from_db_row::<DB>).collect()
     }
 
+    /// [`Self::resources`] cut to the rows `visibility` sees: each is public or the caller's own,
+    /// and so is the item of a media.
+    pub async fn visible_resources(
+        &self,
+        ids: &[ResourceId],
+        visibility: MediaVisibility,
+    ) -> Result<Vec<ResourceRow>, DbError> {
+        let ids = ids.iter().copied().map(bind_id);
+        let rows = self
+            .seen_rows_in("SELECT * FROM resource WHERE id IN (", ids, visibility)
+            .await?;
+        rows.iter().map(ResourceRow::from_db_row::<DB>).collect()
+    }
+
     /// The title each resource shows to `visibility` where its stored `title` came from a value
     /// `visibility` may not see: the first non-empty value of the title property it may see, or
     /// `None`. A resource whose stored title the caller may see is absent.
@@ -336,6 +352,31 @@ where
                 ))
             })
             .collect()
+    }
+
+    /// Run `head`, the ids as a `?` list, then the test of who sees each `resource` row and, for a
+    /// media, its item. No ids, no statement.
+    async fn seen_rows_in(
+        &self,
+        head: &str,
+        ids: impl ExactSizeIterator<Item = i64>,
+        visibility: MediaVisibility,
+    ) -> Result<Vec<DB::Row>, DbError> {
+        if ids.len() == 0 {
+            return Ok(Vec::new());
+        }
+        let mut statement = Statement::<DB>::new(head);
+        for (index, id) in ids.enumerate() {
+            if index > 0 {
+                statement.push(", ");
+            }
+            statement.bind(id)?;
+        }
+        statement.push(")");
+        push_row_visibility(&mut statement, visibility, "resource")?;
+        bind_item_seen(&mut statement, visibility, "resource", Rows::Named)?;
+        let (sql, arguments) = statement.into_parts();
+        fetch_rows(&sql, arguments, self.pool).await
     }
 
     /// Run `head`, the ids as a `?` list, then `tail`. No ids, no statement.

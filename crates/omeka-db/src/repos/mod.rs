@@ -43,6 +43,7 @@ mod media;
 mod media_annotations;
 mod media_derivatives;
 mod media_extents;
+mod media_item;
 mod modules;
 mod page_versions;
 mod passwords;

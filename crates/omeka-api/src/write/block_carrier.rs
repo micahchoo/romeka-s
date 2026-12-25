@@ -113,18 +113,13 @@ async fn public_media(
     let mut found = Vec::new();
     for id in romeka::media_refs(layout, carrier) {
         let row = with_db!(api.pool(), |db| MediaRepo::new(db)
-            .get(omeka_db::ids::MediaId(id.get()))
+            .get_visible(
+                omeka_db::ids::MediaId(id.get()),
+                omeka_db::repos::MediaVisibility::Actor(None)
+            )
             .await)
         .map_err(db_error)?;
-        let Some(row) = row else {
-            continue;
-        };
-        let item_public = with_db!(api.pool(), |db| ItemRepo::new(db).get(row.item_id).await)
-            .map_err(db_error)?
-            .is_some_and(|item| item.resource.is_public);
-        if row.resource.is_public && item_public {
-            found.push((id, row));
-        }
+        found.extend(row.map(|row| (id, row)));
     }
     Ok(found)
 }
@@ -367,11 +362,15 @@ async fn plain_item(
 async fn main_image(api: &Api<'_>, row: &ItemRow) -> Result<Option<PlainImage>, ApiError> {
     let primary = match row.primary_media_id {
         Some(id) => {
-            with_db!(api.pool(), |db| MediaRepo::new(db).get(id).await).map_err(db_error)?
+            // The stored primary media can belong to another item.
+            with_db!(api.pool(), |db| MediaRepo::new(db)
+                .get_visible(id, omeka_db::repos::MediaVisibility::Actor(None))
+                .await)
+            .map_err(db_error)?
         }
         None => None,
     };
-    let media = match primary.filter(|media| media.resource.is_public) {
+    let media = match primary {
         Some(media) => Some(media),
         None => with_db!(api.pool(), |db| MediaRepo::new(db)
             .list(

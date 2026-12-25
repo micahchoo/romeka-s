@@ -10,8 +10,10 @@ use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::item_history::{images_before, record_each};
+use super::media_item::{Rows, push_item_seen};
+use super::resource_reads::push_visibility;
 use super::resources::touch_modified;
-use super::{bind_id, bind_opt_id, insert_id, json_text};
+use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{CustomVocabId, PropertyId, TemplateId};
@@ -45,33 +47,39 @@ where
     }
 
     /// Every text value of this type on an item, item set or media, optionally of one property,
-    /// in value id order. A URI or resource value of the type is not text and is left out.
+    /// that `visibility` sees, in value id order. A URI or resource value of the type is not text and is left out.
     pub async fn text_values(
         &self,
         of_type: &str,
         property: Option<PropertyId>,
+        visibility: MediaVisibility,
     ) -> Result<Vec<TextValueRow>, DbError> {
-        let sql = format!(
+        let mut sql = format!(
             "SELECT v.id, v.resource_id, v.property_id, v.type, v.lang, v.value, v.is_public,
                     v.value_annotation_id, r.resource_type, r.owner_id,
                     r.is_public AS resource_is_public, r.resource_template_id
              FROM {} v JOIN resource r ON r.id = v.resource_id
              WHERE v.type = ? AND (? IS NULL OR v.property_id = ?)
                AND v.value IS NOT NULL AND v.uri IS NULL AND v.value_resource_id IS NULL
-               AND r.resource_type IN (?, ?, ?)
-             ORDER BY v.id",
+               AND r.resource_type IN (?, ?, ?)",
             DB::quote_identifier("value")
         );
+        let mut binds = Vec::new();
+        push_visibility(&mut sql, &mut binds, visibility, "r");
+        push_item_seen(&mut sql, &mut binds, visibility, "r", Rows::List);
+        sql.push_str(" ORDER BY v.id");
         let property = bind_opt_id(property);
-        let rows = sqlx::query(&sql)
+        let mut query = sqlx::query(&sql)
             .bind(of_type)
             .bind(property)
             .bind(property)
             .bind(resource_type::ITEM)
             .bind(resource_type::ITEM_SET)
-            .bind(resource_type::MEDIA)
-            .fetch_all(self.pool)
-            .await?;
+            .bind(resource_type::MEDIA);
+        for bind in binds {
+            query = query.bind(bind);
+        }
+        let rows = query.fetch_all(self.pool).await?;
         rows.iter().map(TextValueRow::from_db_row::<DB>).collect()
     }
 

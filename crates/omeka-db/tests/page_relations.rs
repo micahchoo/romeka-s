@@ -252,7 +252,13 @@ on_both!(an_empty_id_list_reads_nothing, |pool| {
     assert!(reads.sites_of_items(&no_items).await.unwrap().is_empty());
     assert!(reads.items(&no_items).await.unwrap().is_empty());
     assert!(reads.item_sets(&no_sets).await.unwrap().is_empty());
-    assert!(reads.media(&[]).await.unwrap().is_empty());
+    assert!(
+        reads
+            .media(&[], MediaVisibility::All)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let first = reads.first_media_of_items(&no_items, MediaVisibility::All);
     assert!(first.await.unwrap().is_empty());
     assert!(reads.first_items(&no_sets).await.unwrap().is_empty());

@@ -87,7 +87,7 @@ test('the site check counts an unwritten block and a private featured item, and 
   await expectClean(diagnostics, 'site check');
 });
 
-test('on a private site the check says so first, and counts a media list of a private item', async ({
+test('on a private site the check says so first, and a media list of private items alone shows nothing', async ({
   page,
   request,
   diagnostics,
@@ -97,17 +97,19 @@ test('on a private site the check says so first, and counts a media list of a pr
       data: { 'o:title': 'E2E private check', 'o:slug': 'e2e-check-private', 'o:theme': 'default', 'o:is_public': false },
     }),
   );
-  // A private item on the site, holding one public media: the public site lists the media, but a
-  // visitor can open neither its file nor its item.
-  await idOf(
-    await request.post('/api/items', {
-      data: {
-        'o:is_public': false,
-        'o:site': [{ 'o:id': site }],
-        'o:media': [{ 'o:ingester': 'html', html: '<p>A note</p>', 'o:is_public': true }],
-      },
-    }),
-  );
+  // An item on the site, holding one public media. A visitor sees the media only when they see the
+  // item, so a media list shows them nothing while every item on the site is private.
+  const addNote = async (itemIsPublic: boolean): Promise<number> =>
+    idOf(
+      await request.post('/api/items', {
+        data: {
+          'o:is_public': itemIsPublic,
+          'o:site': [{ 'o:id': site }],
+          'o:media': [{ 'o:ingester': 'html', html: '<p>A note</p>', 'o:is_public': true }],
+        },
+      }),
+    );
+  await addNote(false);
   await idOf(
     await request.post('/api/site_pages', {
       data: {
@@ -130,14 +132,22 @@ test('on a private site the check says so first, and counts a media list of a pr
     `#/sites/${String(site)}/settings`,
   );
   await expect(check.getByText('Once the site is public, visitors meet these:')).toBeVisible();
-  const hidden = check
-    .getByRole('listitem')
-    .filter({ hasText: '1 block points to private items or media, on 1 public page' });
-  await expect(hidden.getByRole('link', { name: 'Notes' })).toBeVisible();
-  // The media list shows a visitor one media, so it is not among the lists that show nothing.
-  await expect(
-    check.getByRole('listitem').filter({ hasText: /shows? nothing to visitors/ }).getByRole('link', { name: 'Notes' }),
-  ).toHaveCount(0);
+  const empty = check.getByRole('listitem').filter({ hasText: /shows? nothing to visitors/ });
+  const pointing = check.getByRole('listitem').filter({ hasText: /points? to private items or media/ });
+  // The starter Welcome page lists the site's items, and its only item is private too.
+  await expect(empty).toContainText('2 lists show nothing to visitors, on 2 public pages');
+  await expect(empty.getByRole('link')).toHaveText(['Welcome', 'Notes']);
+  // The block names no private record: it is a list with nothing in it.
+  await expect(pointing).toHaveCount(0);
+
+  // With one media of a public item each list shows something, so neither line is due.
+  await addNote(true);
+  await page.reload();
+  await page.getByRole('button', { name: 'Check this site' }).click();
+  await expect(first).toContainText('This site is private: visitors see none of it.');
+  await expect(check.getByText('Once the site is public, visitors meet these:')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(pointing).toHaveCount(0);
   await expectClean(diagnostics, 'site check on a private site');
 });
 

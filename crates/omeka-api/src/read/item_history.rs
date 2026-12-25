@@ -28,6 +28,7 @@ use omeka_db::with_db;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use super::query::media_visibility;
 use super::response::{ApiResponse, serialize};
 use super::{Api, db_error, not_found, parse_id};
 use crate::auth::Actor;
@@ -231,13 +232,13 @@ impl Names {
         }
         let ids: Vec<ResourceId> = resources.into_iter().collect();
         if !ids.is_empty() {
-            for row in with_db!(api.pool(), |db| RelationRepo::new(db).resources(&ids).await)
-                .map_err(db_error)?
+            for row in with_db!(api.pool(), |db| RelationRepo::new(db)
+                .visible_resources(&ids, media_visibility(api.actor()))
+                .await)
+            .map_err(db_error)?
             {
                 sets.remove(&row.id.0);
-                if api.sees(row.is_public, row.owner_id) {
-                    names.resources.insert(row.id.0, row.title);
-                }
+                names.resources.insert(row.id.0, row.title);
             }
         }
         names.gone_sets = gone_sets(api, sets).await?;

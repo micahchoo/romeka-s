@@ -15,8 +15,8 @@ use omeka_db::DbError;
 use omeka_db::ids::{ImportId, UserId};
 use omeka_db::repos::{
     ClassFilter, ClassRepo, ImportResourceRepo, ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo,
-    MediaFilter, MediaRepo, Paging, PropertyFilter, PropertyRepo, RelationRepo, TemplateRepo,
-    UserFilter, UserRepo, ValueRewriteRepo, VocabularyFilter, VocabularyRepo,
+    MediaFilter, MediaRepo, MediaVisibility, Paging, PropertyFilter, PropertyRepo, RelationRepo,
+    TemplateRepo, UserFilter, UserRepo, ValueRewriteRepo, VocabularyFilter, VocabularyRepo,
 };
 use omeka_db::rows::{ImportChange, ImportTarget, resource_type};
 use omeka_media::validation::FileValidation;
@@ -214,7 +214,10 @@ where
         if !wanted.contains(term) {
             continue;
         }
-        for value in rewrites.text_values("literal", Some(*property)).await? {
+        for value in rewrites
+            .text_values("literal", Some(*property), MediaVisibility::All)
+            .await?
+        {
             let id = raw(value.resource_id.0);
             let kind = match value.resource_type.as_str() {
                 resource_type::ITEM => resource_type::ITEM,
