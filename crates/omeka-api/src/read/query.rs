@@ -30,6 +30,28 @@ use super::{Api, db_error};
 use crate::auth::Actor;
 use crate::errors::ApiError;
 
+/// The most property conditions a search that arrives in a URL may hold.
+pub const MAX_PROPERTY_CONDITIONS: usize = 40;
+
+/// Whether a request's search holds no more than [`MAX_PROPERTY_CONDITIONS`]. Rows the search
+/// drops (no type, no text) do not count, because a form sends its empty rows too, and neither
+/// does `search`. How the rows are joined makes no difference.
+///
+/// The doors for a query that came in a URL ask this. [`SearchQuery::parse`] does not, because a
+/// stored query (a page block, an item pool) reads through it: refusing one would take down a
+/// public page, or fail an item create after the item is written.
+#[must_use]
+pub fn within_condition_limit(params: &Params) -> bool {
+    // Whether a row counts does not depend on the property it names, so no term is resolved.
+    let catalog = Catalog::default();
+    params
+        .rows("property")
+        .iter()
+        .filter(|row| property_row(row, &catalog).is_some())
+        .count()
+        <= MAX_PROPERTY_CONDITIONS
+}
+
 /// The media visibility one request's actor has, for the `has_media` test.
 ///
 /// `ItemAdapter::buildQuery` counts only the media the SQL visibility filter

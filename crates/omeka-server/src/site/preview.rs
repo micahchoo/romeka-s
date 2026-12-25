@@ -152,7 +152,9 @@ pub(crate) async fn run(
     {
         Ok(Outcome::Html(html)) => html_response(html),
         // The frame renders a page; a redirect or a file here would be a bug.
-        Ok(Outcome::Redirect(_) | Outcome::File(_)) => crate::empty_internal_error(),
+        Ok(Outcome::Redirect(_) | Outcome::File(_) | Outcome::Refused(_)) => {
+            crate::empty_internal_error()
+        }
         Ok(Outcome::NotFound(_)) | Err(SiteError::NotFound) => not_found(),
         Err(SiteError::Internal(_) | SiteError::Storage(_)) => crate::empty_internal_error(),
     }
@@ -212,7 +214,9 @@ async fn run_resource(
     .await
     {
         Ok(Outcome::Html(html)) => html_response(html),
-        Ok(Outcome::Redirect(_) | Outcome::File(_)) => crate::empty_internal_error(),
+        Ok(Outcome::Redirect(_) | Outcome::File(_) | Outcome::Refused(_)) => {
+            crate::empty_internal_error()
+        }
         Ok(Outcome::NotFound(_)) | Err(SiteError::NotFound) => not_found(),
         Err(SiteError::Internal(_) | SiteError::Storage(_)) => crate::empty_internal_error(),
     }
