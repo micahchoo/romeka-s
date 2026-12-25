@@ -6,7 +6,7 @@
 #
 # The run uses its own compose project, its own volumes and a private env file,
 # so it never touches a deployment running beside it, and it leaves nothing
-# behind. It builds the image, so it is the check CI runs.
+# behind. CI does not run it: run it by hand before a deployment.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -22,7 +22,8 @@ HEALTH_TIMEOUT=300
 free_port() {
     local port
     for _ in $(seq 1 50); do
-        port=$(( (RANDOM % 40000) + 20000 ))
+        # Below 32768, where the kernel's own range starts: its closed connections hold ports this probe cannot see.
+        port=$(( (RANDOM % 12000) + 20000 ))
         if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
             printf '%s' "$port"
             return 0
@@ -40,6 +41,7 @@ done
 base="https://localhost:$https_port"
 
 env_file="$(mktemp)"
+work="$(mktemp -d)"
 compose() {
     docker compose --project-name "$PROJECT" --env-file "$env_file" "$@"
 }
@@ -47,6 +49,7 @@ compose() {
 cleanup() {
     compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     rm -f "$env_file"
+    rm -rf "$work"
 }
 trap cleanup EXIT
 
@@ -139,15 +142,19 @@ case "$theme_cache" in
 esac
 echo "caching:  the bundle is immutable, the theme's style sheet is not"
 
-# The store is a volume the server wrote; the origin serves it as files and
-# never falls back to the SPA shell for it.
+# The origin serves a store file only when the server names a media or an asset
+# that owns it. A file with no record is a 404, and so is a missing one; neither
+# falls back to the SPA shell.
 compose run --rm --no-deps --entrypoint /bin/sh romeka \
     -c 'mkdir -p "$ROMEKA_STORE/original" && printf smoke > "$ROMEKA_STORE/original/smoke.txt"'
-stored="$(get "$base/files/original/smoke.txt")"
-[ "$stored" = "smoke" ] || fail "the store answered: $stored"
+loose="$(get --output "$work/loose" --write-out '%{http_code}' "$base/files/original/smoke.txt")"
+[ "$loose" = "404" ] || fail "a store file with no record answered $loose"
+if grep -q -e smoke -e 'id="root"' "$work/loose"; then
+    fail "the 404 for a store file with no record carries the file or the app shell"
+fi
 missing="$(code "$base/files/original/missing.txt")"
 [ "$missing" = "404" ] || fail "a missing store file answered $missing"
-echo "store:    /files/original/smoke.txt  $stored, a miss is $missing"
+echo "store:    a file with no record is $loose, a miss is $missing"
 
 headers="$(get --dump-header - --output /dev/null \
     --request POST --header 'content-type: application/json' \
@@ -168,6 +175,42 @@ case "$identified" in
 esac
 echo "sign-in:  $status, a Secure session cookie, @id on $base"
 
+# A file the server stored itself. This runs before the logout below, which ends
+# the session it needs.
+printf 'smoke upload\nsecond line\n' > "$work/upload.txt"
+item="$(get --request POST --header "Origin: $base" --header "Cookie: $cookie" \
+    --form-string 'data={"o:is_public":true,"o:media":[{"o:ingester":"upload","file_index":0,"o:is_public":true}]}' \
+    --form "file=@$work/upload.txt;type=text/plain" \
+    "$base/api/items")"
+item_url="$(printf '%s' "$item" | grep -o "$base/api/items/[0-9]*" | head -n 1 || true)"
+media_url="$(printf '%s' "$item" | grep -o "$base/api/media/[0-9]*" | head -n 1 || true)"
+[ -n "$item_url" ] && [ -n "$media_url" ] \
+    || fail "the upload made no item with a media: $(printf '%s' "$item" | head -c 400)"
+file_url="$(get "$media_url" | sed -n 's/.*"o:original_url":"\([^"]*\)".*/\1/p')"
+case "$file_url" in
+    "$base/files/original/"*) ;;
+    *) fail "the media's original is not on the public origin: '$file_url'" ;;
+esac
+
+# Status of the file for one caller, with the body left in $work/read.
+read_file() {
+    get --output "$work/read" --write-out '%{http_code}' "$@" "$file_url"
+}
+public="$(read_file)"
+[ "$public" = "200" ] || fail "a visitor's read of a public file answered $public"
+cmp "$work/upload.txt" "$work/read" || fail "a public file came back with other bytes"
+
+hidden="$(code --request PATCH --header "Origin: $base" --header "Cookie: $cookie" \
+    --header 'content-type: application/json' --data '{"o:is_public":false}' "$item_url")"
+[ "$hidden" = "200" ] || fail "making the item private answered $hidden"
+# 403, not 404: the server says 404 only for a file that no record owns.
+visitor="$(read_file)"
+[ "$visitor" = "403" ] || fail "a visitor's read of a private file answered $visitor"
+owner="$(read_file --header "Cookie: $cookie")"
+[ "$owner" = "200" ] || fail "the owner's read of a private file answered $owner"
+cmp "$work/upload.txt" "$work/read" || fail "a private file came back to its owner with other bytes"
+echo "files:    an uploaded file is $public to a visitor; private, it is $visitor to a visitor and $owner to its owner"
+
 # The cookie write the browser makes: same origin passes, another origin does
 # not. This is the behaviour a wrong base URL breaks.
 same="$(code --request POST --header "Origin: $base" --header "Cookie: $cookie" "$base/api/logout")"
@@ -181,4 +224,4 @@ if [ "$repo_check" = 1 ]; then
     [ "$before" = "$after" ] || fail "the repository changed during the run"
 fi
 
-echo "== ok: the image builds, the origin terminates TLS, the server answers, the store is served, the administrator signs in, and a cookie write is refused from another origin"
+echo "== ok: the image builds, the origin terminates TLS, the server answers, the store is served to those who may see it, the administrator signs in, and a cookie write is refused from another origin"
