@@ -250,7 +250,10 @@ describe('items list', () => {
     fireEvent.change(box, { target: { value: 'harbour' } });
 
     expect(await screen.findByText('Search: harbour')).toBeInTheDocument();
-    expect(lastItemsUrl(fetchMock).searchParams.get('search')).toBe('harbour');
+    // The chip renders first; the request leaves in an effect after it.
+    await waitFor(() => {
+      expect(lastItemsUrl(fetchMock).searchParams.get('search')).toBe('harbour');
+    });
     expect(urlsFor(fetchMock, '/api/items').filter((url) => url.searchParams.has('search'))).toHaveLength(1);
     expect(routeQuery().get('q')).toBe('harbour');
     expect(await screen.findByText('60 items match')).toBeInTheDocument();
