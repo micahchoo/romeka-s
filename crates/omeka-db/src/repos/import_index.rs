@@ -34,9 +34,27 @@ where
 {
     /// Write the index row of `target`, and of its item when `target` is a media.
     pub(super) async fn reindex(&mut self, target: ImportResource) -> Result<(), DbError> {
+        if let Some(item) = self.index_row(target).await? {
+            self.index_row(ImportResource::Item(item)).await?;
+        }
+        Ok(())
+    }
+
+    /// Write the item's index row after the last of its media. The row holds the text of every
+    /// media, so a row for each media would read them all each time, under the write lock.
+    pub async fn index_item(&mut self, item: ItemId) -> Result<(), DbError> {
+        self.index_row(ImportResource::Item(item)).await?;
+        Ok(())
+    }
+
+    /// Write the index row of `target` alone. Answers the item of a media, whose row is now old.
+    pub(super) async fn index_row(
+        &mut self,
+        target: ImportResource,
+    ) -> Result<Option<ItemId>, DbError> {
         let id = target.id();
         let Some(row) = self.resource_row(id).await? else {
-            return Ok(());
+            return Ok(None);
         };
         let mut texts = self.value_texts(id).await?;
         let mut item = None;
@@ -67,10 +85,7 @@ where
             .bind(texts.join("\n"))
             .execute(&mut *self.conn)
             .await?;
-        if let Some(item) = item {
-            Box::pin(self.reindex(ImportResource::Item(item))).await?;
-        }
-        Ok(())
+        Ok(item)
     }
 
     /// The text of each public value, then the public values of its annotation.

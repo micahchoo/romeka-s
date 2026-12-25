@@ -69,6 +69,14 @@ where
     /// A media row for a file already in the store, or for what a URL ingester made, with its
     /// values.
     pub async fn create_media(&mut self, new: &NewImportMedia) -> Result<MediaId, DbError> {
+        let id = self.create_media_of_unit(new).await?;
+        self.index_item(new.item).await?;
+        Ok(id)
+    }
+
+    /// [`Self::create_media`] for one of many media of an item. The caller calls
+    /// [`Self::index_item`] after the last, on the same transaction.
+    pub async fn create_media_of_unit(&mut self, new: &NewImportMedia) -> Result<MediaId, DbError> {
         let file = new.file.as_ref();
         let row = MediaRepo::<DB>::insert(
             self.conn,
@@ -94,7 +102,8 @@ where
         .await?;
         self.insert_values(row.resource.id, &new.fields.values)
             .await?;
-        self.settle(ImportResource::Media(row.id())).await?;
+        self.write_title(row.resource.id).await?;
+        self.index_row(ImportResource::Media(row.id())).await?;
         Ok(row.id())
     }
 
@@ -171,11 +180,27 @@ where
         action: ImportAction,
         fields: &ImportFields,
     ) -> Result<bool, DbError> {
-        if !self.apply_fields(id.as_resource(), action, fields).await? {
+        let Some(item) = self.apply_media_of_unit(id, action, fields).await? else {
             return Ok(false);
-        }
-        self.settle(ImportResource::Media(id)).await?;
+        };
+        self.index_item(item).await?;
         Ok(true)
+    }
+
+    /// [`Self::apply_media`] for one of many media, as [`Self::create_media_of_unit`] is for a new
+    /// one. Answers the item to index, which need not be the one the record names, or `None` when
+    /// the media is gone.
+    pub async fn apply_media_of_unit(
+        &mut self,
+        id: MediaId,
+        action: ImportAction,
+        fields: &ImportFields,
+    ) -> Result<Option<ItemId>, DbError> {
+        if !self.apply_fields(id.as_resource(), action, fields).await? {
+            return Ok(None);
+        }
+        self.write_title(id.as_resource()).await?;
+        self.index_row(ImportResource::Media(id)).await
     }
 
     /// Apply `action` to a matched item set. A site it joins gets it at the end of its list; a
