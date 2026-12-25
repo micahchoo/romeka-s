@@ -107,10 +107,9 @@ fn thumbnail(c: &mut Criterion) {
         });
     }
 
-    // The two stages a derivative is made of, measured on their own so the
-    // transform's split between decode, resize and encode is arithmetic rather
-    // than a guess. `resize_exact` and `crop_imm` are the calls
-    // `thumbnailer::scale_to_fit` and `thumbnailer::square` make.
+    // The encode is a stage of the transform. The resizes are the `image` crate's
+    // own, which `thumbnailer::resize` replaces with `fast_image_resize`: they are
+    // the reference to compare it with, not a part of the transform.
     let decoded = image::load_from_memory(&large).unwrap();
     let square_source = decoded.crop_imm(500, 0, 3000, 3000);
     let eight_hundred = decoded.resize_exact(800, 600, FilterType::Triangle);
