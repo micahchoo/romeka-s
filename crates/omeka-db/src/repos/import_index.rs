@@ -1,9 +1,9 @@
 //! The `fulltext_search` row of an item, an item set or a media. Every writer of the index builds
 //! it here, so a record has one row whoever wrote it last.
 //!
-//! An import, a bulk edit and their undo write it on the record's transaction, so the row commits
-//! with the record. An api write and the job `IndexFulltextSearch` write it after the record,
-//! through [`FulltextRepo::index`](super::FulltextRepo::index).
+//! An import, a bulk edit, their undo and a merge write it on the record's transaction, so the row
+//! commits with the record. An api write and the job `IndexFulltextSearch` write it after the
+//! record, through [`FulltextRepo::index`](super::FulltextRepo::index).
 //!
 //! `AbstractResourceEntityAdapter::getFulltextText` joins the text of every public value and the
 //! public values of its annotation, `ItemAdapter::getFulltextText` appends each media's text, and
@@ -22,7 +22,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::query::push_row_visibility;
-use super::relations::{hidden_titles_statement, open_titles_statement};
+use super::relations::{hidden_titles_statement, open_titles_statement, push_ids};
 use super::{MediaVisibility, Statement, bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
@@ -46,6 +46,9 @@ struct IndexedMedia {
     /// `Renderer\Html::getFulltextText`. No other renderer has text.
     text: String,
 }
+
+/// The values of each resource already read, an empty list where it has none.
+pub(super) type ReadValues = HashMap<ResourceId, Vec<ValueRow>>;
 
 impl<'t, DB: Backend> ImportWrites<'t, DB>
 where
@@ -77,10 +80,56 @@ where
         Ok(())
     }
 
+    /// The values the rows of `targets` are built from: their own and, for an item, its media's.
+    pub(super) async fn values_for_rows(
+        &mut self,
+        targets: &[ImportResource],
+    ) -> Result<ReadValues, DbError> {
+        let own: Vec<ResourceId> = targets.iter().map(|target| target.id()).collect();
+        let mut statement = Statement::<DB>::new("SELECT id FROM media WHERE item_id IN (");
+        push_ids(&mut statement, &own)?;
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        let media = sqlx::query_with::<DB, _>(&sql, arguments)
+            .fetch_all(&mut *self.conn)
+            .await?;
+        // A media can be one of `targets` beside its item; its values are read once.
+        let mut read: ReadValues = own.into_iter().map(|id| (id, Vec::new())).collect();
+        for row in &media {
+            read.insert(DB::id(row, "id")?, Vec::new());
+        }
+        let ids: Vec<ResourceId> = read.keys().copied().collect();
+        for value in self.values_where("resource_id", &ids).await? {
+            read.entry(value.resource_id).or_default().push(value);
+        }
+        Ok(read)
+    }
+
     /// Write the index row of `target` alone. Answers the item of a media, whose row is now old.
     pub(super) async fn index_row(
         &mut self,
         target: ImportResource,
+    ) -> Result<Option<ItemId>, DbError> {
+        self.index_row_from(target, &mut ReadValues::new()).await
+    }
+
+    /// The values of `id`: those `read` holds, else those stored.
+    async fn take_values(
+        &mut self,
+        id: ResourceId,
+        read: &mut ReadValues,
+    ) -> Result<Vec<ValueRow>, DbError> {
+        match read.remove(&id) {
+            Some(values) => Ok(values),
+            None => self.values_of(id).await,
+        }
+    }
+
+    /// [`Self::index_row`] from the values in `read`.
+    pub(super) async fn index_row_from(
+        &mut self,
+        target: ImportResource,
+        read: &mut ReadValues,
     ) -> Result<Option<ItemId>, DbError> {
         let id = target.id();
         let Some(row) = self.resource_row(id).await? else {
@@ -89,14 +138,14 @@ where
         let owner_id = row.owner_id;
         let is_public = row.is_public;
         let readers = readers(&row);
-        let values = self.values_of(id).await?;
+        let values = self.take_values(id, read).await?;
         let title = self.public_title(row, &values).await?;
         let mut texts = self.value_texts(values, readers).await?;
         let mut item = None;
         match target {
             ImportResource::Item(_) => {
                 for media in self.media_rows("media.item_id", id, readers).await? {
-                    let values = self.values_of(media.id).await?;
+                    let values = self.take_values(media.id, read).await?;
                     texts.extend(
                         self.value_texts(values, readers)
                             .await?

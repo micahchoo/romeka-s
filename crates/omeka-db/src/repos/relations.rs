@@ -473,9 +473,9 @@ where
     Ok(())
 }
 
-fn push_ids<'q, DB: Backend>(
+pub(super) fn push_ids<'q, DB: Backend>(
     statement: &mut Statement<'q, DB>,
-    ids: &[ResourceId],
+    ids: &[impl Copy + Into<u64>],
 ) -> Result<(), DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,

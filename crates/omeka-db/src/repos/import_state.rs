@@ -18,7 +18,7 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{AnnotationId, ItemId, ItemSetId, MediaId, ResourceId};
 use crate::rows::{
-    BeforeImage, ImageMemberships, ImageValue, ImportResource, NewResource, ValueContent,
+    BeforeImage, ImageMemberships, ImageValue, ImportResource, NewResource, ValueContent, ValueRow,
     resource_type,
 };
 use crate::time;
@@ -212,8 +212,17 @@ where
 
     /// A resource's values as an image keeps them, each with its annotation's values.
     async fn image_values(&mut self, id: ResourceId) -> Result<Vec<ImageValue>, DbError> {
+        let rows = self.values_of(id).await?;
+        self.images_of(rows).await
+    }
+
+    /// Stored values as an image keeps them.
+    pub(super) async fn images_of(
+        &mut self,
+        rows: Vec<ValueRow>,
+    ) -> Result<Vec<ImageValue>, DbError> {
         let mut values = Vec::new();
-        for row in self.values_of(id).await? {
+        for row in rows {
             let annotation = match row.value_annotation_id {
                 Some(annotation) => Box::pin(self.image_values(annotation.as_resource())).await?,
                 None => Vec::new(),

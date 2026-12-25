@@ -181,27 +181,7 @@ impl FieldChange {
 /// first in the order their properties first appear, then visibility, class, item type, sets and
 /// sites.
 pub(crate) fn diff(before: Option<&BeforeImage>, after: &BeforeImage) -> Vec<FieldChange> {
-    let mut changes = Vec::new();
-    let empty = Vec::new();
-    let old = by_property(before.map_or(&empty, |image| &image.values));
-    let new = by_property(&after.values);
-    let mut order: Vec<PropertyId> = Vec::new();
-    for value in after
-        .values
-        .iter()
-        .chain(before.map_or(&empty, |image| &image.values))
-    {
-        if !order.contains(&value.content.property_id) {
-            order.push(value.content.property_id);
-        }
-    }
-    for property in order {
-        changes.push(FieldChange::Values {
-            property,
-            before: old.get(&property).cloned().unwrap_or_default(),
-            after: new.get(&property).cloned().unwrap_or_default(),
-        });
-    }
+    let mut changes = value_changes(before.map_or(&[], |image| &image.values), &after.values);
     changes.push(FieldChange::Visibility {
         before: before.map(|image| image.is_public),
         after: after.is_public,
@@ -226,6 +206,27 @@ pub(crate) fn diff(before: Option<&BeforeImage>, after: &BeforeImage) -> Vec<Fie
     });
     changes.retain(|change| !change.is_noop());
     changes
+}
+
+/// The properties whose values differ, in the order they first appear in `after`, then in `before`.
+pub(crate) fn value_changes(before: &[ImageValue], after: &[ImageValue]) -> Vec<FieldChange> {
+    let old = by_property(before);
+    let new = by_property(after);
+    let mut order: Vec<PropertyId> = Vec::new();
+    for value in after.iter().chain(before) {
+        if !order.contains(&value.content.property_id) {
+            order.push(value.content.property_id);
+        }
+    }
+    order
+        .into_iter()
+        .map(|property| FieldChange::Values {
+            property,
+            before: old.get(&property).cloned().unwrap_or_default(),
+            after: new.get(&property).cloned().unwrap_or_default(),
+        })
+        .filter(|change| !change.is_noop())
+        .collect()
 }
 
 /// `earlier` followed by `later` as one list of changes, keeping each field's first `before` and

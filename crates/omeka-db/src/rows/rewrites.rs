@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::backend::Backend;
 use crate::error::DbError;
 use crate::ids::{CustomVocabId, PropertyId, ResourceId, TemplateId, UserId, ValueId};
-use crate::rows::NewCustomVocab;
+use crate::rows::{ImportResource, NewCustomVocab};
 
 /// One text value with the resource that carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,8 +99,8 @@ pub struct MergeWrite {
     /// A published list whose `romeka_publication.terms` becomes this JSON, so the words the merge
     /// keeps as deprecated are marked in the same transaction.
     pub list_states: Option<(CustomVocabId, Value)>,
-    /// The resources whose `modified` moves and whose title is read again.
-    pub resources: Vec<ResourceId>,
+    /// The resources whose `modified` moves and whose title and search row are written again.
+    pub resources: Vec<ImportResource>,
     /// The title property of a resource whose template names none (`dcterms:title`).
     pub default_title_property: Option<PropertyId>,
 }

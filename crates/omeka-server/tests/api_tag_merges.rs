@@ -231,3 +231,71 @@ async fn a_malformed_body_is_refused() {
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
+
+/// The search rows commit with the values. A merge that cannot write one leaves every value and
+/// every row as it was, so the person can merge again.
+#[tokio::test]
+async fn a_merge_whose_search_rows_fail_changes_nothing_and_can_be_repeated() {
+    let archive = archive().await;
+    let pool = &archive.pool;
+    let first = item(pool, "First", vec![literal("Corke")]).await;
+    let second = item(pool, "Second", vec![literal("Corke")]).await;
+    let refuse = format!(
+        "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search WHEN NEW.id = {second}
+         BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    );
+    sqlx::query(&refuse).execute(pool).await.unwrap();
+    let body = json!({"from": ["Corke"], "to": "Cork"});
+
+    let failed = post(pool, "/api/tags/merge", &body).await;
+    assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
+    for id in [first, second] {
+        assert_eq!(
+            values_of(pool, id, "dcterms:subject").await,
+            pairs(&[("literal", "Corke")])
+        );
+    }
+    let found = async |needle: &str| {
+        read(pool, &format!("/api/items?fulltext_search={needle}"))
+            .await
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((found("Corke").await, found("Cork").await), (2, 0));
+
+    sqlx::query("DROP TRIGGER refuse")
+        .execute(pool)
+        .await
+        .unwrap();
+    let again = post(pool, "/api/tags/merge", &body).await;
+    assert_eq!(again.json(), json!({"changed": 2, "skipped": 0}));
+    assert_eq!((found("Corke").await, found("Cork").await), (0, 2));
+}
+
+/// A tag on a file is part of its item's text, so the item's row follows the merge.
+#[tokio::test]
+async fn a_merge_of_a_word_on_a_file_changes_what_finds_its_item() {
+    let archive = archive().await;
+    let pool = &archive.pool;
+    let page = json!({
+        "o:ingester": "html", "html": "<p>page</p>", "dcterms:subject": [literal("Corcaigh")],
+    });
+    let extra = json!({ "o:media": [page] });
+    let album = item_as(pool, Caller::Admin, "Album", vec![], extra).await;
+    let found = async |needle: &str| {
+        let path = format!("/api/items?fulltext_search={needle}");
+        let items = read(pool, &path).await;
+        let ids = items.as_array().unwrap().iter();
+        ids.map(|item| item["o:id"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found("Corcaigh").await, [album]);
+
+    let body = json!({"from": ["Corcaigh"], "to": "Cork"});
+    let merged = post(pool, "/api/tags/merge", &body).await;
+    assert_eq!(merged.json(), json!({"changed": 1, "skipped": 0}));
+
+    assert!(found("Corcaigh").await.is_empty());
+    assert_eq!(found("Cork").await, [album]);
+}

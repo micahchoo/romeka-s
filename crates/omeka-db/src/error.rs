@@ -50,4 +50,10 @@ impl DbError {
     pub fn is_foreign_key_violation(&self) -> bool {
         matches!(self, Self::Sqlx(sqlx::Error::Database(e)) if e.is_foreign_key_violation())
     }
+
+    /// True where MySQL or MariaDB ended the transaction because it and another waited for each
+    /// other. Nothing of it is stored, so it can run again.
+    pub(crate) fn is_deadlock(&self) -> bool {
+        matches!(self, Self::Sqlx(sqlx::Error::Database(e)) if e.code().as_deref() == Some("40001"))
+    }
 }
