@@ -375,7 +375,8 @@ test('a picture wider than the server sends stays visible at every zoom step', a
   page,
   baseURL,
 }) => {
-  const media = await uploadItem(page.request, 'map.png', 'image/png', png(6000, 1500));
+  // Past the longest edge the server sends, and low, so each size is made fast.
+  const media = await uploadItem(page.request, 'map.png', 'image/png', png(4800, 300));
   await signIn(page, baseURL);
   const refused: string[] = [];
   page.on('response', (answer) => {
