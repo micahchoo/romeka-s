@@ -1,6 +1,6 @@
 //! The pages of a cross-site list, `/s/:site/cross-site-search/items` and its
 //! `item-sets` sibling: which rows each page shows, the total beside them, and
-//! what a page costs in database queries.
+//! what a page costs in database queries, there and on a site's item browse.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::StatusCode;
 use common::{get, router, send, site_pool};
-use omeka_db::repos::ItemRepo;
-use omeka_db::rows::{NewItem, NewResource};
+use omeka_db::repos::{ItemRepo, MediaRepo};
+use omeka_db::rows::{NewItem, NewMedia, NewResource};
 use sqlx::SqlitePool;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
@@ -28,6 +28,15 @@ impl<S: tracing::Subscriber> Layer<S> for QueryCounter {
             QUERIES.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+/// Count from here on. The first caller installs the counter for the process.
+fn install_counter() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(QueryCounter))
+            .unwrap();
+    });
 }
 
 /// Add public items `Plate <from>` to `Plate <to>` to the seeded site. A later
@@ -139,8 +148,7 @@ async fn an_item_set_page_past_the_end_is_empty() {
 #[tokio::test]
 async fn the_query_count_does_not_grow_with_the_matches() {
     let _gate = GATE.lock().await;
-    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(QueryCounter))
-        .unwrap();
+    install_counter();
     let (pool, _seed) = site_pool().await;
     let app = router(pool.clone());
     let count = || async {
@@ -160,5 +168,70 @@ async fn the_query_count_does_not_grow_with_the_matches() {
     assert_eq!(
         few, many,
         "a page of 5 ran {few} queries at 11 matches and {many} at 41"
+    );
+}
+
+/// A card shows no embed, so an item's further files must cost a browse
+/// nothing: the player, the captions and the notes belong to the item's page.
+#[tokio::test]
+async fn a_browse_costs_the_same_however_many_files_an_item_has() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, seed) = site_pool().await;
+    let app = router(pool.clone());
+    let count = |files: usize| {
+        let app = app.clone();
+        async move {
+            QUERIES.store(0, Ordering::Relaxed);
+            let answer = send(app, get("/s/museum/item", false)).await;
+            let queries = QUERIES.load(Ordering::Relaxed);
+            assert!(
+                answer.body.contains(&format!("{files} files")),
+                "{}",
+                answer.body
+            );
+            queries
+        }
+    };
+    let add_files = |number: usize| {
+        let pool = pool.clone();
+        async move {
+            for _ in 0..number {
+                MediaRepo::new(&pool)
+                    .create(&NewMedia {
+                        resource: NewResource {
+                            is_public: true,
+                            ..NewResource::default()
+                        },
+                        item_id: seed.item,
+                        ingester: "upload".to_string(),
+                        renderer: "file".to_string(),
+                        data: None,
+                        source: None,
+                        media_type: Some("image/jpeg".to_string()),
+                        storage_id: None,
+                        extension: None,
+                        sha256: None,
+                        size: None,
+                        has_original: false,
+                        has_thumbnails: false,
+                        position: None,
+                        lang: None,
+                        alt_text: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+    };
+
+    add_files(1).await;
+    let few = count(2).await;
+    add_files(6).await;
+    let many = count(8).await;
+    assert!(few > 0, "the counter sees the queries");
+    assert_eq!(
+        few, many,
+        "a browse ran {few} queries at 2 files and {many} at 8"
     );
 }
