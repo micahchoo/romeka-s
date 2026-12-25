@@ -102,6 +102,18 @@ enum LoadedRow {
     Media(Box<MediaRow>),
 }
 
+/// The records [`Loader::value_resource_refs`] reads at once, well under the
+/// ids one SQLite statement can bind.
+const RECORDS_PER_READ: usize = 500;
+
+/// A resource a value points at, or one whose value points here, that the
+/// caller may see.
+struct ValueResource {
+    kind: ResourceKind,
+    class: Option<db::ClassId>,
+    link: ResourceRef,
+}
+
 /// Which resources a browse selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowseScope {
@@ -2242,35 +2254,73 @@ impl<'a> Loader<'a> {
         .into_iter()
         .filter(|value| value.is_public)
         .collect();
-        self.learn_titles(pointing.iter().map(|value| value.resource_id))
-            .await?;
+        let mut fresh = HashSet::new();
+        let ids: Vec<db::ResourceId> = pointing
+            .iter()
+            .map(|value| value.resource_id)
+            .filter(|id| fresh.insert(id.0))
+            .collect();
+        let mut records = self.value_resource_refs(&ids).await?;
+        if exclude {
+            self.keep_site_records(&mut records).await?;
+        }
+        let mut class_labels: HashMap<Option<db::ClassId>, Option<String>> = HashMap::new();
         for value in pointing {
-            let Some((kind, resource)) = self.value_resource_ref(value.resource_id).await? else {
+            let Some(record) = records.get(&value.resource_id.0) else {
                 continue;
             };
-            if exclude
-                && matches!(kind, ResourceKind::Item | ResourceKind::ItemSet)
-                && !self.resource_in_site(value.resource_id, kind).await?
-            {
-                continue;
-            }
             let property = self
                 .catalog
                 .property(value.property_id)
                 .map(|info| self.property_label(info))
                 .unwrap_or_default();
-            let class = with_db!(self.pool, |db| ResourceRepo::new(db)
-                .get(value.resource_id)
-                .await)?
-            .and_then(|row| row.resource_class_id);
+            let class_label = match class_labels.entry(record.class) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(self.class_label(record.class).await?),
+            };
             out.push(LinkedResource {
                 property,
-                kind,
-                resource,
-                class_label: self.class_label(class).await?,
+                kind: record.kind,
+                resource: record.link.clone(),
+                class_label: class_label.clone(),
             });
         }
         Ok(out)
+    }
+
+    /// Drop the items and item sets that are not assigned to this site, for
+    /// `exclude_resources_not_in_site`.
+    async fn keep_site_records(
+        &self,
+        records: &mut HashMap<u64, ValueResource>,
+    ) -> Result<(), DbError> {
+        let of_kind = |kind| {
+            records
+                .iter()
+                .filter(move |(_, record)| record.kind == kind)
+                .map(|(id, _)| *id)
+        };
+        let items: Vec<db::ItemId> = of_kind(ResourceKind::Item).map(db::ItemId::from).collect();
+        let mut in_site: HashSet<u64> = HashSet::new();
+        for chunk in items.chunks(RECORDS_PER_READ) {
+            let sites = with_db!(self.pool, |db| RelationRepo::new(db)
+                .sites_of_items(chunk)
+                .await)?;
+            in_site.extend(
+                sites
+                    .into_iter()
+                    .filter(|(_, site)| *site == self.db_site_id())
+                    .map(|(item, _)| item.0),
+            );
+        }
+        if of_kind(ResourceKind::ItemSet).next().is_some() {
+            let sets = with_db!(self.pool, |db| SiteRepo::new(db)
+                .list_item_sets(self.db_site_id())
+                .await)?;
+            in_site.extend(sets.into_iter().map(|entry| entry.item_set_id.0));
+        }
+        records.retain(|id, record| record.kind == ResourceKind::Media || in_site.contains(id));
+        Ok(())
     }
 
     /// A resource class's label, translated by term the way a property label
@@ -2302,82 +2352,144 @@ impl<'a> Loader<'a> {
         &self,
         id: db::ResourceId,
     ) -> Result<Option<(ResourceKind, ResourceRef)>, DbError> {
-        if let Some(mut row) = with_db!(self.pool, |dbp| ItemRepo::new(dbp)
-            .get(db::ItemId::from(id.0))
-            .await)?
-        {
-            if !self
-                .access
-                .sees_resource(row.resource.is_public, row.resource.owner_id)
-            {
-                return Ok(None);
-            }
-            self.show_public_titles([&mut row.resource]).await?;
-            let title = display_title(&row.resource, self.messages());
-            let thumbnail = self.item_square_thumbnail(&row, &title).await?;
-            return Ok(Some((
-                ResourceKind::Item,
-                ResourceRef {
-                    url: resource_show_url(&self.site.slug, "item", id.0),
-                    title,
-                    thumbnail,
-                    media_kind: None,
-                    notes: 0,
-                },
-            )));
+        Ok(self
+            .value_resource_refs(&[id])
+            .await?
+            .remove(&id.0)
+            .map(|record| (record.kind, record.link)))
+    }
+
+    /// [`Self::value_resource_ref`] for many resources, by id. The number of
+    /// queries grows with the groups of [`RECORDS_PER_READ`], not with the ids.
+    async fn value_resource_refs(
+        &self,
+        ids: &[db::ResourceId],
+    ) -> Result<HashMap<u64, ValueResource>, DbError> {
+        self.learn_titles(ids.iter().copied()).await?;
+        let mut refs = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(RECORDS_PER_READ) {
+            let mut left: HashSet<u64> = chunk.iter().map(|id| id.0).collect();
+            self.add_item_refs(&mut left, &mut refs).await?;
+            self.add_item_set_refs(&mut left, &mut refs).await?;
+            self.add_media_refs(&left, &mut refs).await?;
         }
-        if let Some(mut row) = with_db!(self.pool, |dbp| ItemSetRepo::new(dbp)
-            .get(db::ItemSetId::from(id.0))
-            .await)?
-        {
-            if !self
-                .access
-                .sees_resource(row.resource.is_public, row.resource.owner_id)
-            {
-                return Ok(None);
-            }
-            self.show_public_titles([&mut row.resource]).await?;
+        Ok(refs)
+    }
+
+    /// The links to the items among `left`, which loses every item's id.
+    async fn add_item_refs(
+        &self,
+        left: &mut HashSet<u64>,
+        refs: &mut HashMap<u64, ValueResource>,
+    ) -> Result<(), DbError> {
+        let ids: Vec<db::ItemId> = left.iter().copied().map(db::ItemId::from).collect();
+        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db).items(&ids).await)?;
+        for row in &rows {
+            left.remove(&row.id().0);
+        }
+        rows.retain(|row| self.sees_row(&row.resource));
+        self.show_public_titles(rows.iter_mut().map(|row| &mut row.resource))
+            .await?;
+        let media = self.primary_media_of(&rows).await?;
+        for row in rows {
+            let title = display_title(&row.resource, self.messages());
+            let thumbnail = media.get(&row.id()).and_then(|media| {
+                square_thumbnail(self.files, media, row.resource.is_public, &title)
+            });
+            refs.insert(
+                row.id().0,
+                self.value_resource(ResourceKind::Item, &row.resource, title, thumbnail),
+            );
+        }
+        Ok(())
+    }
+
+    /// The links to the item sets among `left`, which loses every item set's id.
+    async fn add_item_set_refs(
+        &self,
+        left: &mut HashSet<u64>,
+        refs: &mut HashMap<u64, ValueResource>,
+    ) -> Result<(), DbError> {
+        let ids: Vec<db::ItemSetId> = left.iter().copied().map(db::ItemSetId::from).collect();
+        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db).item_sets(&ids).await)?;
+        for row in &rows {
+            left.remove(&row.id().0);
+        }
+        rows.retain(|row| self.sees_row(&row.resource));
+        self.show_public_titles(rows.iter_mut().map(|row| &mut row.resource))
+            .await?;
+        let mut thumbnails: HashMap<db::AssetId, Option<Thumbnail>> = HashMap::new();
+        for row in rows {
             let thumbnail = match row.resource.thumbnail_id {
-                Some(asset) => self.asset_thumbnail(asset).await?,
+                Some(asset) => match thumbnails.entry(asset) {
+                    Entry::Occupied(known) => known.get().clone(),
+                    Entry::Vacant(new) => new.insert(self.asset_thumbnail(asset).await?).clone(),
+                },
                 None => None,
             };
-            return Ok(Some((
-                ResourceKind::ItemSet,
-                ResourceRef {
-                    url: resource_show_url(&self.site.slug, "item-set", id.0),
-                    title: display_title(&row.resource, self.messages()),
-                    thumbnail,
-                    media_kind: None,
-                    notes: 0,
-                },
-            )));
+            let title = display_title(&row.resource, self.messages());
+            refs.insert(
+                row.id().0,
+                self.value_resource(ResourceKind::ItemSet, &row.resource, title, thumbnail),
+            );
         }
-        if let Some(mut row) = with_db!(self.pool, |dbp| MediaRepo::new(dbp)
-            .get(db::MediaId::from(id.0))
-            .await)?
-        {
-            if !self
-                .access
-                .sees_resource(row.resource.is_public, row.resource.owner_id)
-            {
-                return Ok(None);
-            }
-            self.show_public_titles([&mut row.resource]).await?;
+        Ok(())
+    }
+
+    /// The links to the media among `left`.
+    async fn add_media_refs(
+        &self,
+        left: &HashSet<u64>,
+        refs: &mut HashMap<u64, ValueResource>,
+    ) -> Result<(), DbError> {
+        let ids: Vec<db::MediaId> = left.iter().copied().map(db::MediaId::from).collect();
+        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db).media(&ids).await)?;
+        rows.retain(|row| self.sees_media(row));
+        self.show_public_titles(rows.iter_mut().map(|row| &mut row.resource))
+            .await?;
+        let mut fresh = HashSet::new();
+        let items: Vec<db::ItemId> = rows
+            .iter()
+            .map(|row| row.item_id)
+            .filter(|id| fresh.insert(id.0))
+            .collect();
+        // A missing item counts as private, as in [`Self::item_is_public`].
+        let public_items: HashSet<db::ItemId> =
+            with_db!(self.pool, |db| RelationRepo::new(db).items(&items).await)?
+                .into_iter()
+                .filter(|item| item.resource.is_public)
+                .map(|item| item.id())
+                .collect();
+        for row in rows {
             let title = media_display_title(&row, self.messages());
-            let item_is_public = self.item_is_public(row.item_id).await?;
+            let item_is_public = public_items.contains(&row.item_id);
             let thumbnail = square_thumbnail(self.files, &row, item_is_public, &title);
-            return Ok(Some((
-                ResourceKind::Media,
-                ResourceRef {
-                    url: resource_show_url(&self.site.slug, "media", id.0),
-                    title,
-                    thumbnail,
-                    media_kind: None,
-                    notes: 0,
-                },
-            )));
+            refs.insert(
+                row.id().0,
+                self.value_resource(ResourceKind::Media, &row.resource, title, thumbnail),
+            );
         }
-        Ok(None)
+        Ok(())
+    }
+
+    fn value_resource(
+        &self,
+        kind: ResourceKind,
+        row: &ResourceRow,
+        title: String,
+        thumbnail: Option<Thumbnail>,
+    ) -> ValueResource {
+        ValueResource {
+            kind,
+            class: row.resource_class_id,
+            link: ResourceRef {
+                url: resource_show_url(&self.site.slug, controller_for(kind), row.id.0),
+                title,
+                thumbnail,
+                media_kind: None,
+                notes: 0,
+            },
+        }
     }
 
     /// Whether a value's resource is not assigned to this site, for
@@ -2437,19 +2549,6 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// The square thumbnail a resource value links, from the item's primary (or
-    /// first) media.
-    async fn item_square_thumbnail(
-        &self,
-        row: &ItemRow,
-        alt: &str,
-    ) -> Result<Option<Thumbnail>, DbError> {
-        Ok(self
-            .primary_media(row)
-            .await?
-            .and_then(|media| square_thumbnail(self.files, &media, row.resource.is_public, alt)))
-    }
-
     /// The media an item shows for itself.
     ///
     /// `ItemRepresentation::primaryMedia` reads the primary media through the
@@ -2467,6 +2566,44 @@ impl<'a> Loader<'a> {
         Ok(media.filter(|media| self.sees_media(media)))
     }
 
+    /// [`Self::primary_media`] of many items, by item. An item that shows none
+    /// is absent.
+    async fn primary_media_of(
+        &self,
+        items: &[ItemRow],
+    ) -> Result<HashMap<db::ItemId, MediaRow>, DbError> {
+        let stored: Vec<db::MediaId> = items
+            .iter()
+            .filter_map(|row| row.primary_media_id)
+            .collect();
+        let stored: HashMap<db::MediaId, MediaRow> =
+            with_db!(self.pool, |db| RelationRepo::new(db).media(&stored).await)?
+                .into_iter()
+                .map(|media| (media.id(), media))
+                .collect();
+        let unset: Vec<db::ItemId> = items
+            .iter()
+            .filter(|row| row.primary_media_id.is_none())
+            .map(ItemRow::id)
+            .collect();
+        let first = with_db!(self.pool, |db| RelationRepo::new(db)
+            .first_media_of_items(&unset, media_visibility(self.access.actor))
+            .await)?;
+        let mut shown: HashMap<db::ItemId, MediaRow> = first
+            .into_iter()
+            .map(|media| (media.item_id, media))
+            .collect();
+        for row in items {
+            // Two items can store one media.
+            if let Some(media) = row.primary_media_id.and_then(|id| stored.get(&id))
+                && self.sees_media(media)
+            {
+                shown.insert(row.id(), media.clone());
+            }
+        }
+        Ok(shown)
+    }
+
     /// Every media row of an item in position order, the hidden ones included.
     async fn media_of(&self, item_id: db::ItemId) -> Result<Vec<MediaRow>, DbError> {
         with_db!(self.pool, |db| MediaRepo::new(db)
@@ -2481,8 +2618,11 @@ impl<'a> Loader<'a> {
     }
 
     fn sees_media(&self, media: &MediaRow) -> bool {
-        self.access
-            .sees_resource(media.resource.is_public, media.resource.owner_id)
+        self.sees_row(&media.resource)
+    }
+
+    fn sees_row(&self, row: &ResourceRow) -> bool {
+        self.access.sees_resource(row.is_public, row.owner_id)
     }
 
     /// The run time `romeka_media_extent` records for a media's original,

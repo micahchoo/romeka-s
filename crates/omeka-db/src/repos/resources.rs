@@ -515,7 +515,7 @@ where
     }
 }
 
-const ITEM_SET_COLUMNS: &str = "SELECT resource.*, item_set.is_open FROM item_set
+pub(super) const ITEM_SET_COLUMNS: &str = "SELECT resource.*, item_set.is_open FROM item_set
      JOIN resource ON resource.id = item_set.id";
 
 /// `item_set` rows.

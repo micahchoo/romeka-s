@@ -42,11 +42,12 @@ pub struct MediaPage {
     pub rows: Vec<MediaRow>,
 }
 
-const MEDIA_PROJECTION: &str = "SELECT resource.*, media.item_id, media.ingester, media.renderer,
+pub(super) const MEDIA_PROJECTION: &str =
+    "SELECT resource.*, media.item_id, media.ingester, media.renderer,
      media.data, media.source, media.media_type, media.storage_id, media.extension, media.sha256,
      media.size, media.has_original, media.has_thumbnails, media.position, media.lang,
      media.alt_text";
-const MEDIA_FROM: &str = " FROM media JOIN resource ON resource.id = media.id";
+pub(super) const MEDIA_FROM: &str = " FROM media JOIN resource ON resource.id = media.id";
 
 /// What decides who may fetch a media's stored files: the media's visibility and its item's.
 #[derive(Debug, Clone, PartialEq, Eq)]

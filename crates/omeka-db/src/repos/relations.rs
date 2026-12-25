@@ -13,12 +13,15 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::media::{MEDIA_FROM, MEDIA_PROJECTION};
+use super::query::push_row_visibility;
+use super::resources::{ITEM_FROM, ITEM_PROJECTION, ITEM_SET_COLUMNS};
 use super::value_visibility::{bind_title_visible, bind_value_visibility, title_property};
 use super::{MediaVisibility, Statement, bind_id, fetch_rows};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId};
-use crate::rows::{AssetRow, MediaRow, ResourceRow, ValueRow};
+use crate::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ResourceRow, ValueRow};
 
 /// The relations of a page of resources.
 pub struct RelationRepo<'a, DB: Backend = Sqlite> {
@@ -41,6 +44,61 @@ where
 {
     pub fn new(pool: &'a Pool<DB>) -> Self {
         Self { pool }
+    }
+
+    /// The items with these ids, in no particular order.
+    pub async fn items(&self, ids: &[ItemId]) -> Result<Vec<ItemRow>, DbError> {
+        let rows = self
+            .rows_in(
+                &format!("{ITEM_PROJECTION}{ITEM_FROM} WHERE item.id IN ("),
+                ")",
+                ids.iter().copied().map(bind_id),
+            )
+            .await?;
+        rows.iter().map(ItemRow::from_db_row::<DB>).collect()
+    }
+
+    /// The item sets with these ids, in no particular order.
+    pub async fn item_sets(&self, ids: &[ItemSetId]) -> Result<Vec<ItemSetRow>, DbError> {
+        let rows = self
+            .rows_in(
+                &format!("{ITEM_SET_COLUMNS} WHERE item_set.id IN ("),
+                ")",
+                ids.iter().copied().map(bind_id),
+            )
+            .await?;
+        rows.iter().map(ItemSetRow::from_db_row::<DB>).collect()
+    }
+
+    /// The media with these ids, in no particular order.
+    pub async fn media(&self, ids: &[MediaId]) -> Result<Vec<MediaRow>, DbError> {
+        let rows = self
+            .rows_in(
+                &format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id IN ("),
+                ")",
+                ids.iter().copied().map(bind_id),
+            )
+            .await?;
+        rows.iter().map(MediaRow::from_db_row::<DB>).collect()
+    }
+
+    /// The first media of each item, by position then id, that `visibility` may see. An item
+    /// without one is absent.
+    ///
+    /// The database picks it, because reading every file of a page of albums to keep one each
+    /// holds them all in memory.
+    pub async fn first_media_of_items(
+        &self,
+        items: &[ItemId],
+        visibility: MediaVisibility,
+    ) -> Result<Vec<MediaRow>, DbError> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let statement = first_media_statement::<DB>(items, visibility)?;
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        rows.iter().map(MediaRow::from_db_row::<DB>).collect()
     }
 
     /// Every media row of the items, by item, then position, then id.
@@ -303,6 +361,32 @@ where
     }
 }
 
+/// The statement [`RelationRepo::first_media_of_items`] runs.
+fn first_media_statement<'q, DB: Backend>(
+    items: &[ItemId],
+    visibility: MediaVisibility,
+) -> Result<Statement<'q, DB>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let mut statement = Statement::<DB>::new(&format!(
+        "{MEDIA_PROJECTION} FROM (SELECT (SELECT m.id FROM media m JOIN resource r ON r.id = m.id \
+         WHERE m.item_id = item.id"
+    ));
+    push_row_visibility(&mut statement, visibility, "r")?;
+    statement.push(" ORDER BY m.position, m.id LIMIT 1) AS media_id FROM item WHERE item.id IN (");
+    for (index, id) in items.iter().enumerate() {
+        if index > 0 {
+            statement.push(", ");
+        }
+        statement.bind(bind_id(*id))?;
+    }
+    statement.push(
+        ")) shown JOIN media ON media.id = shown.media_id JOIN resource ON resource.id = media.id",
+    );
+    Ok(statement)
+}
+
 /// The statement [`RelationRepo::hidden_titles`] runs for one chunk of ids.
 fn hidden_titles_statement<'q, DB: Backend>(
     ids: &[ResourceId],
@@ -340,6 +424,41 @@ mod tests {
     use super::*;
     use crate::ids::UserId;
     use crate::{migrate, open_memory};
+
+    /// The files of each item are read through the index on the item, for every caller.
+    #[tokio::test]
+    async fn first_media_reads_the_files_of_each_item_only() {
+        let pool = open_memory().await.expect("open in-memory database");
+        migrate(&pool).await.expect("apply migrations");
+        for visibility in [
+            MediaVisibility::All,
+            MediaVisibility::Actor(None),
+            MediaVisibility::Actor(Some(UserId(1))),
+        ] {
+            let (sql, arguments) =
+                first_media_statement::<Sqlite>(&[ItemId(1), ItemId(2)], visibility)
+                    .unwrap()
+                    .into_parts();
+            let sql = format!("EXPLAIN QUERY PLAN {sql}");
+            let rows = fetch_rows(&sql, arguments, &pool).await.unwrap();
+            let plan: Vec<String> = rows
+                .iter()
+                .map(|row| Sqlite::text(row, "detail").unwrap())
+                .collect();
+            assert!(
+                plan.contains(
+                    &"SEARCH m USING COVERING INDEX item_position (item_id=?)".to_string()
+                ),
+                "{visibility:?}: {plan:#?}"
+            );
+            assert!(
+                !plan
+                    .iter()
+                    .any(|step| step.starts_with("SCAN") || step.starts_with("USE TEMP B-TREE")),
+                "{visibility:?}: {plan:#?}"
+            );
+        }
+    }
 
     /// A database has no planner statistics unless someone runs `ANALYZE`, and without them SQLite
     /// is free to read every public value, or every title, once per resource.
