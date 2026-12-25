@@ -13,9 +13,43 @@ semantic versioning.
 - The Items field filter can match one exact text (`field=<id>:is:<text>`), besides empty and filled.
 - The admin shell (`index.html`) is sent with `Cache-Control: no-cache`, so a browser open across a deploy loads the new
   admin at its next load instead of a cached shell that names the old files.
+- The admin's own script and style files, whose names carry a hash of their content, are sent with a cache time of one
+  year, so a second visit after a deploy asks the server for none of them again. A deployment with its own copy of
+  `deploy/Caddyfile` takes the new file and restarts the container.
 
 ### Changed
 
+- A search takes at most 40 property conditions. A request with more answers 400 with a message that says so: `/api/items`,
+  `/api/item_sets`, `/api/media`, the items CSV, and a site's browse pages. Rows with no type or no text do not count.
+  A query stored in a page block or an item pool runs whatever its length.
+- `GET /api/items` with an empty `page` and a `limit` of 0 or less answers an empty list with the real total in every
+  order, as descending order did.
+- The last use of an API key is stored at most once a minute, and the time of a session at most once in five minutes.
+  A session can so end up to five minutes before its 14 idle days are over.
+- `/health` and `/ready` are logged at `debug` when they answer 2xx, so the default log no longer shows them.
+  `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
+- `romeka media derivatives` prints the media it worked on and those with a row that waits or failed, then the totals,
+  not every media. `--media ID` always prints the rows of that media. A pass with nothing to do no longer reads
+  the originals: 1.4 MB instead of 1 GB on a collection of 996 media.
+- `romeka media sweep` keeps the files of records in the trash, so an undo finds them, and, while an import runs, the
+  files stored since it started. The summary line counts the files it skipped.
+- The media page shows a new preview when it is ready, with no reload.
+- Lists and pages read only what they show. The gain grows with the archive: with 20,000 items on SQLite, a
+  site's item list now takes about 15 ms. This covers the site's lists, search results and page blocks, the
+  Items and Media pages, the page of an item that many records link to, IIIF manifests and collections, and
+  the counts on the Item types, Classes, item picker and file check screens.
+- Searches are faster. With 20,000 items, most searches on one property now take less than 0.1 seconds on SQLite, and
+  ten conditions about 0.5 seconds on MySQL. A full-text search reads only the rows it found.
+- Writes are faster on a large SQLite archive, and other people can save while they run. With 17,000 items, an import of
+  1,000 items went from 25 seconds to 3, and a bulk edit of 2,000 items from 114 to 11. The preview of an import, the
+  import or delete of an item with many files, and a merge of tags are faster too.
+- The CSV download of items and `romeka export csv` need about half the memory (371 MB instead of 778 MB for
+  17,000 items) and less than half the time. The file is the same.
+- Thumbnails are made faster: an import of 30 photos of 12 megapixels went from 5.1 seconds to 2.0. New thumbnails keep
+  their size and look, but their bytes differ. Existing thumbnails stay as they are.
+- The admin shows each screen up to 0.3 seconds sooner on its first visit, and the first preview of a site's Theme page too.
+- For theme and block code in Rust: `View::Item`, `View::ItemSet` and `View::Media` carry a `ShownResource`, and a page
+  block's `ResourceView` no longer has `media_embeds`, `site_pages`, `linked_resources`, `share` or `iiif_manifest`.
 - A field has one name on every admin screen outside Standards: the item type's own name for it, else
   its plain name ("Place", "Reference number"), else its vocabulary label. The item record, the item
   form, History, Linked from, the Items filters, the bulk preview and the site editor's field pickers
@@ -31,15 +65,44 @@ semantic versioning.
 
 - `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
   annotations from the search index. It now writes the rows a save writes.
+- A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
+  set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
+  A pool applied before may have put other items on its site: apply it again with "Replace with these".
+- `romeka install` finishes on MariaDB. It stopped at migration 11. Run it again with this version: it goes on
+  from there and keeps the data.
+- The preview of a bulk delete works on MySQL and MariaDB. It answered an error there.
+- Pages stay quick on SQLite while a long save runs. A signed-in page or a request with an API key could wait five seconds,
+  and some then failed.
+- A read that times out, or whose browser has gone, stops its query on SQLite and gives its database connection back.
+- A database connection always goes back to the pool with no transaction open, so a save that was cut off cannot make
+  later saves fail or get lost.
+- A merge of tags stores the values, the history and the search rows together. A merge that stops changes nothing,
+  and can be started again. Rows an earlier merge left wrong are put right when the index is rebuilt.
+- The purge of the trash goes on past a file the store cannot delete. It keeps that record, tries it again at
+  the next purge, and logs how many records it left and why. "Empty the trash" gives the number too.
+- Two files sent to an import at the same moment both arrive. One could fail with a file store error.
+- An import offers a structure only after it has looked at the files once, so "Use this structure"
+  no longer stores an empty one.
+- A file uploaded as the derivative worker ends gets its preview at once, not at the next upload or pass.
+- An account deleted while its edit is saved answers 404, also when the edit held a user setting.
+- `deploy/smoke.sh` runs to its end on a healthy build.
 
 ### Security
 
+- A media is shown only to a person who may see its item too, as in upstream: in reads, lists, counts, searches, links
+  and page blocks. A visitor's lists and totals of media can be smaller than before.
+- A private record is named only to a person who may see it: in a bulk edit preview, an item's history, the item sets of
+  the advanced search form, the list of site pages on an item page, and the text of a linked record in a search or a
+  browse list. The plain HTML a page block stores uses public titles from the next save of the page.
+- A new password ends the person's other sessions, and `romeka user set-password` ends them all. API keys
+  stay: revoke one with `romeka key revoke`. Upstream ends no session.
+- A session that was signed out stays signed out, whatever requests were under way.
+- An edit of an account writes only the fields it changes, so a password, role or activation set at the same moment stays.
 - The full-text search index holds only what everyone who may open a record may read. A save, an import, a bulk edit, an undo
   and the index job now write the same row for a record. Rows written before this version stay as they are
   until the index is rebuilt: run the job once after the upgrade (operator guide, "Upgrade and roll back").
 - `PUT /api/users/<id>` checks `update`, `change-role`, `change-role-admin` and `activate-user` as upstream's
-  `UserAdapter` does. Before, any signed-in user could set their own `o:role` (to `global_admin` too) or
-  `o:is_active`, and a site admin could edit a global admin's account.
+  `UserAdapter` does: only an account that may change a role or an activation can set `o:role` or `o:is_active`.
 
 ## [0.2.1] - 2026-10-24
 

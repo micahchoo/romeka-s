@@ -100,8 +100,11 @@ asset/<storage_id>.<extension>        an uploaded asset, such as a site logo
 
 ## MySQL and MariaDB
 
-The same binary serves a MySQL 8.0 or MariaDB 11 database. Both are tested: the server's route
-tests, the import suites, and an install, serve, upload, search, import and undo run against each.
+The same binary serves a MySQL 8.0 or MariaDB 11 database. Every command that takes `-d` takes the
+address of a database server instead; only `backup` and `restore` refuse one. CI tests SQLite only.
+The tests for a database server are run by hand: the storage and import suites, part of the server's
+route tests, and a script that installs, serves, uploads, searches, imports and undoes
+([`../crates/omeka-cli/scripts/mysql-smoke.py`](../crates/omeka-cli/scripts/mysql-smoke.py)).
 Create the database first, with upstream's character set; `romeka install` creates the tables in
 it, not the database itself:
 
@@ -361,12 +364,11 @@ More is in [Object storage](#object-storage).
 
 ### MySQL
 
-The import tables (migration 0006) exist for SQLite and for MySQL 8 and MariaDB 11, with
-`utf8mb4_bin` on every key text column. The repositories and the importer are written against
-`omeka_db::Backend`, and the `omeka-db` tests run the import repositories on both engines. But
-`romeka serve` and the CLI open a SQLite file (`-d PATH`) and nothing else, so an install cannot run
-the importer on MySQL yet. A MySQL backup is the operator's: use `mysqldump --single-transaction`
-([`../crates/omeka-db/README.md`](../crates/omeka-db/README.md)).
+The import also runs on a MySQL 8.0 or MariaDB 11 database: the Import page, its jobs and
+`romeka import run`, `undo`, `list` and `template`. Give the server and each command the address as in
+[MySQL and MariaDB](#mysql-and-mariadb). The server passes it to every import job. Back up the
+database with the database server's own tools before a large import, because `romeka backup` refuses
+a database server.
 
 ### Upgrading from the v1 import
 
