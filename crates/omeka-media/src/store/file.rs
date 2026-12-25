@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use super::{Access, ListedFile, Store, StoreError, checked_folder, checked_path, random_hex};
 
 /// How often [`Store::delete_folder`] starts again because another request wrote
-/// into the folder meanwhile.
-const FOLDER_ATTEMPTS: usize = 8;
+/// into the folder meanwhile. On a busy machine a steady writer wins many times
+/// in a row, and a folder nobody writes to takes one.
+const FOLDER_ATTEMPTS: usize = 64;
 
 /// The copy buffer of [`Store::put_stream`]: the most of a stream held at once.
 const STREAM_CHUNK: usize = 256 * 1024;
