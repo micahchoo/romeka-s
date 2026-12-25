@@ -591,6 +591,17 @@ The cookie is `romeka_session`, `Path=/`, `HttpOnly`, `SameSite=Lax`, with
 (`SessionManager::regenerateId`), so a session fixed before a login cannot
 survive it.
 
+A new password ends the person's other sessions, which upstream does not do. The
+session that sent `POST /api/password` stays when it belongs to that person; a
+link spent in any other browser ends them all. The key, the hash and the deleted
+rows are one transaction, so a refused change ends nothing. The table names no
+user, so the rows are found by their exact data, and `session_data` is the one
+function that makes those bytes, for the login that writes them and for the
+change that looks for them. A login that checked the old password just before
+the change can write its row just after it, so a login reads the user again once
+its row is written; if the hash is no longer the one it checked, it deletes the
+row and answers 401. API keys stay: a key is revoked on its own.
+
 ### Passwords
 
 `src/password.rs` stores and verifies `user.password_hash` the way

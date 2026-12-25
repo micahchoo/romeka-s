@@ -12,6 +12,38 @@ use crate::backend::Backend;
 use crate::rows::SessionRow;
 use crate::time;
 
+/// A password that replaces a user's old one, and the sessions that end with the old one.
+#[derive(Debug, Clone, Copy)]
+pub struct NewPassword<'a> {
+    pub hash: &'a str,
+    /// The `data` every session of this user holds. The table names no user, so this is how
+    /// their rows are found.
+    pub session_data: &'a [u8],
+    /// The session the change came from, which stays.
+    pub keep_session: Option<&'a str>,
+}
+
+/// Delete the user's sessions other than the one that stays, in the caller's transaction, so no
+/// session outlives a password that changed and none ends for one that did not.
+pub(super) async fn end_sessions<DB: Backend>(
+    conn: &mut DB::Connection,
+    password: &NewPassword<'_>,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> Vec<u8>: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
+{
+    sqlx::query("DELETE FROM session WHERE data = ? AND id <> ?")
+        .bind(password.session_data.to_vec())
+        // No session has an empty id.
+        .bind(password.keep_session.unwrap_or_default())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// `session` rows.
 pub struct SessionRepo<'a, DB: Backend = Sqlite> {
     pool: &'a Pool<DB>,

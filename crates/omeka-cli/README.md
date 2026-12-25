@@ -72,6 +72,9 @@ so an installation with no SMTP relay can still onboard a person; the link
 expires two weeks after it is minted, and only the last one minted for a user
 works.
 
+`user set-password` ends every session of that user, in the transaction that
+stores the password. Their API keys stay; `key revoke` ends one.
+
 ## API keys
 
 ```

@@ -104,3 +104,46 @@ async fn a_session_revoked_during_a_request_stays_revoked_and_refuses_it() {
         );
     });
 }
+
+/// Sign in while a password change is under way: the login has read the old password, and the
+/// change commits before the login can write its session.
+#[tokio::test]
+async fn a_sign_in_with_the_old_password_does_not_outlive_a_change_it_raced() {
+    let (pool, _dir) = shared_pool().await;
+    session_idle_for(&pool, 0).await;
+    let hash = |plain| omeka_api::password::hash(plain).unwrap();
+    let (old, new) = (hash("old-password"), hash("new-password"));
+    let app = router(pool.clone());
+
+    with_db!(&pool, |db| {
+        sqlx::query("UPDATE user SET password_hash = ?")
+            .bind(&old)
+            .execute(db)
+            .await
+            .unwrap();
+        let mut change = db.begin().await.unwrap();
+        sqlx::query("UPDATE user SET password_hash = ?")
+            .bind(&new)
+            .execute(&mut *change)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM session")
+            .execute(&mut *change)
+            .await
+            .unwrap();
+        let body = r#"{"email":"editor@example.org","password":"old-password"}"#;
+        let request = common::json_request("POST", "/api/login", body);
+        let login = tokio::spawn(async move { send(app, request).await });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!login.is_finished(), "the login waits to write its session");
+        change.commit().await.unwrap();
+
+        let answer = login.await.unwrap();
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{}", answer.body);
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session")
+            .fetch_one(db)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    });
+}

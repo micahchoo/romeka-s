@@ -108,6 +108,15 @@ struct SessionPayload {
     user_id: u64,
 }
 
+/// The `data` of every session of `user`. A password change finds the user's sessions by these
+/// bytes ([`omeka_db::repos::NewPassword`]), so a session row holds nothing else.
+///
+/// # Errors
+/// An [`ApiError`] when the payload cannot be serialized.
+pub fn session_data(user_id: UserId) -> Result<Vec<u8>, ApiError> {
+    serde_json::to_vec(&SessionPayload { user_id: user_id.0 }).map_err(ApiError::internal)
+}
+
 /// Session rows for one database.
 pub struct SessionStore<'a> {
     pool: &'a DbPool,
@@ -124,8 +133,7 @@ impl<'a> SessionStore<'a> {
     /// An [`ApiError`] when the token cannot be drawn or the row cannot be written.
     pub async fn create(&self, user_id: UserId) -> Result<String, ApiError> {
         let token = token::token()?;
-        let payload = serde_json::to_vec(&SessionPayload { user_id: user_id.0 })
-            .map_err(ApiError::internal)?;
+        let payload = session_data(user_id)?;
         with_db!(self.pool, |db| SessionRepo::new(db)
             .save(&token, &payload, None)
             .await)
@@ -233,7 +241,14 @@ mod tests {
     use crate::testing::{now, temp_db, test_user};
 
     fn payload(user: UserId) -> Vec<u8> {
-        serde_json::to_vec(&SessionPayload { user_id: user.0 }).unwrap()
+        session_data(user).unwrap()
+    }
+
+    /// Rows an earlier release wrote hold these bytes, and a password change finds a row only by
+    /// an exact match.
+    #[test]
+    fn a_session_row_holds_exactly_the_user_id() {
+        assert_eq!(payload(UserId(7)), br#"{"user_id":7}"#);
     }
 
     #[tokio::test]

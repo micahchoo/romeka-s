@@ -321,7 +321,7 @@ async fn create_password_action_sets_the_password_once() {
     let issued = issue_key(&db, &user, true).await.unwrap();
     let rules = PasswordRules::default();
 
-    let updated = set_password_at(&db, &rules, &issued.key, "hunter2", clock())
+    let updated = set_password_at(&db, &rules, None, &issued.key, "hunter2", clock())
         .await
         .expect("set the password");
     assert!(updated.is_active, "activate true promotes the user");
@@ -331,7 +331,7 @@ async fn create_password_action_sets_the_password_once() {
     ));
 
     assert_eq!(
-        set_password_at(&db, &rules, &issued.key, "hunter3", clock()).await,
+        set_password_at(&db, &rules, None, &issued.key, "hunter3", clock()).await,
         Err(SetPasswordError::UnknownKey),
         "the key is spent on use"
     );
@@ -355,6 +355,7 @@ async fn create_password_action_leaves_the_key_when_the_password_is_rejected() {
         set_password_at(
             &db,
             &PasswordRules::default(),
+            None,
             &issued.key,
             "short",
             clock()
@@ -390,7 +391,15 @@ async fn create_password_action_refuses_an_expired_key_and_deactivates_like_upst
     let key = stored_key(&pool, &user, created).await;
 
     assert_eq!(
-        set_password_at(&db, &PasswordRules::default(), &key, "hunter2", clock()).await,
+        set_password_at(
+            &db,
+            &PasswordRules::default(),
+            None,
+            &key,
+            "hunter2",
+            clock()
+        )
+        .await,
         Err(SetPasswordError::UnknownKey)
     );
     assert!(
@@ -418,9 +427,16 @@ async fn create_password_action_accepts_a_key_on_its_last_day() {
     let key = stored_key(&pool, &user, created).await;
 
     assert!(
-        set_password_at(&db, &PasswordRules::default(), &key, "hunter2", clock())
-            .await
-            .is_ok(),
+        set_password_at(
+            &db,
+            &PasswordRules::default(),
+            None,
+            &key,
+            "hunter2",
+            clock()
+        )
+        .await
+        .is_ok(),
         "just inside the two weeks"
     );
 }
@@ -433,6 +449,7 @@ async fn create_password_action_answers_404_for_an_unknown_key() {
         set_password_at(
             &db,
             &PasswordRules::default(),
+            None,
             "no-such-key",
             "hunter2",
             clock()

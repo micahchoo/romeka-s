@@ -38,7 +38,7 @@ use thiserror::Error;
 
 use omeka_db::DbPool;
 use omeka_db::ids::UserId;
-use omeka_db::repos::{PasswordCreationRepo, UserRepo};
+use omeka_db::repos::{NewPassword, PasswordCreationRepo, UserRepo};
 use omeka_db::rows::{NewPasswordCreation, UserRow};
 use omeka_db::with_db;
 
@@ -49,7 +49,7 @@ use crate::messages;
 use crate::password::{self, HashError};
 use crate::read::{db_error, not_found, parse_id, permission_denied};
 use crate::routes::Operation;
-use crate::session::SessionStore;
+use crate::session::{SessionStore, session_data};
 use crate::token;
 use crate::write::access;
 
@@ -205,6 +205,13 @@ pub async fn login(
     // place to drop the rows whose windows have closed.
     let _ = store.gc_expired(Utc::now().timestamp()).await;
     let token = store.rotate(presented, user.id).await?;
+    // A password change ends the sessions it finds. One that landed while this login checked the
+    // old password did not find this session, so the login looks again now that the row is there.
+    let now_stored = with_db!(pool, |db| UserRepo::new(db).get(user.id).await)?;
+    if now_stored.is_none_or(|now| now.password_hash != user.password_hash) {
+        store.revoke(&token).await?;
+        return Err(AuthError::InvalidCredentials);
+    }
     Ok(Session { user, token })
 }
 
@@ -305,16 +312,28 @@ impl From<omeka_db::DbError> for SetPasswordError {
 /// expired key deactivates its user and is deleted, which is what
 /// `createPasswordAction:115` does; a rejected password leaves the key in place.
 ///
+/// The new password ends the user's sessions, which upstream does not do. `presented` is the
+/// session cookie of the request: when it is one of theirs, it stays.
+///
 /// # Errors
 /// A [`SetPasswordError`]: 404 for an unknown or expired key, 422 for a password
 /// the rules reject.
 pub async fn set_password(
     pool: &DbPool,
     rules: &PasswordRules,
+    presented: Option<&str>,
     key: &str,
     password: &str,
 ) -> Result<UserRow, SetPasswordError> {
-    set_password_at(pool, rules, key, password, Utc::now().naive_utc()).await
+    set_password_at(
+        pool,
+        rules,
+        presented,
+        key,
+        password,
+        Utc::now().naive_utc(),
+    )
+    .await
 }
 
 /// [`set_password`] against a caller's clock, so a test can place itself before
@@ -325,6 +344,7 @@ pub async fn set_password(
 pub async fn set_password_at(
     pool: &DbPool,
     rules: &PasswordRules,
+    presented: Option<&str>,
     key: &str,
     password: &str,
     now: NaiveDateTime,
@@ -355,9 +375,14 @@ pub async fn set_password_at(
         return Err(SetPasswordError::InvalidPassword);
     }
     let hash = password::hash(password)?;
+    let new = NewPassword {
+        hash: &hash,
+        session_data: &session_data(user)?,
+        keep_session: presented,
+    };
     let activate = creation.activate.then_some(true);
     let taken = with_db!(pool, |db| PasswordCreationRepo::new(db)
-        .consume(key, user, Some(&hash), activate)
+        .consume(key, user, Some(new), activate)
         .await)
     .map_err(db_error)?;
     if !taken {
