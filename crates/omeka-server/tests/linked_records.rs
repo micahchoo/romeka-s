@@ -415,3 +415,72 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
         }
     }
 }
+
+/// A card prints no record that links to its item, so a list reads none.
+#[tokio::test]
+async fn a_list_reads_no_record_that_links_to_its_cards() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    item(&pool, TARGET, "Person", true, "").await;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO item_site (item_id, site_id) \
+             SELECT {TARGET}, id FROM site WHERE slug = 'museum'"
+        ),
+    )
+    .await;
+    let uri = "/s/museum/item";
+    let (_, few, few_rows) = cost(&pool, uri).await;
+    linkers(&pool, 1001, 1200, 1).await;
+    let (body, many, many_rows) = cost(&pool, uri).await;
+    assert!(body.contains("Person"), "{body}");
+    assert_eq!((many, many_rows), (few, few_rows), "200 links cost nothing");
+}
+
+/// A block builds the full view of each item it attaches, with the records that link to it, and
+/// learns the titles of all those records in one statement.
+#[tokio::test]
+async fn a_block_learns_the_titles_of_linking_records_together() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    let property = properties(&pool).await[0].0;
+    run(
+        &pool,
+        "INSERT INTO site_page (id, site_id, slug, title, is_public, created) \
+         SELECT 700, id, 'attached', 'Attached', 1, '2026-01-01 00:00:00' FROM site \
+         WHERE slug = 'museum'; \
+         INSERT INTO site_page_block (id, page_id, layout, data, position) \
+         VALUES (700, 700, 'itemWithMetadata', '{}', 1)",
+    )
+    .await;
+    // At first one record links to every item.
+    for id in 901..=910 {
+        item(&pool, id, "Person", true, "").await;
+        item(&pool, id + 100, "Letter", true, "").await;
+        run(
+            &pool,
+            &format!(
+                "INSERT INTO site_block_attachment (block_id, item_id, caption, position) \
+                 VALUES (700, {id}, '', {id}); \
+                 INSERT INTO value (resource_id, property_id, value_resource_id, type, is_public) \
+                 VALUES (1001, {property}, {id}, 'resource', 1)"
+            ),
+        )
+        .await;
+    }
+    let uri = "/s/museum/page/attached";
+    let (shared_body, shared, _) = cost(&pool, uri).await;
+    let shown = shared_body.matches("class=\"resource show\"").count();
+    assert_eq!(shown, 10, "{shared_body}");
+    run(
+        &pool,
+        "UPDATE value SET resource_id = value_resource_id + 100 WHERE resource_id = 1001",
+    )
+    .await;
+    let (own_body, own, _) = cost(&pool, uri).await;
+    assert_eq!(own_body, shared_body, "a block prints no linking record");
+    assert_eq!(own, shared, "ten linking records cost what one does");
+}
