@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import { api } from '../../api/client';
+import { placesApi } from '../../api/places';
 import { listVocabularies } from '../../api/vocabularies';
-import type { ApiPage, ClassId, ResourceClass } from '../../api/types';
+import type { ApiPage, ResourceClass } from '../../api/types';
 import { vocabularyLabels } from '../../app/labels';
 import type { TermName } from '../../app/labels';
 import { ListPage, mapPage } from '../../app/list';
@@ -37,19 +38,6 @@ const load = async (page: number): Promise<ApiPage<ClassRow>> => {
 };
 
 /**
- * The items of one class, from the `resource_class_id` filter's total. Each
- * row asks on its own, so the table draws first and the counts fill in.
- */
-const ItemCount = ({ classId }: { readonly classId: ClassId }): ReactElement | null => {
-  const { number } = useTranslator(common, standards);
-  const state = useAsync(
-    async () => (await api.listItems({ resource_class_id: classId, perPage: 1 })).total,
-    [classId],
-  );
-  return state.status === 'ready' ? <>{number(state.data)}</> : null;
-};
-
-/**
  * `Admin/ResourceClassController`: every class of every vocabulary in one
  * table, with the item types and the items that use it.
  */
@@ -57,6 +45,12 @@ export const ResourceClassList = (): ReactElement => {
   const { t, number } = useTranslator(common, standards);
   const text = useTermText();
   const resource = t('resource.resourceClasses');
+  // One read counts every class, for all pages. It stays out of `load`, so the table does not wait
+  // for it and still draws, with blank counts, when it fails.
+  const counts = useAsync(async () => {
+    const used = await placesApi.classCounts();
+    return new Map(used.map((entry) => [entry.id, entry.count]));
+  }, []);
   return (
     <div>
       <p>
@@ -87,7 +81,9 @@ export const ResourceClassList = (): ReactElement => {
           { header: t('page.itemTypes'), cell: (row) => number(row.templates), numeric: true },
           {
             header: t('page.items'),
-            cell: (row) => <ItemCount classId={row.resourceClass.id} />,
+            // The answer names only the classes in use, so a class it lacks has no items.
+            cell: (row) =>
+              counts.status === 'ready' ? number(counts.data.get(row.resourceClass.id) ?? 0) : null,
             numeric: true,
           },
         ]}

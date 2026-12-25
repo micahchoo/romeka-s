@@ -1,5 +1,5 @@
-//! `GET /api/romeka/classes/counts`, read through HTTP as anonymous, an author, an editor and an
-//! admin, for items (the default), item sets and media.
+//! `GET /api/romeka/classes/counts`, read through HTTP as anonymous, an author, an editor, an
+//! admin and a researcher, for items (the default), item sets and media.
 //!
 //! The spec of every number is the list it opens, for the same caller: a class's `count` with
 //! `resource_type=<type>` is `Omeka-S-Total-Results` of `GET /api/<type>?resource_class_id=<id>`.
@@ -35,7 +35,7 @@ impl Who {
 
 struct World {
     app: Router,
-    callers: [Who; 4],
+    callers: [Who; 5],
     dctype_image: ClassId,
     schema_image: ClassId,
     event: ClassId,
@@ -114,6 +114,7 @@ async fn world() -> World {
     let admin = seed.user;
     let author = caller(&pool, "author").await;
     let editor = caller(&pool, "editor").await;
+    let researcher = caller(&pool, "researcher").await;
     let schema = VocabularyRepo::new(&pool)
         .create(&NewVocabulary {
             owner_id: None,
@@ -162,6 +163,10 @@ async fn world() -> World {
             Who {
                 name: "admin",
                 key: format!("key_identity={KEY_IDENTITY}&key_credential={KEY_CREDENTIAL}"),
+            },
+            Who {
+                name: "researcher",
+                key: researcher.key,
             },
         ],
         dctype_image: seed.class,
@@ -347,6 +352,7 @@ async fn counts_name_only_what_the_caller_may_see() {
         ("author", (0, 1, 2)),
         ("editor", (1, 1, 2)),
         ("admin", (1, 1, 2)),
+        ("researcher", (0, 1, 1)),
     ];
     for (who, (name, (event, dctype, schema))) in world.callers.iter().zip(expected) {
         assert_eq!(who.name, name);
