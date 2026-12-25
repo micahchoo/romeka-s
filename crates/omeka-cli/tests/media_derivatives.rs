@@ -22,7 +22,7 @@ use axum::http::{Method, Request, StatusCode};
 use omeka_api::derivatives::DERIVATIVES_JOB;
 use omeka_cli::commands::derivatives::{self, DerivativeOptions};
 use omeka_cli::commands::install::{InstallOptions, run as install};
-use omeka_cli::jobs::{ImportSweep, Job, JobCommand, JobEnv, Runner, compose_job};
+use omeka_cli::jobs::{ImportSweep, Job, JobCommand, JobEnv, JobStatus, Runner, compose_job};
 use omeka_db::DbPool;
 use omeka_db::ids::{ItemId, JobId, MediaId, UserId};
 use omeka_db::repos::{
@@ -1856,4 +1856,114 @@ async fn the_retry_gives_up_on_a_copy_that_failed_every_attempt() {
         Some(DerivativeState::Ready),
         "{report:?}"
     );
+}
+
+/// Run `statement` when a worker writes its summary: after its last look at the
+/// queue and before its row ends, so what it does is in that gap every time.
+async fn at_the_summary(harness: &Harness, statement: &str) {
+    let DbPool::Sqlite(sqlite) = &harness.pool else {
+        unreachable!("the harness is SQLite");
+    };
+    sqlx::query(&format!(
+        "CREATE TRIGGER at_the_summary AFTER UPDATE OF log ON job
+         WHEN NEW.log LIKE '%Derivatives:%' BEGIN {statement}; END"
+    ))
+    .execute(sqlite)
+    .await
+    .expect("trigger");
+}
+
+/// Run a worker to its end. One that loops for good fails here instead of hanging.
+async fn run_worker(harness: &Harness, job: JobId) -> JobStatus {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        Runner::with_env(&harness.pool, job_env(harness)).run(job),
+    )
+    .await
+    .expect("the worker ends")
+    .expect("the worker ran")
+}
+
+/// The last look at the queue and the end of the worker's row are one step. A
+/// row queued just before that step, whose create saw a worker still active, is
+/// made by the same worker.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_queued_while_the_worker_ends_is_not_left_waiting() {
+    let harness = harness().await;
+    create_media(&harness, "first.png", &png()).await;
+    let (late, _) = insert_media(&harness, "image/png", "png", &png()).await;
+    at_the_summary(
+        &harness,
+        &format!(
+            "INSERT OR IGNORE INTO romeka_media_derivative
+               (media_id, kind, state, queued, attempts)
+             VALUES ({}, 'thumbnail', 'pending', '2026-01-01 00:00:00', 0)",
+            late.0
+        ),
+    )
+    .await;
+
+    let jobs = harness.recorder.taken();
+    assert_eq!(jobs.len(), 1, "one worker");
+    assert_eq!(run_worker(&harness, jobs[0]).await, JobStatus::Completed);
+
+    let late = read_media(&harness, late.0).await;
+    assert_eq!(state_of(&late), "ready", "{late}");
+    let row = with_db!(&harness.pool, |db| JobRepo::new(db).get(jobs[0]).await)
+        .expect("job")
+        .expect("the row");
+    assert_eq!(row.status.as_deref(), Some("completed"));
+    assert!(row.ended.is_some(), "the row has its ending");
+    assert_eq!(row.pid, None, "the pid is cleared");
+}
+
+/// A copy that waits for a command this install lacks is not this worker's to
+/// claim, so it does not hold the worker open either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_waiting_for_a_missing_tool_does_not_hold_the_worker() {
+    let harness = harness().await;
+    create_media(&harness, "first.png", &png()).await;
+    let (waiting, _) = insert_media(&harness, "image/png", "png", &png()).await;
+    let copy = NewDerivative {
+        media_id: waiting,
+        kind: DerivativeKind::AccessCopy,
+    };
+    let queued = with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .plan(&copy, DerivativeState::Pending, None, Some("no-such-tool"))
+        .await)
+    .expect("queue the copy");
+    assert!(queued);
+
+    let jobs = harness.recorder.taken();
+    assert_eq!(run_worker(&harness, jobs[0]).await, JobStatus::Completed);
+
+    let left = with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .get(copy.media_id, copy.kind)
+        .await)
+    .expect("row")
+    .expect("the row");
+    assert_eq!(left.state, DerivativeState::Pending, "left for its tool");
+}
+
+/// A worker whose row stopped being `in_progress` as it ended leaves: only a
+/// waiting row is a reason to look at the queue again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_whose_row_changed_as_it_ended_does_not_look_again() {
+    for (change, ending) in [
+        (
+            "UPDATE job SET status = 'stopping' WHERE id = NEW.id",
+            JobStatus::Stopped,
+        ),
+        (
+            "UPDATE job SET status = 'error' WHERE id = NEW.id",
+            JobStatus::Completed,
+        ),
+        ("DELETE FROM job WHERE id = NEW.id", JobStatus::Completed),
+    ] {
+        let harness = harness().await;
+        create_media(&harness, "first.png", &png()).await;
+        at_the_summary(&harness, change).await;
+        let jobs = harness.recorder.taken();
+        assert_eq!(run_worker(&harness, jobs[0]).await, ending, "{change}");
+    }
 }

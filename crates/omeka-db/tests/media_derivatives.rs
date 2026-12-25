@@ -440,6 +440,54 @@ async fn a_worker_of_this_class_is_active_until_it_ends() {
     assert!(!repo.active_of_class(omeka_api_class()).await.unwrap());
 }
 
+#[tokio::test]
+async fn a_worker_ends_only_when_no_row_it_can_claim_waits() {
+    let pool = common::memory().await;
+    let id = media(&pool, "queue-end").await;
+    let repo = MediaDerivativeRepo::new(&pool);
+    let jobs = JobRepo::new(&pool);
+    let job = jobs
+        .create(&NewJob {
+            owner_id: None,
+            pid: None,
+            status: Some("starting".to_string()),
+            class: omeka_api_class().to_string(),
+            args: Some(serde_json::json!({})),
+            log: None,
+            started: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    jobs.start(job, "1").await.unwrap();
+
+    repo.enqueue(&poster(id)).await.unwrap();
+    assert!(!repo.end_worker(job, &["ffmpeg"]).await.unwrap());
+    assert!(jobs.active_of_class(omeka_api_class()).await.unwrap());
+
+    // Claimed, so nothing waits; a copy for a tool this worker lacks is not its work.
+    repo.claim_next(&["ffmpeg"]).await.unwrap().expect("a row");
+    let copy = NewDerivative {
+        media_id: id,
+        kind: DerivativeKind::AccessCopy,
+    };
+    repo.plan(&copy, DerivativeState::Pending, None, Some("vips"))
+        .await
+        .unwrap();
+    assert!(!repo.end_worker(job, &["ffmpeg", "vips"]).await.unwrap());
+
+    // A stop request is the runner's to answer, whatever the queue holds.
+    assert!(jobs.request_stop(job).await.unwrap());
+    assert!(!repo.end_worker(job, &["ffmpeg"]).await.unwrap());
+    jobs.set_status(job, "in_progress").await.unwrap();
+
+    assert!(repo.end_worker(job, &["ffmpeg"]).await.unwrap());
+    let row = jobs.get(job).await.unwrap().expect("the job");
+    assert_eq!(row.status.as_deref(), Some("completed"));
+    assert!(row.ended.is_some());
+    assert!(!repo.end_worker(job, &["ffmpeg"]).await.unwrap(), "once");
+}
+
 /// The class string a worker row carries: the one
 /// `omeka_api::derivatives::DERIVATIVES_JOB` holds, written here because
 /// `omeka-db` does not depend on `omeka-api`.

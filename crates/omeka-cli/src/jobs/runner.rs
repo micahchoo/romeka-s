@@ -86,9 +86,12 @@ impl<'a> Runner<'a> {
                 };
                 let stored = stored.status.as_deref().and_then(JobStatus::parse);
                 let status = stored.unwrap_or(JobStatus::Starting).ending();
-                with_db!(self.pool, |db| JobRepo::new(db)
-                    .finish(id, status.as_str())
-                    .await)?;
+                // The derivative worker ends its own row with its last look at the queue.
+                if stored != Some(JobStatus::Completed) {
+                    with_db!(self.pool, |db| JobRepo::new(db)
+                        .finish(id, status.as_str())
+                        .await)?;
+                }
                 with_db!(self.pool, |db| JobRepo::new(db).clear_pid(id).await)?;
                 Ok(status)
             }
