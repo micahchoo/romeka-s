@@ -3,11 +3,11 @@
 //! The answer is what Apply will do: the frozen count, how many items already hold the change,
 //! how many the caller may not update, and five items that change, before and after.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use omeka_db::DbPool;
-use omeka_db::ids::PropertyId;
-use omeka_db::repos::{
-    BulkRepo, ClassRepo, ItemSetRepo, RelationRepo, SiteRepo, TemplateRepo, UserRepo,
-};
+use omeka_db::ids::{PropertyId, ResourceId};
+use omeka_db::repos::{BulkRepo, ClassRepo, ItemSetRepo, SiteRepo, TemplateRepo, UserRepo};
 use omeka_db::rows::{BulkStatus, NewBulk, ValueContent};
 use omeka_db::with_db;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,6 @@ use super::values::ValueEdits;
 use super::view::Fields;
 use crate::errors::ApiError;
 use crate::read::Api;
-use crate::read::query::media_visibility;
 use crate::write::resource::not_found;
 
 /// How many items that change the preview shows.
@@ -86,13 +85,17 @@ pub struct ShownValue {
     pub is_public: bool,
 }
 
+/// The titles of linked resources as the caller sees them ([`Api::shown_titles`]).
+type Titles = BTreeMap<u64, Option<String>>;
+
 /// The fields among `properties` whose values differ before and after, in words.
-async fn field_changes(
+fn field_changes(
     api: &Api<'_>,
+    titles: &Titles,
     properties: &[PropertyId],
     before: &[ValueContent],
     after: &[ValueContent],
-) -> Result<Vec<FieldChange>, BulkError> {
+) -> Vec<FieldChange> {
     let mut changes = Vec::new();
     for property in properties {
         let of = |values: &[ValueContent]| -> Vec<ValueContent> {
@@ -111,34 +114,27 @@ async fn field_changes(
             property: property.0,
             term: info.map(|info| info.term.clone()).unwrap_or_default(),
             label: info.map(|info| info.label.clone()).unwrap_or_default(),
-            before: shown(api, &was).await?,
-            after: shown(api, &now).await?,
+            before: shown(titles, was),
+            after: shown(titles, now),
         });
     }
-    Ok(changes)
+    changes
 }
 
-async fn shown(api: &Api<'_>, values: &[ValueContent]) -> Result<Vec<ShownValue>, BulkError> {
-    let mut shown = Vec::with_capacity(values.len());
-    for value in values {
-        let text = match value.value_resource_id {
-            Some(linked) => with_db!(api.pool(), |db| RelationRepo::new(db)
-                .visible_resources(&[linked], media_visibility(api.actor()))
-                .await)?
-            .into_iter()
-            .next()
-            .and_then(|row| row.title),
-            None => value.value.clone(),
-        };
-        shown.push(ShownValue {
-            text,
-            lang: value.lang.clone(),
-            uri: value.uri.clone(),
+fn shown(titles: &Titles, values: Vec<ValueContent>) -> Vec<ShownValue> {
+    values
+        .into_iter()
+        .map(|value| ShownValue {
+            text: match value.value_resource_id {
+                Some(linked) => titles.get(&linked.0).cloned().flatten(),
+                None => value.value,
+            },
+            lang: value.lang,
+            uri: value.uri,
             resource: value.value_resource_id.map(|id| id.0),
             is_public: value.is_public,
-        });
-    }
-    Ok(shown)
+        })
+        .collect()
 }
 
 /// A preview's answer: an edit's, or a delete's, which names `kind`.
@@ -197,6 +193,7 @@ async fn edit_preview(
         denied: 0,
         samples: Vec::new(),
     };
+    let mut changing = Vec::new();
     for item in described {
         let after = edit.apply(&item.fields);
         let before_values = held.remove(&item.item).unwrap_or_default();
@@ -211,16 +208,28 @@ async fn edit_preview(
             preview.denied += 1;
         } else if after == item.fields && after_values == before_values {
             preview.unchanged += 1;
-        } else if preview.samples.len() < SAMPLES {
-            preview.samples.push(Sample {
-                id: item.item.0,
-                title: item.title,
-                before: Fields::of(&item.fields),
-                after: Fields::of(&after),
-                values: field_changes(api, &properties, &before_values, &after_values).await?,
-            });
+        } else if changing.len() < SAMPLES {
+            changing.push((item, after, before_values, after_values));
         }
     }
+    let linked: Vec<ResourceId> = changing
+        .iter()
+        .flat_map(|(_, _, before, after)| before.iter().chain(after))
+        .filter_map(|value| value.value_resource_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let titles = api.shown_titles(&linked).await?;
+    preview.samples = changing
+        .into_iter()
+        .map(|(item, after, before_values, after_values)| Sample {
+            id: item.item.0,
+            title: item.title,
+            before: Fields::of(&item.fields),
+            after: Fields::of(&after),
+            values: field_changes(api, &titles, &properties, &before_values, &after_values),
+        })
+        .collect();
     let row = with_db!(api.pool(), |db| BulkRepo::new(db)
         .create(&NewBulk {
             owner_id: api.actor().user(),

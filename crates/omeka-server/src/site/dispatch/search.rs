@@ -250,6 +250,7 @@ pub(super) async fn advanced_form(
         common.loader.pool(),
         common.loader.catalog(),
         db::SiteId::from(common.site.id.get()),
+        common.loader.access(),
         common.settings.locale().translator(),
     )
     .await?;

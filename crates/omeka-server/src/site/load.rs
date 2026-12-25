@@ -2156,8 +2156,8 @@ impl<'a> Loader<'a> {
 
     /// The item's item sets, media and site pages, plus the resources that link
     /// to it, for the resource page blocks and the item-with-metadata block. A
-    /// hidden item set or media row is dropped, matching
-    /// `ResourceVisibilityFilter` on the related entities.
+    /// hidden item set, media row or site page is dropped, matching
+    /// `ResourceVisibilityFilter` and `SitePageVisibilityFilter`.
     async fn add_item_lists(&self, row: &ItemRow, view: &mut ResourceView) -> Result<(), DbError> {
         view.item_sets = self
             .item_set_refs(&[row.id()])
@@ -2242,6 +2242,9 @@ impl<'a> Loader<'a> {
             .list_pages_attaching_item(self.db_site_id(), row.id())
             .await)?
         {
+            if !self.access.sees_site_page(page.is_public) {
+                continue;
+            }
             if let Ok(slug) = Slug::parse(&page.slug) {
                 view.site_pages.push(ResourceRef {
                     url: page_url(&self.site.slug, &slug),

@@ -5,13 +5,14 @@
 //! and one the caller may not see are the same 404; an item the caller sees but may not edit is
 //! the 403 the edit would answer. Inside an entry the caller sees only what the item page shows
 //! them: a private value only under [`sees_private_values`], and an item set, site or linked
-//! resource only when they may see it. A field that is then the same before and after is left
-//! out, and an entry left with no field is too.
+//! resource only when they may see it, by the title its own document shows them. A field that is
+//! then the same before and after is left out, and an entry left with no field is too.
 //!
 //! An item set that is no longer in place still names itself in a change, with `state`: a set
-//! in the trash (`"trash"`) with its title, to a caller who could see it before its delete; a set
-//! deleted for good (`"deleted"`) with no title, to a caller with `view-all` only, from whom
-//! nothing is hidden. To everyone else a deleted set and a hidden one are the same: left out.
+//! in the trash (`"trash"`) to a caller who could see it before its delete, with its title unless
+//! it stood only in a private value they could not see; a set deleted for good (`"deleted"`) with
+//! no title, to a caller with `view-all` only, from whom nothing is hidden. To everyone else a
+//! deleted set and a hidden one are the same: left out.
 //!
 //! Each value carries the members the item write reads (`type`, `property_id`, `@value`, `@id`,
 //! `o:label`, `value_resource_id`, `@language`/`o:lang`, `is_public`), so the admin's "Put this
@@ -21,14 +22,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use omeka_db::ids::{ClassId, ItemId, ItemSetId, ResourceId, SiteId, TemplateId, UserId};
 use omeka_db::repos::{
-    BulkRepo, ClassRepo, ItemHistoryRepo, ItemRepo, RelationRepo, SiteRepo, TemplateRepo, UserRepo,
+    BulkRepo, ClassRepo, ItemHistoryRepo, ItemRepo, SiteRepo, TemplateRepo, UserRepo,
 };
 use omeka_db::rows::{FieldChange, HistoryEntryRow, HistorySource, ImageValue, TrashKind};
 use omeka_db::with_db;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use super::query::media_visibility;
 use super::response::{ApiResponse, serialize};
 use super::{Api, db_error, not_found, parse_id};
 use crate::auth::Actor;
@@ -59,7 +59,10 @@ async fn gone_sets(
             continue;
         }
         if api.sees(image.is_public(), image.owner()) {
-            let title = image.title();
+            let private = sees_private_values(api.actor(), image.owner());
+            let title = image
+                .title()
+                .filter(|title| private || !image.is_private_title(title));
             gone.insert(
                 id,
                 GoneSet {
@@ -231,16 +234,8 @@ impl Names {
             }
         }
         let ids: Vec<ResourceId> = resources.into_iter().collect();
-        if !ids.is_empty() {
-            for row in with_db!(api.pool(), |db| RelationRepo::new(db)
-                .visible_resources(&ids, media_visibility(api.actor()))
-                .await)
-            .map_err(db_error)?
-            {
-                sets.remove(&row.id.0);
-                names.resources.insert(row.id.0, row.title);
-            }
-        }
+        names.resources = api.shown_titles(&ids).await.map_err(db_error)?;
+        sets.retain(|id| !names.resources.contains_key(id));
         names.gone_sets = gone_sets(api, sets).await?;
         for site in sites {
             if let Some(row) =

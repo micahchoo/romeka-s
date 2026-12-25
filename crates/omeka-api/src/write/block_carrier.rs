@@ -15,11 +15,14 @@
 //! render shows it to a visitor who may see it. Refusing would block every
 //! later save of a page whose media became private after it was chosen.
 
+use std::collections::HashMap;
+
 use omeka_core::ids::MediaId;
 use omeka_core::site::{RomkaCarrier, Slug};
-use omeka_db::ids::{AssetId, ItemId, PageId, SiteId};
+use omeka_db::ids::{AssetId, ItemId, PageId, ResourceId, SiteId};
 use omeka_db::repos::{
-    AssetRepo, ItemRepo, MediaFilter, MediaRepo, Paging, SiteRepo, SiteSettingRepo, ValueRepo,
+    AssetRepo, ItemRepo, MediaFilter, MediaRepo, MediaVisibility, Paging, RelationRepo, SiteRepo,
+    SiteSettingRepo, ValueRepo,
 };
 use omeka_db::rows::{AssetRow, ItemRow, MediaRow};
 use omeka_db::with_db;
@@ -261,8 +264,8 @@ async fn plain_refs(
     Ok(refs)
 }
 
-/// The selected items a plain rendering lists, each with its public values,
-/// the image of its main media and its values in the site's location field.
+/// The selected items a plain rendering lists, each with its public title and
+/// values, the image of its main media and its values in the site's location field.
 ///
 /// The plain html is public, so only public items, public values and public
 /// media are listed, whoever saves the page.
@@ -305,18 +308,30 @@ async fn plain_items(
             crate::read::query_rows(api, &params).await?
         }
     };
-    let mut items = Vec::new();
-    for row in rows
-        .iter()
+    let mut rows: Vec<ItemRow> = rows
+        .into_iter()
         .filter(|row| row.resource.is_public)
         .take(ItemSelection::LIMIT)
-    {
+        .collect();
+    let ids: Vec<ResourceId> = rows.iter().map(|row| row.resource.id).collect();
+    let mut replaced: HashMap<ResourceId, Option<String>> =
+        with_db!(api.pool(), |db| RelationRepo::new(db)
+            .hidden_titles(&ids, MediaVisibility::Actor(None))
+            .await)
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+    let mut items = Vec::new();
+    for row in &mut rows {
+        if let Some(public) = replaced.remove(&row.resource.id) {
+            row.resource.title = public;
+        }
         items.push(plain_item(api, site_slug, row, location).await?);
     }
     Ok(items)
 }
 
-/// One public item as a plain rendering reads it.
+/// One public item, holding its public title, as a plain rendering reads it.
 async fn plain_item(
     api: &Api<'_>,
     site_slug: &Slug,
