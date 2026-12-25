@@ -203,6 +203,12 @@ pub trait Backend: Database {
     /// first and makes the second wait. MySQL begins plainly and locks rows with [`Self::for_update`].
     fn begin_write() -> &'static str;
 
+    /// The statements that make a connection wait for no lock, and wait as [`crate::open_file`] set it
+    /// again. `None` where a writer blocks only the rows it writes.
+    fn lock_waits() -> Option<[String; 2]> {
+        None
+    }
+
     /// The suffix that makes a read lock the rows it reads until the transaction ends. SQLite
     /// has no row locks and needs none inside `BEGIN IMMEDIATE`.
     fn for_update() -> &'static str;
@@ -405,6 +411,11 @@ impl Backend for sqlx::Sqlite {
 
     fn begin_write() -> &'static str {
         "BEGIN IMMEDIATE"
+    }
+
+    fn lock_waits() -> Option<[String; 2]> {
+        let wait = |ms: u128| format!("PRAGMA busy_timeout = {ms}");
+        Some([wait(0), wait(crate::BUSY_TIMEOUT.as_millis())])
     }
 
     fn for_update() -> &'static str {

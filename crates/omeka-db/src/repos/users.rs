@@ -5,7 +5,7 @@
 //! stored hash, this crate only stores it.
 
 use chrono::NaiveDateTime;
-use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
+use sqlx::{Arguments, ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::sessions::{NewPassword, end_sessions};
 use super::{Paging, Statement, bind_id, fetch_rows, insert_id, push_paging};
@@ -14,6 +14,7 @@ use crate::backend::Backend;
 use crate::ids::{SiteId, UserId};
 use crate::rows::{ApiKeyRow, NewApiKey, NewUser, UserChange, UserRow};
 use crate::time;
+use crate::yielding::execute_or_skip;
 
 /// A list filter for `user`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -269,7 +270,8 @@ where
         rows.iter().map(ApiKeyRow::from_db_row::<DB>).collect()
     }
 
-    /// Record a use of the key: the caller's address and the time.
+    /// Record a use of the key: the caller's address and the time. Skipped, and still `true`, when
+    /// another writer holds SQLite's lock.
     ///
     /// The address is a packed `varbinary(16)`; it is copied into an owned buffer because a bound
     /// `Option<&[u8]>` is not a type every backend's `Encode` covers in generic code.
@@ -280,13 +282,14 @@ where
         at: Option<NaiveDateTime>,
     ) -> Result<bool, DbError> {
         let accessed = time::format(at.unwrap_or_else(time::now));
-        let done = sqlx::query("UPDATE api_key SET last_ip = ?, last_accessed = ? WHERE id = ?")
-            .bind(last_ip.map(<[u8]>::to_vec))
-            .bind(accessed)
-            .bind(id)
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
+        let sql = "UPDATE api_key SET last_ip = ?, last_accessed = ? WHERE id = ?";
+        let done = execute_or_skip(self.pool, sql, |values| {
+            values.add(last_ip.map(<[u8]>::to_vec))?;
+            values.add(accessed)?;
+            values.add(id.to_string())
+        })
+        .await?;
+        Ok(done != Some(0))
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, DbError> {

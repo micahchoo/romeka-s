@@ -37,6 +37,7 @@ mod read_scope;
 pub mod repos;
 pub mod rows;
 pub mod schema;
+mod yielding;
 
 pub use backend::Backend;
 pub use error::DbError;

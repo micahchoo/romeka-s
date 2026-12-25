@@ -13,11 +13,10 @@
 //! writes only when the stored time is more than [`REFRESH_AFTER_SECS`] old:
 //! SQLite has one writer, so a write on every request made each signed-in read
 //! wait for whatever else was writing. The price is that an idle session can
-//! end up to that much before its two weeks. Upstream's default
-//! `gc_maxlifetime` is 1440 seconds; two weeks is the port's choice,
-//! documented in the crate README, because a 24 minute idle timeout signs an
-//! administrator out mid-edit and the row is the only thing an expired cookie
-//! would have reached.
+//! end up to that much before its two weeks, or sooner by the time a busy
+//! database made the write wait for a later request. Two weeks is upstream's
+//! `gc_maxlifetime` too (`MvcListeners::bootstrapSession`), where an installation
+//! can configure another.
 //!
 //! **Tradeoff against a stateless signed cookie.** A signed cookie needs no
 //! storage and no query, but it cannot be revoked before it expires: logout
@@ -172,6 +171,11 @@ impl<'a> SessionStore<'a> {
     /// is gone by then was revoked while this request ran: it stays gone, and
     /// the answer is `None`.
     ///
+    /// Both writes are skipped while another writer holds SQLite's lock, and the next request
+    /// tries again. A skipped one lets nobody in: a refused row is refused by what it holds, and a
+    /// row not refreshed ends sooner, not later. A request that runs while a sign-out is not yet
+    /// committed is answered as one that came before it.
+    ///
     /// # Errors
     /// An [`ApiError`] when a query fails.
     pub async fn resolve(&self, token: &str, now: i64) -> Result<Option<UserRow>, ApiError> {
@@ -181,12 +185,12 @@ impl<'a> SessionStore<'a> {
             return Ok(None);
         };
         if now.saturating_sub(row.modified) > SESSION_LIFETIME_SECS {
-            with_db!(self.pool, |db| SessionRepo::new(db).delete(token).await)
+            with_db!(self.pool, |db| SessionRepo::new(db).discard(token).await)
                 .map_err(ApiError::internal)?;
             return Ok(None);
         }
         let Some(payload) = serde_json::from_slice::<SessionPayload>(&row.data).ok() else {
-            with_db!(self.pool, |db| SessionRepo::new(db).delete(token).await)
+            with_db!(self.pool, |db| SessionRepo::new(db).discard(token).await)
                 .map_err(ApiError::internal)?;
             return Ok(None);
         };
@@ -195,7 +199,7 @@ impl<'a> SessionStore<'a> {
             .await)
         .map_err(ApiError::internal)?
         else {
-            with_db!(self.pool, |db| SessionRepo::new(db).delete(token).await)
+            with_db!(self.pool, |db| SessionRepo::new(db).discard(token).await)
                 .map_err(ApiError::internal)?;
             return Ok(None);
         };

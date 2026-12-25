@@ -93,7 +93,10 @@ label in the admin form.
 
 `list` prints one tab-separated row per key: identity, owner email, label,
 created, and last accessed (`-` until a request uses the key). It never prints a
-credential.
+credential. The server writes the last access at most once a minute, so the time
+can be up to a minute before the last request. On SQLite it can be older when the
+database was busy with another write: the server then leaves the time to the next
+request.
 
 `revoke` deletes the row and exits 0. An identity with no row prints
 `no key with identity ...` on stderr and exits 1.

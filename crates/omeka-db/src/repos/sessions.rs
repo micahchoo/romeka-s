@@ -5,12 +5,13 @@
 //! garbage-collects every row older than a cutoff. `session.modified` is a Unix timestamp in
 //! seconds, not a datetime, so it does not go through `time::format`.
 
-use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
+use sqlx::{Arguments, ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use crate::DbError;
 use crate::backend::Backend;
 use crate::rows::SessionRow;
 use crate::time;
+use crate::yielding::execute_or_skip;
 
 /// A password that replaces a user's old one, and the sessions that end with the old one.
 #[derive(Debug, Clone, Copy)]
@@ -94,13 +95,16 @@ where
     ///
     /// The count is of matched rows on both engines (sqlx connects to MySQL with
     /// `CLIENT_FOUND_ROWS`), so writing the time a row already has is `true`.
+    ///
+    /// Also `true`, with the old time left, when another writer holds SQLite's lock.
     pub async fn touch(&self, id: &str, modified: i64) -> Result<bool, DbError> {
-        let done = sqlx::query("UPDATE session SET modified = ? WHERE id = ?")
-            .bind(modified)
-            .bind(id)
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
+        let sql = "UPDATE session SET modified = ? WHERE id = ?";
+        let moved = execute_or_skip(self.pool, sql, |values| {
+            values.add(modified)?;
+            values.add(id.to_string())
+        })
+        .await?;
+        Ok(moved != Some(0))
     }
 
     /// `SaveHandler\Db::destroy`. `false` when no row had that id.
@@ -110,6 +114,15 @@ where
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
+    }
+
+    /// Delete a session that no longer signs anybody in, unless another writer holds SQLite's lock:
+    /// the row is refused each time it is presented, so it can wait. [`delete`](Self::delete) is
+    /// for a session that is still good.
+    pub async fn discard(&self, id: &str) -> Result<(), DbError> {
+        let sql = "DELETE FROM session WHERE id = ?";
+        execute_or_skip(self.pool, sql, |values| values.add(id.to_string())).await?;
+        Ok(())
     }
 
     /// `SaveHandler\Db::gc`: remove every session whose `modified` is older than `before`, and
