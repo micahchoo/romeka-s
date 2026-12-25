@@ -16,7 +16,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, T
 
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::MediaId;
+use crate::ids::{JobId, MediaId};
 use crate::rows::{DerivativeKind, DerivativeRow, DerivativeState, NewDerivative};
 use crate::time;
 
@@ -346,6 +346,33 @@ where
             .fetch_one(self.pool)
             .await?;
         Ok(count.max(0) as u64)
+    }
+
+    /// End the worker's `job` row as `completed`, unless a row it can claim is waiting. `false`
+    /// when one is, and when the job is not `in_progress` (asked to stop, ended or deleted).
+    ///
+    /// One statement, because a create queues its row first and only then looks for an active
+    /// worker. With the last look at the queue and the end of the job apart, a row queued between
+    /// them saw a worker that would never claim it. `commands` must be the ones the worker claims
+    /// with, or a row it leaves alone would hold it here for good.
+    pub async fn end_worker(&self, job: JobId, commands: &[&str]) -> Result<bool, DbError> {
+        let mut statement =
+            super::Statement::<DB>::new("UPDATE job SET status = 'completed', ended = ");
+        statement.bind(time::format(time::now()))?;
+        statement.push(" WHERE id = ");
+        statement.bind(super::bind_id(job))?;
+        statement.push(" AND status = 'in_progress'");
+        // A worker with no command claims nothing (`claim_next`), so no row can hold it.
+        if !commands.is_empty() {
+            statement.push(" AND NOT EXISTS (SELECT 1 FROM romeka_media_derivative");
+            push_claimable(&mut statement, commands)?;
+            statement.push(")");
+        }
+        let (sql, arguments) = statement.into_parts();
+        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+            .execute(self.pool)
+            .await?;
+        Ok(DB::rows_affected(&done) > 0)
     }
 
     /// Put a running row back in the queue, as a worker that stopped a long

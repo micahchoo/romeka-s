@@ -30,11 +30,11 @@ use async_trait::async_trait;
 use omeka_api::derivatives::{DrainStats, Settled, settle_next};
 use omeka_db::DbPool;
 use omeka_db::ids::ImportId;
-use omeka_db::repos::ImportRepo;
+use omeka_db::repos::{ImportRepo, JobRepo, MediaDerivativeRepo};
 use omeka_db::rows::DerivativeState;
 use omeka_db::with_db;
 
-use super::{Job, JobContext, JobError};
+use super::{Job, JobContext, JobError, JobStatus};
 
 /// How long the worker waits for an import that is running or undoing before
 /// it ends with its rows still queued. The next create, or
@@ -70,7 +70,13 @@ impl Job for MediaDerivatives {
             let Some(settled) =
                 settle_next(context.pool, &context.env.store, Some(context.job_id)).await?
             else {
-                break;
+                // The summary goes first, so an ended job always has it. A row
+                // queued since the last look keeps the job open for one more turn.
+                context.log(&summary(&stats)).await?;
+                if end(context).await? {
+                    return Ok(());
+                }
+                continue;
             };
             match settled {
                 Settled::State {
@@ -104,12 +110,34 @@ impl Job for MediaDerivatives {
                 Settled::Gone => {}
             }
         }
-        let line = format!(
-            "Derivatives: {} ready, {} with no derivative, {} failed, {} left queued.",
-            stats.ready, stats.skipped, stats.failed, stats.left
-        );
-        context.log(&line).await
+        context.log(&summary(&stats)).await
     }
+}
+
+/// The line a run leaves in its log.
+fn summary(stats: &DrainStats) -> String {
+    format!(
+        "Derivatives: {} ready, {} with no derivative, {} failed, {} left queued.",
+        stats.ready, stats.skipped, stats.failed, stats.left
+    )
+}
+
+/// End the job if nothing is queued. `false` when a row was queued since the
+/// last look, so the worker must look again. `true` also when the job is no
+/// longer running (asked to stop, ended by someone else, deleted): the runner
+/// writes that ending, and looking again would never settle it.
+async fn end(context: &JobContext<'_>) -> Result<bool, JobError> {
+    let commands = omeka_media::tool::Tools::on_path().derivative_commands();
+    if with_db!(context.pool, |db| MediaDerivativeRepo::new(db)
+        .end_worker(context.job_id, &commands)
+        .await)?
+    {
+        return Ok(true);
+    }
+    let status = with_db!(context.pool, |db| JobRepo::new(db)
+        .status(context.job_id)
+        .await)?;
+    Ok(status.as_deref() != Some(JobStatus::InProgress.as_str()))
 }
 
 /// The import a run or undo is working, if any.
@@ -119,7 +147,7 @@ async fn busy_import(pool: &DbPool) -> Result<Option<ImportId>, JobError> {
 
 async fn pending(pool: &DbPool) -> Result<u32, JobError> {
     let commands = omeka_media::tool::Tools::on_path().derivative_commands();
-    let count = with_db!(pool, |db| omeka_db::repos::MediaDerivativeRepo::new(db)
+    let count = with_db!(pool, |db| MediaDerivativeRepo::new(db)
         .pending(&commands)
         .await)?;
     Ok(u32::try_from(count).unwrap_or(u32::MAX))

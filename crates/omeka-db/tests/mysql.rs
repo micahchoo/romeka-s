@@ -192,6 +192,25 @@ async fn a_derivative_row_is_queued_claimed_settled_and_removed_with_its_media()
     );
     assert_eq!(repo.pending(&["ffmpeg"]).await.expect("count"), 1);
 
+    let jobs = JobRepo::<MySql>::new(&db.pool);
+    let worker = jobs
+        .create(&NewJob {
+            owner_id: None,
+            pid: None,
+            status: Some("in_progress".to_string()),
+            class: "Romeka\\Job\\MediaDerivatives".to_string(),
+            args: Some(json!({})),
+            log: None,
+            started: None,
+        })
+        .await
+        .expect("create job")
+        .id;
+    assert!(
+        !repo.end_worker(worker, &["ffmpeg"]).await.expect("end"),
+        "a waiting row keeps its worker"
+    );
+
     let claimed = repo
         .claim_next(&["ffmpeg"])
         .await
@@ -217,6 +236,7 @@ async fn a_derivative_row_is_queued_claimed_settled_and_removed_with_its_media()
         .expect("the row");
     assert_eq!(settled.state, DerivativeState::Ready);
     assert_eq!(settled.progress, Some(100));
+    assert!(repo.end_worker(worker, &["ffmpeg"]).await.expect("end"));
 
     MediaRepo::<MySql>::new(&db.pool)
         .delete(media.id())
