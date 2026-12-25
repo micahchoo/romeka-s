@@ -11,11 +11,11 @@ mod import_db;
 use import_db::on_both;
 use omeka_db::ids::{ItemId, UserId};
 use omeka_db::repos::{
-    ItemFilter, ItemRepo, ItemSetRepo, ItemWindow, MediaVisibility, ResourceRepo, SiteRepo,
-    UserRepo,
+    ItemFilter, ItemRepo, ItemSetRepo, ItemWindow, Joiner, MatchKind, MediaFilter, MediaRepo,
+    MediaVisibility, QueryFilter, ResourceRepo, SiteRepo, UserRepo, ValueQuery,
 };
 use omeka_db::rows::{
-    NewItem, NewItemSet, NewResource, NewSite, NewSitePage, NewUser, resource_type,
+    NewItem, NewItemSet, NewMedia, NewResource, NewSite, NewSitePage, NewUser, resource_type,
 };
 
 fn ids(page: &omeka_db::repos::ItemPage) -> Vec<ItemId> {
@@ -185,6 +185,107 @@ on_both!(a_window_renders_the_id_list_and_the_item_sets, |pool| {
     };
     let page = items.window(&none_listed, 10, 0).await.unwrap();
     assert_eq!(page.total, 0, "an empty id list matches no item");
+});
+
+on_both!(a_media_window_reads_one_page_and_the_filter_total, |pool| {
+    let owner = UserRepo::<Db>::new(pool)
+        .create(&NewUser {
+            email: "owner@example.org".into(),
+            name: "Owner".into(),
+            password_hash: None,
+            role: "author".into(),
+            is_active: true,
+            created: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let items = ItemRepo::<Db>::new(pool);
+    let media = MediaRepo::<Db>::new(pool);
+    let mut made = Vec::new();
+    // On a public item and on a private one: a public media, a private media of the owner and a
+    // private media of nobody.
+    for item_is_public in [true, false] {
+        let item = items
+            .create(&NewItem {
+                resource: NewResource {
+                    is_public: item_is_public,
+                    ..NewResource::default()
+                },
+                primary_media_id: None,
+            })
+            .await
+            .unwrap()
+            .id();
+        for (is_public, owner_id) in [(true, None), (false, Some(owner)), (false, None)] {
+            let row = media
+                .create(&NewMedia {
+                    resource: NewResource {
+                        is_public,
+                        owner_id,
+                        ..NewResource::default()
+                    },
+                    item_id: item,
+                    media_type: Some("image/png".into()),
+                    ..NewMedia::default()
+                })
+                .await
+                .unwrap();
+            made.push(row.id());
+        }
+    }
+    let png = MediaFilter {
+        media_type: Some("image/png".into()),
+        ..MediaFilter::default()
+    };
+    let everyone = [0, 1, 2, 3, 4, 5].map(|index| made[index]).to_vec();
+    let own = [0, 1, 3, 4].map(|index| made[index]).to_vec();
+    let public = [0, 3].map(|index| made[index]).to_vec();
+    for (visibility, mut expected) in [
+        (MediaVisibility::All, everyone),
+        (MediaVisibility::Actor(Some(owner)), own),
+        (MediaVisibility::Actor(None), public.clone()),
+    ] {
+        let query = QueryFilter {
+            visibility,
+            ..QueryFilter::default()
+        };
+        let total = expected.len() as i64;
+        for descending in [false, true] {
+            for (limit, offset) in [(2, 0), (2, 1), (10, 0), (0, 0), (2, 50)] {
+                let page = media
+                    .window(&png, &query, descending, limit, offset)
+                    .await
+                    .unwrap();
+                let ids: Vec<_> = page.rows.iter().map(|row| row.id()).collect();
+                let wanted: Vec<_> = expected
+                    .iter()
+                    .copied()
+                    .skip(offset as usize)
+                    .take(limit as usize)
+                    .collect();
+                assert_eq!((page.total, ids), (total, wanted), "{visibility:?}");
+            }
+            expected.reverse();
+        }
+    }
+
+    // Property rows join with a bare OR, which must not lift a private media into the answer.
+    let without_value = |joiner| ValueQuery {
+        property: None,
+        kind: MatchKind::Exists,
+        negated: true,
+        text: String::new(),
+        joiner,
+    };
+    let either = QueryFilter {
+        value: vec![without_value(Joiner::And), without_value(Joiner::Or)],
+        visibility: MediaVisibility::Actor(None),
+        ..QueryFilter::default()
+    };
+    let page = media.window(&png, &either, false, 10, 0).await.unwrap();
+    let ids: Vec<_> = page.rows.iter().map(|row| row.id()).collect();
+    assert_eq!((page.total, ids), (2, public));
 });
 
 on_both!(a_kind_list_and_the_page_list_read_every_row, |pool| {

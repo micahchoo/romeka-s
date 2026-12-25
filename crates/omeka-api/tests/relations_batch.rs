@@ -20,6 +20,8 @@ use omeka_api::auth::Actor;
 use omeka_api::read::response::ApiResponse;
 use omeka_api::read::{Api, Params};
 use omeka_db::migrate;
+use omeka_db::repos::MediaRepo;
+use omeka_db::rows::NewMedia;
 use sqlx::ConnectOptions;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -155,6 +157,38 @@ async fn an_items_page_in_id_order_reads_only_its_rows() {
         assert!(
             (2..100).contains(&rows),
             "a page of 2 of 200 items in {order} order read {rows} rows"
+        );
+    }
+    pool.close().await;
+}
+
+/// The media list does the same: the admin's Media page opens with the newest.
+#[tokio::test]
+async fn a_media_page_in_id_order_reads_only_its_rows() {
+    let _gate = GATE.lock().await;
+    let pool = logged_pool().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let seed = seed_plain(&pool, 1).await;
+    for _ in 0..200 {
+        MediaRepo::new(&pool)
+            .create(&NewMedia {
+                item_id: seed.items[0],
+                ..NewMedia::default()
+            })
+            .await
+            .unwrap();
+    }
+    let api = Api::load(&db, base(), admin(seed.user)).await.unwrap();
+
+    for order in ["asc", "desc"] {
+        ROWS.store(0, Ordering::Relaxed);
+        let query = format!("per_page=2&sort_by=id&sort_order={order}");
+        let (page, _) = counted_search(&api, "media", &query).await;
+        let rows = ROWS.load(Ordering::Relaxed);
+        assert_eq!(documents(&page.body).len(), 2);
+        assert!(
+            (2..100).contains(&rows),
+            "a page of 2 of 200 media in {order} order read {rows} rows"
         );
     }
     pool.close().await;

@@ -35,11 +35,18 @@ pub struct MediaFilter {
     pub item_is_public: Option<bool>,
 }
 
-const MEDIA_COLUMNS: &str = "SELECT resource.*, media.item_id, media.ingester, media.renderer,
+/// One window of media and the number of media the filter matches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaPage {
+    pub total: i64,
+    pub rows: Vec<MediaRow>,
+}
+
+const MEDIA_PROJECTION: &str = "SELECT resource.*, media.item_id, media.ingester, media.renderer,
      media.data, media.source, media.media_type, media.storage_id, media.extension, media.sha256,
      media.size, media.has_original, media.has_thumbnails, media.position, media.lang,
-     media.alt_text
-     FROM media JOIN resource ON resource.id = media.id";
+     media.alt_text";
+const MEDIA_FROM: &str = " FROM media JOIN resource ON resource.id = media.id";
 
 /// What decides who may fetch a media's stored files: the media's visibility and its item's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,7 +164,7 @@ where
     }
 
     pub async fn get(&self, id: MediaId) -> Result<Option<MediaRow>, DbError> {
-        let sql = format!("{MEDIA_COLUMNS} WHERE media.id = ?");
+        let sql = format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id = ?");
         let row = sqlx::query(&sql)
             .bind(bind_id(id))
             .fetch_optional(self.pool)
@@ -288,52 +295,9 @@ where
         query: &QueryFilter,
         paging: &Paging,
     ) -> Result<Vec<MediaRow>, DbError> {
-        let mut statement = Statement::<DB>::new(MEDIA_COLUMNS);
-        statement.push(" WHERE 1 = 1");
-        if let Some(item_id) = filter.item_id {
-            statement.push(" AND media.item_id = ");
-            statement.bind(bind_id(item_id))?;
-        }
-        if let Some(ingester) = &filter.ingester {
-            statement.push(" AND media.ingester = ");
-            statement.bind(ingester)?;
-        }
-        if let Some(renderer) = &filter.renderer {
-            statement.push(" AND media.renderer = ");
-            statement.bind(renderer)?;
-        }
-        if let Some(media_type) = &filter.media_type {
-            statement.push(" AND media.media_type = ");
-            statement.bind(media_type)?;
-        }
-        if let Some(kinds) = &filter.kinds {
-            super::query::push_media_kind(&mut statement, kinds)?;
-        }
-        if let Some(owner_id) = filter.owner_id {
-            statement.push(" AND resource.owner_id = ");
-            statement.bind(bind_id(owner_id))?;
-        }
-        if let Some(class_id) = filter.resource_class_id {
-            statement.push(" AND resource.resource_class_id = ");
-            statement.bind(bind_id(class_id))?;
-        }
-        if let Some(template_id) = filter.resource_template_id {
-            statement.push(" AND resource.resource_template_id = ");
-            statement.bind(bind_id(template_id))?;
-        }
-        if let Some(is_public) = filter.is_public {
-            statement.push(" AND resource.is_public = ");
-            statement.bind(is_public)?;
-        }
-        if let Some(item_is_public) = filter.item_is_public {
-            statement.push(
-                " AND EXISTS (SELECT 1 FROM resource item_resource \
-                 WHERE item_resource.id = media.item_id AND item_resource.is_public = ",
-            );
-            statement.bind(item_is_public)?;
-            statement.push(")");
-        }
-        query.push_media(&mut statement)?;
+        let mut statement = Statement::<DB>::new(MEDIA_PROJECTION);
+        statement.push(MEDIA_FROM).push(" WHERE 1 = 1");
+        push_filter(&mut statement, filter, query)?;
         // Upstream orders media within an item by `position` (`Entity/Item.php`, `@OrderBy`); MySQL
         // sorts NULL first in ascending order, and so does SQLite, so a plain `position` keeps the
         // same order. The id breaks ties.
@@ -343,6 +307,131 @@ where
         let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
         rows.iter().map(MediaRow::from_db_row::<DB>).collect()
     }
+
+    /// The media of one window in id order, and the total the filter matches, in one statement
+    /// (`ItemRepo::window` is the item half). `query.visibility` says who reads: every row for
+    /// `view-all`, else public media and the caller's own.
+    ///
+    /// `limit` and `offset` are zero or more: SQLite reads a negative `LIMIT` as no limit, and
+    /// MySQL refuses it.
+    ///
+    /// A window past the last row, or of no rows, returns no row to carry the total, so only those
+    /// run a second statement to count.
+    pub async fn window(
+        &self,
+        filter: &MediaFilter,
+        query: &QueryFilter,
+        descending: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<MediaPage, DbError> {
+        let mut statement = Statement::<DB>::new(MEDIA_PROJECTION);
+        statement.push(", (SELECT COUNT(*)");
+        push_matching(&mut statement, filter, query)?;
+        statement.push(") AS total");
+        push_matching(&mut statement, filter, query)?;
+        statement.push(if descending {
+            " ORDER BY resource.id DESC"
+        } else {
+            " ORDER BY resource.id"
+        });
+        push_paging(&mut statement, &Paging::new(limit, offset))?;
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let total = match rows.first() {
+            Some(row) => DB::int(row, "total")?,
+            None if offset == 0 && limit > 0 => 0,
+            None => {
+                let mut statement = Statement::<DB>::new("SELECT COUNT(*) AS total");
+                push_matching(&mut statement, filter, query)?;
+                let (sql, arguments) = statement.into_parts();
+                let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+                rows.first().map_or(Ok(0), |row| DB::int(row, "total"))?
+            }
+        };
+        let rows = rows
+            .iter()
+            .map(MediaRow::from_db_row::<DB>)
+            .collect::<Result<_, _>>()?;
+        Ok(MediaPage { total, rows })
+    }
+}
+
+/// The `FROM` and `WHERE` of the media a window's caller may see.
+///
+/// The filter stands in brackets, because property rows join with a bare `OR`
+/// ([`super::query::Joiner`]) that would otherwise lift a row past the visibility test.
+fn push_matching<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    filter: &'q MediaFilter,
+    query: &QueryFilter,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    statement.push(MEDIA_FROM).push(" WHERE (1 = 1");
+    push_filter(statement, filter, query)?;
+    statement.push(")");
+    query.push_media_visibility(statement, "resource")
+}
+
+/// The clauses of a media list's filter, each led by its `AND`.
+fn push_filter<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    filter: &'q MediaFilter,
+    query: &QueryFilter,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    if let Some(item_id) = filter.item_id {
+        statement.push(" AND media.item_id = ");
+        statement.bind(bind_id(item_id))?;
+    }
+    if let Some(ingester) = &filter.ingester {
+        statement.push(" AND media.ingester = ");
+        statement.bind(ingester)?;
+    }
+    if let Some(renderer) = &filter.renderer {
+        statement.push(" AND media.renderer = ");
+        statement.bind(renderer)?;
+    }
+    if let Some(media_type) = &filter.media_type {
+        statement.push(" AND media.media_type = ");
+        statement.bind(media_type)?;
+    }
+    if let Some(kinds) = &filter.kinds {
+        super::query::push_media_kind(statement, kinds)?;
+    }
+    if let Some(owner_id) = filter.owner_id {
+        statement.push(" AND resource.owner_id = ");
+        statement.bind(bind_id(owner_id))?;
+    }
+    if let Some(class_id) = filter.resource_class_id {
+        statement.push(" AND resource.resource_class_id = ");
+        statement.bind(bind_id(class_id))?;
+    }
+    if let Some(template_id) = filter.resource_template_id {
+        statement.push(" AND resource.resource_template_id = ");
+        statement.bind(bind_id(template_id))?;
+    }
+    if let Some(is_public) = filter.is_public {
+        statement.push(" AND resource.is_public = ");
+        statement.bind(is_public)?;
+    }
+    if let Some(item_is_public) = filter.item_is_public {
+        statement.push(
+            " AND EXISTS (SELECT 1 FROM resource item_resource \
+             WHERE item_resource.id = media.item_id AND item_resource.is_public = ",
+        );
+        statement.bind(item_is_public)?;
+        statement.push(")");
+    }
+    query.push_media(statement)
 }
 
 fn database_json(error: serde_json::Error) -> DbError {

@@ -15,8 +15,13 @@
 //! fallback in [`super::params::sorted_page`]. `tests/list_window.rs` runs both
 //! paths over the same seeded database and asserts they answer the same page
 //! and the same total for every filter shape the fast path accepts.
+//!
+//! `search_media` reads its page the same way through `MediaRepo::window`
+//! (`tests/media_window.rs`).
 
-use omeka_db::repos::{ItemFilter, ItemRepo, ItemWindow, WorkFilters};
+use omeka_db::repos::{
+    ItemFilter, ItemRepo, ItemWindow, MediaFilter, MediaPage, MediaRepo, WorkFilters,
+};
 use omeka_db::rows::ItemRow;
 use omeka_db::with_db;
 
@@ -32,20 +37,26 @@ pub(crate) struct ListPage {
     pub rows: Vec<ItemRow>,
 }
 
-/// Whether this request's filter is one the SQL window renders.
+/// Whether SQL can order and cut this request's page.
 ///
 /// A window that applies no `LIMIT` keeps the in-memory path, which reads every
 /// row and slices it without a `LIMIT` of its own. So does a negative `limit` or
 /// `offset`, which the slice clamps to zero: SQLite reads `LIMIT -1` as every
 /// row, and MySQL refuses it.
+fn in_id_order(sort: &ResourceSort, limit: &Limit) -> bool {
+    limit.max.is_some_and(|max| max >= 0)
+        && limit.offset >= 0
+        && sort.key == ResourceSort::ID_ASCENDING.key
+}
+
+/// Whether this items request's filter is one the SQL window renders.
 pub(crate) fn eligible(
     filter: &ItemFilter,
     search: &SearchQuery,
     sort: &ResourceSort,
     limit: &Limit,
 ) -> bool {
-    limit.max.is_some_and(|max| max >= 0)
-        && limit.offset >= 0
+    in_id_order(sort, limit)
         && filter.item_set_id.is_none()
         && search.fulltext.is_none()
         && search.filter.value.is_empty()
@@ -56,7 +67,6 @@ pub(crate) fn eligible(
         && search.filter.not_item_set_ids.is_empty()
         && search.filter.ids.is_none()
         && search.filter.work == WorkFilters::default()
-        && sort.key == ResourceSort::ID_ASCENDING.key
 }
 
 /// Read the total and one window, as the caller may see them.
@@ -82,6 +92,46 @@ pub(crate) async fn read(
         total: page.total,
         rows: page.rows,
     })
+}
+
+/// Whether this media request's filter is one the SQL window renders: the
+/// [`MediaFilter`] fields and `site_id`. `fixity` is whether the request names
+/// a fixity result, which is read from a job's record and not from a table.
+///
+/// The item filters of [`SearchQuery`] do not count against it, because a media
+/// list renders none of them on either path.
+pub(crate) fn media_eligible(
+    search: &SearchQuery,
+    sort: &ResourceSort,
+    limit: &Limit,
+    fixity: bool,
+) -> bool {
+    in_id_order(sort, limit)
+        && !fixity
+        && search.fulltext.is_none()
+        && search.ids.is_none()
+        && search.filter.value.is_empty()
+}
+
+/// Read the total and one window of media, as the caller may see them:
+/// `SearchQuery::parse` was given the caller's visibility.
+pub(crate) async fn read_media(
+    api: &Api<'_>,
+    filter: &MediaFilter,
+    search: &SearchQuery,
+    sort: &ResourceSort,
+    limit: &Limit,
+) -> Result<MediaPage, ApiError> {
+    with_db!(api.pool(), |db| MediaRepo::new(db)
+        .window(
+            filter,
+            &search.filter,
+            sort.descending,
+            limit.max.unwrap_or(0),
+            limit.offset
+        )
+        .await)
+    .map_err(db_error)
 }
 
 #[cfg(test)]
