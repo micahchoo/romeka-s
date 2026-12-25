@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::{NoResources, RenderContext, ResourceView};
+use crate::view::{NoResources, RenderContext, ResourceView, ShownResource};
 use omeka_core::ids::ResourceId;
 use omeka_core::resource::ResourceKind;
 use omeka_core::site::Site;
@@ -17,8 +17,8 @@ fn context<'a>(site: &'a Site, resources: &'a NoResources) -> RenderContext<'a> 
     RenderContext::new(site, resources)
 }
 
-fn resource(kind: ResourceKind) -> ResourceView {
-    ResourceView::new(ResourceId::new(1), kind, "/s/main/item/1", "An item")
+fn resource(kind: ResourceKind) -> ShownResource {
+    ResourceView::new(ResourceId::new(1), kind, "/s/main/item/1", "An item").into()
 }
 
 fn value() -> ValueRef {
@@ -249,7 +249,7 @@ fn resource_page_labels_follow_the_site_locale() {
 }
 
 /// Blocks configured for a resource kind, rendered in `locale`.
-fn render_configured(resource: &ResourceView, blocks: &[&str], locale: &str) -> String {
+fn render_configured(resource: &ShownResource, blocks: &[&str], locale: &str) -> String {
     let site = site();
     let resources = NoResources;
     let mut ctx = context(&site, &resources);

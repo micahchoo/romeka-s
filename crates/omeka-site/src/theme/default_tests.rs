@@ -136,7 +136,7 @@ fn item_view_matches_upstream_item_show() {
     let site = site();
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
-    let mut resource = item(4, "An item", "/s/main/item/4");
+    let mut resource: ShownResource = item(4, "An item", "/s/main/item/4").into();
     resource.values.push(literal_value(1, "Title", "An item"));
     let document = DefaultTheme.render(&View::Item(&resource), &ctx);
     assert!(
@@ -169,7 +169,7 @@ fn media_view_matches_upstream_media_show() {
     let site = site();
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
-    let mut media = item(9, "A file", "/s/main/media/9");
+    let mut media: ShownResource = item(9, "A file", "/s/main/media/9").into();
     media.parent_item = Some(ResourceRef {
         url: "/s/main/item/4".to_string(),
         title: "An item".to_string(),
@@ -198,7 +198,7 @@ fn media_view_places_the_file_among_its_items_files() {
     let site = site();
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
-    let mut media = item(9, "A file", "/s/main/media/9");
+    let mut media: ShownResource = item(9, "A file", "/s/main/media/9").into();
     media.media_position = Some(MediaPosition {
         number: 3,
         total: 5,
@@ -364,7 +364,7 @@ fn layout_and_labels_render_in_the_site_locale() {
         "{document}"
     );
 
-    let item = item(4, "An item", "/s/main/item/4");
+    let item: ShownResource = item(4, "An item", "/s/main/item/4").into();
     let document = DefaultTheme.render(&View::Item(&item), &ctx);
     assert!(
         document.contains(
@@ -383,7 +383,7 @@ fn media_and_browse_links_render_in_the_site_locale() {
     let mut ctx = context(&site, &resources);
     ctx.settings.locale = Some("es".to_string());
 
-    let mut media = item(9, "A file", "/s/main/media/9");
+    let mut media: ShownResource = item(9, "A file", "/s/main/media/9").into();
     media.parent_item = Some(ResourceRef {
         url: "/s/main/item/4".to_string(),
         title: "An item".to_string(),
@@ -598,7 +598,7 @@ fn an_untitled_imageless_item_still_reads_as_a_record() {
     let site = site();
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
-    let mut bare = item(4, "[Untitled]", "/s/main/item/4");
+    let mut bare: ShownResource = item(4, "[Untitled]", "/s/main/item/4").into();
     bare.thumbnail = None;
     for (term, value) in [
         ("dcterms:identifier", "BHC006_GMT_PN_215.png"),
@@ -613,7 +613,7 @@ fn an_untitled_imageless_item_still_reads_as_a_record() {
     let browse = BrowseView {
         kind: ResourceKind::Item,
         title: "Items".to_string(),
-        resources: vec![bare.clone()],
+        resources: vec![bare.resource.clone()],
         total: 1,
         query: Vec::new(),
         page: 1,
@@ -789,12 +789,13 @@ fn the_media_page_shares_its_manifest_and_picture() {
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
     let manifest = "https://example.org/iiif/3/media/9/manifest";
-    let mut media = ResourceView::new(
+    let mut media: ShownResource = ResourceView::new(
         ResourceId::new(9),
         ResourceKind::Media,
         "/s/main/media/9",
         "A file",
-    );
+    )
+    .into();
     media.thumbnail = Some(Thumbnail::new("https://example.org/files/square/9.jpg", ""));
     media.share = Some(ShareView::page(
         ShareTarget::Media,
@@ -861,12 +862,13 @@ fn a_kind_with_no_canvas_shows_no_viewer_link() {
     let site = site();
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
-    let mut media = ResourceView::new(
+    let mut media: ShownResource = ResourceView::new(
         ResourceId::new(9),
         ResourceKind::Media,
         "/s/main/media/9",
         "notes.txt",
-    );
+    )
+    .into();
     media.media_kind = Some(MediaKindCue {
         kind: "other-file",
         label: "File",
@@ -914,9 +916,8 @@ fn the_item_page_shares_its_manifest() {
     let resources = TestResources::default();
     let ctx = context(&site, &resources);
     let manifest = "https://example.org/iiif/3/item/7/manifest";
-    let mut item = item(7, "An item", "/s/main/item/7");
+    let mut item: ShownResource = item(7, "An item", "/s/main/item/7").into();
     item.thumbnail = Some(Thumbnail::new("https://example.org/files/square/7.jpg", ""));
-    item.iiif_manifest = Some(manifest.to_string());
     item.media_embeds.push(MediaRef {
         url: "/s/main/media/9".to_string(),
         original_url: None,

@@ -332,7 +332,7 @@ async fn load_selection(
                 };
                 if access.sees_resource(row.resource.is_public, row.resource.owner_id) {
                     let view = loader
-                        .item_resource_view_with(&row, &media_options(Some("large"), None))
+                        .block_item(&row, &media_options(Some("large"), None))
                         .await?;
                     push_resource(loaded, ResourceKind::Item, id.get(), &view);
                 }
@@ -491,7 +491,7 @@ async fn load_attachments(
         };
         let item_view = match &item_row {
             Some(item_row) => {
-                let view = loader.item_resource_view_with(item_row, options).await?;
+                let view = loader.block_item(item_row, options).await?;
                 push_resource(loaded, ResourceKind::Item, item_row.id().0, &view);
                 Some(view)
             }

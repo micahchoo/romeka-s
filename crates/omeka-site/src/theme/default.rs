@@ -44,7 +44,7 @@ use crate::slug::{controller_for, resource_action_url, site_url};
 use crate::theme::{Theme, ThemeInfo};
 use crate::theme::{cards, fonts, search, user_bar};
 use crate::view::{
-    BrowseView, ErrorView, MediaPosition, RenderContext, ResourceView, SiteRegion, View,
+    BrowseView, ErrorView, MediaPosition, RenderContext, ShownResource, SiteRegion, View,
 };
 
 /// The bundled theme's manifest: the id `site.theme` stores, the design tokens
@@ -640,7 +640,7 @@ fn browse_view(browse: &BrowseView, ctx: &RenderContext<'_>, tr: Translator) -> 
 /// ([`cards::resource_header`]): the kind and type over the display name. A
 /// breadcrumb leads back to the item browse. The "Use elsewhere" block is
 /// placed with the resource blocks, after the file it describes.
-fn item_view(item: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn item_view(item: &ShownResource, ctx: &RenderContext<'_>) -> String {
     let browse = format!("/s/{}/item", ctx.site.slug);
     format!(
         "<nav class=\"breadcrumbs\">{} / <span>{}</span></nav>{}{}",
@@ -652,7 +652,7 @@ fn item_view(item: &ResourceView, ctx: &RenderContext<'_>) -> String {
 }
 
 /// `view/omeka/site/item-set/browse.phtml` for a single item set.
-fn item_set_view(item_set: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn item_set_view(item_set: &ShownResource, ctx: &RenderContext<'_>) -> String {
     format!(
         "{}{}",
         cards::resource_header(item_set, ctx),
@@ -661,7 +661,7 @@ fn item_set_view(item_set: &ResourceView, ctx: &RenderContext<'_>) -> String {
 }
 
 /// `view/omeka/site/media/show.phtml`.
-fn media_view(media: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn media_view(media: &ShownResource, ctx: &RenderContext<'_>) -> String {
     let mut out = cards::resource_header(media, ctx);
     if let Some(parent) = &media.parent_item {
         out.push_str(&format!(

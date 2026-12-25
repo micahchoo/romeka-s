@@ -736,7 +736,8 @@ A handler does three things and nothing else.
 2. Load rows into `omeka-site` values. `site/load.rs` turns a `SiteRow` into
    `Site`, a `SitePageRow` plus its blocks into `SitePage`, a resource row plus
    its values into `ResourceView`, and a `MediaRow` into the `MediaRef` the
-   media block shows. `site/provider.rs` runs the searches a page's blocks will
+   media block shows. A resource's own page gets a `ShownResource`: the same
+   view, and the lists that no page block may read. `site/provider.rs` runs the searches a page's blocks will
    ask for, and loads each media or item-with-metadata block's
    `site_block_attachment` rows with the item views and media refs they resolve
    to, plus the assets the asset block and any block's `background_image_asset`

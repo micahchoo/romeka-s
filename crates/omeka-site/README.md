@@ -127,7 +127,7 @@ Both IIIF blocks take a height (`blocks/iiif.rs`), a Romeka setting of an upstre
 script-free preview both render a poster card in place of the viewer. The presentation block's
 manifest field is the `manifestSource` kind: a URL, or an item of this site stored as its manifest
 URL, so upstream opens the same manifest. The item view links an item with a paintable media to the
-viewer and to its manifest (`ResourceView::iiif_manifest`).
+viewer and to its manifest (`ShownResource::share`).
 
 ### Page blocks
 
