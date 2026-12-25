@@ -37,12 +37,14 @@ mod values;
 mod vocab;
 mod window;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::NaiveDateTime;
 use omeka_db::DbError;
 use omeka_db::DbPool;
-use omeka_db::ids::{ItemId, SiteId, UserId};
+use omeka_db::ids::{ItemId, ResourceId, SiteId, UserId};
+use omeka_db::repos::RelationRepo;
 use omeka_db::with_db;
 use omeka_media::store::{FileUrls, Store};
 use omeka_plugin::{AdapterReply, AdapterRequest, Registry};
@@ -452,6 +454,30 @@ impl<'a> Api<'a> {
     /// applies the same test to reverse values).
     pub(crate) fn sees(&self, is_public: bool, owner: Option<UserId>) -> bool {
         self.actor.sees_resource(is_public, owner)
+    }
+
+    /// The title each of `ids` shows the caller, as its own document does. A resource the caller
+    /// may not see, or that is not there, is absent.
+    pub(crate) async fn shown_titles(
+        &self,
+        ids: &[ResourceId],
+    ) -> Result<BTreeMap<u64, Option<String>>, DbError> {
+        let visibility = query::media_visibility(self.actor());
+        let mut titles: BTreeMap<u64, Option<String>> =
+            with_db!(self.pool(), |db| RelationRepo::new(db)
+                .visible_resources(ids, visibility)
+                .await)?
+            .into_iter()
+            .map(|row| (row.id.0, row.title))
+            .collect();
+        let seen: Vec<ResourceId> = titles.keys().copied().map(ResourceId).collect();
+        for (id, shown) in with_db!(self.pool(), |db| RelationRepo::new(db)
+            .hidden_titles(&seen, visibility)
+            .await)?
+        {
+            titles.insert(id.0, shown);
+        }
+        Ok(titles)
     }
 
     /// `Api\Manager::execute` general access check against the ACL rules in

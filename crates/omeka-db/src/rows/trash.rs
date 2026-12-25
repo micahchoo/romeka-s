@@ -387,6 +387,21 @@ impl TrashImage {
         self.root_row().and_then(|row| text(row, "title"))
     }
 
+    /// Whether `title` stands in a private value of the record and in no public one, so only a
+    /// caller who saw the record's private values may be shown it.
+    #[must_use]
+    pub fn is_private_title(&self, title: &str) -> bool {
+        let root = self.root();
+        let mut held = self
+            .rows(VALUE.name)
+            .iter()
+            .filter(|row| int(row, "resource_id") == root)
+            .filter(|row| text(row, "value").as_deref() == Some(title))
+            .map(|row| flag(row, "is_public"))
+            .peekable();
+        held.peek().is_some() && !held.any(|is_public| is_public)
+    }
+
     /// Whether the record was public, which with [`Self::owner`] says who could see it.
     #[must_use]
     pub fn is_public(&self) -> bool {

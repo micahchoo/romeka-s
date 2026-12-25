@@ -35,7 +35,7 @@ pub(crate) struct FormOptions {
     pub(crate) properties: Vec<FormOption>,
     /// The class select's options, `(id, label)`.
     pub(crate) classes: Vec<FormOption>,
-    /// The item-set select's options, the current site's item sets.
+    /// The item-set select's options, the current site's item sets that the caller may see.
     pub(crate) item_sets: Vec<FormOption>,
 }
 
@@ -106,6 +106,7 @@ pub(crate) async fn form_options(
     pool: &DbPool,
     catalog: &Catalog,
     site: db::SiteId,
+    access: &Access<'_>,
     translator: Translator,
 ) -> Result<FormOptions, DbError> {
     let messages = translator.messages();
@@ -134,7 +135,9 @@ pub(crate) async fn form_options(
     .collect();
     let mut rows = Vec::new();
     for entry in with_db!(pool, |db| SiteRepo::new(db).list_item_sets(site).await)? {
-        if let Some(row) = with_db!(pool, |db| ItemSetRepo::new(db).get(entry.item_set_id).await)? {
+        if let Some(row) = with_db!(pool, |db| ItemSetRepo::new(db).get(entry.item_set_id).await)?
+            && access.sees_resource(row.resource.is_public, row.resource.owner_id)
+        {
             rows.push(row);
         }
     }
