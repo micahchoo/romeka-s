@@ -2,9 +2,10 @@
 //! total its filter matches, and every resource of one kind.
 //!
 //! Upstream `AbstractAdapter::search` counts the filter and then selects the page. The window
-//! does both in one statement: `COUNT(*) OVER ()` counts the matching rows before `LIMIT`
-//! applies, so a page stays one statement however many rows match. Both engines run window
-//! functions (MySQL 8.0, MariaDB 10.2).
+//! does both in one statement: a scalar `(SELECT COUNT(*) ...)` over the same `FROM` and `WHERE`
+//! carries the total beside each row. A window function would carry it too, but
+//! `COUNT(*) OVER ()` makes the engine build every matching row before `LIMIT` applies, where the
+//! scalar count lets the page stop at its last row.
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
@@ -27,6 +28,8 @@ pub struct ItemWindow {
     /// Who reads: every row for `view-all`, else public rows and the caller's own, the rule
     /// `Actor::sees_resource` applies.
     pub visibility: MediaVisibility,
+    /// The highest id first, where the default is the lowest.
+    pub descending: bool,
 }
 
 /// One window of items and the number of items the filter matches.
@@ -53,8 +56,12 @@ where
 {
     /// The items of one window in id order, and the total the filter matches.
     ///
-    /// A window past the last row returns no row to carry the total, so only that case runs a
-    /// second statement to count. An empty first window means the filter matched nothing.
+    /// `limit` and `offset` are zero or more: SQLite reads a negative `LIMIT` as no limit, and
+    /// MySQL refuses it.
+    ///
+    /// A window past the last row, or of no rows, returns no row to carry the total, so only those
+    /// run a second statement to count. Any other empty first window means the filter matched
+    /// nothing.
     pub async fn window(
         &self,
         window: &ItemWindow,
@@ -62,18 +69,20 @@ where
         offset: i64,
     ) -> Result<ItemPage, DbError> {
         let (where_sql, binds) = predicate(window);
+        let direction = if window.descending { "DESC" } else { "ASC" };
         let sql = format!(
-            "{ITEM_PROJECTION}, COUNT(*) OVER () AS total{ITEM_FROM}{where_sql} \
-             ORDER BY resource.id LIMIT ? OFFSET ?"
+            "{ITEM_PROJECTION}, (SELECT COUNT(*){ITEM_FROM}{where_sql}) AS total\
+             {ITEM_FROM}{where_sql} ORDER BY resource.id {direction} LIMIT ? OFFSET ?"
         );
         let mut query = sqlx::query::<DB>(&sql);
-        for bind in &binds {
+        // The predicate stands in the count and in the page, so its values bind twice.
+        for bind in binds.iter().chain(&binds) {
             query = query.bind(*bind);
         }
         let rows = query.bind(limit).bind(offset).fetch_all(self.pool).await?;
         let total = match rows.first() {
             Some(row) => DB::int(row, "total")?,
-            None if offset == 0 => 0,
+            None if offset == 0 && limit > 0 => 0,
             None => {
                 let sql = format!("SELECT COUNT(*){ITEM_FROM}{where_sql}");
                 let mut query = sqlx::query_scalar::<DB, i64>(&sql);

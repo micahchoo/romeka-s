@@ -277,15 +277,9 @@ async fn same_page(api: &Api<'_>, fast: &str) {
     );
 }
 
-#[tokio::test]
-async fn the_window_and_the_in_memory_fallback_answer_the_same_page() {
-    let (pool, seed) = open_seeded().await;
-    let db = omeka_db::DbPool::from(pool.clone());
-    let api = Api::load(&db, base(), Actor::new(seed.admin, "global_admin"))
-        .await
-        .unwrap();
-
-    for query in [
+/// Every filter shape the fast path accepts, for one page of each.
+fn window_queries(seed: &Seed) -> Vec<String> {
+    vec![
         format!("item_set_id={}&per_page=2", seed.set_a.0),
         format!("item_set_id={}&per_page=2&page=2", seed.set_a.0),
         format!("item_set_id={}&per_page=2&page=5", seed.set_a.0),
@@ -299,8 +293,53 @@ async fn the_window_and_the_in_memory_fallback_answer_the_same_page() {
         format!("resource_class_id={}&per_page=3", seed.class.0),
         format!("resource_template_id={}&per_page=3", seed.template.0),
         format!("item_set_id={}&per_page=0", seed.set_a.0),
+        format!("id[]={}&id[]={}&per_page=1", seed.in_a[0].0, seed.in_a[7].0),
+    ]
+}
+
+#[tokio::test]
+async fn the_window_and_the_in_memory_fallback_answer_the_same_page() {
+    let (pool, seed) = open_seeded().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    for actor in [
+        Actor::new(seed.admin, "global_admin"),
+        Actor::new(seed.author, "author"),
+        Actor::anonymous(),
     ] {
-        same_page(&api, &query).await;
+        let api = Api::load(&db, base(), actor).await.unwrap();
+        for query in window_queries(&seed) {
+            same_page(&api, &query).await;
+            same_page(&api, &format!("{query}&sort_by=id&sort_order=desc")).await;
+        }
+    }
+    pool.close().await;
+}
+
+/// `limit` and `offset` apply when `page` is not numeric. SQL reads `LIMIT -1`
+/// as "every row" on SQLite and as an error on MySQL, so a negative bound must
+/// not reach the window.
+#[tokio::test]
+async fn a_limit_and_offset_out_of_range_answer_the_in_memory_page() {
+    let (pool, seed) = open_seeded().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let api = Api::load(&db, base(), Actor::new(seed.admin, "global_admin"))
+        .await
+        .unwrap();
+    for order in ["asc", "desc"] {
+        for bounds in [
+            "limit=-1",
+            "limit=-1&offset=2",
+            "limit=2&offset=-1",
+            "limit=-3&offset=-3",
+            "limit=0",
+            "limit=0&offset=2",
+            "limit=2&offset=1",
+            "limit=2&offset=100",
+        ] {
+            same_page(&api, &format!("page=&{bounds}&sort_order={order}")).await;
+        }
+        let (documents, total) = page(&api, &format!("page=&limit=-1&sort_order={order}")).await;
+        assert_eq!((documents.len(), total), (0, 9));
     }
     pool.close().await;
 }
@@ -341,6 +380,31 @@ async fn a_window_reads_the_requested_page_and_counts_the_whole_filter() {
     let (only_b, total) = page(&api, &format!("item_set_id={}&per_page=25", seed.set_b.0)).await;
     assert_eq!(total, 1);
     assert_eq!(ids(&only_b), vec![seed.in_b.0]);
+    pool.close().await;
+}
+
+/// The admin's default order: the newest ids first, and the total of the whole
+/// filter on a page and past the last one.
+#[tokio::test]
+async fn a_descending_window_reads_from_the_last_id() {
+    let (pool, seed) = open_seeded().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let api = Api::load(&db, base(), Actor::new(seed.admin, "global_admin"))
+        .await
+        .unwrap();
+    let set = seed.set_a.0;
+    for (number, expected) in [
+        (1, vec![seed.in_a[7].0, seed.in_a[6].0]),
+        (2, vec![seed.in_a[5].0, seed.in_a[4].0]),
+        (9, vec![]),
+    ] {
+        let (documents, total) = page(
+            &api,
+            &format!("item_set_id={set}&per_page=2&page={number}&sort_by=id&sort_order=desc"),
+        )
+        .await;
+        assert_eq!((ids(&documents), total), (expected, 8), "page {number}");
+    }
     pool.close().await;
 }
 

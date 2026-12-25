@@ -122,7 +122,15 @@ describe('vocabulary family browse rows', () => {
         {
           '/api/resource_templates': () =>
             listResponse(loadFixture('resource-templates-page.json'), 2),
-          '/api/items': () => listResponse([], 0),
+          '/api/romeka/item-types/counts': () =>
+            jsonResponse({
+              item_types: [
+                { id: 1, items: 0 },
+                { id: 2, items: 0 },
+              ],
+              no_item_type: 0,
+              with_class: 0,
+            }),
           '/api/resource_classes': () => listResponse(loadFixture('resource-classes-page.json'), 2),
         },
       ],

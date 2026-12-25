@@ -83,7 +83,8 @@ describe('every page of a long list', () => {
             ],
             1,
           ),
-        '/api/items': empty,
+        '/api/romeka/item-types/counts': () =>
+          jsonResponse({ item_types: [{ id: 1, items: 0 }], no_item_type: 0, with_class: 0 }),
         '/api/resource_classes': paged('resource_classes', CLASS_COUNT),
       }),
     );

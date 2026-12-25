@@ -4,6 +4,7 @@
  */
 import type { ReactElement } from 'react';
 import { api } from '../../api/client';
+import { placesApi } from '../../api/places';
 import { installation } from '../../app/installation';
 import type { ApiPage, ResourceClass, ResourceTemplate } from '../../api/types';
 import { ALL_PAGES_PER_PAGE, allPages } from '../../app/all-pages';
@@ -20,20 +21,16 @@ interface TypeRow {
 }
 
 const load = async (page: number): Promise<ApiPage<TypeRow>> => {
-  const [templates, classes] = await Promise.all([
+  const [templates, classes, counts] = await Promise.all([
     api.listResourceTemplates({ page, perPage: installation().perPage, sortBy: 'label', sortOrder: 'asc' }),
     allPages((next) => api.listResourceClasses({ page: next, perPage: ALL_PAGES_PER_PAGE })),
+    placesApi.itemTypeCounts(),
   ]);
-  const counts = await Promise.all(
-    templates.items.map(
-      async (template) =>
-        (await api.listItems({ resourceTemplateId: template.id, perPage: 1 })).total,
-    ),
-  );
   return mapPage(templates, (template) => ({
     template,
     resourceClass: classes.find((entry) => entry.id === template.resourceClass?.id) ?? null,
-    items: counts[templates.items.indexOf(template)] ?? 0,
+    // The answer names every item type, an unused one at 0, so one it lacks was made after the read.
+    items: counts.items.get(template.id) ?? 0,
   }));
 };
 

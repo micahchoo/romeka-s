@@ -36,7 +36,7 @@ and never asks which engine it is running on. Those pieces are:
 | consistent database snapshot | `VACUUM INTO ?` | refused with `DbError::Unsupported` |
 
 Everything else is shared: table names, column names, `?` placeholders, the join and filter shapes,
-the readiness ping (`SELECT 1`), window functions (`COUNT(*) OVER ()`) and the row structs. `src/rows/**` parses one struct per upstream table through `Backend`, which
+the readiness ping (`SELECT 1`), window functions (`ROW_NUMBER() OVER (...)`) and the row structs. `src/rows/**` parses one struct per upstream table through `Backend`, which
 owns the per-engine decoding.
 
 No other crate holds SQL. `omeka-api`, `omeka-server` and `omeka-cli` reach every table through a
