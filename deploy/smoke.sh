@@ -6,7 +6,7 @@
 #
 # The run uses its own compose project, its own volumes and a private env file,
 # so it never touches a deployment running beside it, and it leaves nothing
-# behind. It builds the image, so it is the check CI runs.
+# behind. CI does not run it: run it by hand before a deployment.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -22,7 +22,8 @@ HEALTH_TIMEOUT=300
 free_port() {
     local port
     for _ in $(seq 1 50); do
-        port=$(( (RANDOM % 40000) + 20000 ))
+        # Below 32768, where the kernel's own range starts: its closed connections hold ports this probe cannot see.
+        port=$(( (RANDOM % 12000) + 20000 ))
         if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
             printf '%s' "$port"
             return 0
