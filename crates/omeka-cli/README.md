@@ -317,9 +317,16 @@ stored since its job started is skipped and counted too, because a record with
 many files can take longer than that. A symlink is never followed and
 never listed, and nothing outside the store root is read or removed. A file
 elsewhere under the root, or in a subdirectory, is not the store's and is left
-alone. Outside an import only the age rule protects a file whose row is still
+alone, but for the tiles below. Outside an import only the age rule protects a file whose row is still
 to come. Do not run the sweep while someone adds an item with files that take
 longer than 10 minutes to arrive.
+
+The run also lists the folders of tiles made for the zoom viewer
+(`iiif/v2/<storage id>/`, and `iiif/<storage id>/` from the first servers that
+made tiles) whose storage id no `media` row has. A delete removes the tiles of
+its picture; a folder can be left when the store refuses. Each is one line, `orphan tiles <folder>` or `removed tiles <folder>`, and
+a second summary line counts them. The age, import and trash rules do not apply,
+because the server makes a tile again when somebody looks at the picture.
 
 Idempotent. The decision comes from the rows and the store as they are now, so
 a second `--delete` finds nothing to remove. The `--store DIR` root defaults to
@@ -354,7 +361,7 @@ romeka restore -d PATH --store DIR --in FILE [--force]
 ```
 
 `backup` writes one archive holding a consistent copy of the database and the
-whole store. `restore` reads it back into a target. Both are for a SQLite
+store. `restore` reads it back into a target. Both are for a SQLite
 database: on MySQL `backup` refuses with `DbError::Unsupported`'s reason (use
 `mysqldump --single-transaction`) before it writes anything, and `restore`
 refuses before it reads the archive.
@@ -364,14 +371,16 @@ The archive is a plain (uncompressed) tar, so `tar tf backup.tar` lists it and
 
 ```
 romeka.db          the database copy
-store/<path>      every file under the store root, at its store-relative path
+store/<path>      every file under the store root but iiif/, at its store-relative path
 manifest.json     the commit, the counts and the checksums
 ```
 
 `--store DIR` is the store root, the directory holding `original/` and the
 thumbnail types; the same path `import run` writes and `serve` reads. Every
 regular file under it is archived, not only the files media rows name, so assets
-and any orphan survive too.
+and any orphan survive too. The one exception is `iiif/`, the tiles made for the
+zoom viewer: after a restore the server makes them again. Backups made before
+this version are not changed, and restore as before.
 
 The database copy comes from SQLite's `VACUUM INTO`, not a file copy. A file copy
 of a live write-ahead-log database misses the frames still in the `-wal` and can

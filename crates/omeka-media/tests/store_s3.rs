@@ -119,3 +119,24 @@ fn creating_a_bucket_this_account_owns_is_a_no_op() {
         "the bucket kept its files"
     );
 }
+
+/// One listing answers at most 1,000 keys.
+#[test]
+fn a_folder_of_more_than_one_page_goes_whole() {
+    let Some(store) = s3_fixture::store("the large folder test") else {
+        return;
+    };
+    let neighbour = "iiif/v2/abcd/full/max/0/default.jpg";
+    store.put(b"x", neighbour, None).unwrap();
+    for at in 0..1_050 {
+        let path = format!("iiif/v2/abc/{at},0,512,512/512,512/0/default.jpg");
+        store.put(b"x", &path, None).unwrap();
+        store
+            .put(b"x", &format!("folders/{at:04}/file"), None)
+            .unwrap();
+    }
+    assert_eq!(store.list_folders("folders").unwrap().len(), 1_050);
+    store.delete_folder("iiif/v2/abc").unwrap();
+    assert_eq!(store.list_folders("iiif/v2").unwrap(), ["abcd"]);
+    assert!(store.exists(neighbour).unwrap());
+}

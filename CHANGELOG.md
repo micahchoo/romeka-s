@@ -33,6 +33,11 @@ semantic versioning.
   the originals: 1.4 MB instead of 1 GB on a collection of 996 media.
 - `romeka media sweep` keeps the files of records in the trash, so an undo finds them, and, while an import runs, the
   files stored since it started. The summary line counts the files it skipped.
+- Tiles made for the zoom viewer are now removed with their picture, and are no longer part of a backup, because the server
+  makes them again. `romeka media sweep` lists tile folders whose picture is gone: run it once after the upgrade. Backups
+  made before this version are not changed.
+- The zoom viewer shows a camera file or a special TIFF at full size once its full-size copy is ready, also when somebody
+  looked at it before.
 - The media page shows a new preview when it is ready, with no reload.
 - Lists and pages read only what they show. The gain grows with the archive: with 20,000 items on SQLite, a
   site's item list now takes about 15 ms. This covers the site's lists, search results and page blocks, the

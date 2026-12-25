@@ -23,13 +23,14 @@ use std::ops::Range;
 use std::time::{Duration, SystemTime};
 
 use rusty_s3::actions::{
-    CompleteMultipartUpload, CreateMultipartUpload, ListObjectsV2, S3Action as _,
+    CompleteMultipartUpload, CreateMultipartUpload, ListObjectsV2, ListObjectsV2Response,
+    S3Action as _,
 };
 use rusty_s3::{Bucket, Credentials, UrlStyle};
 use url::Url;
 
 use super::s3_http::{Http, Sent};
-use super::{Access, Download, ListedFile, Store, StoreError, checked_path};
+use super::{Access, Download, ListedFile, Store, StoreError, checked_folder, checked_path};
 
 /// The smallest part S3 accepts, except the last: 5 MiB. A stream shorter than
 /// one part goes up as one `PutObject`.
@@ -231,6 +232,46 @@ impl S3Store {
             .sign(REQUEST_TTL);
         self.http.head(key, &url)
     }
+
+    /// Hand every page of what `ListObjectsV2` finds under `folder`, which ends
+    /// with a slash, to `take`. A page holds at most 1,000 keys.
+    fn each_page(
+        &self,
+        folder: &str,
+        depth: Depth,
+        mut take: impl FnMut(ListObjectsV2Response),
+    ) -> Result<(), StoreError> {
+        let mut token: Option<String> = None;
+        loop {
+            let mut action = ListObjectsV2::new(&self.bucket, Some(&self.credentials));
+            action.with_prefix(folder);
+            if depth == Depth::Folder {
+                action.with_delimiter("/");
+            }
+            if let Some(token) = &token {
+                action.with_continuation_token(token.as_str());
+            }
+            let sent = self.http.get(folder, &action.sign(REQUEST_TTL), None)?;
+            sent.expect(folder, "ListObjectsV2", &[200])?;
+            let mut page = ListObjectsV2::parse_response(&sent.body_text()).map_err(|error| {
+                StoreError::remote(folder, format!("ListObjectsV2 answer: {error}"))
+            })?;
+            token = page.next_continuation_token.take();
+            take(page);
+            if token.is_none() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// How deep a listing of a folder goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    /// What is directly inside: files, and nested folders as common prefixes.
+    Folder,
+    /// Every file at any depth.
+    All,
 }
 
 impl Store for S3Store {
@@ -401,20 +442,7 @@ impl Store for S3Store {
         let prefix = checked_path(prefix.trim_end_matches('/'))?;
         let folder = format!("{prefix}/");
         let mut listed = Vec::new();
-        let mut token: Option<String> = None;
-        loop {
-            let mut action = ListObjectsV2::new(&self.bucket, Some(&self.credentials));
-            action.with_prefix(folder.as_str());
-            action.with_delimiter("/");
-            if let Some(token) = &token {
-                action.with_continuation_token(token.as_str());
-            }
-            let url = action.sign(REQUEST_TTL);
-            let sent = self.http.get(prefix, &url, None)?;
-            sent.expect(prefix, "ListObjectsV2", &[200])?;
-            let page = ListObjectsV2::parse_response(&sent.body_text()).map_err(|error| {
-                StoreError::remote(prefix, format!("ListObjectsV2 answer: {error}"))
-            })?;
+        self.each_page(&folder, Depth::Folder, |page| {
             for object in page.contents {
                 if object.key.len() == folder.len() {
                     continue;
@@ -424,13 +452,44 @@ impl Store for S3Store {
                     storage_path: object.key,
                 });
             }
-            match page.next_continuation_token {
-                Some(next) => token = Some(next),
-                None => break,
-            }
-        }
+        })?;
         listed.sort_by(|a, b| a.storage_path.cmp(&b.storage_path));
         Ok(listed)
+    }
+
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let folder = format!("{}/", checked_folder(prefix)?);
+        let mut names = Vec::new();
+        self.each_page(&folder, Depth::Folder, |page| {
+            names.extend(page.common_prefixes.iter().filter_map(|found| {
+                let name = found.prefix.strip_prefix(&folder)?.trim_end_matches('/');
+                (!name.is_empty()).then(|| name.to_string())
+            }));
+        })?;
+        names.sort();
+        Ok(names)
+    }
+
+    /// One `DeleteObject` a key, because not every service has the request that
+    /// deletes many. The slash at the end keeps `abc` from naming `abcd`.
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        let folder = format!("{}/", checked_folder(folder)?);
+        let mut keys = Vec::new();
+        self.each_page(&folder, Depth::All, |page| {
+            keys.extend(page.contents.into_iter().map(|object| object.key));
+        })?;
+        for key in keys {
+            let url = self
+                .bucket
+                .delete_object(Some(&self.credentials), &key)
+                .sign(REQUEST_TTL);
+            self.http.delete(&key, "DeleteObject", &url)?.expect(
+                &key,
+                "DeleteObject",
+                &[200, 204],
+            )?;
+        }
+        Ok(())
     }
 
     /// A plain URL names the public base when one is set, otherwise the object

@@ -9,6 +9,7 @@ use std::io::Read;
 use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -85,6 +86,23 @@ pub struct GatedStore {
     gate: Mutex<Option<Gate>>,
     /// Originals left to pass before one is slowed, and by how much.
     slow: Mutex<Option<(usize, Duration)>>,
+    tile: Mutex<Option<TileGate>>,
+    /// Refuse to delete a folder.
+    pub keeps_folders: AtomicBool,
+}
+
+#[derive(Debug)]
+struct TileGate {
+    reached: mpsc::Sender<()>,
+    release: mpsc::Receiver<()>,
+    stored: mpsc::Sender<()>,
+}
+
+/// The test's end of a held tile. Dropping `release` lets the tile go.
+pub struct HeldTile {
+    pub reached: mpsc::Receiver<()>,
+    pub release: mpsc::Sender<()>,
+    pub stored: mpsc::Receiver<()>,
 }
 
 #[derive(Debug)]
@@ -120,6 +138,23 @@ impl GatedStore {
     /// spends a measurable time between two records.
     pub fn slow_after(&self, after: usize, by: Duration) {
         *self.slow.lock().unwrap() = Some((after, by));
+    }
+
+    /// Hold the next picture tile, made and not yet stored.
+    pub fn hold_tile(&self) -> HeldTile {
+        let (reached_tx, reached) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let (stored_tx, stored) = mpsc::channel();
+        *self.tile.lock().unwrap() = Some(TileGate {
+            reached: reached_tx,
+            release: release_rx,
+            stored: stored_tx,
+        });
+        HeldTile {
+            reached,
+            release,
+            stored,
+        }
     }
 
     fn pass(&self, path: &str) -> Result<(), StoreError> {
@@ -163,7 +198,19 @@ impl GatedStore {
 impl Store for GatedStore {
     fn put(&self, bytes: &[u8], path: &str, media_type: Option<&str>) -> Result<(), StoreError> {
         self.pass(path)?;
-        self.inner.put(bytes, path, media_type)
+        let held = path
+            .starts_with("iiif/")
+            .then(|| self.tile.lock().unwrap().take())
+            .flatten();
+        if let Some(gate) = &held {
+            let _ = gate.reached.send(());
+            let _ = gate.release.recv();
+        }
+        let put = self.inner.put(bytes, path, media_type);
+        if let Some(gate) = held {
+            let _ = gate.stored.send(());
+        }
+        put
     }
     fn put_stream(
         &self,
@@ -192,6 +239,18 @@ impl Store for GatedStore {
     }
     fn list(&self, prefix: &str) -> Result<Vec<ListedFile>, StoreError> {
         self.inner.list(prefix)
+    }
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list_folders(prefix)
+    }
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        if self.keeps_folders.load(Ordering::SeqCst) {
+            return Err(StoreError::Remote {
+                path: folder.to_string(),
+                message: "refused".to_string(),
+            });
+        }
+        self.inner.delete_folder(folder)
     }
     fn url(&self, path: &str, access: Access) -> String {
         self.inner.url(path, access)
@@ -317,6 +376,8 @@ pub async fn site_with(store: impl FnOnce(&Path) -> Arc<dyn Store>) -> Site {
         inner: store(&files),
         gate: Mutex::new(None),
         slow: Mutex::new(None),
+        tile: Mutex::new(None),
+        keeps_folders: AtomicBool::new(false),
     });
     let env = JobEnv {
         store: store.clone(),
@@ -427,6 +488,22 @@ impl Site {
                 body.to_string()
             },
         }
+    }
+
+    /// Ask for a tile of every media that has them. Answers how many do.
+    pub async fn view_every_picture(&self) -> usize {
+        for media in self.media().await {
+            let tile = format!("/iiif/image/3/{}/full/max/0/default.jpg", media.id().0);
+            self.send("GET", &tile, None).await;
+        }
+        let pictures = self.pictures_with_tiles();
+        assert!(pictures > 0);
+        pictures
+    }
+
+    /// How many pictures have a folder of tiles in the store.
+    pub fn pictures_with_tiles(&self) -> usize {
+        self.store.list_folders("iiif/v2").unwrap().len()
     }
 
     pub fn write(&self, relative: &str, bytes: &[u8]) {

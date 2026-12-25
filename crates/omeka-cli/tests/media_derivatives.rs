@@ -159,6 +159,12 @@ impl Store for CountingStore {
     fn list(&self, prefix: &str) -> Result<Vec<ListedFile>, StoreError> {
         self.inner.list(prefix)
     }
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list_folders(prefix)
+    }
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        self.inner.delete_folder(folder)
+    }
     fn url(&self, path: &str, access: Access) -> String {
         self.inner.url(path, access)
     }
@@ -1532,6 +1538,12 @@ async fn a_document_copy_settles_after_its_first_page_exists() {
         }
         fn list(&self, prefix: &str) -> Result<Vec<ListedFile>, StoreError> {
             self.inner.list(prefix)
+        }
+        fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+            self.inner.list_folders(prefix)
+        }
+        fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+            self.inner.delete_folder(folder)
         }
         fn url(&self, path: &str, access: Access) -> String {
             self.inner.url(path, access)

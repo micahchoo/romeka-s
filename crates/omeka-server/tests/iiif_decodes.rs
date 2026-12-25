@@ -19,6 +19,7 @@ use iiif_fixture::{
     CURATOR_EMAIL, CURATOR_PASSWORD, IiifSeed, get, get_with_cookie, iiif_seed, image_size,
     send_bytes,
 };
+use omeka_media::iiif_image;
 use omeka_media::store::Store;
 use serde_json::json;
 use watched_store::WatchedStore;
@@ -248,4 +249,76 @@ async fn a_small_whole_picture_is_made_from_the_large_derivative() {
             .unwrap();
     }
     ask("full/200,", (200, 150), 3).await;
+}
+
+/// [`tiff`] with the lower half at `below`.
+fn halves(width: u32, height: u32, below: u8) -> Vec<u8> {
+    let mut picture = tiff(width, height);
+    let pixels = &mut picture[8..(8 + width * height) as usize];
+    pixels[(width * height / 2) as usize..].fill(below);
+    picture
+}
+
+/// The brightness of an answer near its lower edge.
+fn below(answer: &[u8]) -> u8 {
+    let picture = iiif_image::decode(answer).unwrap().to_luma8();
+    picture
+        .get_pixel(picture.width() / 2, picture.height() - 8)
+        .0[0]
+}
+
+/// The worker stores the full-size copy first and the large derivative of it
+/// after. A tile asked for between the two is cut from the copy, because it is
+/// stored. An answer that is not stored may come from the earlier derivative.
+#[tokio::test]
+async fn a_stored_overview_is_not_made_from_an_earlier_derivative() {
+    let seed = iiif_seed().await;
+    for file in seed.store.list("large").unwrap() {
+        let copy = file.storage_path.replace("large/", "access/");
+        seed.store
+            .put(&halves(1200, 900, 250), &copy, None)
+            .unwrap();
+        seed.store
+            .put(&halves(800, 600, 0), &file.storage_path, None)
+            .unwrap();
+    }
+    // Only a file like this one gets a full-size copy.
+    omeka_db::with_db!(&seed.pool, |db| sqlx::query(
+        "UPDATE media SET media_type = 'image/x-nikon-nef', extension = 'nef'"
+    )
+    .execute(db)
+    .await
+    .map(drop))
+    .unwrap();
+    let ask = async |size: &str| {
+        let uri = format!("/iiif/image/3/{}/full/{size}/0/default.jpg", seed.media);
+        let answer = send_bytes(seed.app.clone(), get(&uri)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{size}");
+        below(&answer.body)
+    };
+    assert!(ask("300,225").await > 200, "the overview shows the copy");
+    assert!(
+        ask("200,150").await < 50,
+        "a passing answer is the derivative's"
+    );
+}
+
+/// A large derivative that is made again at another size is used whole.
+#[tokio::test]
+async fn a_large_derivative_made_again_is_used_whole() {
+    let seed = iiif_seed().await;
+    let ask = async || {
+        let uri = format!("/iiif/image/3/{}/full/200,150/0/default.jpg", seed.media);
+        let answer = send_bytes(seed.app.clone(), get(&uri)).await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(image_size(&answer.body), (200, 150));
+        below(&answer.body)
+    };
+    ask().await;
+    for file in seed.store.list("large").unwrap() {
+        seed.store
+            .put(&halves(1600, 1300, 250), &file.storage_path, None)
+            .unwrap();
+    }
+    assert!(ask().await > 200, "the lower half is there");
 }

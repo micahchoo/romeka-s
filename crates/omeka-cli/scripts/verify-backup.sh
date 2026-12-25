@@ -102,14 +102,16 @@ echo "[5/6] restore into a fresh directory"
 RESTORED="$OUT/restored"
 "$ROMEKA" restore -d "$RESTORED/romeka.db" --store "$RESTORED/files" --in "$ARCHIVE"
 check "the restored item count" "$(sqlite3 "$RESTORED/romeka.db" 'SELECT COUNT(*) FROM item;')" "$COUNTED"
-SOURCE_FILES="$(find "$STORE" -type f | wc -l)"
+# An archive holds no picture tiles.
+kept() { find "$STORE" -path "$STORE/iiif" -prune -o -type f -print; }
+SOURCE_FILES="$(kept | wc -l)"
 check "the restored store file count" "$(find "$RESTORED/files" -type f | wc -l)" "$SOURCE_FILES"
 while IFS= read -r file; do
     relative="${file#"$STORE"/}"
     check "store/$relative" \
         "$(sha256sum "$RESTORED/files/$relative" | cut -d' ' -f1)" \
         "$(sha256sum "$file" | cut -d' ' -f1)"
-done < <(find "$STORE" -type f)
+done < <(kept)
 
 echo "[6/6] a second restore without --force is refused, with --force it lands"
 if "$ROMEKA" restore -d "$RESTORED/romeka.db" --store "$RESTORED/files" --in "$ARCHIVE" 2>"$OUT/refused.log"; then

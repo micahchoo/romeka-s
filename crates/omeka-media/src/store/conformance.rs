@@ -23,6 +23,7 @@ pub fn check_store(store: &dyn Store) {
     rename_moves_the_file_once(store);
     read_range_clips_to_the_file(store);
     list_names_the_files_directly_in_a_folder(store);
+    a_folder_goes_with_all_it_holds(store);
     put_stream_stores_every_byte(store);
     illegal_paths_are_refused(store);
     url_names_the_storage_path(store);
@@ -128,6 +129,29 @@ pub fn list_names_the_files_directly_in_a_folder(store: &dyn Store) {
     assert!(ok(store.list("conformance-absent"), "absent folder").is_empty());
 }
 
+/// `list_folders` names the folders directly inside a folder, sorted, and
+/// `delete_folder` takes one with all it holds at any depth, and never the
+/// neighbour whose name starts the same.
+pub fn a_folder_goes_with_all_it_holds(store: &dyn Store) {
+    let kept = "conformance-folders/abcd/0,0,1,1/1,1/0/default.jpg";
+    for path in [
+        kept,
+        "conformance-folders/abc/0,0,1,1/1,1/0/default.jpg",
+        "conformance-folders/abc/full/!200,200/0/default.jpg",
+        "conformance-folders/file.jpg",
+    ] {
+        ok(store.put(b"x", path, None), "put");
+    }
+    let folders = || ok(store.list_folders("conformance-folders"), "list_folders");
+    assert_eq!(folders(), ["abc", "abcd"]);
+    ok(store.delete_folder("conformance-folders/ab"), "no folder");
+    ok(store.delete_folder("conformance-folders/abc"), "delete");
+    ok(store.delete_folder("conformance-folders/abc"), "again");
+    assert_eq!(folders(), ["abcd"]);
+    assert!(ok(store.exists(kept), "exists"));
+    assert!(ok(store.list_folders("conformance-absent"), "absent folder").is_empty());
+}
+
 /// `put_stream` stores every byte of the reader and answers the count.
 pub fn put_stream_stores_every_byte(store: &dyn Store) {
     let path = "conformance-stream/small.bin";
@@ -180,6 +204,30 @@ pub fn illegal_paths_are_refused(store: &dyn Store) {
             "list({prefix:?}) must be refused"
         );
     }
+    let kept = "conformance-kept/file.txt";
+    ok(store.put(b"x", kept, None), "put");
+    for folder in [
+        "",
+        "/",
+        ".",
+        "..",
+        "/etc",
+        "conformance-kept/",
+        "conformance-kept/.",
+        "conformance-kept//x",
+        "x/../conformance-kept",
+    ] {
+        for refused in [
+            store.delete_folder(folder),
+            store.list_folders(folder).map(drop),
+        ] {
+            assert!(
+                matches!(refused, Err(StoreError::IllegalPath(_))),
+                "the folder {folder:?} must be refused, got {refused:?}"
+            );
+        }
+    }
+    assert!(ok(store.exists(kept), "exists"));
 }
 
 /// Both kinds of URL carry the storage path; a public one ends with it.

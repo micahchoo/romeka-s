@@ -43,6 +43,10 @@ fn files_of(storage_id: &str) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+fn tile(folder: &str) -> String {
+    format!("{folder}/0,0,512,512/512,512/0/default.jpg")
+}
+
 fn put_old(site: &Site, path: &str, bytes: &[u8], age: Duration) {
     site.store.put(bytes, path, None).unwrap();
     File::options()
@@ -212,6 +216,12 @@ impl Store for Meanwhile {
         }
         self.inner.list(prefix)
     }
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list_folders(prefix)
+    }
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        self.inner.delete_folder(folder)
+    }
     fn url(&self, path: &str, access: Access) -> String {
         self.inner.url(path, access)
     }
@@ -248,6 +258,7 @@ async fn a_file_that_gets_its_row_while_the_sweep_works_stays() {
         put_old(&site, &path, &bytes, HOUR);
     }
     put_old(&site, "asset/late.png", PNG, HOUR);
+    put_old(&site, &tile("iiif/v2/late"), PNG, HOUR);
     put_old(&site, "original/nobody.png", PNG, HOUR);
     MediaRepo::new(&site.pool)
         .create(&new_media(item, "parked"))
@@ -278,6 +289,53 @@ async fn a_file_that_gets_its_row_while_the_sweep_works_stays() {
         assert_eq!(site.store.read(&path).unwrap(), bytes, "{path}");
     }
     assert!(site.store.exists("asset/late.png").unwrap());
+    assert!(site.store.exists(&tile("iiif/v2/late")).unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sweep_takes_the_tiles_of_pictures_that_are_gone() {
+    let site = site().await;
+    item_with_files(&site, "live").await;
+    let trashed = item_with_files(&site, "trashed").await;
+    let id = delete_run(&site, &[trashed]).await;
+    assert_eq!(run(&site, id).await["status"], "done");
+    // The first servers that made tiles had no folder for the version.
+    let kept = ["iiif/live", "iiif/v2/live"];
+    let lost = [
+        "iiif/gone",
+        "iiif/v2/gone",
+        "iiif/v2/live2",
+        "iiif/v2/trashed",
+    ];
+    for folder in kept.iter().chain(&lost) {
+        site.store.put(PNG, &tile(folder), None).unwrap();
+        // Earlier versions stored every answer, also at sizes `info.json` does not offer.
+        let other = format!("{folder}/square/!7,7/0/default.png");
+        site.store.put(PNG, &other, None).unwrap();
+    }
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("file"), b"keep me").unwrap();
+    std::os::unix::fs::symlink(outside.path(), site.files.join("iiif/v2/link")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), site.files.join("iiif/v2/gone/link")).unwrap();
+
+    let dry = sweep_site(&site, false).await;
+    assert_eq!(dry.tile_folders, lost);
+    assert!(dry.orphans.is_empty(), "{dry:?}");
+    for folder in lost {
+        assert!(site.store.exists(&tile(folder)).unwrap(), "{folder}");
+    }
+
+    assert_eq!(sweep_site(&site, true).await, dry);
+    for folder in lost {
+        assert!(!site.files.join(folder).exists(), "{folder}");
+    }
+    for folder in kept {
+        assert!(site.store.exists(&tile(folder)).unwrap(), "{folder}");
+    }
+    assert!(outside.path().join("file").exists());
+    assert_eq!(sweep_site(&site, true).await, SweepReport::default());
+    assert_eq!(undo(&site, id, false).await["status"], "undone");
+    assert_eq!(site.store.read("original/trashed.png").unwrap(), PNG);
 }
 
 #[tokio::test(flavor = "multi_thread")]

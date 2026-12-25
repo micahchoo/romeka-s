@@ -162,6 +162,22 @@ pub trait Store: Send + Sync + std::fmt::Debug {
     /// [`StoreError`] when the prefix is illegal or the store cannot list it.
     fn list(&self, prefix: &str) -> Result<Vec<ListedFile>, StoreError>;
 
+    /// The names of the folders directly inside the folder `prefix`, sorted. A
+    /// folder that does not exist lists nothing.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the prefix is illegal or the store cannot list it.
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
+
+    /// Delete the folder `folder` and every file under it, at any depth. A
+    /// folder that does not exist is no error. This and [`Store::list_folders`]
+    /// have no default, so a store that wraps another cannot forget them.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the path is illegal or a delete fails. An empty or
+    /// `.` component is illegal too: it would name the folder above.
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError>;
+
     /// The URL a client fetches the file from (`Local::getUri`).
     fn url(&self, storage_path: &str, access: Access) -> String;
 
@@ -385,6 +401,15 @@ pub(crate) fn checked_path(storage_path: &str) -> Result<&str, StoreError> {
         return Err(StoreError::IllegalPath(storage_path.to_string()));
     }
     Ok(storage_path)
+}
+
+/// [`checked_path`] for a folder that goes with all it holds: `a/` or `a/.`
+/// would name `a`, which a caller with an empty name did not mean.
+pub(crate) fn checked_folder(folder: &str) -> Result<&str, StoreError> {
+    if folder.split('/').any(|part| part.is_empty() || part == ".") {
+        return Err(StoreError::IllegalPath(folder.to_string()));
+    }
+    checked_path(folder)
 }
 
 #[cfg(test)]

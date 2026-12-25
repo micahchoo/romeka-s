@@ -12,6 +12,9 @@
 //! a store the database has not caught up with. [`crate::archive::verify_store_references`]
 //! checks the rows in hand before the archive is written and refuses the backup
 //! when a named file is absent, so an archive never holds a row without its file.
+//!
+//! The picture tiles under `iiif/` are left out: the server makes them again
+//! from the originals.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -23,7 +26,7 @@ use omeka_db::{Location, open_file, with_db};
 
 use crate::archive::{
     COMMIT, DATABASE_ENTRY, DatabaseEntry, FORMAT, FORMAT_VERSION, MANIFEST_ENTRY, Manifest,
-    Staging, StoreFile, StoreSection, collect_store_files, count_rows, now_stamp, open_read_only,
+    Staging, StoreFile, StoreSection, collect_backup_files, count_rows, now_stamp, open_read_only,
     store_checksum, store_entry, verify_store_references,
 };
 use crate::commands::install::VERSION;
@@ -101,7 +104,7 @@ async fn build(
     let exported = staging.path(EXPORT_NAME);
     export_database(database, &options.store, &exported).await?;
     let counts = count_export(&exported).await?;
-    let files = collect_store_files(&options.store)?;
+    let files = collect_backup_files(&options.store)?;
 
     let file = File::create(staging.path(ARCHIVE_NAME))?;
     let mut writer = TarWriter::new(BufWriter::new(file));
@@ -204,6 +207,7 @@ mod tests {
     use omeka_media::store::{FileStore, Store, StorePrefix, sha256_hex, storage_path};
     use omeka_media::thumbnailer::thumbnail_path;
 
+    use crate::archive::collect_store_files;
     use crate::commands::restore::{self, RestoreOptions};
     use crate::testing::{TempDb, png_rgb, seeded_db};
 
@@ -418,6 +422,46 @@ mod tests {
         assert!(!target_store.join("stale.txt").exists());
         let files = collect_store_files(&target_store).expect("collect");
         assert_eq!(files.len(), 1);
+    }
+
+    /// The server makes picture tiles again, so an archive holds none. Any other
+    /// file under the store is archived, whatever its folder is called.
+    #[tokio::test]
+    async fn an_archive_holds_no_picture_tiles() {
+        let db = seeded_db().await;
+        let (_set, item, _title) = seed_item(&db).await;
+        let store = tempfile::tempdir().expect("store dir");
+        let id = seed_media(&db, item, store.path(), "photo.png", &png_rgb(64, 48)).await;
+        let files = FileStore::new(store.path(), "/files");
+        for path in [
+            format!("iiif/v2/{id}/full/max/0/default.jpg"),
+            format!("iiif/{id}/full/max/0/default.jpg"),
+            "iiif-notes/kept.txt".to_string(),
+            "asset/iiif/kept.txt".to_string(),
+        ] {
+            files.put(b"bytes", &path, None).expect("put");
+        }
+
+        let archive_dir = tempfile::tempdir().expect("archive dir");
+        let archive = archive_dir.path().join("backup.tar");
+        run(&options(&db, store.path(), &archive))
+            .await
+            .expect("backup");
+
+        let target = tempfile::tempdir().expect("target dir");
+        let restored = target.path().join("files");
+        restore::run(&RestoreOptions {
+            database: target.path().join("romeka.db"),
+            store: restored.clone(),
+            input: archive,
+            force: false,
+        })
+        .await
+        .expect("restore");
+        assert!(!restored.join("iiif").exists());
+        assert!(restored.join("iiif-notes/kept.txt").exists());
+        assert!(restored.join("asset/iiif/kept.txt").exists());
+        assert_eq!(count_files(&restored), 6, "with a picture's own four");
     }
 
     /// A media row whose file is absent stops the backup, and no archive is left

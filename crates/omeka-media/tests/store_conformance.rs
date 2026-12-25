@@ -49,6 +49,12 @@ impl Store for Plain {
     fn list(&self, prefix: &str) -> Result<Vec<ListedFile>, StoreError> {
         self.0.list(prefix)
     }
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.0.list_folders(prefix)
+    }
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        self.0.delete_folder(folder)
+    }
     fn url(&self, path: &str, access: Access) -> String {
         self.0.url(path, access)
     }

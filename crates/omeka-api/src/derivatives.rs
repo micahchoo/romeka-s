@@ -40,6 +40,7 @@ use omeka_media::transcode::{Transcode, TranscodeSource, TranscodeWork, thumbnai
 use crate::errors::ApiError;
 use crate::read::db_error;
 use crate::wire::media::{MediaPreview, PreviewState};
+use crate::write::files::drop_tiles;
 
 /// The `job.class` of the worker that drains the derivative queue.
 pub const DERIVATIVES_JOB: &str = "Romeka\\Job\\MediaDerivatives";
@@ -541,6 +542,10 @@ async fn settle_image_master(
             .map_err(|error| {
                 ApiError::internal(format!("the access master did not finish: {error}"))
             })?;
+    // Tiles made before the master were cut from the smaller stand-in. A tile
+    // that is being made now looks for the master once it is stored. Whatever
+    // the state: the master can be stored and its thumbnails still fail.
+    drop_tiles(store.as_ref(), &storage_id);
     let state = match &work {
         MasterWork::Ready { .. } => DerivativeState::Ready,
         MasterWork::Skipped { .. } => DerivativeState::None,

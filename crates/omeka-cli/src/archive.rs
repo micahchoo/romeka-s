@@ -32,6 +32,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use omeka_db::DbError;
 use omeka_db::repos::{DatabaseRepo, MediaFilter, MediaRepo, Paging};
 use omeka_media::file_render::ThumbnailType;
+use omeka_media::iiif_image::TILES;
 use omeka_media::store::{StorePrefix, storage_path};
 use omeka_media::thumbnailer::thumbnail_path;
 
@@ -221,22 +222,43 @@ pub struct StoreFileRef {
 /// # Errors
 /// A [`CliError`] when a directory cannot be read or a path is not UTF-8.
 pub fn collect_store_files(root: &Path) -> Result<Vec<StoreFileRef>, CliError> {
+    collect(root, None)
+}
+
+/// [`collect_store_files`] without the picture tiles, which the server makes
+/// again. Their folder is not read at all, because a tile may go at any moment.
+///
+/// # Errors
+/// As [`collect_store_files`].
+pub fn collect_backup_files(root: &Path) -> Result<Vec<StoreFileRef>, CliError> {
+    collect(root, Some(&root.join(TILES)))
+}
+
+fn collect(root: &Path, skip: Option<&Path>) -> Result<Vec<StoreFileRef>, CliError> {
     let mut files = Vec::new();
     if root.is_dir() {
-        walk(root, root, &mut files)?;
+        walk(root, root, skip, &mut files)?;
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
     Ok(files)
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<StoreFileRef>) -> Result<(), CliError> {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    skip: Option<&Path>,
+    out: &mut Vec<StoreFileRef>,
+) -> Result<(), CliError> {
     let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, std::io::Error>>()?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         let path = entry.path();
+        if skip == Some(path.as_path()) {
+            continue;
+        }
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            walk(root, &path, out)?;
+            walk(root, &path, skip, out)?;
         } else if path.is_file() {
             let relative = path.strip_prefix(root).map_err(|error| {
                 CliError::message(format!(

@@ -5,7 +5,11 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::{Access, ListedFile, Store, StoreError, checked_path, random_hex};
+use super::{Access, ListedFile, Store, StoreError, checked_folder, checked_path, random_hex};
+
+/// How often [`Store::delete_folder`] starts again because another request wrote
+/// into the folder meanwhile.
+const FOLDER_ATTEMPTS: usize = 8;
 
 /// The copy buffer of [`Store::put_stream`]: the most of a stream held at once.
 const STREAM_CHUNK: usize = 256 * 1024;
@@ -34,6 +38,23 @@ impl FileStore {
     /// touching the filesystem.
     pub fn local_path(&self, storage_path: &str) -> Result<PathBuf, StoreError> {
         Ok(self.root.join(checked_path(storage_path)?))
+    }
+
+    /// The directory of a folder, `None` when it does not exist. A symlink on
+    /// the way to it, or in its place, counts as not there: what it points to
+    /// is outside the store.
+    fn directory(&self, folder: &str) -> Result<Option<PathBuf>, StoreError> {
+        let mut dir = self.root.clone();
+        for part in checked_folder(folder)?.split('/') {
+            dir.push(part);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.file_type().is_dir() => {}
+                Ok(_) => return Ok(None),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(io(&dir)(error)),
+            }
+        }
+        Ok(Some(dir))
     }
 
     /// Write through a unique sibling and rename it into place, so the target
@@ -193,6 +214,48 @@ impl Store for FileStore {
         Ok(listed)
     }
 
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let Some(dir) = self.directory(prefix)? else {
+            return Ok(Vec::new());
+        };
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(&dir).map_err(io(&dir))? {
+            let entry = entry.map_err(io(&dir))?;
+            // `DirEntry::file_type` does not follow a symlink.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && let Ok(name) = entry.file_name().into_string()
+            {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// `remove_dir_all` removes a symlink it meets and never follows it.
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        let mut attempt = 1;
+        loop {
+            let Some(dir) = self.directory(folder)? else {
+                return Ok(());
+            };
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => return Ok(()),
+                // A file came into the folder, or another delete took a part of it.
+                Err(error)
+                    if attempt < FOLDER_ATTEMPTS
+                        && matches!(
+                            error.kind(),
+                            std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
+                        ) =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(io(&dir)(error)),
+            }
+        }
+    }
+
     /// `Local::getUri`. The local store cannot sign, so a signed URL is the
     /// public one; `/files` access control is the web server's.
     fn url(&self, storage_path: &str, _access: Access) -> String {
@@ -341,6 +404,57 @@ mod tests {
             .collect();
         assert_eq!(listed, ["original/real.jpg"]);
         assert!(store.list("asset").expect("list asset").is_empty());
+    }
+
+    /// Neither a linked folder, nor a folder behind a link, nor what a link in a
+    /// folder points to is touched.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_delete_follows_no_symlink() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("inner/secret");
+        std::fs::create_dir(outside.path().join("inner")).expect("inner");
+        std::fs::write(&secret, b"x").expect("secret");
+        let store = FileStore::new(root.path(), "/files");
+        store.put(b"x", "tiles/real/tile.jpg", None).expect("put");
+        let tiles = root.path().join("tiles");
+        symlink(outside.path(), root.path().join("linked")).expect("parent link");
+        symlink(outside.path(), tiles.join("link")).expect("folder link");
+        symlink(outside.path(), tiles.join("real/link")).expect("nested link");
+
+        assert_eq!(store.list_folders("tiles").expect("list"), ["real"]);
+        assert!(store.list_folders("linked").expect("list").is_empty());
+        for folder in ["linked/inner", "tiles/link", "tiles/real"] {
+            store.delete_folder(folder).expect("delete");
+        }
+        assert!(secret.exists());
+        assert!(tiles.join("link").exists());
+        assert!(!tiles.join("real").exists());
+    }
+
+    /// Tiles that land while their folder goes make the delete start again.
+    #[test]
+    fn a_folder_delete_goes_on_when_files_land_in_it() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = FileStore::new(root.path(), "/files");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for at in 0..2_000 {
+                    // The folder may go between its making and the file's.
+                    let _ = store.put(b"x", &format!("tiles/abc/{at}/tile.jpg"), None);
+                    std::thread::sleep(std::time::Duration::from_micros(50));
+                }
+                done.store(true, Ordering::Relaxed);
+            });
+            while !done.load(Ordering::Relaxed) {
+                store.delete_folder("tiles/abc").expect("delete");
+            }
+        });
+        store.delete_folder("tiles/abc").expect("delete");
+        assert!(store.list_folders("tiles").expect("list").is_empty());
     }
 
     /// Two uploads share one parts folder, so one request lists it while
