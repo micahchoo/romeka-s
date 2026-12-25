@@ -20,8 +20,10 @@
 //! a starting import, and `ffmpeg` reports its progress on standard output while
 //! it runs. The caller polls [`Transcode::try_progress`] and asks for a stop
 //! with [`Transcode::request_stop`]; the command is killed within
-//! [`crate::tool::TRANSCODE_POLL`] and the partial copy is removed. LibreOffice
-//! reports no progress, so a PDF copy reports none.
+//! [`crate::tool::TRANSCODE_POLL`] and its partial output goes with the temporary
+//! folder. Only a finished copy reaches the store, so a stopped or failed run
+//! leaves the copy an earlier run made. LibreOffice reports no progress, so a PDF
+//! copy reports none.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -65,7 +67,7 @@ pub enum TranscodeWork {
         reason: String,
         tool: Option<&'static str>,
     },
-    /// The caller asked the running copy to stop; nothing was stored.
+    /// The caller asked the running copy to stop; the store is as it was.
     Stopped {
         /// The command that was stopped.
         tool: &'static str,
@@ -243,10 +245,7 @@ fn run(
         }
     };
     match tools.transcode(&args, duration, stop, &mut report) {
-        Ok(tool::TranscodeEnd::Stopped) => {
-            remove(store, &copy_path(&source.storage_id, target));
-            TranscodeWork::Stopped { tool: command }
-        }
+        Ok(tool::TranscodeEnd::Stopped) => TranscodeWork::Stopped { tool: command },
         Ok(tool::TranscodeEnd::Finished) => store_copy(store, &output, source, target, command),
         Err(ToolError::ToolMissing(name)) => TranscodeWork::Skipped {
             reason: format!("toolMissing: {name}"),
@@ -282,10 +281,7 @@ fn office_copy(
     let output = input.with_extension(AccessTarget::Pdf.suffix());
     let args = tool::office_pdf_args(input, outdir);
     match tools.office_pdf(&args, stop) {
-        Ok(tool::TranscodeEnd::Stopped) => {
-            remove(store, &copy_path(&source.storage_id, AccessTarget::Pdf));
-            TranscodeWork::Stopped { tool: command }
-        }
+        Ok(tool::TranscodeEnd::Stopped) => TranscodeWork::Stopped { tool: command },
         Ok(tool::TranscodeEnd::Finished) => {
             store_copy(store, &output, source, AccessTarget::Pdf, command)
         }
@@ -341,14 +337,6 @@ fn store_copy(
             reason: format!("cannot store {path}: {error}"),
             tool,
         },
-    }
-}
-
-/// Remove a copy a stopped or failed run left in the store. A missing file is
-/// already the state wanted, so its answer is ignored.
-fn remove(store: &dyn Store, path: &str) {
-    if let Err(error) = store.delete(path) {
-        tracing::warn!(%error, path, "a stopped copy could not be removed");
     }
 }
 
@@ -579,8 +567,8 @@ mod tests {
         }
     }
 
-    /// A stop request kills the command, leaves no copy in the store, and
-    /// answers `Stopped` so the caller can put the row back in the queue.
+    /// A stop request kills the command, stores no copy, and answers `Stopped`
+    /// so the caller can put the row back in the queue.
     #[test]
     fn a_stop_request_ends_the_copy_with_nothing_stored() {
         if Tools::on_path().ffmpeg().is_none() {
@@ -619,6 +607,46 @@ mod tests {
                 .exists(),
             "nothing is stored"
         );
+    }
+
+    /// A stopped run leaves the copy an earlier run made: nothing has been
+    /// stored when the command stops, so what is there is the good old copy.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_redo_keeps_the_copy_that_was_there() {
+        let bin = tempfile::tempdir().expect("tempdir");
+        let command = bin.path().join("command");
+        crate::testing::write_script(&command, "#!/bin/sh\nexec sleep 60\n").expect("a stand-in");
+        for (target, tools) in [
+            (AccessTarget::Mp4, Tools::none().with_ffmpeg(&command)),
+            (AccessTarget::Pdf, Tools::none().with_soffice(&command)),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = Arc::new(FileStore::new(dir.path(), "/files"));
+            let original = storage_path(StorePrefix::Original, "redone", Some("bin"));
+            let copy = copy_path("redone", target);
+            store.put(b"an original", &original, None).expect("store");
+            store.put(b"the old copy", &copy, None).expect("store");
+            let run = Transcode::start(
+                Arc::clone(&store) as Arc<dyn Store>,
+                tools,
+                TranscodeSource {
+                    storage_id: "redone".to_string(),
+                    extension: Some("bin".to_string()),
+                    media_type: Some("application/octet-stream".to_string()),
+                    has_original: true,
+                },
+                target,
+            )
+            .expect("a worker");
+            run.request_stop();
+            assert!(matches!(run.finish(), TranscodeWork::Stopped { .. }));
+            assert_eq!(
+                store.read(&copy).expect("the old copy is still there"),
+                b"the old copy",
+                "{target:?}"
+            );
+        }
     }
 
     /// A Word document becomes a PDF copy under `access/`, the original is

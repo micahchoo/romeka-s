@@ -217,3 +217,23 @@ async fn nothing_outside_the_store_is_touched() {
             .is_symlink()
     );
 }
+
+/// A write that was cut off leaves its temporary file, `.<name>.<random>.tmp` beside the target. The
+/// sweep takes an old one away, though its name holds a kept media's, and leaves one still written.
+#[tokio::test]
+async fn an_old_temporary_file_is_swept_and_a_young_one_stays() {
+    let fixture = fixture().await;
+    let (old, young) = (
+        "access/.kept.mp4.0123456789abcdef.tmp",
+        "access/.kept.mp4.fedcba9876543210.tmp",
+    );
+    put(&fixture.store(), old, Duration::from_secs(3600));
+    put(&fixture.store(), young, Duration::from_secs(30));
+
+    let report = fixture.sweep(true).await;
+
+    assert!(report.orphans.contains(&old.to_string()), "{report:?}");
+    assert!(!fixture.exists(old));
+    assert!(fixture.exists(young));
+    assert!(fixture.exists("access/kept.mp4"));
+}

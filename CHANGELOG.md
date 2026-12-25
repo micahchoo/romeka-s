@@ -85,6 +85,9 @@ semantic versioning.
   no longer stores an empty one.
 - A file uploaded as the derivative worker ends gets its preview at once, not at the next upload or pass.
 - An account deleted while its edit is saved answers 404, also when the edit held a user setting.
+- `romeka media derivatives --redo` keeps the old access copy when it is stopped, or an import interrupts it, before the
+  new one is ready. The old copy was deleted.
+- Two containers that write the same file at the same moment no longer share a temporary file.
 - `deploy/smoke.sh` runs to its end on a healthy build.
 
 ### Security
