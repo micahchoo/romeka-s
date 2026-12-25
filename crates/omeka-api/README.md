@@ -574,13 +574,17 @@ the password link is `Mailer::getPasswordCreation` as
 
 `src/session.rs` keeps one `session` row per login (upstream's PHP session
 table), keyed by the cookie's value and carrying `{"user_id":<id>}` as its
-data. A row expires after 14 days of inactivity, and each request that uses a
-row moves that window, which is what PHP's `gc_maxlifetime` does. Logout
-deletes the row, and a row whose user was deactivated stops authenticating.
-The tradeoff against a stateless signed cookie is in the module's header
-comment: the row costs a read, an `UPDATE` and a user read per authenticated
-request, and buys immediate revocation, a deactivation that takes effect at
-once, and no session secret to manage.
+data. A row expires after 14 days of inactivity. A request that uses a row moves
+that window, which is what PHP's `gc_maxlifetime` does, but it writes the row
+only when the stored time is more than five minutes old. Between those writes a
+signed-in read does not wait for SQLite's one writer, and an idle session can
+end up to five minutes early. Logout deletes the row, and a request still in
+flight does not restore it. A row whose user was deactivated stops
+authenticating. The tradeoff against a stateless signed cookie is in the
+module's header comment: the row costs a read and a user read per authenticated
+request, plus an `UPDATE` when the stored time is more than five minutes old,
+and buys immediate revocation, a deactivation that takes effect at once, and no
+session secret to manage.
 
 The cookie is `romeka_session`, `Path=/`, `HttpOnly`, `SameSite=Lax`, with
 `Secure` when the configured base URL is https. Login rotates the id

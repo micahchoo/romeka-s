@@ -4,23 +4,28 @@
 //! the browser cookie and whose rows live in the `session` table
 //! (`Session\SaveHandler\Db`). The port keeps the same table and the same
 //! shape: `id` is the cookie value, `data` is opaque bytes the port writes as
-//! `{"user_id":<id>}`, and `modified` is the Unix second of the last request
-//! that used the row.
+//! `{"user_id":<id>}`, and `modified` is the Unix second of a recent request
+//! that used the row, at most [`REFRESH_AFTER_SECS`] before the last one.
 //!
 //! **Expiry.** [`SESSION_LIFETIME_SECS`] counts back from `modified`, and
-//! [`SessionStore::resolve`] writes `modified` on every request that uses a
-//! row, so the window is one of inactivity, the way PHP's `gc_maxlifetime`
-//! is. Upstream's default `gc_maxlifetime` is 1440 seconds; two weeks is the
-//! port's choice, documented in the crate README, because a 24 minute idle
-//! timeout signs an administrator out mid-edit and the row is the only thing
-//! an expired cookie would have reached.
+//! [`SessionStore::resolve`] moves `modified` forward as requests use the row,
+//! so the window is one of inactivity, the way PHP's `gc_maxlifetime` is. It
+//! writes only when the stored time is more than [`REFRESH_AFTER_SECS`] old:
+//! SQLite has one writer, so a write on every request made each signed-in read
+//! wait for whatever else was writing. The price is that an idle session can
+//! end up to that much before its two weeks. Upstream's default
+//! `gc_maxlifetime` is 1440 seconds; two weeks is the port's choice,
+//! documented in the crate README, because a 24 minute idle timeout signs an
+//! administrator out mid-edit and the row is the only thing an expired cookie
+//! would have reached.
 //!
 //! **Tradeoff against a stateless signed cookie.** A signed cookie needs no
 //! storage and no query, but it cannot be revoked before it expires: logout
 //! could only clear the browser's copy, a deactivated user would keep working
 //! until the signature expired, and rotation would need a server secret plus a
-//! migration path. The row costs one indexed read, one `UPDATE` of `modified`
-//! and one read of the user per authenticated request, and in exchange logout
+//! migration path. The row costs one indexed read and one read of the user
+//! per authenticated request, plus one `UPDATE` of `modified` when the stored
+//! time is more than five minutes old, and in exchange logout
 //! deletes the row, a deactivated user stops at once, and the port holds no
 //! session secret to leak. The row also means sessions survive a server
 //! restart, which is what the admin SPA needs after a deploy.
@@ -47,6 +52,10 @@ pub const COOKIE_NAME: &str = "romeka_session";
 
 /// Seconds of inactivity after which a session row stops authenticating.
 pub const SESSION_LIFETIME_SECS: i64 = 14 * 24 * 60 * 60;
+
+/// Seconds a stored `modified` may lag behind the last request before
+/// [`SessionStore::resolve`] writes it again.
+pub const REFRESH_AFTER_SECS: i64 = 5 * 60;
 
 /// `Set-Cookie` for a login, `LoginController::loginAction`.
 ///
@@ -150,8 +159,10 @@ impl<'a> SessionStore<'a> {
     /// deactivated user keeps theirs, so re-activating the account restores the
     /// session.
     ///
-    /// A row that resolves is written back with `now` as `modified`, which is
-    /// the sliding window.
+    /// A row that resolves gets `now` as `modified` when the stored time is more
+    /// than [`REFRESH_AFTER_SECS`] old, which is the sliding window. A row that
+    /// is gone by then was revoked while this request ran: it stays gone, and
+    /// the answer is `None`.
     ///
     /// # Errors
     /// An [`ApiError`] when a query fails.
@@ -183,10 +194,13 @@ impl<'a> SessionStore<'a> {
         if !user.is_active {
             return Ok(None);
         }
-        with_db!(self.pool, |db| SessionRepo::new(db)
-            .save(token, &row.data, Some(now))
-            .await)
-        .map_err(ApiError::internal)?;
+        if now.saturating_sub(row.modified) > REFRESH_AFTER_SECS {
+            let live = with_db!(self.pool, |db| SessionRepo::new(db).touch(token, now).await)
+                .map_err(ApiError::internal)?;
+            if !live {
+                return Ok(None);
+            }
+        }
         Ok(Some(user))
     }
 
@@ -266,6 +280,53 @@ mod tests {
         // That request moved the window, so the original deadline passes
         // without the session ending.
         assert!(store.resolve(&token, almost + 1).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_resolve_writes_only_when_the_stored_time_is_over_five_minutes_old() {
+        let pool = temp_db().await;
+        let db = omeka_db::DbPool::from(pool.clone());
+        let user = test_user(&pool, "person@example.org", "author", true).await;
+        let store = SessionStore::new(&db);
+        let sessions = SessionRepo::new(&pool);
+        let start = now();
+        sessions
+            .save("s", &payload(user.id), Some(start))
+            .await
+            .unwrap();
+
+        for (at, stored) in [
+            (start + 1, start),
+            (start + 300, start),
+            (start + 301, start + 301),
+            (start + 601, start + 301),
+            (start + 602, start + 602),
+        ] {
+            assert!(store.resolve("s", at).await.unwrap().is_some());
+            let row = sessions.get("s").await.unwrap().unwrap();
+            assert_eq!(row.modified, stored, "after a request at +{}", at - start);
+            assert_eq!(row.data, payload(user.id));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_window_closes_a_lifetime_after_the_stored_time() {
+        let pool = temp_db().await;
+        let db = omeka_db::DbPool::from(pool.clone());
+        let user = test_user(&pool, "person@example.org", "author", true).await;
+        let store = SessionStore::new(&db);
+        let start = now();
+        for (token, idle, live) in [
+            ("last-second", SESSION_LIFETIME_SECS, true),
+            ("too-late", SESSION_LIFETIME_SECS + 1, false),
+        ] {
+            SessionRepo::new(&pool)
+                .save(token, &payload(user.id), Some(start))
+                .await
+                .unwrap();
+            let user = store.resolve(token, start + idle).await.unwrap();
+            assert_eq!(user.is_some(), live, "{token}");
+        }
     }
 
     #[tokio::test]
