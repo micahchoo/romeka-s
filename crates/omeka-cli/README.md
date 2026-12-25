@@ -481,7 +481,9 @@ synchronous strategy), and records `completed`, `stopped` or `error`. Jobs read
   `romeka_media_derivative` queue, one row at a time, and settles each `ready`,
   `failed` or `none`. One worker runs per install: the server composes a new job
   only when a row is queued and no worker of this class is starting, running or
-  stopping. A worker that finds an archive import running or undoing starts
+  stopping. The worker holds a lock beside the SQLite database until its row has
+  its ending, so a start that finds the lock free ends the row of a dead worker
+  and queues the file it was making again, up to 3 runs. A worker that finds an archive import running or undoing starts
   nothing, logs one `waiting:` line, and polls until the import ends (or for an
   hour, when it ends with its rows still queued); it checks for a stop request
   between rows. The work is `omeka_api::derivatives::settle_next`, the same

@@ -89,8 +89,7 @@ pub async fn run(
         store: Arc::clone(&store),
         roots: config.archive_roots.clone(),
     };
-    settle_bulk_runs(&pool).await;
-    tokio::spawn(empty_trash_every(
+    tokio::spawn(tend_bulk_runs_every(
         pool.clone(),
         Arc::clone(&store),
         SWEEP_EVERY,
@@ -114,12 +113,13 @@ pub async fn run(
     Ok(served?)
 }
 
-/// Empty the bulk trash older than its days now and then every `period`, so a server nobody
-/// opens the bulk list on still keeps the trash to its days.
-async fn empty_trash_every(pool: DbPool, store: Arc<dyn Store>, period: Duration) {
+/// End the bulk runs whose worker died and empty the bulk trash older than its days, now and then
+/// every `period`, so a server nobody opens the bulk list on still does both.
+async fn tend_bulk_runs_every(pool: DbPool, store: Arc<dyn Store>, period: Duration) {
     let mut ticks = tokio::time::interval(period);
     loop {
         ticks.tick().await;
+        settle_bulk_runs(&pool).await;
         purge_due_trash(&pool, store.as_ref()).await;
     }
 }

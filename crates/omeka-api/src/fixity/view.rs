@@ -123,7 +123,7 @@ pub async fn latest(api: &Api<'_>) -> Result<Latest, ApiError> {
 
 /// `POST /api/romeka/fixity`: compose a check, or answer the one that is already composed or
 /// running, so a second click never reads the store twice at once. `true` when it composed one.
-/// A check whose process is gone is ended first ([`crate::dead_jobs`]), so it never stands for a
+/// A check that is dead is ended first ([`crate::dead_jobs`]), so it never stands for a
 /// running one.
 ///
 /// # Errors
@@ -137,22 +137,27 @@ pub async fn start(api: &Api<'_>) -> Result<(JobId, bool), ApiError> {
     )
     .await
     .map_err(db_error)?;
-    if let Some(row) = check_rows(api).await?.into_iter().rev().find(is_active) {
-        return Ok((row.id, false));
+    loop {
+        if let Some(row) = check_rows(api).await?.into_iter().rev().find(is_active) {
+            return Ok((row.id, false));
+        }
+        let composed = with_db!(api.pool(), |db| JobRepo::new(db)
+            .create_unless_active(&NewJob {
+                owner_id: api.actor().user(),
+                pid: None,
+                status: Some("starting".to_string()),
+                class: CHECK_JOB.to_string(),
+                args: Some(serde_json::json!({})),
+                log: None,
+                started: None,
+            })
+            .await)
+        .map_err(db_error)?;
+        // None when another start composed one since the look above: answer that one.
+        if let Some(row) = composed {
+            return Ok((row.id, true));
+        }
     }
-    let row = with_db!(api.pool(), |db| JobRepo::new(db)
-        .create(&NewJob {
-            owner_id: api.actor().user(),
-            pid: None,
-            status: Some("starting".to_string()),
-            class: CHECK_JOB.to_string(),
-            args: Some(serde_json::json!({})),
-            log: None,
-            started: None,
-        })
-        .await)
-    .map_err(db_error)?;
-    Ok((row.id, true))
 }
 
 async fn view_of(api: &Api<'_>, row: &JobRow, record: &CheckRecord) -> Result<CheckView, ApiError> {

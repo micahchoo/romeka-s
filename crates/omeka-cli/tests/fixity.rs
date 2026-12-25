@@ -425,6 +425,9 @@ async fn a_check_whose_process_is_gone_is_ended_and_a_new_check_starts() {
 async fn a_check_whose_process_lives_still_answers_a_second_start() {
     let site = site().await;
     let admin_person = Person::new(&site, "global_admin").await;
+    let pool = omeka_db::DbPool::from(site.pool.clone());
+    let lock = omeka_api::dead_jobs::worker_lock(&pool, "Romeka\\Job\\FixityCheck").unwrap();
+    assert!(matches!(lock, omeka_db::LockAttempt::Taken(_)), "{lock:?}");
     let running = check_running_as(&site, &std::process::id().to_string()).await;
     let (status, again) = admin_person.send("POST", "/api/romeka/fixity", None).await;
     assert_eq!(status, 200, "{again}");

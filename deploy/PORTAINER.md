@@ -143,7 +143,8 @@ Then update the stack.
 
 1. Take a backup (section 8).
 2. In the stack's editor, set `ROMEKA_IMAGE` to the new tag and set
-   `ROMEKA_MODE` to `upgrade`.
+   `ROMEKA_MODE` to `upgrade`. With the office worker, set
+   `ROMEKA_OFFICE_IMAGE` to the same version.
 3. Click **Update the stack** with **Re-pull image** on.
 
    The container runs the schema migrations, then starts the server. The log

@@ -37,6 +37,7 @@ mod read_scope;
 pub mod repos;
 pub mod rows;
 pub mod schema;
+mod worker_lock;
 mod yielding;
 
 pub use backend::Backend;
@@ -46,6 +47,7 @@ pub use read_scope::stop_reads_when_dropped;
 pub use schema::{MIGRATOR, migrate};
 #[cfg(feature = "mysql")]
 pub use schema::{MYSQL_MIGRATOR, mysql_migrator};
+pub use worker_lock::{LockAttempt, WorkerLock};
 
 use std::path::Path;
 use std::time::Duration;

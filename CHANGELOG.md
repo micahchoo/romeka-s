@@ -85,6 +85,12 @@ semantic versioning.
   and can be started again. Rows an earlier merge left wrong are put right when the index is rebuilt.
 - The purge of the trash goes on past a file the store cannot delete. It keeps that record, tries it again at
   the next purge, and logs how many records it left and why. "Empty the trash" gives the number too.
+- A restart during a conversion no longer leaves the file "being made" for ever. The next start takes the work up again,
+  and after three interrupted tries the file is marked failed and can be retried. A worker or file check that ended
+  without saying so no longer blocks the next one. A worker in another container is no longer mistaken for a stopped one.
+  Update the server image and the office image together. SQLite only: MySQL and MariaDB keep the rule they had.
+- A server that starts while an import or a bulk change runs in another container no longer ends its job. An import that
+  was killed goes on up to two minutes after its last sign of life, not always at once.
 - Two files sent to an import at the same moment both arrive. One could fail with a file store error.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.
