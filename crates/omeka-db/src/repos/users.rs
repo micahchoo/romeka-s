@@ -12,7 +12,7 @@ use super::{Paging, Statement, bind_id, fetch_rows, insert_id, push_paging};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{SiteId, UserId};
-use crate::rows::{ApiKeyRow, NewApiKey, NewUser, UserRow};
+use crate::rows::{ApiKeyRow, NewApiKey, NewUser, UserChange, UserRow};
 use crate::time;
 
 /// A list filter for `user`.
@@ -94,20 +94,23 @@ where
         row.as_ref().map(UserRow::from_db_row::<DB>).transpose()
     }
 
-    /// Write every user column except `created`, and set `modified` to now.
-    pub async fn update(&self, row: &UserRow) -> Result<bool, DbError> {
+    /// Write the columns `change` names and set `modified` to now. False when the user is gone.
+    ///
+    /// The caller read the account earlier, so a column it did not change stays as it is now, not
+    /// as it was then.
+    pub async fn update(&self, id: UserId, change: &UserChange) -> Result<bool, DbError> {
         let done = sqlx::query(
             "UPDATE user
-             SET email = ?, name = ?, modified = ?, password_hash = ?, role = ?, is_active = ?
+             SET modified = ?, email = COALESCE(?, email), name = COALESCE(?, name),
+                 role = COALESCE(?, role), is_active = COALESCE(?, is_active)
              WHERE id = ?",
         )
-        .bind(&row.email)
-        .bind(&row.name)
         .bind(time::format(time::now()))
-        .bind(&row.password_hash)
-        .bind(&row.role)
-        .bind(row.is_active)
-        .bind(bind_id(row.id))
+        .bind(&change.email)
+        .bind(&change.name)
+        .bind(&change.role)
+        .bind(change.is_active.map(i64::from))
+        .bind(bind_id(id))
         .execute(self.pool)
         .await?;
         Ok(DB::rows_affected(&done) > 0)

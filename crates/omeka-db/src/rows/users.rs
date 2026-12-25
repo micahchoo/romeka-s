@@ -49,6 +49,16 @@ pub struct NewUser {
     pub created: Option<NaiveDateTime>,
 }
 
+/// An edit of a `user`: `None` leaves the column as it is. A password is not one of them, because
+/// it changes with the sessions it ends (`UserRepo::set_password`, `PasswordCreationRepo::consume`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UserChange {
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub is_active: Option<bool>,
+}
+
 /// One row of `api_key`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyRow {

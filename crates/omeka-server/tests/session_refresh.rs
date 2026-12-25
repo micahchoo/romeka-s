@@ -1,7 +1,10 @@
 //! A signed-in request beside another writer: reads do not wait for the write lock, and a request
 //! in flight during sign-out does not restore the session.
 //!
-//! Both cases need two connections, so SQLite runs on a file here. `ROMEKA_MYSQL_URL` runs the same
+//! An account edit writes only what it changed, so a password, a role or an activation that another
+//! writer sets during the edit stays. An email taken or an account deleted during it is the answer.
+//!
+//! Every case needs two connections, so SQLite runs on a file here. `ROMEKA_MYSQL_URL` runs the same
 //! bodies on MySQL (`common/engine.rs`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -11,6 +14,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use axum::http::header::{COOKIE, ORIGIN};
 use omeka_api::session::{COOKIE_NAME, SessionStore, unix_now};
 use omeka_db::repos::{SessionRepo, UserRepo};
 use omeka_db::rows::NewUser;
@@ -146,4 +150,111 @@ async fn a_sign_in_with_the_old_password_does_not_outlive_a_change_it_raced() {
             .unwrap();
         assert_eq!(left, 0);
     });
+}
+
+/// What the account form sends when only the name was edited: every field, as it was on opening.
+const NEW_NAME: &str = r#"{"o:name":"A New Name","o:email":"editor@example.org",
+    "o:role":"editor","o:is_active":true}"#;
+
+/// Run `other`, a statement with one value, while the signed-in person saves `body` on their own
+/// account: the save has read the account, and `other` commits before the save can write.
+async fn save_own_account_during(
+    pool: &DbPool,
+    body: &str,
+    other: &str,
+    value: &str,
+) -> common::Answer {
+    let token = session_idle_for(pool, 0).await;
+    let app = router(pool.clone());
+    with_db!(pool, |db| {
+        let id: i64 = sqlx::query_scalar("SELECT id FROM user")
+            .fetch_one(db)
+            .await
+            .unwrap();
+        let mut writer = db.begin().await.unwrap();
+        sqlx::query(other)
+            .bind(value)
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        // The cookie and not an API key: a key writes its last use before the save reads the
+        // account, so the save would wait there and read what `other` wrote.
+        let mut request = common::json_request("PUT", &format!("/api/users/{id}"), body);
+        let headers = request.headers_mut();
+        headers.insert(COOKIE, format!("{COOKIE_NAME}={token}").parse().unwrap());
+        headers.insert(ORIGIN, "http://localhost".parse().unwrap());
+        let save = tokio::spawn(async move { send(app, request).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!save.is_finished(), "the save waits to write the account");
+        writer.commit().await.unwrap();
+        save.await.unwrap()
+    })
+}
+
+#[tokio::test]
+async fn a_saved_name_keeps_the_password_set_while_it_was_saving() {
+    let (pool, _dir) = shared_pool().await;
+    let hash = omeka_api::password::hash("new-password").unwrap();
+    let other = "UPDATE user SET password_hash = ?";
+    let saved = save_own_account_during(&pool, NEW_NAME, other, &hash).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.json()["o:name"], "A New Name");
+
+    let body = r#"{"email":"editor@example.org","password":"new-password"}"#;
+    let login = send(
+        router(pool.clone()),
+        common::json_request("POST", "/api/login", body),
+    )
+    .await;
+    assert_eq!(login.status, StatusCode::OK, "{}", login.body);
+}
+
+#[tokio::test]
+async fn a_saved_name_keeps_the_role_and_activation_set_while_it_was_saving() {
+    let (pool, _dir) = shared_pool().await;
+    let other = "UPDATE user SET is_active = 0, role = ?";
+    let saved = save_own_account_during(&pool, NEW_NAME, other, "researcher").await;
+
+    let stored = with_db!(&pool, |db| UserRepo::new(db)
+        .get_by_email("editor@example.org")
+        .await)
+    .unwrap()
+    .unwrap();
+    // One comparison, so a failure shows every column that was put back.
+    assert_eq!(
+        (stored.name.as_str(), stored.role.as_str(), stored.is_active),
+        ("A New Name", "researcher", false)
+    );
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.json()["o:role"], "researcher");
+    assert_eq!(saved.json()["o:is_active"], false);
+}
+
+#[tokio::test]
+async fn an_email_another_account_took_during_the_save_is_the_duplicate_error() {
+    let (pool, _dir) = shared_pool().await;
+    let body = r#"{"o:name":"A Person","o:email":"taken@example.org"}"#;
+    let other = "INSERT INTO user (email, name, created, role, is_active)
+                 VALUES (?, 'Another Person', '2026-01-01 00:00:00', 'editor', 1)";
+    let saved = save_own_account_during(&pool, body, other, "taken@example.org").await;
+    assert_eq!(
+        saved.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        saved.body
+    );
+    assert_eq!(
+        saved.json()["errors"]["o:email"][0],
+        "The email taken@example.org is already taken."
+    );
+}
+
+#[tokio::test]
+async fn a_save_of_an_account_deleted_during_it_answers_not_found() {
+    let (pool, _dir) = shared_pool().await;
+    let body = r#"{"o:name":"A New Name","o:email":"editor@example.org",
+        "o:user_settings":{"locale":"es"}}"#;
+    let other = "DELETE FROM user WHERE email = ?";
+    let saved = save_own_account_during(&pool, body, other, "editor@example.org").await;
+    assert_eq!(saved.status, StatusCode::NOT_FOUND, "{}", saved.body);
 }

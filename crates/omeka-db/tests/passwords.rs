@@ -6,7 +6,7 @@ mod common;
 
 use omeka_db::ids::UserId;
 use omeka_db::repos::{NewPassword, PasswordCreationRepo, UserRepo};
-use omeka_db::rows::{NewPasswordCreation, NewUser};
+use omeka_db::rows::{NewPasswordCreation, NewUser, UserChange};
 use sqlx::SqlitePool;
 
 async fn a_user(pool: &SqlitePool, email: &str) -> UserId {
@@ -138,10 +138,12 @@ async fn a_key_sets_one_password_and_keeps_the_other_columns() {
     .await
     .unwrap();
     let users = UserRepo::new(&pool);
-    let mut demoted = users.get(user).await.unwrap().unwrap();
-    demoted.role = "researcher".to_string();
-    demoted.is_active = false;
-    users.update(&demoted).await.unwrap();
+    let demoted = UserChange {
+        role: Some("researcher".to_string()),
+        is_active: Some(false),
+        ..UserChange::default()
+    };
+    users.update(user, &demoted).await.unwrap();
 
     assert!(
         keys.consume("key-1", user, Some(new_password("hash-1")), None)

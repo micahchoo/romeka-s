@@ -71,7 +71,7 @@ pub use templates::{NewTemplate, NewTemplateProperty, TemplatePropertyRow, Templ
 pub use trash::{Emptied, IncomingLink, Pointer, TrashImage, TrashKind, TrashRow, TrashedMedia};
 pub use user_uploads::{NewUserUpload, UserUploadRow};
 pub use users::{
-    ApiKeyRow, NewApiKey, NewPasswordCreation, NewUser, PasswordCreationRow, UserRow,
+    ApiKeyRow, NewApiKey, NewPasswordCreation, NewUser, PasswordCreationRow, UserChange, UserRow,
     UserSettingRow,
 };
 pub use values::{AnnotationTree, NewValue, ValueContent, ValueRow, ValueTree};

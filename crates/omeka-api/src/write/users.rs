@@ -17,7 +17,7 @@ use omeka_core::ids::UserId as CoreUserId;
 use omeka_core::permissions::{Action, Context, Role, SubjectKind};
 use omeka_db::ids::UserId;
 use omeka_db::repos::UserRepo;
-use omeka_db::rows::{NewUser, UserRow};
+use omeka_db::rows::{NewUser, UserChange, UserRow};
 use omeka_db::with_db;
 
 use crate::errors::{ApiError, ValidationErrors};
@@ -69,7 +69,7 @@ pub async fn update(
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
     let id = parse_id(USER_CLASS, raw_id)?;
-    let Some(mut row) =
+    let Some(row) =
         with_db!(api.pool(), |db| UserRepo::new(db).get(UserId(id)).await).map_err(db_error)?
     else {
         return Err(not_found(USER_CLASS, raw_id));
@@ -100,14 +100,22 @@ pub async fn update(
     }
     let settings = user_settings(payload)?;
     validate(Some(&row), api, &name, &email, &role).await?;
-    row.name = name;
-    row.email = email;
-    row.role = role;
-    row.is_active = is_active;
-    with_db!(api.pool(), |db| UserRepo::new(db).update(&row).await).map_err(taken_or_db_error(
-        "o:email",
-        messages::email_taken(&row.email),
-    ))?;
+    let taken = taken_or_db_error("o:email", messages::email_taken(&email));
+    // The admin form sends every field, so one that equals the row it was compared with is no
+    // edit: naming it could put back what another writer has set since.
+    let change = UserChange {
+        email: (email != row.email).then_some(email),
+        name: (name != row.name).then_some(name),
+        role: (role != row.role).then_some(role),
+        is_active: (is_active != row.is_active).then_some(is_active),
+    };
+    let written = with_db!(api.pool(), |db| UserRepo::new(db)
+        .update(row.id, &change)
+        .await)
+    .map_err(taken)?;
+    if !written {
+        return Err(not_found(USER_CLASS, raw_id));
+    }
     settings::store_user(api.pool(), row.id, &settings).await?;
     api.read_member("users", raw_id).await
 }
