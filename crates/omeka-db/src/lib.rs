@@ -42,9 +42,9 @@ pub use backend::Backend;
 pub use error::DbError;
 pub use pool::{DbPool, Location};
 pub use read_scope::stop_reads_when_dropped;
-#[cfg(feature = "mysql")]
-pub use schema::MYSQL_MIGRATOR;
 pub use schema::{MIGRATOR, migrate};
+#[cfg(feature = "mysql")]
+pub use schema::{MYSQL_MIGRATOR, mysql_migrator};
 
 use std::path::Path;
 use std::time::Duration;

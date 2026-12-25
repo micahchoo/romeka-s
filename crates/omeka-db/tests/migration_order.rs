@@ -149,9 +149,8 @@ mod mysql {
             late.cleanup().await;
             return;
         };
-        let migrations = migrations_without_late("migrations-mysql", "mysql-order");
-        let partial = Migrator::new(migrations.as_path()).await.unwrap();
-        std::fs::remove_dir_all(&migrations).unwrap();
+        let mut partial = omeka_db::mysql_migrator(&late.pool).await.unwrap();
+        partial.migrations.to_mut().retain(|one| one.version != 6);
         partial.run(&late.pool).await.unwrap();
         let mut gap = all_versions(&omeka_db::MYSQL_MIGRATOR);
         gap.retain(|version| *version != 6);

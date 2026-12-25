@@ -91,6 +91,11 @@ pub struct Messages {
     pub page_not_found: &'static str,
     /// `view/error/404.phtml`: the paragraph.
     pub page_not_found_message: &'static str,
+    /// The heading of the page a search with too many property conditions gets. A Romeka string;
+    /// upstream runs every search.
+    pub search_too_long: &'static str,
+    /// The paragraph of that page, `%s` the most conditions a search may have.
+    pub search_too_long_message: &'static str,
     /// `view/error/403.phtml`: the heading.
     pub forbidden: &'static str,
     /// The browse pager's summary, `%s results · page %s of %s` over the
@@ -345,6 +350,9 @@ pub static EN: Messages = Messages {
     page_not_found: "Page not found",
     page_not_found_message: "The page you are trying to view does not exist. \
                              Use the back button to return to the last page.",
+    search_too_long: "This search is too long",
+    search_too_long_message: "A search can have at most %s conditions. Go back, remove some \
+                              and search again.",
     forbidden: "Forbidden",
     pager_count: "%s results · page %s of %s",
     no_title_recorded: "No title recorded",
@@ -487,6 +495,10 @@ pub static ES: Messages = Messages {
     // for word.
     page_not_found_message: "La página solicitada no existe. El botón de volver \
                              atrás regresará a la última página.",
+    // Not in `es.po`.
+    search_too_long: "La búsqueda es demasiado larga",
+    search_too_long_message: "Una búsqueda puede tener como máximo %s condiciones. \
+                              Vuelva atrás, quite algunas y busque de nuevo.",
     forbidden: "Prohibido",
     // The theme's own strings, not in `es.po`.
     pager_count: "%s resultados · página %s de %s",

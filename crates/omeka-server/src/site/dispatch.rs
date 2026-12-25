@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use axum::http::Uri;
 
 use omeka_api::auth::Actor;
+use omeka_api::read::Params;
 use omeka_api::read::catalog::Catalog;
+use omeka_api::read::query::{MAX_PROPERTY_CONDITIONS, within_condition_limit};
 use omeka_api::write::site_pages::ResolvedAttachment;
 use omeka_core::ids::{BlockId, PageId, SiteId, UserId};
 use omeka_core::permissions::{Role, RoleSet, SitePermissionRole};
@@ -148,6 +150,13 @@ async fn route_to(
 fn not_found_page(common: &Common<'_>) -> String {
     let ctx = common.context(None, &NoResources);
     let error = ErrorView::not_found(ctx.translator().messages());
+    common.theme.render(&View::Error(&error), &ctx)
+}
+
+/// The page a search with too many property conditions gets, in the site's layout and locale.
+fn refused_search_page(common: &Common<'_>) -> String {
+    let ctx = common.context(None, &NoResources);
+    let error = ErrorView::search_too_long(ctx.translator().messages(), MAX_PROPERTY_CONDITIONS);
     common.theme.render(&View::Error(&error), &ctx)
 }
 
@@ -568,6 +577,10 @@ async fn browse_scoped(
     let Some(kind) = kind_for_controller(controller) else {
         return Err(SiteError::NotFound);
     };
+    // The request's own query, never a stored one: a page block reads through `Loader::search`.
+    if !within_condition_limit(&Params::from_decoded(common.query.clone())) {
+        return Ok(Outcome::Refused(refused_search_page(common)));
+    }
     let per_page = query_usize(&common.query, "per_page")
         .unwrap_or(common.per_page())
         .max(1);

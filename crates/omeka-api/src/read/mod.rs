@@ -147,6 +147,13 @@ impl<'a> Api<'a> {
         if let Some(reply) = self.plugin_read(resource, Operation::Search, None, params) {
             return plugin_response(reply);
         }
+        if matches!(resource, "items" | "item_sets" | "media")
+            && !query::within_condition_limit(params)
+        {
+            return Err(ApiError::bad_request(messages::too_many_conditions(
+                query::MAX_PROPERTY_CONDITIONS,
+            )));
+        }
         match resource {
             "items" => resources::search_items(self, params).await,
             "item_sets" => resources::search_item_sets(self, params).await,

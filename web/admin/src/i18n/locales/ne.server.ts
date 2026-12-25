@@ -12,6 +12,7 @@ export const neServer: ServerCatalogue = {
   'server.methodNotAllowed': 'विधि अनुमति छैन',
   'server.notFound': 'फेला परेन',
   'server.badRequest': 'खराब अनुरोध',
+  'server.tooManyConditions': 'एउटा खोजमा बढीमा {limit} गुण सर्तहरू हुन सक्छन्। केही हटाउनुहोस् र फेरि खोज्नुहोस्।',
   'server.requestTimeout': 'अनुरोध समय समाप्त',
   'server.bodyTooLarge': 'अनुरोध बडी धेरै ठुलो छ',
   'server.internalError': 'आन्तरिक सर्भर त्रुटि',

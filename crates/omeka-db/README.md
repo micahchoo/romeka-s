@@ -201,6 +201,12 @@ a no-op on a second run. It applies any version it has not recorded, including o
 already recorded: the 8124 deploy recorded 0007 before its next build brought 0006
 (`tests/migration_order.rs`, on both engines).
 
+MySQL and MariaDB share `migrations-mysql/`. They differ in one statement: 0011 says `DROP CHECK`,
+which MariaDB does not know. `mysql_migrator` asks the server what it is and gives MariaDB
+`DROP CONSTRAINT` instead, in memory. Never edit an applied migration file to fix such a
+difference: sqlx records each file's checksum, and every installation that applied the old text
+would refuse to migrate.
+
 ## Running the tests
 
 ```sh

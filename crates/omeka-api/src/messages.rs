@@ -84,6 +84,8 @@ messages! {
     const NOT_FOUND = "Not Found";
     /// The 400 body a body-limit failure carries.
     const BAD_REQUEST = "Bad Request";
+    /// The 400 for a search with more property conditions than one request may hold.
+    fn too_many_conditions(limit) = "A search can have at most {limit} property conditions. Remove some and search again.";
     /// The 408 body for a request past the configured timeout.
     const REQUEST_TIMEOUT = "Request Timeout";
     /// The 413 body for a request over the body limit.

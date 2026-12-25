@@ -227,7 +227,8 @@ pub async fn assert_foreign_key(
 /// (`mysql://root:secret@127.0.0.1:3306`). Each call creates its own database, named from the
 /// process id and a counter, so tests never share state. [`MysqlTest::cleanup`] drops it again.
 /// With no variable set, or a server that does not answer or refuses `CREATE DATABASE`, the helper
-/// prints why and returns `None`, and the test returns: the suite skips loudly.
+/// prints why and returns `None`, and the test returns: the suite skips loudly. A migration that
+/// fails is a failed test.
 #[cfg(feature = "mysql")]
 pub struct MysqlTest {
     pub pool: sqlx::MySqlPool,
@@ -279,13 +280,14 @@ pub fn with_database(base: &str, name: &str) -> String {
     url
 }
 
-/// A migrated MySQL database, or `None` when the suite should skip.
+/// A migrated MySQL database, or `None` when the suite should skip. Panics when a migration fails.
 #[cfg(feature = "mysql")]
 pub async fn mysql() -> Option<MysqlTest> {
     let db = mysql_unmigrated().await?;
+    // A server that answers and refuses our schema is a defect, not a reason to skip.
     if let Err(error) = omeka_db::migrate(&db.pool).await {
-        eprintln!("SKIP: cannot migrate {}: {error}", db.name);
-        return None;
+        db.cleanup().await;
+        panic!("cannot migrate {}: {error}", db.name);
     }
     Some(db)
 }
