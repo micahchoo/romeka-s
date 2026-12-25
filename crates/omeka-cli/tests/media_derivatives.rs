@@ -20,17 +20,18 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use omeka_api::derivatives::DERIVATIVES_JOB;
-use omeka_cli::commands::derivatives::{self, DerivativeOptions};
+use omeka_cli::commands::derivatives::{self, DerivativeOptions, DerivativeReport};
 use omeka_cli::commands::install::{InstallOptions, run as install};
 use omeka_cli::jobs::{ImportSweep, Job, JobCommand, JobEnv, Runner, compose_job};
 use omeka_db::DbPool;
 use omeka_db::ids::{ItemId, JobId, MediaId, UserId};
 use omeka_db::repos::{
-    ApiKeyRepo, ImportRepo, ItemRepo, JobFilter, JobRepo, MediaDerivativeRepo, MediaRepo, Paging,
+    ApiKeyRepo, ImportRepo, ItemRepo, JobFilter, JobRepo, MediaDerivativeRepo, MediaFilter,
+    MediaRepo, Paging,
 };
 use omeka_db::rows::{
-    DerivativeKind, DerivativeState, NewApiKey, NewDerivative, NewImport, NewItem, NewJob,
-    NewMedia, NewResource,
+    DerivativeKind, DerivativeRow, DerivativeState, NewApiKey, NewDerivative, NewImport, NewItem,
+    NewJob, NewMedia, NewResource,
 };
 use omeka_db::with_db;
 use omeka_media::derivative::{DerivativeWork, PreviewSource, make_preview};
@@ -349,6 +350,19 @@ async fn insert_media(
     .expect("media row")
     .id();
     (id, storage_id)
+}
+
+/// Every derivative row the database holds, as the repository reads it.
+async fn all_rows(harness: &Harness) -> Vec<DerivativeRow> {
+    let media = with_db!(&harness.pool, |db| MediaRepo::new(db)
+        .list(&MediaFilter::default(), &Paging::default())
+        .await)
+    .expect("the media");
+    let ids: Vec<MediaId> = media.iter().map(|row| row.id()).collect();
+    with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .for_media_ids(&ids)
+        .await)
+    .expect("the rows")
 }
 
 fn job_env(harness: &Harness) -> JobEnv {
@@ -1236,18 +1250,57 @@ async fn a_second_pass_reads_no_settled_original() {
         media: None,
     };
 
-    let first = derivatives::run_with_store(&options, store.clone())
+    derivatives::run_with_store(&options, store.clone())
         .await
         .expect("the first pass ran");
+    let settled = all_rows(&harness).await;
     let reads = std::mem::take(&mut *store.reads.lock().unwrap());
     assert!(!reads.is_empty(), "the first pass decides from the files");
 
-    let second = derivatives::run_with_store(&options, store.clone())
+    derivatives::run_with_store(&options, store.clone())
         .await
         .expect("the second pass ran");
     let reads = std::mem::take(&mut *store.reads.lock().unwrap());
     assert!(reads.is_empty(), "the second pass read {reads:?}");
-    assert_eq!(second.rows, first.rows, "and it left every row as it was");
+    assert_eq!(
+        all_rows(&harness).await,
+        settled,
+        "and it left every row as it was"
+    );
+}
+
+/// The office worker's log gets this report every hour, so a pass that did
+/// nothing names no media. The totals still say what it found.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_pass_names_no_media_and_keeps_its_totals() {
+    let harness = harness().await;
+    let (media, _) = insert_media(&harness, "image/tiff", "tif", &grey_tiff()).await;
+    let pass = |media: Option<u64>| {
+        let options = DerivativeOptions {
+            database: harness._dir.path().join("romeka.db").into(),
+            store: Some(harness._dir.path().join("files")),
+            retry: true,
+            redo: None,
+            media,
+        };
+        async move { derivatives::run(&options).await.expect("the pass ran") }
+    };
+
+    let first = pass(None).await;
+    assert_eq!(first.rows.len(), 2, "both rows of a new media: {first:?}");
+
+    let idle = pass(None).await;
+    let totals = DerivativeReport {
+        ready: 1,
+        skipped: 1,
+        ..DerivativeReport::default()
+    };
+    assert_eq!(idle, totals);
+
+    // A person who names one media asks for its rows, settled or not.
+    let asked = pass(Some(media.0)).await;
+    assert_eq!(asked.rows, first.rows);
+    assert_eq!((asked.ready, asked.skipped), (1, 1), "{asked:?}");
 }
 
 /// A ready copy can be made again: `--redo` queues it, the worker writes the
@@ -1855,5 +1908,28 @@ async fn the_retry_gives_up_on_a_copy_that_failed_every_attempt() {
         settled(hopeful).map(|(state, _)| state),
         Some(DerivativeState::Ready),
         "{report:?}"
+    );
+
+    // The next pass has nothing to do, and the file that needs a person is the
+    // one it names.
+    let later = derivatives::run(&DerivativeOptions {
+        database: harness._dir.path().join("romeka.db").into(),
+        store: Some(harness._dir.path().join("files")),
+        retry: true,
+        redo: None,
+        media: None,
+    })
+    .await
+    .expect("the later pass ran");
+    assert_eq!(later.given_up, 1, "{later:?}");
+    assert!(
+        later.rows.iter().any(|row| row.media == spent.0
+            && row.state == DerivativeState::Failed
+            && row.reason.as_deref() == Some("unreadable")),
+        "{later:?}"
+    );
+    assert!(
+        later.rows.iter().all(|row| row.media == spent.0),
+        "{later:?}"
     );
 }
