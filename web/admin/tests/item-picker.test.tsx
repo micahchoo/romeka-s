@@ -12,7 +12,7 @@ import { brandId } from '../src/api/parse';
 import type { ItemId, ItemSetId } from '../src/api/types';
 import { ItemPicker } from '../src/pages/sites/editor/fields/ItemPicker';
 import { loadFixture } from './loadFixture';
-import { installFetch, jsonResponse, listResponse, requestUrl, requestsFor } from './stub';
+import { installFetch, jsonResponse, listResponse, requestUrl, requestsFor, urlsFor } from './stub';
 import type { Handler } from './stub';
 
 const literal = (term: string, label: string, text: string): Record<string, unknown> => ({
@@ -72,16 +72,29 @@ interface Archive {
   readonly rows: readonly Record<string, unknown>[];
   /** The answer to a results query, before paging; `null` answers `rows`. */
   readonly results?: (url: URL) => readonly Record<string, unknown>[] | Response | null;
+  /** Every item set the caller sees; the two of the fixture when absent. */
+  readonly sets?: readonly unknown[];
+  /** The answer of the counts route, which leaves out a set the caller may not see. */
+  readonly setCounts?: readonly { readonly id: number; readonly items: number }[];
 }
+
+const SET_COUNTS = [
+  { id: 1, items: 1 },
+  { id: 2, items: 0 },
+];
 
 /** The API the picker reads, over one archive. */
 const archive =
-  ({ rows, results }: Archive): Handler =>
+  ({ rows, results, sets, setCounts = SET_COUNTS }: Archive): Handler =>
   (url) => {
     const params = url.searchParams;
     switch (url.pathname) {
       case '/api/item_sets':
-        return listResponse(loadFixture('item-sets-page.json'), 2);
+        return sets === undefined
+          ? listResponse(loadFixture('item-sets-page.json'), 2)
+          : listResponse(sets, sets.length);
+      case '/api/romeka/item-sets/counts':
+        return jsonResponse({ item_sets: setCounts });
       case '/api/romeka/classes/counts':
         return jsonResponse(CLASS_COUNTS);
       case '/api/media':
@@ -93,7 +106,7 @@ const archive =
           return listResponse(found, found.length);
         }
         if (params.get('per_page') === '1') {
-          return listResponse(rows.slice(0, 1), params.has('item_set_id') ? 1 : rows.length);
+          return listResponse(rows.slice(0, 1), rows.length);
         }
         const answer = results?.(url) ?? rows;
         if (answer instanceof Response) {
@@ -152,6 +165,11 @@ const results = () => screen.getByRole('listbox', { name: 'Find items' });
 const row = (name: string) => within(results()).getByRole('option', { name });
 const tray = () => screen.getByRole('region', { name: 'Picked' });
 const noPicks = (): Picks => ({ items: [], sets: [] });
+/** The sources column, a button per entry, as a curator reads it. */
+const sources = (): readonly (string | null)[] =>
+  [...screen.getByRole('list', { name: 'Sources' }).querySelectorAll('button')].map(
+    (button) => button.textContent,
+  );
 
 describe('ItemPicker', () => {
   it('shows each row with its key values, class, sets and media from the list response', async () => {
@@ -169,6 +187,44 @@ describe('ItemPicker', () => {
       fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.startsWith('/api/items/')),
       'no row reads its item one by one',
     ).toBe(false);
+  });
+
+  it('counts every set in one request', async () => {
+    const fetchMock = installFetch(
+      archive({ rows: many(30), setCounts: [{ id: 1, items: 3410 }, { id: 2, items: 0 }] }),
+    );
+    render(<Many picks={noPicks()} />);
+
+    await waitFor(() => {
+      expect(sources()).toEqual(['All items30 items', 'Featured photographs3,410 items', 'Working drafts0 items']);
+    });
+    const requests = urlsFor(fetchMock, '/api/romeka/item-sets/counts');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.searchParams.getAll('id[]')).toEqual(['1', '2']);
+    expect(
+      urlsFor(fetchMock, '/api/items').filter((url) => url.searchParams.has('item_set_id')),
+      'no set is counted on its own',
+    ).toEqual([]);
+  });
+
+  it('shows no count for a set the answer leaves out', async () => {
+    installFetch(archive({ rows: [MAP, LETTER], setCounts: [{ id: 1, items: 1 }] }));
+    render(<Many picks={noPicks()} />);
+
+    await waitFor(() => {
+      expect(sources()).toEqual(['All items2 items', 'Featured photographs1 items', 'Working drafts']);
+    });
+  });
+
+  it('asks for no set counts when there are no sets', async () => {
+    const fetchMock = installFetch(archive({ rows: [MAP, LETTER], sets: [] }));
+    render(<Many picks={noPicks()} />);
+
+    await waitFor(() => {
+      expect(sources()).toEqual(['All items2 items']);
+    });
+    expect(urlsFor(fetchMock, '/api/item_sets')).toHaveLength(1);
+    expect(urlsFor(fetchMock, '/api/romeka/item-sets/counts')).toEqual([]);
   });
 
   it('offers only the classes items use, each with its item count, and a shared label with its standard', async () => {
