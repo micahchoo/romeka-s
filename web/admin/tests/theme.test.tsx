@@ -48,7 +48,7 @@ vi.mock('../src/i18n/namespaces/theme/locales/hi', async (importOriginal) => {
   await hindiTheme.gate;
   return importOriginal();
 });
-import { first, installFetch, jsonResponse, listResponse, requestBody, requestsFor } from './stub';
+import { first, installFetch, jsonResponse, listResponse, requestBody, requestUrl, requestsFor } from './stub';
 
 describe('the theme draft', () => {
   it('the generated registry lists the presets, the pairs and every token', () => {
@@ -258,6 +258,36 @@ const themeHandler = (url: URL): Response => {
   return jsonResponse({ errors: { error: 'unexpected' } }, { status: 404 });
 };
 
+const PREVIEW_PATH = '/s/my-site/preview';
+
+/**
+ * Move the fake clock, and let the answers that are due arrive. React renders
+ * when `act` ends, so one long step would hide what a render in between does.
+ */
+const passTime = async (ms: number): Promise<void> => {
+  for (let passed = 0; passed <= ms; passed += 10) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(Math.min(10, ms - passed));
+    });
+  }
+};
+
+/** Open the Theme page under fake timers, stopping short of any typing delay. */
+const openThemeWithHeldClock = async (): Promise<ReturnType<typeof render>> => {
+  const view = render(<SitesPage param="1" rest={['1', 'theme']} />);
+  await passTime(100);
+  expect(view.container.querySelector('#theme-setting-brand_color')).not.toBeNull();
+  return view;
+};
+
+const editBrand = (container: HTMLElement, colour: string): void => {
+  const brand = container.querySelector('#theme-setting-brand_color');
+  if (brand === null) {
+    throw new Error('the brand colour field is missing');
+  }
+  fireEvent.change(brand, { target: { value: colour } });
+};
+
 describe('the site Theme page', () => {
   it('applies a preset in one click and saves it with the resource page blocks', async () => {
     const fetchMock = installFetch(themeHandler);
@@ -405,6 +435,93 @@ describe('the site Theme page', () => {
       },
       { timeout: 3000 },
     );
+  });
+
+  it('asks for the first preview as soon as the page is loaded', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = installFetch(themeHandler);
+      const { container } = await openThemeWithHeldClock();
+
+      expect(requestsFor(fetchMock, PREVIEW_PATH)).toHaveLength(1);
+      expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('preview');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends one preview for a burst of edits, with the last value', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = installFetch(themeHandler);
+      const { container } = await openThemeWithHeldClock();
+      const opened = requestsFor(fetchMock, PREVIEW_PATH).length;
+
+      for (const colour of ['#111111', '#222222', '#333333']) {
+        editBrand(container, colour);
+        await passTime(100);
+      }
+      expect(requestsFor(fetchMock, PREVIEW_PATH)).toHaveLength(opened);
+
+      await passTime(300);
+      const sent = requestsFor(fetchMock, PREVIEW_PATH).slice(opened).map(requestBody);
+      expect(sent).toHaveLength(1);
+      expect(isBrand(first(sent)['o:theme_settings'], '#333333')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a late answer to a preview that a newer one replaced', async () => {
+    vi.useFakeTimers();
+    try {
+      const answers: ((response: Response) => void)[] = [];
+      const fetchMock = installFetch(themeHandler);
+      const answerNow = fetchMock.getMockImplementation();
+      fetchMock.mockImplementation((input, init) =>
+        requestUrl(input).pathname === PREVIEW_PATH || answerNow === undefined
+          ? new Promise((resolve) => {
+              answers.push(resolve);
+            })
+          : answerNow(input, init),
+      );
+      const { container } = await openThemeWithHeldClock();
+      await passTime(300);
+      editBrand(container, '#abcdef');
+      await passTime(300);
+      expect(answers).toHaveLength(2);
+
+      answers[1]?.(htmlResponse('<html><body>newer</body></html>'));
+      await passTime(0);
+      answers[0]?.(htmlResponse('<html><body>older</body></html>'));
+      await passTime(0);
+      expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('newer');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a switch to a sample item right after an edit sends the edited theme once', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = installFetch((url) =>
+        url.pathname === '/api/items' ? listResponse([loadFixture('item-1.json')], 1) : themeHandler(url),
+      );
+      const { container } = await openThemeWithHeldClock();
+      await passTime(300);
+      const opened = requestsFor(fetchMock, PREVIEW_PATH).length;
+
+      editBrand(container, '#abcdef');
+      fireEvent.change(screen.getByRole('combobox', { name: 'Preview' }), { target: { value: 'items' } });
+      await passTime(1000);
+
+      const sent = requestsFor(fetchMock, PREVIEW_PATH).slice(opened).map(requestBody);
+      expect(sent).toHaveLength(1);
+      expect(first(sent)['resource_page']).toEqual({ kind: 'items', id: 1 });
+      expect(isBrand(first(sent)['o:theme_settings'], '#abcdef')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('previews a sample item of the site with the draft section order', async () => {
