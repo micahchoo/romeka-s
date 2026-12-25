@@ -12,11 +12,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use omeka_db::Backend;
 use omeka_db::DbError;
-use omeka_db::ids::{ImportId, ItemSetId, UserId};
+use omeka_db::ids::{ImportId, UserId};
 use omeka_db::repos::{
     ClassFilter, ClassRepo, ImportResourceRepo, ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo,
-    MediaFilter, MediaRepo, Paging, PropertyFilter, PropertyRepo, TemplateRepo, UserFilter,
-    UserRepo, ValueRewriteRepo, VocabularyFilter, VocabularyRepo,
+    MediaFilter, MediaRepo, Paging, PropertyFilter, PropertyRepo, RelationRepo, TemplateRepo,
+    UserFilter, UserRepo, ValueRewriteRepo, VocabularyFilter, VocabularyRepo,
 };
 use omeka_db::rows::{ImportChange, ImportTarget, resource_type};
 use omeka_media::validation::FileValidation;
@@ -247,17 +247,11 @@ where
         .filter(|set| !own_resources.contains(&raw(set.id().0)))
         .collect();
     let item_repo = ItemRepo::new(pool);
+    let set_ids: HashSet<_> = set_rows.iter().map(|set| set.id()).collect();
     let mut sets_of: HashMap<i64, Vec<i64>> = HashMap::new();
-    for set in &set_rows {
-        let filter = ItemFilter {
-            item_set_id: Some(ItemSetId(set.id().0)),
-            ..ItemFilter::default()
-        };
-        for item in item_repo.list(&filter, &all).await? {
-            sets_of
-                .entry(raw(item.id().0))
-                .or_default()
-                .push(raw(set.id().0));
+    for (item, set) in RelationRepo::new(pool).item_set_pairs().await? {
+        if set_ids.contains(&set) {
+            sets_of.entry(raw(item.0)).or_default().push(raw(set.0));
         }
     }
     let item_sets = set_rows

@@ -344,3 +344,35 @@ on_both!(
         );
     }
 );
+
+on_both!(every_membership_is_read_private_sets_included, |pool| {
+    let items = ItemRepo::<Db>::new(pool);
+    let sets = ItemSetRepo::<Db>::new(pool);
+    let reads = RelationRepo::<Db>::new(pool);
+    assert!(reads.item_set_pairs().await.unwrap().is_empty());
+
+    let first = items.create(&NewItem::default()).await.unwrap().id();
+    let second = items.create(&NewItem::default()).await.unwrap().id();
+    items.create(&NewItem::default()).await.unwrap();
+    let open = sets.create(&NewItemSet::default()).await.unwrap().id();
+    let hidden = sets
+        .create(&NewItemSet {
+            resource: NewResource {
+                is_public: false,
+                ..NewResource::default()
+            },
+            ..NewItemSet::default()
+        })
+        .await
+        .unwrap()
+        .id();
+    for (item, set) in [(second, hidden), (first, hidden), (first, open)] {
+        items.add_to_item_set(item, set).await.unwrap();
+    }
+
+    assert_eq!(
+        reads.item_set_pairs().await.unwrap(),
+        [(first, open), (first, hidden), (second, hidden)],
+        "by item then item set, without the item that is in no set"
+    );
+});
