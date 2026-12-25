@@ -178,6 +178,7 @@ struct Claim {
     status: ImportStatus,
     job: Option<JobId>,
     job_status: Option<String>,
+    job_started: Option<NaiveDateTime>,
     pulse: Option<NaiveDateTime>,
     summary: Option<Value>,
 }
@@ -250,6 +251,19 @@ where
             .filter(|claim| claim.status == ImportStatus::Running)
             .map(|claim| (claim.id, claim.job))
             .collect())
+    }
+
+    /// When the job of the import that runs now started; `None` when no live worker runs one. It
+    /// stores the files of a record before it commits the record's rows, and a record can hold
+    /// many files, so a file stored since then may be one whose row is still to come.
+    pub async fn storing_since(&self) -> Result<Option<NaiveDateTime>, DbError> {
+        let now = time::now();
+        Ok(claims(self.pool, "")
+            .await?
+            .into_iter()
+            .filter(|claim| claim.status == ImportStatus::Running && !claim.is_dead(now))
+            .filter_map(|claim| claim.job_started)
+            .min())
     }
 
     /// Move an import that is `done`, `run_failed`, `undo_failed` or `partly_undone` to
@@ -331,12 +345,14 @@ where
     rows.iter()
         .map(|row| {
             let summary = DB::opt_json(row, "summary")?;
-            let pulse = heartbeat_of(summary.as_ref()).or(DB::opt_datetime(row, "job_started")?);
+            let job_started = DB::opt_datetime(row, "job_started")?;
+            let pulse = heartbeat_of(summary.as_ref()).or(job_started);
             Ok(Claim {
                 id: DB::id(row, "id")?,
                 status: ImportStatus::parse(&DB::text(row, "status")?)?,
                 job: DB::opt_id(row, "job_id")?,
                 job_status: DB::opt_text(row, "job_status")?,
+                job_started,
                 pulse,
                 summary,
             })

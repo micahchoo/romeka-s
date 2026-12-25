@@ -846,10 +846,18 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
         }
         let verb = if delete { "removed" } else { "found" };
         println!(
-            "{verb} {}, failed {}, skipped {} younger than 10 minutes{}",
+            "{verb} {}, failed {}, skipped {} younger than 10 minutes{}{}",
             report.orphans.len() - report.failed.len(),
             report.failed.len(),
             report.young,
+            if report.importing == 0 {
+                String::new()
+            } else {
+                format!(
+                    " and {} stored since the running import started",
+                    report.importing
+                )
+            },
             if delete || report.orphans.is_empty() {
                 ""
             } else {

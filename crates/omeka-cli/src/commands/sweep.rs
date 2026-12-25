@@ -5,16 +5,19 @@
 //! works from rows, cannot see them. This command works from the store: it
 //! lists the files under `original/`, `asset/` and the thumbnail directories
 //! and reports those that neither a `media` row (the original, and a thumbnail
-//! of every type, by `storage_id`) nor an `asset` row names.
+//! of every type, by `storage_id`) nor an `asset` row names, and that no record
+//! in the trash names: a delete that stopped between its rows and its files
+//! leaves the files at their own paths, and its undo needs them there.
 //!
 //! Deletion is irreversible, so the default is a dry run and `--delete` is
-//! explicit. Three rules keep `--delete` safe. It only handles paths that
+//! explicit. Four rules keep `--delete` safe. It only handles paths that
 //! `Store::list` returns for the store's own folders, which are regular files
 //! directly inside them and never a symlink. It skips a file modified in the
-//! last [`MIN_AGE`], because an import may be between storing and committing.
-//! And it reads the rows before it lists the files, so a file stored and
-//! committed after the read is young and skipped, never judged against a stale
-//! row set.
+//! last [`MIN_AGE`], or since the job of a running import started, because its
+//! row may still be to come. It reads the names before it lists the files, so a
+//! file stored and committed after the read is young and skipped. And it asks
+//! again for each file just before it deletes it, because a long list grows old.
+//! A dry run asks the same questions, so it reports what `--delete` removes.
 //!
 //! Idempotent: the decision for each file is derived from the rows and the
 //! store as they are now, so a second `--delete` finds nothing left to remove.
@@ -23,16 +26,21 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use omeka_db::Location;
-use omeka_db::repos::{AssetRepo, MediaRepo};
-use omeka_db::with_db;
-use omeka_media::file_render::ThumbnailType;
-use omeka_media::store::{StorePrefix, storage_path};
+use chrono::{NaiveDateTime, TimeDelta, Utc};
+use omeka_api::write::files::media_paths;
+use omeka_db::repos::{AssetRepo, BulkRepo, ImportRepo, MediaRepo};
+use omeka_db::{DbPool, Location, with_db};
+use omeka_media::store::{Store, StorePrefix, storage_path};
 
 use crate::error::CliError;
 
 /// A file younger than this is never reported or removed.
 pub const MIN_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// How far back the last look at a file reads the trash again. The first read knows every older
+/// snapshot. The margin is for a worker whose clock runs behind; a long one would read the
+/// snapshots of each recent delete again for every lost file.
+const LOOK_BACK: TimeDelta = TimeDelta::minutes(1);
 
 /// Input for `romeka media sweep`.
 #[derive(Debug, Clone)]
@@ -55,11 +63,13 @@ pub struct SweepReport {
     pub orphans: Vec<String>,
     /// Orphans left alone for being younger than the minimum age.
     pub young: usize,
+    /// Older orphans left alone because a running import may still name them.
+    pub importing: usize,
     /// Orphans `--delete` could not remove, with the reason.
     pub failed: Vec<(String, String)>,
 }
 
-/// List, and with `delete` remove, the store files no row names.
+/// List, and with `delete` remove, the store files nothing names.
 ///
 /// # Errors
 /// A [`CliError`] when the database cannot be opened or read, or the store
@@ -68,35 +78,24 @@ pub async fn run(options: &SweepOptions) -> Result<SweepReport, CliError> {
     let pool = options.database.open().await?;
     let store =
         crate::commands::file_store::open_store(&options.database, options.store.as_deref())?;
+    sweep(&pool, store.as_ref(), options.delete, options.min_age).await
+}
 
-    let mut named = BTreeSet::new();
-    for (storage_id, extension) in with_db!(&pool, |db| MediaRepo::new(db).stored_names().await)? {
-        named.insert(storage_path(
-            StorePrefix::Original,
-            &storage_id,
-            extension.as_deref(),
-        ));
-        for kind in ThumbnailType::ALL {
-            named.insert(omeka_media::thumbnailer::thumbnail_path(&storage_id, kind));
-        }
-        // An access copy is named by the media it belongs to, not by a column,
-        // so every target is named and whichever the worker wrote is kept.
-        for target in [
-            omeka_media::access::AccessTarget::Mp4,
-            omeka_media::access::AccessTarget::M4a,
-            omeka_media::access::AccessTarget::Jpeg,
-            omeka_media::access::AccessTarget::Pdf,
-        ] {
-            named.insert(omeka_media::access::copy_path(&storage_id, target));
-        }
-    }
-    for (storage_id, extension) in with_db!(&pool, |db| AssetRepo::new(db).stored_names().await)? {
-        named.insert(storage_path(
-            StorePrefix::Asset,
-            &storage_id,
-            extension.as_deref(),
-        ));
-    }
+/// [`run`] on an open database and store.
+///
+/// # Errors
+/// As [`run`].
+pub async fn sweep(
+    pool: &DbPool,
+    store: &dyn Store,
+    delete: bool,
+    min_age: Duration,
+) -> Result<SweepReport, CliError> {
+    let since = Utc::now().naive_utc() - LOOK_BACK;
+    // Before the rows: a file of an import that ends after this is still spared.
+    let importing = with_db!(pool, |db| ImportRepo::new(db).storing_since().await)?
+        .map(|started| SystemTime::from(started.and_utc()) - min_age);
+    let named = named_paths(pool).await?;
 
     let now = SystemTime::now();
     let mut report = SweepReport::default();
@@ -111,13 +110,18 @@ pub async fn run(options: &SweepOptions) -> Result<SweepReport, CliError> {
         }
         // A modification time in the future counts as young.
         let age = now.duration_since(file.modified).unwrap_or_default();
-        if age < options.min_age {
+        if age < min_age {
             report.young += 1;
             continue;
         }
-        if options.delete
-            && let Err(error) = store.delete(&file.storage_path)
-        {
+        if importing.is_some_and(|started| file.modified >= started) {
+            report.importing += 1;
+            continue;
+        }
+        if is_named_now(pool, &file.storage_path, since).await? {
+            continue;
+        }
+        if delete && let Err(error) = store.delete(&file.storage_path) {
             report
                 .failed
                 .push((file.storage_path.clone(), error.to_string()));
@@ -125,4 +129,52 @@ pub async fn run(options: &SweepOptions) -> Result<SweepReport, CliError> {
         report.orphans.push(file.storage_path);
     }
     Ok(report)
+}
+
+/// Every path a media row, a record in the trash or an asset row names.
+async fn named_paths(pool: &DbPool) -> Result<BTreeSet<String>, CliError> {
+    // The rows before the trash: a record deleted between the two reads is in one of them.
+    let mut media = with_db!(pool, |db| MediaRepo::new(db).stored_names().await)?;
+    media.extend(with_db!(pool, |db| BulkRepo::new(db)
+        .trashed_names()
+        .await)?);
+    let assets = with_db!(pool, |db| AssetRepo::new(db).stored_names().await)?;
+    let mut named: BTreeSet<String> = media.iter().flat_map(paths_of).collect();
+    named.extend(assets.iter().map(asset_path));
+    Ok(named)
+}
+
+/// Whether a row or the trash names `path` at this moment.
+async fn is_named_now(pool: &DbPool, path: &str, since: NaiveDateTime) -> Result<bool, CliError> {
+    let Some((folder, file)) = path.split_once('/') else {
+        return Ok(false);
+    };
+    // The storage id is the file name, or the part of it before one of its dots.
+    let ids: Vec<String> = file
+        .match_indices('.')
+        .map(|(dot, _)| &file[..dot])
+        .chain([file])
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect();
+    if folder == StorePrefix::Asset.as_str() {
+        for id in &ids {
+            let held = with_db!(pool, |db| AssetRepo::new(db).stored_name(id).await)?;
+            if held.is_some_and(|name| asset_path(&name) == path) {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    let held = with_db!(pool, |db| BulkRepo::new(db).names_now(&ids, since).await)?;
+    Ok(held.iter().flat_map(paths_of).any(|named| named == path))
+}
+
+/// The original, every thumbnail and every access copy of a media, whichever of them exist.
+fn paths_of((storage_id, extension): &(String, Option<String>)) -> Vec<String> {
+    media_paths(Some(storage_id), extension.as_deref(), true, true)
+}
+
+fn asset_path((storage_id, extension): &(String, Option<String>)) -> String {
+    storage_path(StorePrefix::Asset, storage_id, extension.as_deref())
 }

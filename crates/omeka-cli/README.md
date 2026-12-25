@@ -298,10 +298,13 @@ them.
 romeka media sweep -d PATH [--store DIR] [--delete]
 ```
 
-It lists `original/`, `asset/` and the `large/`, `medium/` and `square/`
-directories. A file is named when a `media` row has its `storage_id` (the
-original with the row's extension, and a `.jpg` thumbnail of each type) or an
-`asset` row has it. The rest are orphans.
+It lists `original/`, `asset/`, `access/` and the `large/`, `medium/` and
+`square/` directories. A file is named when a `media` row has its `storage_id`
+(the original with the row's extension, a `.jpg` thumbnail of each type, and
+each access copy) or an `asset` row has it. A record in the trash names its
+files in the same way: a delete that stopped between its rows and its files
+leaves them at their own paths, and the undo needs them there. The rest are
+orphans. The run looks for the name again just before it removes each file.
 
 Without `--delete` the run only prints `orphan <path>` per file and a summary
 line. Deletion cannot be undone, so it is explicit: with `--delete` the run
@@ -309,11 +312,14 @@ removes the orphans and prints `removed <path>` for each. The exit code is 1
 when a file could not be removed.
 
 A file modified in the last 10 minutes is skipped and counted, because an
-import may be between storing and committing. A symlink is never followed and
+import may be between storing and committing. While an import runs, each file
+stored since its job started is skipped and counted too, because a record with
+many files can take longer than that. A symlink is never followed and
 never listed, and nothing outside the store root is read or removed. A file
 elsewhere under the root, or in a subdirectory, is not the store's and is left
-alone. Run the sweep while no import is running if you can: the age rule
-protects a file in flight, not a very slow import.
+alone. Outside an import only the age rule protects a file whose row is still
+to come. Do not run the sweep while someone adds an item with files that take
+longer than 10 minutes to arrive.
 
 Idempotent. The decision comes from the rows and the store as they are now, so
 a second `--delete` finds nothing to remove. The `--store DIR` root defaults to
