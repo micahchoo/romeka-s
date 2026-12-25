@@ -92,9 +92,11 @@ Shutdown. SIGTERM and SIGINT stop the listener, let the in-flight requests
 finish, and exit. `docker stop` and `systemctl stop` send SIGTERM, so both are
 covered without an entrypoint change.
 
-Logs. One `tracing` line per request carries `method`, `path`, `status` and
+Logs. One `tracing` event per request carries `method`, `path`, `status` and
 `duration_ms`. The path holds no query string, so an API key in `key_credential`
-never reaches the log. The level comes from `log_level`.
+never reaches the log. The level comes from `log_level`. A request is logged at
+`info`, except `/health` and `/ready` when they answer 2xx: those are logged at
+`debug`, so the default log does not show them. A 503 from `/ready` is at `info`.
 
 Conditional GET. Every read document (an API document, a site page, a theme
 asset) carries a weak `ETag`, a SHA-256 of the body. A request whose

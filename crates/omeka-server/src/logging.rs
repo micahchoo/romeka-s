@@ -2,7 +2,8 @@
 //!
 //! One `tracing` event per request carries the method, the path, the status and
 //! the duration in milliseconds. The path is logged without its query string, so
-//! an API key passed as `key_credential` never reaches the log.
+//! an API key passed as `key_credential` never reaches the log. The event is at
+//! INFO, except for a health probe that passed, which is at DEBUG.
 //!
 //! [`init_logging`] installs the subscriber that prints those events to stdout.
 //! The subscriber is plain text with the fields on one line, which is what a log
@@ -28,18 +29,20 @@ pub fn init_logging(level: LevelFilter) {
         .try_init();
 }
 
-/// Log one line per request once its response exists.
+/// Log one event per request once its response exists.
 pub(crate) async fn log_request(request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
     let started = Instant::now();
     let response = next.run(request).await;
-    tracing::info!(
-        method = %method,
-        path = %path,
-        status = response.status().as_u16(),
-        duration_ms = started.elapsed().as_millis() as u64,
-        "request"
-    );
+    let status = response.status();
+    let duration_ms = started.elapsed().as_millis() as u64;
+    // A container asks for its health twice a minute, all day. Those lines
+    // would bury the real requests, so only a probe that fails is worth INFO.
+    if status.is_success() && matches!(path.as_str(), "/health" | "/ready") {
+        tracing::debug!(method = %method, path = %path, status = status.as_u16(), duration_ms, "request");
+    } else {
+        tracing::info!(method = %method, path = %path, status = status.as_u16(), duration_ms, "request");
+    }
     response
 }
