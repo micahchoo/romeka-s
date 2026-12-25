@@ -2,9 +2,10 @@
 //!
 //! The read layer already builds and serializes one document per resource, so
 //! this module does not add a second serializer. It opens the list window so
-//! one call returns every row and reads the served body back: [`documents`]
-//! hands the caller the documents `/api/{resource}` would answer, and
-//! [`items_csv`] flattens the items `/api/items` would answer into CSV. The CLI
+//! one call returns every row. [`documents`] reads the served body back and
+//! hands the caller the documents `/api/{resource}` would answer. [`items_csv`]
+//! flattens the values those item documents hold, and builds no document,
+//! because a whole archive of them needs far more memory than the file. The CLI
 //! (`romeka export`) and the admin download (`GET /api/romeka/items.csv`) both
 //! call them, so a file holds what the list holds for the same caller.
 //!
@@ -37,8 +38,7 @@ use crate::csv::{BYTE_ORDER_MARK, push_line};
 use crate::errors::ApiError;
 use crate::jsonld::BaseUrl;
 use crate::routes::Operation;
-use crate::wire::Value as WireValue;
-use crate::wire::item::Item as ItemDocument;
+use crate::wire::{Value as WireValue, ValueMap};
 
 use super::Api;
 use super::params::Params;
@@ -143,22 +143,17 @@ pub struct ItemsCsv {
 /// the query names, as CSV in the list's order. `columns` names the property
 /// terms to write; empty derives them from the items.
 ///
-/// The served JSON body, the parsed items, and the flattened rows with the file
-/// are each held whole in turn; each is dropped before the next is built.
+/// The flattened rows and the file are held whole, because the header needs
+/// every row.
 ///
 /// # Errors
-/// The read layer's errors for an items search, plus an internal error when the
-/// served body is not a list of items.
+/// The read layer's errors for an items search.
 pub async fn items_csv(
     api: &Api<'_>,
     query: &Params,
     columns: &[String],
 ) -> Result<ItemsCsv, ApiError> {
-    let body = api.search("items", &every_row(query)).await?.body;
-    let items: Vec<ItemDocument> = serde_json::from_str(&body).map_err(ApiError::internal)?;
-    drop(body);
-    let rows: Vec<ItemRow> = items.iter().map(item_row).collect();
-    drop(items);
+    let rows: Vec<ItemRow> = api.item_values(&every_row(query), item_row).await?;
     let header = header(&rows, columns);
     let mut text = String::from(BYTE_ORDER_MARK);
     let terms: Vec<String> = header.iter().map(|column| column.term.clone()).collect();
@@ -185,8 +180,8 @@ pub async fn items_csv(
 /// One item's values as text, keyed by property term.
 type ItemRow = BTreeMap<String, Vec<String>>;
 
-fn item_row(item: &ItemDocument) -> ItemRow {
-    item.values
+fn item_row(values: &ValueMap) -> ItemRow {
+    values
         .iter()
         .map(|(term, values)| (term.clone(), values.iter().map(flatten).collect()))
         .collect()

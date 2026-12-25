@@ -36,22 +36,13 @@ use super::{
 use crate::errors::ApiError;
 use crate::read::params::Params;
 use crate::read::response::{ApiResponse, serialize};
-use crate::wire::{JsonLdType, ResourceRef, ThumbnailDisplayUrls, ThumbnailUrls};
+use crate::wire::{JsonLdType, ResourceRef, ThumbnailDisplayUrls, ThumbnailUrls, ValueMap};
 
 // ---------------------------------------------------------------- items
 
 pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse, ApiError> {
     let window = Window::from_params(params);
-    let limit = Limit::from_params(params);
-    let sort = ResourceSort::read(api, params).await?;
-    let filter = item_filter(params);
-    let search = item_search(api, params).await?;
-    let (total, page) = if window::eligible(&search, &sort, &limit) {
-        let read = window::read(api, &filter, &search, &sort, &limit).await?;
-        (read.total, read.rows)
-    } else {
-        in_memory_page(api, &filter, &search, &sort, &limit, params).await?
-    };
+    let (total, page) = item_page(api, params).await?;
     let relations = Relations::load(
         api,
         Page::Items,
@@ -69,6 +60,48 @@ pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
         total,
         link_header(api.base(), "items", params, &window, total),
     ))
+}
+
+/// The rows of the items an items search answers with, and how many it matches.
+async fn item_page(api: &Api<'_>, params: &Params) -> Result<(i64, Vec<ItemRow>), ApiError> {
+    let limit = Limit::from_params(params);
+    let sort = ResourceSort::read(api, params).await?;
+    let filter = item_filter(params);
+    let search = item_search(api, params).await?;
+    if window::eligible(&search, &sort, &limit) {
+        let read = window::read(api, &filter, &search, &sort, &limit).await?;
+        Ok((read.total, read.rows))
+    } else {
+        in_memory_page(api, &filter, &search, &sort, &limit, params).await
+    }
+}
+
+/// [`Api::item_values`]: the rows of [`search_items`], each with the values its document has.
+pub(crate) async fn item_values<T>(
+    api: &Api<'_>,
+    params: &Params,
+    read: impl Fn(&ValueMap) -> T,
+) -> Result<Vec<T>, ApiError> {
+    let (_, page) = item_page(api, params).await?;
+    let relations = Relations::load(
+        api,
+        Page::Values,
+        page.iter()
+            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
+    )
+    .await?;
+    Ok(page
+        .iter()
+        .map(|row| {
+            let resource = &row.resource;
+            read(&value_map(
+                api,
+                &relations,
+                resource.id,
+                resource.resource_template_id,
+            ))
+        })
+        .collect())
 }
 
 /// The list endpoint's in-memory window: every row the filter matches, the
