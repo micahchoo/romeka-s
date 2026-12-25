@@ -43,6 +43,29 @@ async fn a_session_round_trips_and_replaces_its_data() {
 }
 
 #[tokio::test]
+async fn touching_a_session_moves_its_time_and_never_creates_one() {
+    let pool = common::memory().await;
+    let sessions = SessionRepo::new(&pool);
+    sessions
+        .save("sess-1", b"user=1", Some(1000))
+        .await
+        .unwrap();
+
+    assert!(sessions.touch("sess-1", 1001).await.unwrap());
+    assert!(
+        sessions.touch("sess-1", 1001).await.unwrap(),
+        "an unchanged time is still a session"
+    );
+    let stored = sessions.get("sess-1").await.unwrap().unwrap();
+    assert_eq!(stored.modified, 1001);
+    assert_eq!(stored.data, b"user=1", "the data stays");
+
+    sessions.delete("sess-1").await.unwrap();
+    assert!(!sessions.touch("sess-1", 1002).await.unwrap());
+    assert_eq!(sessions.get("sess-1").await.unwrap(), None);
+}
+
+#[tokio::test]
 async fn garbage_collection_removes_sessions_older_than_the_cutoff() {
     let pool = common::memory().await;
     let sessions = SessionRepo::new(&pool);
