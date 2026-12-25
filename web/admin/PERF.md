@@ -1148,6 +1148,14 @@ vocabulary comments table only after their data arrives. That read falls back to
 boundary and pays one hold, once per page load: the visit takes about 340 ms, where it paid two
 holds, about 630 ms, before. English does not read that table.
 
+**What the wait hid.** An upload answers before the worker has made its preview. The media page read
+the media about 410 ms after the upload, usually after the preview was ready; it now reads it after
+about 130 ms, and it never read it again. With the server held on one busy core, 21 of 21 videos and
+4 of 21 PDFs opened at once stayed without a picture until a reload. `src/pages/media/detail.tsx` now
+reads the media again while the preview is pending, after 1 s and then at doubling waits up to 5 s,
+and the same runs showed the picture 21 of 21 times for both. `tests/media-preview-arrives.test.tsx`
+holds that.
+
 **Guard.** `tests/first-visit.test.tsx` renders with a copy of react-dom whose timers never fire, so
 a view that waits for the hold never appears. It does not depend on the speed of the machine.
 
