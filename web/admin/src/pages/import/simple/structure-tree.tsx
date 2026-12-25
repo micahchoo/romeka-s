@@ -116,12 +116,13 @@ const rowOf = (node: TreeNode, where: string, files: number, proposal: Proposal,
   }
 };
 
-const StatusPanel = (): ReactElement => {
+const StatusPanel = ({ looked }: { readonly looked: boolean }): ReactElement => {
   const { clicks, editable, proposal, words } = useScreen();
   const { t, number } = words;
   const draft = useDraft();
   const [kept, setKept] = useState(false);
-  const status = statusOf(draft.plan, proposal);
+  // Before the first look the proposal is made from no files: it is not a suggestion yet.
+  const status = looked ? statusOf(draft.plan, proposal) : null;
   const counted = totalsOf(proposal);
   const totals = { ...counted, changes: counted.changes + columnChangesOf(draft.plan, proposal).length };
   return (
@@ -188,6 +189,10 @@ const parsed = (raw: RawProposal, parse: Parse): Proposal | Error => {
   }
 };
 
+/** Whether the files were ever looked at: one look reads every source. */
+const lookedAt = (sources: readonly SourceState[]): boolean =>
+  sources.length === 0 || sources.some((source) => source.scanned !== null || source.error !== null);
+
 const filesIn = (sources: readonly SourceState[]): number => sources.reduce((sum, source) => sum + source.files, 0);
 
 interface ShownProps {
@@ -206,6 +211,7 @@ const Shown = ({ read, under, sources, parse, Inspector }: ShownProps): ReactEle
   const proposal = clicks.shown;
   const where = whereWords(draft.plan.sources, words.t, sources);
   const files = filesIn(sources);
+  const looked = lookedAt(sources);
   const tree = treeOf(proposal);
   const moved = new Set(columnChangesOf(draft.plan, proposal).map((change) => change.node.level));
   const folders = proposal.nodes.flatMap((node) => (node.kind === 'series' ? [node] : []));
@@ -230,8 +236,8 @@ const Shown = ({ read, under, sources, parse, Inspector }: ShownProps): ReactEle
   const changed = focus === undefined ? tree.find((node) => editsOn(node, proposal).length > 0) : undefined;
   const first = named ?? changed ?? tree.find((node) => node.kind === 'series' || node.kind === 'own') ?? tree[0];
   return (
-    <ScreenContext.Provider value={{ clicks, editable: draft.editable, proposal, words, focus, takesFocus }}>
-      <StatusPanel />
+    <ScreenContext.Provider value={{ clicks, editable: draft.editable && looked, proposal, words, focus, takesFocus }}>
+      <StatusPanel looked={looked} />
       <MasterDetail
         label={words.t('structure.tree')}
         rows={tree.map((node) => rowOf(node, where, files, proposal, moved, words))}

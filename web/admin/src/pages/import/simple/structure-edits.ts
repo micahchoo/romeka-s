@@ -303,6 +303,8 @@ export const useClicks = (read: Proposal, under: unknown, parse: Parse): Clicks 
   };
 
   const use = (): void => {
+    // As after a click: the save makes this structure the plan's, and the read after it says so later.
+    setTrial({ proposal: { ...shown, matchesPlan: true }, under });
     draft.change((plan) => withStructure(plan, shown.structure));
   };
 
