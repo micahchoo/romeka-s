@@ -125,6 +125,20 @@ bundle_code="$(code "$base/${bundle#./}")"
 [ "$bundle_code" = "200" ] || fail "the bundle ${bundle#./} answered $bundle_code"
 echo "bundle:   ${bundle#./}  $bundle_code"
 
+# A bundle file is named by its content and may stay in a browser for a year.
+# The theme's files share the /assets prefix and keep their names, so they may not.
+cache_control() {
+    get --output /dev/null --write-out '%header{cache-control}' "$1"
+}
+bundle_cache="$(cache_control "$base/${bundle#./}")"
+[ "$bundle_cache" = "public, max-age=31536000, immutable" ] || fail "the bundle's Cache-Control is '$bundle_cache'"
+[ "$(code "$base/assets/css/style.css")" = "200" ] || fail "the theme's style sheet did not answer 200"
+theme_cache="$(cache_control "$base/assets/css/style.css")"
+case "$theme_cache" in
+    *immutable*) fail "the theme's style sheet is sent as immutable: '$theme_cache'" ;;
+esac
+echo "caching:  the bundle is immutable, the theme's style sheet is not"
+
 # The store is a volume the server wrote; the origin serves it as files and
 # never falls back to the SPA shell for it.
 compose run --rm --no-deps --entrypoint /bin/sh romeka \

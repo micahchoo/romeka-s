@@ -161,10 +161,7 @@ impl ConversionTarget for LiteralType {
             value.data = ValueData::Literal { text };
             return true;
         }
-        if literal_is_valid(&stored) && !uri.as_deref().is_some_and(literal_is_valid) {
-            return true;
-        }
-        false
+        literal_is_valid(&stored) && !uri.as_deref().is_some_and(literal_is_valid)
     }
 }
 

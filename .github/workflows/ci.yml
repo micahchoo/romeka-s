@@ -1,5 +1,6 @@
 # The product's CI. Five jobs: the Rust workspace, the admin SPA, the browser suite that
-# drives the two together, the generated documentation, and the container image.
+# drives the two together, the generated documentation, and the container image (not
+# on a push to main, where image.yml builds it).
 name: ci
 
 on:
@@ -16,12 +17,27 @@ jobs:
     name: rust (fmt, clippy, tests)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # Full debug info makes target/ 88 GB, more than the runner's disk; without
+      # it and without symbols it is 13 GB. A panic still names its file and line.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_STRIP: symbols
     steps:
       - uses: actions/checkout@v4
 
-      # edition 2024 needs a current stable. `rustfmt` and `clippy` are the two
+      # The media tests run the real tools: stills, PDF pages, metadata, office files.
+      - name: install the media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg poppler-utils libimage-exiftool-perl libvips-tools ghostscript \
+            libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui
+
+      # Pinned, so a new stable's lints arrive in a change that raises the pin and
+      # not in someone else's. Here and not in rust-toolchain.toml, because the
+      # image builds with its own version. `rustfmt` and `clippy` are the two
       # components the gate runs.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: rustfmt, clippy
 
@@ -74,6 +90,12 @@ jobs:
       - run: npm ci
       - name: install the browser
         run: npx playwright install --with-deps chromium
+      # The media specs upload real files, and the server needs these for the previews.
+      - name: install the media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg poppler-utils libvips-tools libreoffice-writer-nogui
       # Builds the SPA, installs a temporary database, starts the server and
       # drives the admin and the public site in a browser.
       - run: npm run e2e
@@ -93,6 +115,8 @@ jobs:
 
   image:
     name: image (docker build)
+    # On a push to main image.yml builds and publishes the same stage.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

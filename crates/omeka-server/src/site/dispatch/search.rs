@@ -67,7 +67,7 @@ async fn section(
         Some(kind) => {
             common
                 .loader
-                .search_hits(kind, query, Some(SECTION_LIMIT), scope)
+                .search_hits(kind, query, 0, SECTION_LIMIT, scope)
                 .await?
         }
         None => {
@@ -179,29 +179,35 @@ async fn cross_site_list(
 ) -> Result<SearchList, SiteError> {
     let needle = needle(common);
     let (page, per_page) = window(common);
-    let hits = match kind_of(resource) {
+    let (hits, total) = match kind_of(resource) {
         Some(kind) => {
             common
                 .loader
-                .search_hits(kind, &needle_query(&needle), None, BrowseScope::AnySite)
+                .search_hits(
+                    kind,
+                    &needle_query(&needle),
+                    offset(page, per_page),
+                    per_page,
+                    BrowseScope::AnySite,
+                )
                 .await?
-                .0
         }
         None => {
-            pages::page_hits(
+            let hits = pages::page_hits(
                 common.loader.pool(),
                 common.site,
                 BrowseScope::AnySite,
                 &needle,
                 common.loader.access(),
             )
-            .await?
+            .await?;
+            let total = hits.len();
+            (slice(hits, page, per_page), total)
         }
     };
-    let total = hits.len();
     Ok(SearchList {
         resource,
-        hits: slice(hits, page, per_page),
+        hits,
         total,
         page,
         per_page,
@@ -300,13 +306,19 @@ fn truncate(
     hits.into_iter().take(limit).collect()
 }
 
+/// How many hits come before a one-based page. It saturates, because `page` is
+/// whatever number the request sent.
+fn offset(page: usize, per_page: usize) -> usize {
+    page.saturating_sub(1).saturating_mul(per_page)
+}
+
 fn slice(
     hits: Vec<omeka_site::search::SearchHit>,
     page: usize,
     per_page: usize,
 ) -> Vec<omeka_site::search::SearchHit> {
     hits.into_iter()
-        .skip(page.saturating_sub(1).saturating_mul(per_page))
+        .skip(offset(page, per_page))
         .take(per_page)
         .collect()
 }

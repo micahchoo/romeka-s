@@ -15,6 +15,7 @@
 import type { KeyboardEvent, ReactElement } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../../../api/client';
+import { placesApi } from '../../../../api/places';
 import type { ClassId, Item, ItemId, ItemSet, ItemSetId } from '../../../../api/types';
 import { useClassChoices, useClassNameText, useClassOptionText } from '../../../../app/class-choices';
 import { KIND_LABEL } from '../../../../app/media';
@@ -68,17 +69,19 @@ const useDelayed = (on: boolean, delay: number): boolean => {
   return late;
 };
 
-/** The item count of every source, read once the sets are known. */
+/**
+ * The item count of every source, read once the sets are known: one request for
+ * all the sets, since a request per set grows with the archive. A set the answer
+ * leaves out has no count.
+ */
 const useSourceCounts = (sets: readonly ItemSet[]): ReadonlyMap<ItemSetId | 'all', number> => {
   const key = sets.map((set) => String(set.id)).join(',');
   const counts = useAsync(async () => {
-    const totals = await Promise.all([
-      api.listItems({ perPage: 1 }).then((page) => ['all', page.total] as const),
-      ...sets.map((set) =>
-        api.listItems({ itemSetId: set.id, perPage: 1 }).then((page) => [set.id, page.total] as const),
-      ),
+    const [all, perSet] = await Promise.all([
+      api.listItems({ perPage: 1 }),
+      placesApi.setItemCounts(sets.map((set) => set.id)),
     ]);
-    return new Map<ItemSetId | 'all', number>(totals);
+    return new Map<ItemSetId | 'all', number>([['all', all.total], ...perSet]);
   }, [key]);
   return counts.status === 'ready' ? counts.data : new Map();
 };

@@ -215,9 +215,7 @@ async fn a_rerun_after_a_crash_applies_each_item_once_and_undo_still_restores_it
         assert!(Instant::now() < deadline, "the run never began");
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    for task in site.jobs.tasks.lock().unwrap().drain(..) {
-        task.abort();
-    }
+    site.jobs.kill().await;
     // The worker is gone; let its heartbeat age past the dead line.
     sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00' WHERE id = ?")
         .bind(id as i64)
