@@ -105,11 +105,13 @@ async fn source() -> Option<Source> {
             return None;
         }
     };
-    if let Err(error) = omeka_db::migrate(&pool).await {
-        eprintln!("SKIP: cannot migrate {name}: {error}");
-        return None;
+    let source = Source { pool, base, name };
+    // A server that answers and refuses our schema is a defect, not a reason to skip.
+    if let Err(error) = omeka_db::migrate(&source.pool).await {
+        source.cleanup().await;
+        panic!("cannot migrate {}: {error}", source.name);
     }
-    Some(Source { pool, base, name })
+    Some(source)
 }
 
 /// Seed an upstream-shaped fixture: an asset with a file, a vocabulary, an item with a title value,

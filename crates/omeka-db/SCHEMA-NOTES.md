@@ -268,7 +268,8 @@ The MySQL directory has no `0004`: that migration only makes SQLite's term colum
 The range keeps the `time` rule (`t_start_ms >= 0`, `t_end_ms > t_start_ms`), both columns or
 neither; a `polygon` still holds none. SQLite cannot change a `CHECK` in place, so the migration
 rebuilds the table as 0004 does, keeping every id (the external-content text index names rows by
-id), the indexes, the triggers and the sequence; MySQL drops and adds the constraint.
+id), the indexes, the triggers and the sequence; MySQL drops and adds the constraint
+(`DROP CHECK`, which `mysql_migrator` turns into `DROP CONSTRAINT` on MariaDB).
 
 `0012_bulk.sql` adds the bulk change of items (`romeka_bulk`, `romeka_bulk_target`). Neither is an
 upstream table; upstream's batch update keeps no record of what it changed.
