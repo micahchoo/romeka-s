@@ -10,7 +10,7 @@
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::resources::{insert_resource, update_resource_columns};
-use super::{Paging, QueryFilter, Statement, bind_id, fetch_rows, push_paging};
+use super::{MediaVisibility, Paging, QueryFilter, Statement, bind_id, fetch_rows, push_paging};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ClassId, ItemId, MediaId, TemplateId, UserId};
@@ -306,6 +306,22 @@ where
         let (sql, arguments) = statement.into_parts();
         let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
         rows.iter().map(MediaRow::from_db_row::<DB>).collect()
+    }
+
+    /// The id of every media `visibility` sees, ascending: the rows a media list with no filter
+    /// totals, for a count that reads nothing else of them.
+    pub async fn visible_ids(&self, visibility: MediaVisibility) -> Result<Vec<MediaId>, DbError> {
+        let filter = MediaFilter::default();
+        let query = QueryFilter {
+            visibility,
+            ..QueryFilter::default()
+        };
+        let mut statement = Statement::<DB>::new("SELECT media.id AS id");
+        push_matching(&mut statement, &filter, &query)?;
+        statement.push(" ORDER BY media.id");
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        rows.iter().map(|row| DB::id(row, "id")).collect()
     }
 
     /// The media of one window in id order, and the total the filter matches, in one statement

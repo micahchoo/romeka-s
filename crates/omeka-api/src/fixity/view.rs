@@ -7,7 +7,7 @@
 //! from the media filter, the same answer a check that does not exist gets.
 
 use omeka_db::ids::JobId;
-use omeka_db::repos::{JobFilter, JobRepo, Paging};
+use omeka_db::repos::{JobFilter, JobRepo, MediaRepo, Paging};
 use omeka_db::rows::{JobRow, NewJob};
 use omeka_db::with_db;
 use serde::Serialize;
@@ -16,7 +16,8 @@ use super::CHECK_JOB;
 use super::record::{CheckRecord, Outcome, Shown};
 use crate::errors::ApiError;
 use crate::messages;
-use crate::read::{Api, Params, db_error, iso8601};
+use crate::read::query::media_visibility;
+use crate::read::{Api, db_error, iso8601};
 use crate::routes::Operation;
 
 /// The media a `romeka_fixity` filter keeps.
@@ -155,11 +156,10 @@ pub async fn start(api: &Api<'_>) -> Result<(JobId, bool), ApiError> {
 }
 
 async fn view_of(api: &Api<'_>, row: &JobRow, record: &CheckRecord) -> Result<CheckView, ApiError> {
-    let params = Params::from_decoded(vec![
-        ("romeka_fixity".to_string(), "checked".to_string()),
-        ("romeka_fixity_job".to_string(), row.id.0.to_string()),
-    ]);
-    let (media, _) = crate::read::listed_media(api, &params).await?;
+    let media = with_db!(api.pool(), |db| MediaRepo::new(db)
+        .visible_ids(media_visibility(api.actor()))
+        .await)
+    .map_err(db_error)?;
     let mut view = CheckView {
         job: row.id.0,
         status: row.status.clone(),
@@ -171,8 +171,8 @@ async fn view_of(api: &Api<'_>, row: &JobRow, record: &CheckRecord) -> Result<Ch
         missing: 0,
         unreadable: 0,
     };
-    for media in &media {
-        let Some(outcome) = record.outcome_of(media.id().0) else {
+    for id in &media {
+        let Some(outcome) = record.outcome_of(id.0) else {
             continue;
         };
         view.checked += 1;

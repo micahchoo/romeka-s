@@ -306,6 +306,48 @@ async fn admins_start_a_check_readers_of_jobs_see_it_and_no_one_else_does() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_media_leaves_every_count_and_the_list_it_opens() {
+    let site = site().await;
+    let shelf = shelf(&site).await;
+    let admin_person = Person::new(&site, "global_admin").await;
+    let (status, started) = admin_person.send("POST", "/api/romeka/fixity", None).await;
+    assert_eq!(status, 201, "{started}");
+    let job = started["job"].as_u64().unwrap();
+    ended(&site, job).await;
+    for gone in [shelf.ok[0], shelf.missing] {
+        let (status, body) = admin_person
+            .send("DELETE", &format!("/api/media/{gone}"), None)
+            .await;
+        assert_eq!(status, 200, "{body}");
+    }
+
+    // The private media stays among the two that are still `ok`: every role that may read a check
+    // sees private media.
+    let mut readers = vec![("global_admin", admin_person)];
+    for role in ["site_admin", "editor", "reviewer"] {
+        readers.push((role, Person::new(&site, role).await));
+    }
+    for (role, person) in &readers {
+        let (status, result) = person
+            .send("GET", &format!("/api/romeka/fixity/{job}"), None)
+            .await;
+        assert_eq!(status, 200, "{role}: {result}");
+        for (word, count) in COUNTS.into_iter().zip([4, 2, 1, 0, 1]) {
+            assert_eq!(result[word], count, "{word} for {role}");
+            let (_, total) = listed(person, word, job).await;
+            assert_eq!(total, count, "the list of {word} for {role}");
+        }
+    }
+    for role in ["author", "researcher"] {
+        let person = Person::new(&site, role).await;
+        let (status, _) = person
+            .send("GET", &format!("/api/romeka/fixity/{job}"), None)
+            .await;
+        assert_eq!(status, 403, "{role}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_second_start_answers_the_check_already_running() {
     let site = site().await;
     let admin_person = Person::new(&site, "global_admin").await;
