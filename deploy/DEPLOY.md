@@ -377,7 +377,9 @@ docker compose -f compose.yaml -f compose.archive.yaml -f compose.office.yaml up
 ```
 
 Stop the worker with the server before an upgrade's migration, because it
-writes to the same database.
+writes to the same database. Set `ROMEKA_IMAGE` and `ROMEKA_OFFICE_IMAGE` to
+the same version: the two containers tell each other through a lock file
+beside the database which of them works, and an old version does not hold it.
 
 ## 9. Troubleshooting
 

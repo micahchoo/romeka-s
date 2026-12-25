@@ -28,7 +28,7 @@ use omeka_api::read::Api;
 use omeka_db::DbPool;
 use omeka_db::ids::{ImportId, ItemId, JobId};
 use omeka_db::repos::{ImportRepo, UserRepo};
-use omeka_db::rows::{ImportEnding, ImportStatus};
+use omeka_db::rows::ImportEnding;
 use omeka_db::with_db;
 use omeka_media::HttpClient;
 
@@ -347,26 +347,11 @@ pub async fn refuse_live_hand_run(pool: &DbPool, job: JobId) -> Result<(), JobEr
     if !matches!(row.status.as_deref(), Some("in_progress" | "stopping")) {
         return Ok(());
     }
-    let Some(import) = row
-        .args
-        .as_ref()
-        .and_then(|args| args.get("importId"))
-        .and_then(serde_json::Value::as_u64)
-        .map(ImportId)
-    else {
-        return Ok(());
-    };
-    let Some(held) = with_db!(pool, |db| ImportRepo::new(db).get(import).await)? else {
-        return Ok(());
-    };
-    let working = matches!(held.status, ImportStatus::Running | ImportStatus::Undoing)
-        && held.job_id == Some(job);
-    if working && held.heartbeat_is_live() {
+    if omeka_api::dead_jobs::beats(pool, &row).await? {
         return Err(JobError::Runtime(format!(
-            "import {} is {} and its worker wrote a heartbeat less than 2 minutes ago; \
+            "job {} works on an import and wrote a heartbeat less than 2 minutes ago; \
              wait for it to end or to stop beating",
-            import.0,
-            held.status.as_str()
+            job.0
         )));
     }
     Ok(())

@@ -52,30 +52,23 @@ where
 
     /// Compose a row, `starting` when the caller passes that status. `started` defaults to now.
     pub async fn create(&self, new: &NewJob) -> Result<JobRow, DbError> {
-        let started = new.started.unwrap_or_else(time::now);
-        let query = sqlx::query(
-            "INSERT INTO job (owner_id, pid, status, class, args, log, started, ended)
-             VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
-        )
-        .bind(bind_opt_id(new.owner_id))
-        .bind(&new.pid)
-        .bind(&new.status)
-        .bind(&new.class)
-        .bind(new.args.as_ref().map(json_text).transpose()?)
-        .bind(&new.log)
-        .bind(time::format(started));
-        let id = insert_id(query, self.pool).await?;
-        Ok(JobRow {
-            id: JobId::from(id),
-            owner_id: new.owner_id,
-            pid: new.pid.clone(),
-            status: new.status.clone(),
-            class: new.class.clone(),
-            args: new.args.clone(),
-            log: new.log.clone(),
-            started,
-            ended: None,
-        })
+        create(self.pool, new).await
+    }
+
+    /// [`Self::create`], unless a job of the same class is composed or running: then `None`. On
+    /// SQLite the look and the insert are one step, so of two callers one composes the job.
+    pub async fn create_unless_active(&self, new: &NewJob) -> Result<Option<JobRow>, DbError> {
+        // The usual answer needs no write lock.
+        if self.active_of_class(&new.class).await? {
+            return Ok(None);
+        }
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        if active_of_class(&mut *tx, &new.class).await? {
+            return Ok(None);
+        }
+        let row = create(&mut *tx, new).await?;
+        tx.commit().await?;
+        Ok(Some(row))
     }
 
     pub async fn get(&self, id: JobId) -> Result<Option<JobRow>, DbError> {
@@ -199,14 +192,7 @@ where
     /// The derivative queue reads this to keep one worker per install, instead of starting a
     /// process for every media a page creates.
     pub async fn active_of_class(&self, class: &str) -> Result<bool, DbError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM job
-             WHERE class = ? AND status IN ('starting', 'in_progress', 'stopping')",
-        )
-        .bind(class)
-        .fetch_one(self.pool)
-        .await?;
-        Ok(count > 0)
+        active_of_class(self.pool, class).await
     }
 
     /// Every job that is composed or running (`starting`, `in_progress` or `stopping`), of `class`
@@ -268,4 +254,57 @@ where
         .await?;
         Ok(DB::rows_affected(&done) > 0)
     }
+}
+
+async fn create<'e, DB, E>(executor: E, new: &NewJob) -> Result<JobRow, DbError>
+where
+    DB: Backend,
+    E: Executor<'e, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
+{
+    let started = new.started.unwrap_or_else(time::now);
+    let query = sqlx::query::<DB>(
+        "INSERT INTO job (owner_id, pid, status, class, args, log, started, ended)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+    )
+    .bind(bind_opt_id(new.owner_id))
+    .bind(new.pid.clone())
+    .bind(new.status.clone())
+    .bind(new.class.clone())
+    .bind(new.args.as_ref().map(json_text).transpose()?)
+    .bind(new.log.clone())
+    .bind(time::format(started));
+    Ok(JobRow {
+        id: JobId::from(insert_id(query, executor).await?),
+        owner_id: new.owner_id,
+        pid: new.pid.clone(),
+        status: new.status.clone(),
+        class: new.class.clone(),
+        args: new.args.clone(),
+        log: new.log.clone(),
+        started,
+        ended: None,
+    })
+}
+
+async fn active_of_class<'e, DB, E>(executor: E, class: &str) -> Result<bool, DbError>
+where
+    DB: Backend,
+    E: Executor<'e, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    let count: i64 = sqlx::query_scalar::<DB, i64>(
+        "SELECT count(*) FROM job
+         WHERE class = ? AND status IN ('starting', 'in_progress', 'stopping')",
+    )
+    .bind(class.to_string())
+    .fetch_one(executor)
+    .await?;
+    Ok(count > 0)
 }

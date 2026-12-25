@@ -179,7 +179,9 @@ pub async fn run_with_store(
             shown.push(row);
         }
     }
-    if report.queued + report.retried + report.redone > 0 {
+    // A row that waits can be one a dead worker left, and the start of a worker
+    // is what takes it back.
+    if report.queued + report.retried + report.redone + report.waiting > 0 {
         run_worker(&pool, Arc::clone(&store)).await?;
     }
     report.rows = finished(&pool, &shown).await?;

@@ -375,6 +375,40 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
+    /// Take back what dead workers left: put every `running` row in the queue again. A row that
+    /// has had `attempts` runs settles `failed` with `reason` instead, so an original that ends its
+    /// worker each time stops doing it. Answers how many rows it changed.
+    ///
+    /// Only for a caller that knows no worker is alive ([`crate::DbPool::try_worker_lock`]).
+    pub async fn take_back(&self, attempts: u32, reason: &str) -> Result<u64, DbError> {
+        // Each create comes here, and an update of nothing takes SQLite's write lock too.
+        let running: Option<i64> = sqlx::query_scalar::<DB, i64>(
+            "SELECT 1 FROM romeka_media_derivative WHERE state = 'running' LIMIT 1",
+        )
+        .fetch_optional(self.pool)
+        .await?;
+        if running.is_none() {
+            return Ok(0);
+        }
+        let failed = sqlx::query::<DB>(
+            "UPDATE romeka_media_derivative SET state = 'failed', reason = ?, finished = ?
+             WHERE state = 'running' AND attempts >= ?",
+        )
+        .bind(reason.to_string())
+        .bind(time::now())
+        .bind(i64::from(attempts))
+        .execute(self.pool)
+        .await?;
+        let queued = sqlx::query::<DB>(
+            "UPDATE romeka_media_derivative
+             SET state = 'pending', progress = NULL, started = NULL
+             WHERE state = 'running'",
+        )
+        .execute(self.pool)
+        .await?;
+        Ok(DB::rows_affected(&failed) + DB::rows_affected(&queued))
+    }
+
     /// Put a running row back in the queue, as a worker that stopped a long
     /// derivative does: nothing it wrote is kept and the next worker starts
     /// again. `false` when the row was not running.

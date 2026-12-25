@@ -392,11 +392,14 @@ keeps nothing for a caller who may not read jobs, the same as for a check that d
 `Cache-Control: no-store`. `crates/omeka-cli/tests/fixity.rs` holds each count against its list.
 
 A check whose process died would stand for a running check for good. `POST /api/romeka/fixity`
-first ends as `error` every check whose recorded process is gone (`omeka_api::dead_jobs`), with a
-log line that names the pid, so the start begins a new check. The derivative queue does the same
-before it reads its one-worker cap, and `romeka serve` does it for every job as it starts
-(`settle_dead_jobs`), where it also ends the `starting` jobs a stopped server's queue still held.
-Only Linux's `/proc` answers whether a pid lives; elsewhere a job is taken to be alive.
+first ends as `error` every check that is dead (`omeka_api::dead_jobs`), with a log line that names
+its pid, so the start begins a new check. The derivative queue does the same before it reads its
+one-worker cap, and `romeka serve` does it for every job as it starts (`settle_dead_jobs`), where it
+also ends the `starting` jobs a stopped server's queue still held. A check and a derivative worker
+hold a lock beside the SQLite database while they run, and a free lock means that none is alive. An
+import and a bulk change are judged by their heartbeat. Every other job, and every one of the first
+two on MySQL and MariaDB, is judged by its pid: only Linux's `/proc` answers whether that lives, for
+the container it is in; elsewhere a job is taken to be alive.
 
 ## Items CSV
 
