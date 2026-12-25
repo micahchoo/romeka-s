@@ -46,7 +46,7 @@ pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
     let sort = ResourceSort::read(api, params).await?;
     let filter = item_filter(params);
     let search = item_search(api, params).await?;
-    let (total, page) = if window::eligible(&filter, &search, &sort, &limit) {
+    let (total, page) = if window::eligible(&search, &sort, &limit) {
         let read = window::read(api, &filter, &search, &sort, &limit).await?;
         (read.total, read.rows)
     } else {

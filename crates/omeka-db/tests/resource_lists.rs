@@ -11,8 +11,8 @@ mod import_db;
 use import_db::on_both;
 use omeka_db::ids::{ItemId, UserId};
 use omeka_db::repos::{
-    ItemFilter, ItemRepo, ItemSetRepo, ItemWindow, Joiner, MatchKind, MediaFilter, MediaRepo,
-    MediaVisibility, QueryFilter, ResourceRepo, SiteRepo, UserRepo, ValueQuery,
+    ItemFilter, ItemRepo, ItemSetRepo, ItemWindow, Joiner, ListOrder, MatchKind, MediaFilter,
+    MediaRepo, MediaVisibility, QueryFilter, ResourceRepo, SiteRepo, UserRepo, ValueQuery,
 };
 use omeka_db::rows::{
     NewItem, NewItemSet, NewMedia, NewResource, NewSite, NewSitePage, NewUser, resource_type,
@@ -147,7 +147,10 @@ on_both!(a_window_renders_the_id_list_and_the_item_sets, |pool| {
     assert_eq!((page.total, ids(&page)), (2, vec![made[0], made[3]]));
 
     let in_sets = ItemWindow {
-        item_set_ids: vec![set.id(), other.id()],
+        query: QueryFilter {
+            item_set_ids: vec![set.id(), other.id()],
+            ..QueryFilter::default()
+        },
         ..ItemWindow::default()
     };
     let page = items.window(&in_sets, 10, 0).await.unwrap();
@@ -155,7 +158,10 @@ on_both!(a_window_renders_the_id_list_and_the_item_sets, |pool| {
 
     let both = ItemWindow {
         ids: Some(vec![made[1].0 as i64, made[2].0 as i64]),
-        item_set_ids: vec![set.id()],
+        query: QueryFilter {
+            item_set_ids: vec![set.id()],
+            ..QueryFilter::default()
+        },
         ..ItemWindow::default()
     };
     let page = items.window(&both, 10, 0).await.unwrap();
@@ -185,6 +191,67 @@ on_both!(a_window_renders_the_id_list_and_the_item_sets, |pool| {
     };
     let page = items.window(&none_listed, 10, 0).await.unwrap();
     assert_eq!(page.total, 0, "an empty id list matches no item");
+});
+
+on_both!(an_item_window_orders_by_a_date_then_the_id, |pool| {
+    let items = ItemRepo::<Db>::new(pool);
+    let mut made = Vec::new();
+    for (created, modified) in [
+        ("2026-01-02 00:00:00", Some("2026-02-01 00:00:00")),
+        ("2026-01-01 00:00:00", None),
+        ("2026-01-02 00:00:00", Some("2026-02-01 00:00:00")),
+        ("2026-01-01 00:00:00", None),
+    ] {
+        let id = items.create(&NewItem::default()).await.unwrap().id();
+        sqlx::query("UPDATE resource SET created = ?, modified = ? WHERE id = ?")
+            .bind(created)
+            .bind(modified)
+            .bind(id.0 as i64)
+            .execute(pool)
+            .await
+            .unwrap();
+        made.push(id);
+    }
+    let mut expected = [made[1], made[3], made[0], made[2]];
+    for descending in [false, true] {
+        for order in [ListOrder::Created, ListOrder::Modified] {
+            let window = ItemWindow {
+                order,
+                descending,
+                ..ItemWindow::default()
+            };
+            let page = items.window(&window, 3, 1).await.unwrap();
+            assert_eq!((page.total, ids(&page)), (4, expected[1..].to_vec()));
+        }
+        expected.reverse();
+    }
+
+    // Property rows joined with `or` must not lift a private item, or one the window does not
+    // name, into the answer.
+    let without_value = |joiner| ValueQuery {
+        property: None,
+        kind: MatchKind::Exists,
+        negated: true,
+        text: String::new(),
+        joiner,
+    };
+    sqlx::query("UPDATE resource SET is_public = ? WHERE id = ?")
+        .bind(false)
+        .bind(made[0].0 as i64)
+        .execute(pool)
+        .await
+        .unwrap();
+    let either = ItemWindow {
+        ids: Some(vec![made[0].0 as i64, made[1].0 as i64]),
+        query: QueryFilter {
+            value: vec![without_value(Joiner::And), without_value(Joiner::Or)],
+            ..QueryFilter::default()
+        },
+        visibility: MediaVisibility::Actor(None),
+        ..ItemWindow::default()
+    };
+    let page = items.window(&either, 10, 0).await.unwrap();
+    assert_eq!((page.total, ids(&page)), (1, vec![made[1]]));
 });
 
 on_both!(a_media_window_reads_one_page_and_the_filter_total, |pool| {

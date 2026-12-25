@@ -23,7 +23,8 @@ use omeka_api::jsonld::BaseUrl;
 use omeka_api::read::catalog::Catalog;
 use omeka_api::read::params::Params;
 use omeka_api::read::query::{
-    Reach, SearchQuery, id_matches, item_filter, item_set_filter, media_filter, reach,
+    Reach, SearchQuery, id_matches, item_filter, item_set_filter, media_filter, media_visibility,
+    reach,
 };
 use omeka_core::ids::{BlockId, ItemId, MediaId, PageId, ResourceId, SiteId};
 use omeka_core::resource::{Media, ResourceKind, Timestamp};
@@ -36,10 +37,10 @@ use omeka_db::DbError;
 use omeka_db::DbPool;
 use omeka_db::ids as db;
 use omeka_db::repos::{
-    AssetRepo, ClassRepo, FulltextRepo, ItemRepo, ItemSetRepo, MediaAnnotationRepo,
-    MediaDerivativeRepo, MediaExtentRepo, MediaFilter, MediaRepo, MediaVisibility, Paging,
-    RelationRepo, ResourceRepo, SiteBlockAttachmentRepo, SiteFilter, SiteRepo, TemplateRepo,
-    ValueRepo, compare_opt_text_ci, compare_text_ci,
+    AssetRepo, ClassRepo, FulltextRepo, ItemRepo, ItemSetRepo, ItemWindow, ListOrder,
+    MediaAnnotationRepo, MediaDerivativeRepo, MediaExtentRepo, MediaFilter, MediaRepo,
+    MediaVisibility, Paging, RelationRepo, ResourceRepo, SiteBlockAttachmentRepo, SiteFilter,
+    SiteRepo, TemplateRepo, ValueRepo, compare_opt_text_ci, compare_text_ci,
 };
 use omeka_db::rows::{
     AssetRow, DerivativeKind, DerivativeState, ItemRow, ItemSetRow, MediaRow, ResourceRow,
@@ -1373,22 +1374,9 @@ impl<'a> Loader<'a> {
         kind: ResourceKind,
         query: &BrowseQuery,
     ) -> Result<ResourcePage, DbError> {
-        let filtered = self.filtered(kind, &query.query).await?;
-        let mut rows = filtered.rows;
-        let order = match &query.sort {
-            Some(sort) => Some(self.order(sort).await?),
-            None => None,
-        };
-        order_rows(
-            &mut rows,
-            order.as_ref(),
-            filtered.ranks.as_ref(),
-            filtered.sort_by_default,
-        );
-        let total = rows.len();
-        if let Some(limit) = query.limit {
-            rows.truncate(limit);
-        }
+        let (rows, total) = self
+            .page(kind, &query.query, query.sort.as_ref(), 0, query.limit)
+            .await?;
         self.learn_page_titles(&rows).await?;
         let items = item_ids(&rows);
         let mut item_sets = if items.is_empty() {
@@ -1405,6 +1393,83 @@ impl<'a> Loader<'a> {
             resources.push(view);
         }
         Ok(ResourcePage { resources, total })
+    }
+
+    /// One window of the rows a query selects, ordered, and how many the query selects. No `limit`
+    /// reads every row after `skip`.
+    async fn page(
+        &self,
+        kind: ResourceKind,
+        query: &[(String, String)],
+        sort: Option<&(String, String)>,
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<(Vec<LoadedRow>, usize), DbError> {
+        let order = match sort {
+            Some(sort) => Some(self.order(sort).await?),
+            None => None,
+        };
+        let cut = self
+            .item_window(kind, query, order.as_ref(), skip, limit)
+            .await?;
+        if let Some(page) = cut {
+            return Ok(page);
+        }
+        let Filtered {
+            mut rows,
+            ranks,
+            sort_by_default,
+        } = self.filtered(kind, query).await?;
+        if matches!(order.as_ref().map(|order| &order.key), Some(SortKey::Title)) {
+            // A private title must not decide a row's place.
+            self.show_public_titles(rows.iter_mut().map(LoadedRow::resource_mut))
+                .await?;
+        }
+        order_rows(&mut rows, order.as_ref(), ranks.as_ref(), sort_by_default);
+        let total = rows.len();
+        let limit = limit.unwrap_or(usize::MAX);
+        Ok((rows.into_iter().skip(skip).take(limit).collect(), total))
+    }
+
+    /// [`Self::page`] cut by the database, `None` when it cannot order or filter this one:
+    /// `omeka_api`'s item list draws the same line (`read::window`).
+    async fn item_window(
+        &self,
+        kind: ResourceKind,
+        query: &[(String, String)],
+        order: Option<&Order>,
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<Option<(Vec<LoadedRow>, usize)>, DbError> {
+        let list_order = match order.map(|order| &order.key) {
+            None | Some(SortKey::Id) => ListOrder::Id,
+            Some(SortKey::Created) => ListOrder::Created,
+            Some(SortKey::Modified) => ListOrder::Modified,
+            Some(SortKey::Title | SortKey::Property(_)) => return Ok(None),
+        };
+        let bounds = (limit.map(i64::try_from), i64::try_from(skip));
+        let (Some(Ok(limit)), Ok(skip)) = bounds else {
+            return Ok(None);
+        };
+        let params = Params::from_decoded(query.to_vec());
+        let search = SearchQuery::parse(&params, self.catalog, MediaVisibility::Actor(None));
+        if kind != ResourceKind::Item || !search.fits_item_window() {
+            return Ok(None);
+        }
+        let window = ItemWindow {
+            ids: search.ids,
+            filter: item_filter(&params),
+            query: search.filter,
+            // `ResourceVisibilityFilter`, as in [`Self::filtered`].
+            visibility: media_visibility(self.access.actor),
+            order: list_order,
+            descending: order.is_some_and(|order| order.descending),
+        };
+        let page = with_db!(self.pool, |db| ItemRepo::new(db)
+            .window(&window, limit, skip)
+            .await)?;
+        let rows = page.rows.into_iter().map(LoadedRow::Item).collect();
+        Ok(Some((rows, usize::try_from(page.total).unwrap_or(0))))
     }
 
     /// The public rows of one kind that a query selects.
@@ -1484,16 +1549,13 @@ impl<'a> Loader<'a> {
             })
             .filter(|row| id_matches(&search.ids, row.resource().id.0))
             .collect();
-        let mut rows: Vec<LoadedRow> = match &ranks {
+        let rows: Vec<LoadedRow> = match &ranks {
             Some(ranks) => rows
                 .into_iter()
                 .filter(|row| ranks.contains_key(&row.resource().id.0))
                 .collect(),
             None => rows,
         };
-        // Every row gets its public title before the sort reads it.
-        self.show_public_titles(rows.iter_mut().map(LoadedRow::resource_mut))
-            .await?;
         Ok(Filtered {
             rows,
             ranks,
@@ -1519,13 +1581,10 @@ impl<'a> Loader<'a> {
             // `Site\MediaController` has no browse action.
             ResourceKind::Media => return Err(SiteError::NotFound),
         };
-        let rows = self.selected_rows(kind, query, scope).await?;
-        let total = rows.len();
-        let rows: Vec<LoadedRow> = rows
-            .into_iter()
-            .skip(page.saturating_sub(1).saturating_mul(per_page))
-            .take(per_page)
-            .collect();
+        let skip = page.saturating_sub(1).saturating_mul(per_page);
+        let (rows, total) = self
+            .selected_page(kind, query, scope, skip, per_page)
+            .await?;
         self.learn_page_titles(&rows).await?;
         let mut resources = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -1542,14 +1601,16 @@ impl<'a> Loader<'a> {
         })
     }
 
-    /// The ordered rows a browse or a search section selects, with the scope's
-    /// site filter on the query.
-    async fn selected_rows(
+    /// One window of the ordered rows a browse or a search section selects, with
+    /// the scope's site filter on the query, and how many it selects.
+    async fn selected_page(
         &self,
         kind: ResourceKind,
         query: &[(String, String)],
         scope: BrowseScope,
-    ) -> Result<Vec<LoadedRow>, SiteError> {
+        skip: usize,
+        limit: usize,
+    ) -> Result<(Vec<LoadedRow>, usize), SiteError> {
         let mut effective = query.to_vec();
         match scope {
             BrowseScope::Site => {
@@ -1572,17 +1633,16 @@ impl<'a> Loader<'a> {
                 }
             }
         }
-        let filtered = self.filtered(kind, &effective).await?;
-        let mut rows = filtered.rows;
-        if filtered.ranks.is_some() && filtered.sort_by_default {
-            // `Module::searchFulltext` replaces the sort with relevance.
-            order_rows(&mut rows, None, filtered.ranks.as_ref(), true);
-        } else {
-            let sort = self.effective_sort(kind, &effective);
-            let order = self.order(&sort).await?;
-            order_rows(&mut rows, Some(&order), None, false);
-        }
-        Ok(rows)
+        let params = Params::from_decoded(effective.clone());
+        let fulltext = params
+            .get("fulltext_search")
+            .is_some_and(|needle| !needle.trim().is_empty());
+        // `Module::searchFulltext` replaces the default sort with relevance.
+        let sort = (!(fulltext && params.sort_by_is_default()))
+            .then(|| self.effective_sort(kind, &effective));
+        Ok(self
+            .page(kind, &effective, sort.as_ref(), skip, Some(limit))
+            .await?)
     }
 
     /// The order a `sort_by`/`sort_order` pair names. A property term loads
@@ -1652,17 +1712,16 @@ impl<'a> Loader<'a> {
         limit: usize,
         scope: BrowseScope,
     ) -> Result<(Vec<SearchHit>, usize), SiteError> {
-        let rows = self.selected_rows(kind, query, scope).await?;
-        let total = rows.len();
-        // `skip` comes from the request's `page`, so it can be past the end.
-        let rows = &rows[skip.min(total)..];
-        let rows = &rows[..rows.len().min(limit)];
-        // An item hit prints its own title only, which the selection learned.
-        if kind != ResourceKind::Item {
-            self.learn_page_titles(rows).await?;
+        let (rows, total) = self.selected_page(kind, query, scope, skip, limit).await?;
+        if kind == ResourceKind::Item {
+            // An item hit prints its own title only.
+            self.learn_titles(rows.iter().map(|row| row.resource().id))
+                .await?;
+        } else {
+            self.learn_page_titles(&rows).await?;
         }
         let mut hits = Vec::with_capacity(rows.len());
-        for row in rows {
+        for row in &rows {
             hits.push(self.hit_of(row).await?);
         }
         Ok((hits, total))

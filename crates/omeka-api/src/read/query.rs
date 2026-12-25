@@ -33,6 +33,9 @@ use crate::errors::ApiError;
 /// The most property conditions a search that arrives in a URL may hold.
 pub const MAX_PROPERTY_CONDITIONS: usize = 40;
 
+/// The most ids an item window names. It binds each one twice, and SQLite takes 32,766 parameters.
+const MAX_WINDOW_IDS: usize = 10_000;
+
 /// Whether a request's search holds no more than [`MAX_PROPERTY_CONDITIONS`]. Rows the search
 /// drops (no type, no text) do not count, because a form sends its empty rows too, and neither
 /// does `search`. How the rows are joined makes no difference.
@@ -124,6 +127,19 @@ impl SearchQuery {
     /// Whether the request asked for a fulltext search.
     pub fn has_fulltext(&self) -> bool {
         self.fulltext.is_some()
+    }
+
+    /// Whether the database may cut a page of these items (`ItemRepo::window`). The API's item
+    /// list and the public site's ask this, and read the page in memory when it is not so.
+    ///
+    /// A fulltext search is kept and ordered by its hits, which the item tables do not hold. The
+    /// window renders its filter twice, for the total and for the page: a value search costs more
+    /// than the rows it saves, and a long list of ids needs more parameters than a statement has.
+    pub fn fits_item_window(&self) -> bool {
+        let named = self.ids.as_ref().map_or(0, Vec::len)
+            + self.filter.item_set_ids.len()
+            + self.filter.not_item_set_ids.len();
+        !self.has_fulltext() && self.filter.value.is_empty() && named <= MAX_WINDOW_IDS
     }
 }
 
