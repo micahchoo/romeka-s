@@ -382,7 +382,7 @@ pub enum PurgeScope {
 
 /// What a purge emptied. Each count is of the records whose snapshot and files it removed, a
 /// purge cut short included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Purged {
     /// The runs it claimed.
@@ -391,13 +391,22 @@ pub struct Purged {
     /// Media trashed alone; an item's media count with the item.
     pub media: usize,
     pub item_sets: usize,
+    /// Records left in the trash because one of their files could not be deleted, or their
+    /// snapshot could not be read. The next purge tries them again.
+    #[serde(skip)]
+    pub failed: usize,
+    /// Why the first of them failed.
+    #[serde(skip)]
+    pub first_failure: Option<String>,
 }
 
 /// Empty the trash `scope` names: claim the runs, then delete each item's files (a file already
-/// gone is no error) and its snapshot. A purge cut short goes on at the next one.
+/// gone is no error) and its snapshot. A purge cut short goes on at the next one. A record whose
+/// file the store refuses to delete keeps its snapshot, and the purge goes on with the next
+/// record. It visits each record once, so it ends.
 ///
 /// # Errors
-/// A storage failure or a store that refuses a delete; what was emptied stays emptied.
+/// A storage failure, or a store that does not answer at all; what was emptied stays emptied.
 pub async fn purge(
     pool: &DbPool,
     store: &dyn Store,
@@ -416,15 +425,30 @@ pub async fn purge(
         runs: runs.len(),
         ..Purged::default()
     };
+    let mut after = None;
     loop {
-        let batch = with_db!(pool, |db| BulkRepo::new(db).purged_trash(PURGE_BATCH).await)?;
+        let batch = with_db!(pool, |db| BulkRepo::new(db)
+            .purged_trash(after, PURGE_BATCH)
+            .await)?;
         if batch.is_empty() {
             break;
         }
         for (bulk, item, image) in batch {
-            empty_files(pool, store, &image).await?;
+            after = Some((bulk, item));
+            let emptied = match image {
+                Ok(image) => empty_files(pool, store, &image).await?.map(|()| image.kind),
+                Err(unreadable) => Err(unreadable.to_string()),
+            };
+            let kind = match emptied {
+                Ok(kind) => kind,
+                Err(reason) => {
+                    purged.failed += 1;
+                    purged.first_failure.get_or_insert(reason);
+                    continue;
+                }
+            };
             with_db!(pool, |db| BulkRepo::new(db).clear_trash(bulk, item).await)?;
-            *match image.kind {
+            *match kind {
                 TrashKind::Item => &mut purged.items,
                 TrashKind::Media => &mut purged.media,
                 TrashKind::ItemSet => &mut purged.item_sets,
@@ -435,12 +459,16 @@ pub async fn purge(
 }
 
 /// Delete a record's files from the trash, and from their own paths when no media holds them:
-/// a delete cut short before its files moved left them there.
+/// a delete cut short before its files moved left them there. The inner error is why the store
+/// refused one file, at which the record's turn ends.
+///
+/// # Errors
+/// A storage failure. A store that does not answer: every other record would wait for it too.
 async fn empty_files(
     pool: &DbPool,
     store: &dyn Store,
     image: &TrashImage,
-) -> Result<(), BulkError> {
+) -> Result<Result<(), String>, BulkError> {
     for media in image.media_files() {
         let in_use = with_db!(pool, |db| BulkRepo::new(db)
             .storage_in_use(&media.storage_id)
@@ -452,21 +480,25 @@ async fn empty_files(
             media.has_thumbnails,
         );
         for path in paths {
-            store
-                .delete(&trash_path(&path))
-                .map_err(ApiError::internal)?;
-            if !in_use {
-                store.delete(&path).map_err(ApiError::internal)?;
+            let mut deleted = store.delete(&trash_path(&path));
+            if !in_use && deleted.is_ok() {
+                deleted = store.delete(&path);
+            }
+            if let Err(refused) = deleted {
+                store
+                    .exists(&trash_path("original"))
+                    .map_err(ApiError::internal)?;
+                return Ok(Err(refused.to_string()));
             }
         }
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// `POST /api/romeka/bulk/trash/purge`: an administrator empties every trash at rest now.
 ///
 /// # Errors
-/// 403 for any other caller; a storage failure.
+/// 403 for any other caller; a storage failure; records it had to leave, after it emptied the rest.
 pub async fn empty_trash(api: &Api<'_>) -> Result<Purged, BulkError> {
     if !api.actor().is_admin() {
         return Err(BulkError::Api(ApiError::PermissionDenied {
@@ -476,5 +508,13 @@ pub async fn empty_trash(api: &Api<'_>) -> Result<Purged, BulkError> {
     let store = api
         .store()
         .ok_or_else(|| ApiError::internal("the trash cannot be emptied without a file store"))?;
-    purge(api.pool(), store.as_ref(), PurgeScope::All).await
+    let purged = purge(api.pool(), store.as_ref(), PurgeScope::All).await?;
+    match &purged.first_failure {
+        Some(reason) => Err(ApiError::internal(format!(
+            "records the purge had to leave in the trash: {}. The first reason: {reason}",
+            purged.failed
+        ))
+        .into()),
+        None => Ok(purged),
+    }
 }

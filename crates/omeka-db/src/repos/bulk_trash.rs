@@ -273,28 +273,35 @@ where
         Ok(claimed)
     }
 
-    /// Up to `limit` targets of purged runs that still hold a snapshot.
+    /// Up to `limit` targets of purged runs that still hold a snapshot, in order, after the target
+    /// `after` names. A snapshot that cannot be read is an error of its own, so the caller can
+    /// leave that target and go on.
     pub async fn purged_trash(
         &self,
+        after: Option<(BulkId, ItemId)>,
         limit: i64,
-    ) -> Result<Vec<(BulkId, ItemId, TrashImage)>, DbError> {
+    ) -> Result<Vec<(BulkId, ItemId, Result<TrashImage, DbError>)>, DbError> {
+        let (run, item) = after.unwrap_or((BulkId(0), ItemId(0)));
         let rows = sqlx::query(
             "SELECT t.bulk_id, t.item_id, t.image FROM romeka_bulk_target t
              JOIN romeka_bulk b ON b.id = t.bulk_id
              WHERE b.kind = 'delete' AND b.purged IS NOT NULL AND t.image IS NOT NULL
                AND t.state IN ('done', 'kept')
+               AND (t.bulk_id > ? OR (t.bulk_id = ? AND t.item_id > ?))
              ORDER BY t.bulk_id, t.item_id LIMIT ?",
         )
+        .bind(bind_id(run))
+        .bind(bind_id(run))
+        .bind(bind_id(item))
         .bind(limit)
         .fetch_all(self.pool)
         .await?;
         rows.iter()
             .map(|row| {
-                let image = DB::json(row, "image")?;
                 Ok((
                     DB::id(row, "bulk_id")?,
                     DB::id(row, "item_id")?,
-                    TrashImage::from_json(&image)?,
+                    DB::json(row, "image").and_then(|image| TrashImage::from_json(&image)),
                 ))
             })
             .collect()
