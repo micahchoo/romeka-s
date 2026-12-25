@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{NaiveDateTime, TimeDelta};
-use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
+use sqlx::{Arguments, ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::{DEAD_AFTER, Presence, Statement, bind_id, insert_id, json_text, new_id};
 use crate::DbError;
@@ -21,6 +21,7 @@ use crate::rows::{
     NewBulk, TargetCounts, TargetState,
 };
 use crate::time;
+use crate::yielding::execute_or_skip;
 
 /// Rows per insert or `IN (...)` list.
 const CHUNK: usize = 500;
@@ -285,7 +286,7 @@ where
     /// worker leaves. Each move is guarded by the heartbeat it judged, so a worker that beats in
     /// between keeps its run. Answers the runs it moved. Delete each preview older than
     /// [`PREVIEW_LASTS`] with its targets too: no run can start from it, and each preview keeps
-    /// a target row per item it selected.
+    /// a target row per item it selected. On SQLite they stay while another writer holds the lock.
     pub async fn settle_dead(&self) -> Result<Vec<BulkId>, DbError> {
         let now = time::now();
         self.delete_expired(now - PREVIEW_LASTS).await?;
@@ -326,19 +327,19 @@ where
 
     async fn delete_expired(&self, before: NaiveDateTime) -> Result<(), DbError> {
         let before = time::format(before);
-        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        sqlx::query(
-            "DELETE FROM romeka_bulk_target WHERE bulk_id IN
-             (SELECT id FROM romeka_bulk WHERE status = 'previewed' AND created < ?)",
+        // Each read of a run comes here, and a delete of nothing takes SQLite's lock too.
+        let expired = sqlx::query(
+            "SELECT id FROM romeka_bulk WHERE status = 'previewed' AND created < ? LIMIT 1",
         )
         .bind(&before)
-        .execute(&mut *tx)
+        .fetch_optional(self.pool)
         .await?;
-        sqlx::query("DELETE FROM romeka_bulk WHERE status = 'previewed' AND created < ?")
-            .bind(&before)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
+        if expired.is_none() {
+            return Ok(());
+        }
+        // The targets go with the run (`ON DELETE CASCADE`).
+        let sql = "DELETE FROM romeka_bulk WHERE status = 'previewed' AND created < ?";
+        execute_or_skip(self.pool, sql, |values| values.add(before)).await?;
         Ok(())
     }
 

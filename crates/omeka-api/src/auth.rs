@@ -23,6 +23,9 @@
 pub const KEY_IDENTITY_PARAM: &str = "key_identity";
 pub const KEY_CREDENTIAL_PARAM: &str = "key_credential";
 
+/// Seconds between two writes of a key's last use.
+const KEY_USE_EVERY_SECS: i64 = 60;
+
 /// `ApiKey::STRING_LENGTH`.
 pub const API_KEY_LENGTH: usize = 32;
 
@@ -292,11 +295,18 @@ where
     ) {
         return Ok(Actor::anonymous());
     }
-    // `KeyAdapter` records the use; the caller's address is not threaded
+    // `KeyAdapter` records each use; here one a minute, because each write takes SQLite's one
+    // lock. A time ahead of the clock is written over. The caller's address is not threaded
     // through this layer, so only the timestamp moves.
-    let _ = with_db!(pool, |db| ApiKeyRepo::new(db)
-        .touch(credentials.identity(), None, None)
-        .await);
+    let now = chrono::Utc::now().naive_utc();
+    let recorded = key
+        .last_accessed
+        .is_some_and(|last| (0..KEY_USE_EVERY_SECS).contains(&(now - last).num_seconds()));
+    if !recorded {
+        let _ = with_db!(pool, |db| ApiKeyRepo::new(db)
+            .touch(credentials.identity(), None, Some(now))
+            .await);
+    }
     Ok(Actor::new(owner.id, owner.role))
 }
 

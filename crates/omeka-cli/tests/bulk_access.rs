@@ -409,3 +409,79 @@ async fn an_expired_preview_is_deleted_with_its_targets() {
             .unwrap();
     assert_eq!(targets, 0);
 }
+
+/// Another writer holds the one write lock for longer than a request waits for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_is_read_while_another_writer_holds_the_lock() {
+    let site = site().await;
+    item(&site, "Letter to Anna", &[]).await;
+    let id = preview(
+        &site,
+        json!({ "search": "Letter" }),
+        json!({ "kind": "edit", "isPublic": false }),
+    )
+    .await["id"]
+        .as_u64()
+        .unwrap();
+    let writer = site.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+
+    let (one, run) = admin(&site, "GET", &format!("/api/romeka/bulk/{id}"), None).await;
+    let (all, runs) = admin(&site, "GET", "/api/romeka/bulk", None).await;
+
+    writer.rollback().await.unwrap();
+    assert_eq!((one, &run["status"]), (200, &json!("previewed")), "{run}");
+    assert_eq!((all, &runs[0]["id"]), (200, &json!(id)), "{runs}");
+}
+
+/// Reading the list deletes the expired previews and nothing else: a run that was started keeps
+/// its row and its targets however old it is, and so does a fresh preview.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_drops_expired_previews_and_keeps_every_other_run() {
+    let site = site().await;
+    item(&site, "Letter to Anna", &[]).await;
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let previewed = preview(
+            &site,
+            json!({ "search": "Letter" }),
+            json!({ "kind": "edit", "isPublic": false }),
+        )
+        .await;
+        ids.push(previewed["id"].as_u64().unwrap());
+    }
+    let [ran, expired, fresh] = ids[..] else {
+        panic!("three previews")
+    };
+    let (status, started) =
+        admin(&site, "POST", &format!("/api/romeka/bulk/{ran}/run"), None).await;
+    assert_eq!(status, 200, "{started}");
+    settled(&site, ran).await;
+    sqlx::query("UPDATE romeka_bulk SET created = '2000-01-01 00:00:00' WHERE id IN (?, ?)")
+        .bind(ran as i64)
+        .bind(expired as i64)
+        .execute(&site.pool)
+        .await
+        .unwrap();
+
+    let ((first, runs), (second, again)) = tokio::join!(
+        admin(&site, "GET", "/api/romeka/bulk", None),
+        admin(&site, "GET", "/api/romeka/bulk", None)
+    );
+
+    assert_eq!((first, second), (200, 200), "{runs} {again}");
+    for runs in [runs, again] {
+        let shown: Vec<_> = runs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|run| &run["id"])
+            .collect();
+        assert_eq!(shown, [&json!(fresh), &json!(ran)]);
+    }
+    let targets: Vec<i64> =
+        sqlx::query_scalar("SELECT bulk_id FROM romeka_bulk_target ORDER BY bulk_id")
+            .fetch_all(&site.pool)
+            .await
+            .unwrap();
+    assert_eq!(targets, [ran as i64, fresh as i64]);
+}

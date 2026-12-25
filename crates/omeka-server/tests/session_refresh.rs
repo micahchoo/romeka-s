@@ -16,11 +16,11 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::http::header::{COOKIE, ORIGIN};
 use omeka_api::session::{COOKIE_NAME, SessionStore, unix_now};
-use omeka_db::repos::{SessionRepo, UserRepo};
+use omeka_db::repos::{ApiKeyRepo, SessionRepo, UserRepo};
 use omeka_db::rows::NewUser;
 use omeka_db::{DbPool, with_db};
 
-use common::{engine, get_cookie, router, send};
+use common::{KEY_IDENTITY, engine, get, get_cookie, router, send};
 
 /// A migrated database that takes more than one connection. The directory lives as long as the test.
 async fn shared_pool() -> (DbPool, tempfile::TempDir) {
@@ -82,7 +82,7 @@ async fn a_signed_in_read_answers_while_another_connection_holds_the_write_lock(
 }
 
 #[tokio::test]
-async fn a_session_revoked_during_a_request_stays_revoked_and_refuses_it() {
+async fn a_session_revoked_during_a_request_stays_revoked() {
     let (pool, _dir) = shared_pool().await;
     let token = session_idle_for(&pool, 600).await;
     let app = router(pool.clone());
@@ -98,15 +98,61 @@ async fn a_session_revoked_during_a_request_stays_revoked_and_refuses_it() {
         let request =
             tokio::spawn(async move { send(app, get_cookie("/api/me", &cookie)).await.status });
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(!request.is_finished(), "the refresh waits for the lock");
-        logout.commit().await.unwrap();
+        // MySQL waits for the row. SQLite cannot see whose lock it is and skips the refresh, so
+        // the request comes before the sign-out, as one on a fresher row does.
+        if engine::is_mysql() {
+            assert!(!request.is_finished(), "the refresh waits for the row");
+            logout.commit().await.unwrap();
+            assert_eq!(request.await.unwrap(), StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(request.await.unwrap(), StatusCode::OK);
+            logout.commit().await.unwrap();
+        }
 
-        assert_eq!(request.await.unwrap(), StatusCode::UNAUTHORIZED);
         assert!(
             SessionRepo::new(db).get(&token).await.unwrap().is_none(),
             "the revoked row is still gone"
         );
+        let cookie = format!("{COOKIE_NAME}={token}");
+        let after = send(router(pool.clone()), get_cookie("/api/me", &cookie)).await;
+        assert_eq!(after.status, StatusCode::UNAUTHORIZED);
     });
+}
+
+#[tokio::test]
+async fn a_key_records_its_use_once_a_minute_and_is_checked_each_time() {
+    let (pool, _dir) = shared_pool().await;
+    common::seed(&pool).await;
+    let users = async || {
+        send(router(pool.clone()), get("/api/users", true))
+            .await
+            .status
+    };
+    let used = async || {
+        with_db!(&pool, |db| ApiKeyRepo::new(db).get(KEY_IDENTITY).await)
+            .unwrap()
+            .unwrap()
+            .last_accessed
+    };
+    assert_eq!(users().await, StatusCode::OK);
+    assert!(used().await.is_some(), "the first use is recorded");
+
+    // Under a minute ago stays; over a minute ago, and ahead of the clock, are written over.
+    let now = chrono::DateTime::from_timestamp(unix_now(), 0)
+        .unwrap()
+        .naive_utc();
+    for (ago, stays) in [(20, true), (90, false), (-3600, false)] {
+        let stored = Some(now - chrono::TimeDelta::seconds(ago));
+        with_db!(&pool, |db| ApiKeyRepo::new(db)
+            .touch(KEY_IDENTITY, None, stored)
+            .await)
+        .unwrap();
+        assert_eq!(users().await, StatusCode::OK);
+        assert_eq!(used().await == stored, stays, "{ago} s ago");
+    }
+
+    with_db!(&pool, |db| ApiKeyRepo::new(db).delete(KEY_IDENTITY).await).unwrap();
+    assert_eq!(users().await, StatusCode::FORBIDDEN);
 }
 
 /// Sign in while a password change is under way: the login has read the old password, and the
@@ -177,8 +223,6 @@ async fn save_own_account_during(
             .execute(&mut *writer)
             .await
             .unwrap();
-        // The cookie and not an API key: a key writes its last use before the save reads the
-        // account, so the save would wait there and read what `other` wrote.
         let mut request = common::json_request("PUT", &format!("/api/users/{id}"), body);
         let headers = request.headers_mut();
         headers.insert(COOKIE, format!("{COOKIE_NAME}={token}").parse().unwrap());
