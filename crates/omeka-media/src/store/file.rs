@@ -174,15 +174,17 @@ impl Store for FileStore {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            // `DirEntry::file_type` does not follow a symlink.
-            let kind = entry.file_type().map_err(io(&entry.path()))?;
-            if !kind.is_file() {
+            // `DirEntry::metadata` does not follow a symlink.
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                // Another request deleted or renamed it since the folder was read.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(io(&entry.path())(error)),
+            };
+            if !meta.is_file() {
                 continue;
             }
-            let modified = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .map_err(io(&entry.path()))?;
+            let modified = meta.modified().map_err(io(&entry.path()))?;
             listed.push(ListedFile {
                 storage_path: format!("{prefix}/{name}"),
                 modified,
@@ -317,5 +319,37 @@ mod tests {
             .collect();
         assert_eq!(listed, ["original/real.jpg"]);
         assert!(store.list("asset").expect("list asset").is_empty());
+    }
+
+    /// Two uploads share one parts folder, so one request lists it while
+    /// another removes its part. The file that went is left out of the list,
+    /// and the list does not fail.
+    #[test]
+    fn list_leaves_out_a_file_deleted_while_it_lists() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = FileStore::new(root.path(), "/files");
+        store.put(b"x", "parts/kept", None).expect("put");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    for at in 0..50 {
+                        store
+                            .put(b"x", &format!("parts/{at}"), None)
+                            .expect("put a part");
+                    }
+                    for at in 0..50 {
+                        store.delete(&format!("parts/{at}")).expect("delete a part");
+                    }
+                }
+            });
+            let lists: Vec<_> = (0..2_000).map(|_| store.list("parts")).collect();
+            done.store(true, Ordering::Relaxed);
+            other.join().expect("the other upload");
+            for listed in lists {
+                let listed = listed.expect("list");
+                assert!(listed.iter().any(|file| file.storage_path == "parts/kept"));
+            }
+        });
     }
 }
