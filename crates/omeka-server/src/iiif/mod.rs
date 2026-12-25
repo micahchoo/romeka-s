@@ -20,6 +20,7 @@
 //! with `Access-Control-Allow-Origin: *`. That shares no private document,
 //! because a cross-origin fetch carries no cookie.
 
+mod decodes;
 mod extent;
 mod image;
 mod manifest;
@@ -42,6 +43,7 @@ use serde_json::Value;
 
 use crate::AppState;
 
+pub(crate) use decodes::Decodes;
 pub(crate) use extent::Extents;
 
 /// The viewer page's policy. Mirador and its starter come from this origin and

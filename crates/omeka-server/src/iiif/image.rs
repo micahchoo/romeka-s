@@ -4,7 +4,8 @@
 //! The pixel work is [`omeka_media::iiif_image`]; this module reads the media
 //! as a visitor may see it, finds its file, and keeps each answer in the store
 //! under `iiif/v2/<storage id>/<request path>`. A second request for the same
-//! path is a read of those bytes, with no decode. The version segment keeps an
+//! path is a read of those bytes, with no decode. [`super::decodes`] shares and
+//! bounds the decodes that the other requests need. The version segment keeps an
 //! answer rendered before the cache learned EXIF orientation and SVG from
 //! outliving the change. A media's answers are not deleted with the media; see
 //! the unit report.
@@ -16,12 +17,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use omeka_db::ids::MediaId;
-use omeka_media::iiif_image::{self, ImageRequest, Plan};
+use omeka_media::iiif_image::{self, Header, ImageRequest};
 use omeka_media::kind::{KindInput, MediaKind};
 use omeka_media::store::Store;
 use serde_json::Value;
 
-use super::manifest::{CanvasMedia, LocalImage, Original, Painting, Size};
+use super::manifest::{CanvasMedia, LocalImage, Original, Painting};
 use crate::AppState;
 
 /// The media type of an Image API 3 `info.json`.
@@ -266,18 +267,18 @@ async fn first_page(state: &AppState, media: &Value) -> Option<Painting> {
     })
 }
 
-/// The stored image behind a media id and its size, as the request's caller
+/// The stored image behind a media id and its header, as the request's caller
 /// may see it.
 async fn visible_image(
     state: &AppState,
     headers: &HeaderMap,
     media: u64,
-) -> Option<(StoredImage, Size)> {
+) -> Option<(StoredImage, Header)> {
     let api = super::visitor_api(state, headers).await?;
     let media = super::read(&api, "media", media).await?;
     let image = StoredImage::of(&media, kind_of(&media), state.store.as_ref())?;
-    let size = state.extents.image(&image.display_path).await?;
-    Some((image, size))
+    let header = state.extents.header(&image.display_path).await?;
+    Some((image, header))
 }
 
 /// `GET /iiif/image/3/<media>/info.json`.
@@ -286,9 +287,10 @@ pub(super) async fn info(
     Path(media): Path<u64>,
     headers: HeaderMap,
 ) -> Response {
-    let Some((image, (width, height))) = visible_image(&state, &headers, media).await else {
+    let Some((image, header)) = visible_image(&state, &headers, media).await else {
         return super::not_found();
     };
+    let (width, height) = header.size;
     let info = iiif_image::info(&service_id(&state, media), width, height);
     answer(INFO_TYPE, image.is_public, Body::from(info.to_string()))
 }
@@ -303,9 +305,10 @@ pub(super) async fn image(
         Ok(request) => request,
         Err(error) => return bad_request(&error.to_string()),
     };
-    let Some((image, (width, height))) = visible_image(&state, &headers, media).await else {
+    let Some((image, header)) = visible_image(&state, &headers, media).await else {
         return super::not_found();
     };
+    let (width, height) = header.size;
     let plan = match request.plan(width, height) {
         Ok(plan) => plan,
         Err(error) => return bad_request(&error.to_string()),
@@ -316,40 +319,45 @@ pub(super) async fn image(
         "iiif/v2/{}/{region}/{size}/{rotation}/{file}",
         image.storage_id
     );
-    let store = Arc::clone(&state.store);
-    let display = image.display_path.clone();
     let format = request.format;
-    let bytes = tokio::task::spawn_blocking(move || {
-        cached_or_rendered(store.as_ref(), &cached, &display, &plan, format)
-    })
-    .await;
+    let bytes = match kept_answer(&state.store, &cached).await {
+        Some(bytes) => Some(bytes),
+        None => {
+            let store = Arc::clone(&state.store);
+            let keep = move |bytes: &[u8]| keep_answer(store.as_ref(), &cached, bytes, format);
+            state
+                .decodes
+                .render(&image.display_path, header.decode_bytes, plan, format, keep)
+                .await
+        }
+    };
     match bytes {
-        Ok(Some(bytes)) => answer(format.media_type(), image.is_public, Body::from(bytes)),
-        _ => crate::empty_internal_error(),
+        Some(bytes) => answer(format.media_type(), image.is_public, Body::from(bytes)),
+        None => crate::empty_internal_error(),
     }
 }
 
-/// The answer stored at `cached`, or a fresh one rendered from the display
-/// file and stored there. A failed write still answers; the next request
-/// renders again.
-fn cached_or_rendered(
-    store: &dyn Store,
-    cached: &str,
-    display: &str,
-    plan: &Plan,
-    format: iiif_image::ImageFormat,
-) -> Option<Vec<u8>> {
-    if store.exists(cached).unwrap_or(false)
-        && let Ok(bytes) = store.read(cached)
-    {
-        return Some(bytes);
-    }
-    let source = iiif_image::decode(&store.read(display).ok()?).ok()?;
-    let bytes = iiif_image::render(&source, plan, format).ok()?;
-    if let Err(error) = store.put(&bytes, cached, Some(format.media_type())) {
+/// The answer stored at `cached`, `None` when it has to be rendered.
+async fn kept_answer(store: &Arc<dyn Store>, cached: &str) -> Option<Vec<u8>> {
+    let store = Arc::clone(store);
+    let cached = cached.to_string();
+    tokio::task::spawn_blocking(move || {
+        store
+            .exists(&cached)
+            .ok()?
+            .then(|| store.read(&cached))?
+            .ok()
+    })
+    .await
+    .ok()?
+}
+
+/// Store an answer at `cached`. After a failed write the next request renders
+/// again.
+fn keep_answer(store: &dyn Store, cached: &str, bytes: &[u8], format: iiif_image::ImageFormat) {
+    if let Err(error) = store.put(bytes, cached, Some(format.media_type())) {
         tracing::warn!(%error, cached, "the IIIF image cache could not keep an answer");
     }
-    Some(bytes)
 }
 
 /// An Image API answer. A public media's answer may sit in any cache for a

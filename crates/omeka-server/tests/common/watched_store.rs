@@ -1,0 +1,64 @@
+//! A local store that tells a test about each read of a whole file.
+
+use std::io::Read;
+use std::ops::Range;
+
+use omeka_media::store::{Access, FileStore, ListedFile, Store, StoreError};
+
+/// Runs `on_read` with the storage path before each [`Store::read`]. It runs on
+/// the reading thread, so it may wait there, or panic.
+pub struct WatchedStore<F> {
+    pub inner: FileStore,
+    pub on_read: F,
+}
+
+impl<F> std::fmt::Debug for WatchedStore<F> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(formatter)
+    }
+}
+
+impl<F: Fn(&str) + Send + Sync> Store for WatchedStore<F> {
+    fn put(&self, bytes: &[u8], path: &str, media_type: Option<&str>) -> Result<(), StoreError> {
+        self.inner.put(bytes, path, media_type)
+    }
+
+    fn put_stream(
+        &self,
+        reader: &mut dyn Read,
+        size_hint: Option<u64>,
+        path: &str,
+        media_type: Option<&str>,
+    ) -> Result<u64, StoreError> {
+        self.inner.put_stream(reader, size_hint, path, media_type)
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, StoreError> {
+        (self.on_read)(path);
+        self.inner.read(path)
+    }
+
+    fn read_range(&self, path: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        self.inner.read_range(path, range)
+    }
+
+    fn delete(&self, path: &str) -> Result<bool, StoreError> {
+        self.inner.delete(path)
+    }
+
+    fn exists(&self, path: &str) -> Result<bool, StoreError> {
+        self.inner.exists(path)
+    }
+
+    fn size(&self, path: &str) -> Result<Option<u64>, StoreError> {
+        self.inner.size(path)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<ListedFile>, StoreError> {
+        self.inner.list(prefix)
+    }
+
+    fn url(&self, path: &str, access: Access) -> String {
+        self.inner.url(path, access)
+    }
+}

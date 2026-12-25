@@ -120,6 +120,8 @@ pub struct AppState {
     pub(crate) import_caches: Arc<Caches>,
     /// The size or duration of each stored media a IIIF document has named.
     pub(crate) extents: Arc<iiif::Extents>,
+    /// The pictures the Image API is decoding or cutting now.
+    pub(crate) decodes: Arc<iiif::Decodes>,
 }
 
 /// What the process supplies beyond the pool and the [`Config`]: the file
@@ -196,6 +198,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
     let base = config.base_url.clone();
     let secure_cookies = base.as_str().starts_with("https://");
     let extents = Arc::new(iiif::Extents::new(pool.clone(), services.store.clone()));
+    let decodes = Arc::new(iiif::Decodes::new(services.store.clone()));
     let state = AppState {
         pool,
         base: base.clone(),
@@ -209,6 +212,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         archive_roots: Arc::new(config.archive_roots.clone()),
         import_caches: Arc::new(Caches::default()),
         extents,
+        decodes,
     };
     let routes = Router::new()
         .route("/health", get(health))
