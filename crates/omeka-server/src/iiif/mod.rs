@@ -25,6 +25,8 @@ mod image;
 mod manifest;
 mod search;
 
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -104,10 +106,8 @@ async fn item_manifest(
         return not_found();
     };
     let mut media = Vec::new();
-    for media_id in member_ids(&item, "o:media") {
-        if let Some(row) = read(&api, "media", media_id).await
-            && let Some(canvas) = image::canvas_media(&state, &row).await
-        {
+    for row in item_media(&api, id, &member_ids(&item, "o:media")).await {
+        if let Some(canvas) = image::canvas_media(&state, &row).await {
             media.push(canvas);
         }
     }
@@ -248,6 +248,36 @@ async fn read(api: &Api<'_>, resource: &str, id: u64) -> Option<Value> {
         return None;
     }
     serde_json::from_str(&answer.body).ok()
+}
+
+/// The representations of an item's media that the caller may see, in the order of `ids`.
+///
+/// One search reads them together. It answers in id order and 25 rows at a time unless told
+/// otherwise, so its rows are mapped by id. An id it does not return is read alone.
+async fn item_media(api: &Api<'_>, item: u64, ids: &[u64]) -> Vec<Value> {
+    let mut found: HashMap<u64, Value> = HashMap::new();
+    if ids.len() > 1 {
+        let params = Params::from_decoded(vec![
+            ("item_id".to_string(), item.to_string()),
+            ("per_page".to_string(), ids.len().to_string()),
+        ]);
+        if let Ok(answer) = api.search("media", &params).await {
+            let rows: Vec<Value> = serde_json::from_str(&answer.body).unwrap_or_default();
+            found.extend(
+                rows.into_iter()
+                    .filter_map(|row| Some((row.get("o:id")?.as_u64()?, row))),
+            );
+        }
+    }
+    let mut media = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = match found.remove(id) {
+            Some(row) => Some(row),
+            None => read(api, "media", *id).await,
+        };
+        media.extend(row);
+    }
+    media
 }
 
 /// The `o:id` of every reference in a list member such as `o:media`.
