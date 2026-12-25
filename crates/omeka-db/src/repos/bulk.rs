@@ -283,8 +283,8 @@ where
     }
 
     /// Move every live run whose heartbeat is older than [`DEAD_AFTER`] to the state a dead
-    /// worker leaves. Each move is guarded by the heartbeat it judged, so a worker that beats in
-    /// between keeps its run. Answers the runs it moved. Delete each preview older than
+    /// worker leaves, and end its job. Each move is guarded by the heartbeat it judged, so a worker
+    /// that beats in between keeps its run. Answers the runs it moved. Delete each preview older than
     /// [`PREVIEW_LASTS`] with its targets too: no run can start from it, and each preview keeps
     /// a target row per item it selected. On SQLite they stay while another writer holds the lock.
     pub async fn settle_dead(&self) -> Result<Vec<BulkId>, DbError> {
@@ -319,10 +319,41 @@ where
             .execute(self.pool)
             .await?;
             if DB::rows_affected(&done) > 0 {
+                if let Some(job) = row.job_id {
+                    self.end_job(job, end, now).await?;
+                }
                 settled.push(row.id);
             }
         }
         Ok(settled)
+    }
+
+    /// End the job of a run whose worker is dead, unless the job has ended.
+    async fn end_job(
+        &self,
+        job: JobId,
+        run: BulkStatus,
+        now: NaiveDateTime,
+    ) -> Result<(), DbError> {
+        let done = sqlx::query(
+            "UPDATE job SET status = 'error', ended = ?, pid = NULL
+             WHERE id = ? AND status IN ('starting', 'in_progress', 'stopping')",
+        )
+        .bind(time::format(now))
+        .bind(bind_id(job))
+        .execute(self.pool)
+        .await?;
+        if DB::rows_affected(&done) > 0 {
+            sqlx::query(DB::append_job_log())
+                .bind(format!(
+                    "The job process stopped: no heartbeat for two minutes. The bulk change is {}.",
+                    run.as_str()
+                ))
+                .bind(bind_id(job))
+                .execute(self.pool)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn delete_expired(&self, before: NaiveDateTime) -> Result<(), DbError> {

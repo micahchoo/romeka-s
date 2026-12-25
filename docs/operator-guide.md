@@ -77,6 +77,12 @@ timeout, write-ahead logging and a five connection pool
 commits live in the `-wal` sidecar until a checkpoint, which is why the backup tool copies through
 the database API rather than the filesystem.
 
+Beside the database are two empty files, `romeka.db-derivatives.lock` and `romeka.db-fixity.lock`.
+The derivative worker and the file check lock them while they run, which is how the server and a
+second container see whether one is alive. Leave them where they are: a process that finds its file
+gone makes another, and then two workers can run at once. They need no backup
+([`../crates/omeka-db/src/worker_lock.rs`](../crates/omeka-db/src/worker_lock.rs)).
+
 The file store is a directory tree, `files` beside the database by default:
 
 ```
@@ -188,6 +194,11 @@ arrived ([`../crates/omeka-media/src/access.rs`](../crates/omeka-media/src/acces
   `romeka_media_derivative` and starts the `Romeka\Job\MediaDerivatives` job, a `romeka job run` child like the import jobs
   below. One worker runs at a time for an install. A transcode stops between progress updates when
   an import starts ([`../crates/omeka-api/src/derivatives.rs`](../crates/omeka-api/src/derivatives.rs)).
+- **After a restart.** A restart, or a kill for want of memory, cuts off the file that is being made.
+  The next start of a worker queues it again: the start of the server, a create, or a pass of the
+  office worker, which comes at least every hour. A file cut off in 3 runs is marked failed, with the
+  reason, and Retry on its media page starts it again. A file check that was cut off is ended as
+  `error` at the next start of the server or of a check.
 - **The tools.** The worker runs `ffmpeg`, `ffprobe`, `pdftoppm`, `exiftool`, `vips` and `soffice`
   when the install has them. When a tool is absent, the media's row says so, as in
   `needs soffice, not installed`, and the media keeps its card. The tools each image carries are in
@@ -200,12 +211,19 @@ arrived ([`../crates/omeka-media/src/access.rs`](../crates/omeka-media/src/acces
 - **The office worker.** The server image has no LibreOffice. `deploy/compose.office.yaml` adds an
   `office-worker` service from the `office-tools` image, which has LibreOffice, `vips`, `libraw`
   and `ghostscript`. It runs `romeka media derivatives --retry` against the same database and store
-  every `ROMEKA_OFFICE_INTERVAL_SECS` (3600 by default). Two workers can share one queue: each claims
-  a row with a conditional `UPDATE`, and only the rows whose tools it has.
+  every `ROMEKA_OFFICE_INTERVAL_SECS` (3600 by default). The two containers share one queue and one
+  lock, so one of them works at a time, and each takes only the rows whose tools it has. Update the
+  server image and the office image together: a version before this lock does not hold it, so the
+  other container takes its live worker for a dead one and makes the same file twice.
 
 ```
 cd deploy && docker compose -f compose.yaml -f compose.office.yaml up -d
 ```
+
+The lock is a file beside a SQLite database. On MySQL and MariaDB there is none, and a worker is
+known by its process id only, as before. There a file cut off by a restart stays "being made", a dead
+job can block the next one while another process has its number, and a worker in another container
+can be taken for a dead one.
 
 ## Jobs and the archive import
 
@@ -275,7 +293,9 @@ These rules hold for every import job.
   `running` or `undoing`. The job writes a heartbeat every 10 seconds. Two minutes after the last
   heartbeat, the next read of the import records it as `run_failed` or `undo_failed` and its job as
   `error`. The import JSON carries `died`. Another import can start after that. No operator step
-  marks a row by hand.
+  marks a row by hand. A server that starts within those two minutes waits for them too, because the
+  job can run in another container, and then goes on with the import. A server that is stopped in the
+  usual way ends its import first, so the next start goes on with it at once.
 - To finish a stopped or dead import, use **Try again** on the Import page (`POST …/run` again). The
   run skips every record the first try wrote. A `done` import with failures can be run again the same
   way. Or undo it: an undo works from what the run wrote, so it also undoes a run that did not end.
@@ -508,6 +528,7 @@ says what that means for a compatibility claim.
 | The Import page has no folder to choose | `ROMEKA_ARCHIVE_ROOTS` and `ROMEKA_ARCHIVE_ROOT` are unset or empty in the server's environment. Files from the person's computer still work |
 | The admin has no Import link | the signed-in user is not a global or site administrator |
 | An import stays on "Adding" | the job process is still working, or it stopped less than two minutes ago. Reload the page. Two minutes after the last heartbeat the import shows "Stopped before the end" (`run_failed`). Read the job's log on the Jobs page for the cause, then use Try again |
+| A media stays on "Making a playable copy" and the percentage stands still | the worker was cut off. The next start of a worker takes the file up again, at the latest within an hour. On MySQL and MariaDB it stays: see [Media derivatives](#media-derivatives) |
 | A second import answers "busy" | one import or undo works at a time. Wait for it, or stop it |
 | An upload answers 413 or says the import is full | `import_upload_max_file` or `import_upload_max_total` is reached. Raise it with `PATCH /api/settings` |
 | The store holds files no row names (after an import that crashed, or an undo) | run `romeka media sweep -d PATH --store DIR` to list them, then add `--delete` to remove them. It keeps the files of records in the trash, so an undo still works. It skips files younger than 10 minutes and, while an import runs, files stored since that import started. See the `romeka-cli` README |

@@ -5,8 +5,8 @@
 
 use chrono::{Duration, Utc};
 use omeka_db::ids::JobId;
-use omeka_db::repos::JobRepo;
-use omeka_db::rows::NewJob;
+use omeka_db::repos::{ImportRepo, JobRepo};
+use omeka_db::rows::{NewImport, NewJob};
 use sqlx::SqlitePool;
 
 async fn job(pool: &SqlitePool, status: &str, pid: Option<String>, minutes_ago: i64) -> JobId {
@@ -81,4 +81,102 @@ async fn a_restart_ends_the_jobs_that_cannot_finish_and_keeps_the_rest() {
         1,
         "a second run finds nothing left to do"
     );
+}
+
+/// An import or a bulk change proves that it lives with its heartbeat. A server that starts while
+/// one runs in another container, where it cannot see the process, leaves it alone, and ends one
+/// whose heartbeat is old.
+#[tokio::test]
+async fn a_restart_leaves_a_job_whose_heartbeat_is_fresh() {
+    let sqlite = omeka_db::open_memory().await.unwrap();
+    omeka_db::migrate(&sqlite).await.unwrap();
+    let pool = omeka_db::DbPool::from(sqlite.clone());
+    let imports = ImportRepo::new(&sqlite);
+    let jobs = JobRepo::new(&sqlite);
+    let running = async |class: &str, args: serde_json::Value| {
+        jobs.create(&NewJob {
+            owner_id: None,
+            pid: Some("4194305".to_string()),
+            status: Some("in_progress".to_string()),
+            class: class.to_string(),
+            args: Some(args),
+            log: None,
+            started: Some((Utc::now() - Duration::minutes(30)).naive_utc()),
+        })
+        .await
+        .unwrap()
+        .id
+    };
+    let status = async |id| jobs.status(id).await.unwrap().unwrap();
+
+    let draft = imports
+        .create_draft(&NewImport {
+            owner_id: None,
+            sources: serde_json::json!([]),
+            plan: serde_json::json!({}),
+            copied_from: None,
+        })
+        .await
+        .unwrap();
+    imports.start_run(draft.id, draft.revision).await.unwrap();
+    let import = running(
+        "Romeka\\Job\\ImportRun",
+        serde_json::json!({ "importId": draft.id.0 }),
+    )
+    .await;
+    imports.set_job(draft.id, import).await.unwrap();
+    assert!(imports.heartbeat(draft.id, import).await.unwrap());
+    let bulk = running("Romeka\\Job\\BulkRun", serde_json::json!({ "bulkId": 7 })).await;
+    sqlx::query(
+        "INSERT INTO romeka_bulk
+             (id, kind, query, change_json, status, total, job_id, created, heartbeat)
+         VALUES (7, 'edit', '{}', '{}', 'running', 1, ?, datetime('now'), datetime('now'))",
+    )
+    .bind(bulk.0 as i64)
+    .execute(&sqlite)
+    .await
+    .unwrap();
+
+    omeka_server::settle_dead_jobs(&pool).await;
+    omeka_server::settle_bulk_runs(&pool).await;
+    assert_eq!(status(import).await, "in_progress");
+    assert_eq!(status(bulk).await, "in_progress");
+    assert_eq!(imports.settle_dead().await.unwrap(), []);
+
+    for sql in [
+        "UPDATE romeka_import SET summary = json_set(summary, '$.heartbeat', '2000-01-01 00:00:00')",
+        "UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00'",
+    ] {
+        sqlx::query(sql).execute(&sqlite).await.unwrap();
+    }
+    // Whoever reads the runs next, without another restart.
+    omeka_server::settle_bulk_runs(&pool).await;
+    assert_eq!(imports.settle_dead().await.unwrap(), [draft.id]);
+    assert_eq!(status(import).await, "error");
+    assert_eq!(status(bulk).await, "error");
+    let log = jobs.get(bulk).await.unwrap().unwrap().log.unwrap();
+    assert!(log.contains("no heartbeat for two minutes"), "{log}");
+}
+
+/// A run whose process is gone and whose heartbeat is old is ended as the server starts, and so is
+/// a job of an import that has already ended: nothing beats for it any more.
+#[tokio::test]
+async fn a_restart_ends_an_import_job_that_nothing_beats_for() {
+    let pool = omeka_db::open_memory().await.unwrap();
+    omeka_db::migrate(&pool).await.unwrap();
+    let id = JobRepo::new(&pool)
+        .create(&NewJob {
+            owner_id: None,
+            pid: Some("4194305".to_string()),
+            status: Some("in_progress".to_string()),
+            class: "Romeka\\Job\\ImportRun".to_string(),
+            args: Some(serde_json::json!({ "importId": 1 })),
+            log: None,
+            started: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    omeka_server::settle_dead_jobs(&pool.clone().into()).await;
+    assert_eq!(status_and_log(&pool, id).await.0, "error");
 }

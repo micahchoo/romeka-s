@@ -6,15 +6,24 @@
 //! `romeka job run <id>` calls it; the dispatcher starts that command in a new
 //! process so a long job does not hold the caller.
 
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
-use omeka_db::DbPool;
 use omeka_db::ids::JobId;
 use omeka_db::repos::JobRepo;
-use omeka_db::with_db;
+use omeka_db::rows::JobRow;
+use omeka_db::{DbPool, LockAttempt, WorkerLock, with_db};
 
 use super::status::JobStatus;
 use super::{JobContext, JobEnv, JobError, job_for};
+
+/// How often a worker asks again for the lock another worker holds.
+const LOCK_POLL: Duration = Duration::from_millis(100);
+
+/// How long it waits before its log says so. A worker that has just ended its
+/// row frees the lock within moments.
+const LOCK_QUIET: Duration = Duration::from_secs(5);
 
 /// Runs one stored job.
 pub struct Runner<'a> {
@@ -42,12 +51,24 @@ impl<'a> Runner<'a> {
     /// process id, hands the job a context whose `should_stop` polls the row,
     /// then writes `completed`, `stopped` or `error`.
     ///
+    /// A derivative worker and a file check hold their lock from before the row
+    /// says `in_progress` until after it has its ending, so a row that says it
+    /// runs and has no holder is a dead one ([`omeka_api::dead_jobs`]).
+    ///
     /// # Errors
     /// [`JobError::InvalidArgument`] for a missing row or an unknown
     /// `job.class`; the job's own error after the row is marked `error`.
     pub async fn run(&self, id: JobId) -> Result<JobStatus, JobError> {
-        let row = with_db!(self.pool, |db| JobRepo::new(db).get(id).await)?
-            .ok_or_else(|| JobError::InvalidArgument(format!("no job with id {}", id.0)))?;
+        let mut row = self.row(id).await?;
+        let mut _alive = None;
+        if !ended(&row) {
+            _alive = match self.lock(&row).await {
+                Ok(lock) => lock,
+                Err(error) => return Err(self.fail(id, error).await),
+            };
+            // Whoever held the lock may have ended this row meanwhile.
+            row = self.row(id).await?;
+        }
         let stored = row.status.as_deref().and_then(JobStatus::parse);
         if let Some(status) = stored
             && status.is_terminal()
@@ -58,13 +79,7 @@ impl<'a> Runner<'a> {
             Some(job) => job,
             None => {
                 let message = format!("unknown job class \"{}\"", row.class);
-                let _ = with_db!(self.pool, |db| JobRepo::new(db)
-                    .append_log(id, &message)
-                    .await);
-                let _ = with_db!(self.pool, |db| JobRepo::new(db)
-                    .finish(id, JobStatus::Error.as_str())
-                    .await);
-                return Err(JobError::InvalidArgument(message));
+                return Err(self.fail(id, JobError::InvalidArgument(message)).await);
             }
         };
         let args = row.args.clone().unwrap_or(Value::Null);
@@ -95,18 +110,56 @@ impl<'a> Runner<'a> {
                 with_db!(self.pool, |db| JobRepo::new(db).clear_pid(id).await)?;
                 Ok(status)
             }
-            Err(error) => {
-                let _ = with_db!(self.pool, |db| JobRepo::new(db)
-                    .append_log(id, &error.to_string())
-                    .await);
-                let _ = with_db!(self.pool, |db| JobRepo::new(db)
-                    .finish(id, JobStatus::Error.as_str())
-                    .await);
-                let _ = with_db!(self.pool, |db| JobRepo::new(db).clear_pid(id).await);
-                Err(error)
+            Err(error) => Err(self.fail(id, error).await),
+        }
+    }
+
+    async fn row(&self, id: JobId) -> Result<JobRow, JobError> {
+        with_db!(self.pool, |db| JobRepo::new(db).get(id).await)?
+            .ok_or_else(|| JobError::InvalidArgument(format!("no job with id {}", id.0)))
+    }
+
+    /// The lock of a class that runs one job at a time, once its last holder is
+    /// gone. `None` for a class, or a database, that has none.
+    async fn lock(&self, row: &JobRow) -> Result<Option<WorkerLock>, JobError> {
+        let started = Instant::now();
+        let mut told = false;
+        loop {
+            match omeka_api::dead_jobs::worker_lock(self.pool, &row.class)? {
+                LockAttempt::Taken(lock) => return Ok(Some(lock)),
+                LockAttempt::Unsupported => return Ok(None),
+                LockAttempt::Held => {
+                    if !told && started.elapsed() > LOCK_QUIET {
+                        let line = "waiting: another job of this kind still runs.";
+                        with_db!(self.pool, |db| JobRepo::new(db)
+                            .append_log(row.id, line)
+                            .await)?;
+                        told = true;
+                    }
+                    tokio::time::sleep(LOCK_POLL).await;
+                }
             }
         }
     }
+
+    /// End the row `error` with the reason in its log, and hand the error back.
+    async fn fail(&self, id: JobId, error: JobError) -> JobError {
+        let _ = with_db!(self.pool, |db| JobRepo::new(db)
+            .append_log(id, &error.to_string())
+            .await);
+        let _ = with_db!(self.pool, |db| JobRepo::new(db)
+            .finish(id, JobStatus::Error.as_str())
+            .await);
+        let _ = with_db!(self.pool, |db| JobRepo::new(db).clear_pid(id).await);
+        error
+    }
+}
+
+fn ended(row: &JobRow) -> bool {
+    row.status
+        .as_deref()
+        .and_then(JobStatus::parse)
+        .is_some_and(|status| status.is_terminal())
 }
 
 #[cfg(test)]

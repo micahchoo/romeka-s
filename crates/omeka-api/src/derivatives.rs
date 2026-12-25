@@ -21,13 +21,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use omeka_db::DbPool;
 use omeka_db::ids::JobId;
 use omeka_db::repos::{ImportRepo, JobRepo, MediaDerivativeRepo, MediaRepo};
 use omeka_db::rows::{
     DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative, NewJob,
 };
 use omeka_db::with_db;
+use omeka_db::{DbPool, LockAttempt};
 use omeka_media::ThumbnailType;
 use omeka_media::access::{self, Access, AccessTarget, Queue, StoredFile};
 use omeka_media::access_master::{MasterSource, MasterWork, make_master};
@@ -268,7 +268,17 @@ pub async fn retry_access(pool: &DbPool, media: omeka_db::ids::MediaId) -> Resul
     .map_err(db_error)
 }
 
+/// How many runs a file gets whose worker ends each time before the file is done.
+const CUT_OFF_RUNS: u32 = 3;
+
+/// What the media page then says.
+const CUT_OFF: &str = "the server or its worker stopped each time before this file was done";
+
 /// Queue a worker run when rows are waiting and no worker holds the queue.
+///
+/// First it takes back what a dead worker left. Nobody holds the lock then
+/// ([`crate::dead_jobs::worker_lock`]), so its job row is ended and each file it had started waits
+/// again, up to [`CUT_OFF_RUNS`] runs.
 ///
 /// One worker per install is the cap: a still is `ffmpeg` or `pdftoppm` on a file that may be
 /// gigabytes, and the deployment is one box sharing its disk with the import. A composed job is
@@ -281,6 +291,14 @@ pub async fn queue_worker(
     pool: &DbPool,
     owner_id: Option<omeka_db::ids::UserId>,
 ) -> Result<Option<JobId>, omeka_db::DbError> {
+    if let LockAttempt::Taken(_lock) = crate::dead_jobs::worker_lock(pool, DERIVATIVES_JOB)? {
+        with_db!(pool, |db| MediaDerivativeRepo::new(db)
+            .take_back(CUT_OFF_RUNS, CUT_OFF)
+            .await)?;
+    }
+    // The lock is free again before the looks below, and a held one does not end this call: a
+    // create queues its row first, so whoever holds the lock now sees that row in its own looks,
+    // or is a worker whose row has ended, and then a new one has to start.
     let commands = Tools::on_path().derivative_commands();
     if with_db!(pool, |db| MediaDerivativeRepo::new(db)
         .pending(&commands)
@@ -296,14 +314,8 @@ pub async fn queue_worker(
         crate::dead_jobs::Unstarted::Kept,
     )
     .await?;
-    if with_db!(pool, |db| JobRepo::new(db)
-        .active_of_class(DERIVATIVES_JOB)
-        .await)?
-    {
-        return Ok(None);
-    }
     let row = with_db!(pool, |db| JobRepo::new(db)
-        .create(&NewJob {
+        .create_unless_active(&NewJob {
             owner_id,
             pid: None,
             status: Some("starting".to_string()),
@@ -313,7 +325,7 @@ pub async fn queue_worker(
             started: None,
         })
         .await)?;
-    Ok(Some(row.id))
+    Ok(row.map(|row| row.id))
 }
 
 /// The `o-module-romeka:preview` member for one media.
