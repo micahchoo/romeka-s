@@ -22,7 +22,7 @@ use super::bind_id;
 use super::value_visibility::{bind_title_visible_by_set, bind_value_visibility};
 use super::work_filters::WorkFilters;
 use crate::DbError;
-use crate::backend::Backend;
+use crate::backend::{Backend, RowTest};
 use crate::ids::{ItemSetId, PropertyId, SiteId, UserId};
 
 /// How one property row joins the row before it.
@@ -287,6 +287,7 @@ impl QueryFilter {
         for<'x> i64: Encode<'x, DB> + Type<DB>,
         for<'x> String: Encode<'x, DB> + Type<DB>,
     {
+        let mut before = 0;
         for group in self
             .value
             .chunk_by(|_, next| next.joiner != Joiner::AndGroup)
@@ -308,18 +309,33 @@ impl QueryFilter {
                 // NULL` for a row that must not have such a value. `value.resource_id`
                 // is never null, so `NOT IN` keeps every such row. The subquery names
                 // no outer column, so it runs once and not once per resource.
-                statement.push(if row.negated {
+                // A row beside an `or` never becomes a join, so it does not count.
+                let test = if has_or {
+                    RowTest::InSet
+                } else {
+                    before += 1;
+                    DB::row_test(before - 1)
+                };
+                let in_set = if row.negated {
                     "resource.id NOT IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
                 } else {
                     "resource.id IN (SELECT v.resource_id FROM value v WHERE 1 = 1"
-                });
+                };
+                let one_by_one = "(SELECT 1 FROM value v WHERE v.resource_id = resource.id";
+                push_row_test(statement, test, in_set, one_by_one);
                 if let Some(property) = row.property {
                     statement.push(" AND v.property_id = ");
                     statement.bind(bind_id(property))?;
                 }
                 bind_value_visibility(statement, self.visibility, "v")?;
                 push_predicate(statement, row, self.visibility)?;
-                statement.push(")");
+                // The `LIMIT` stops the servers from turning this form into a join too.
+                let one_by_one = if row.negated {
+                    " LIMIT 1) IS NULL"
+                } else {
+                    " LIMIT 1) = 1"
+                };
+                push_row_test(statement, test, ")", one_by_one);
             }
             if has_or {
                 statement.push(")");
@@ -327,6 +343,26 @@ impl QueryFilter {
         }
         Ok(())
     }
+}
+
+/// One half of a property row's subquery, written as `test` says. MySQL runs the text in
+/// `/*!50700 */` and MariaDB the text in `/*M! */`, so the text need not know the server.
+fn push_row_test<DB: Backend>(
+    statement: &mut Statement<'_, DB>,
+    test: RowTest,
+    in_set: &str,
+    one_by_one: &str,
+) {
+    match test {
+        RowTest::InSet => statement.push(in_set),
+        RowTest::OneByOne => statement.push(one_by_one),
+        RowTest::InSetOnMariaDb => statement
+            .push("/*!50700 ")
+            .push(one_by_one)
+            .push(" */ /*M! ")
+            .push(in_set)
+            .push(" */"),
+    };
 }
 
 /// `resource.id` is one of `ids`.
@@ -685,6 +721,56 @@ mod tests {
             sql.matches(") AND resource.id IN").count(),
             1,
             "sql was {sql}"
+        );
+    }
+
+    /// The SQL of forty rows that only ask for a value, every third one negated.
+    fn forty_rows<DB: Backend>(joiner: Joiner) -> String
+    where
+        for<'x> i64: Encode<'x, DB> + Type<DB>,
+        for<'x> String: Encode<'x, DB> + Type<DB>,
+    {
+        let filter = QueryFilter {
+            value: (0..40)
+                .map(|index| ValueQuery {
+                    property: None,
+                    kind: MatchKind::Exists,
+                    negated: index % 3 == 2,
+                    text: String::new(),
+                    joiner,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut statement = Statement::<DB>::new("SELECT 1");
+        filter.push_item(&mut statement).unwrap();
+        statement.sql().to_string()
+    }
+
+    #[test]
+    fn sqlite_writes_every_property_row_as_an_in_subquery() {
+        let sql = forty_rows::<Sqlite>(Joiner::And);
+        assert_eq!(sql.matches("IN (SELECT v.resource_id").count(), 40);
+        assert!(!sql.contains("LIMIT 1"), "sql was {sql}");
+    }
+
+    #[cfg(feature = "mysql")]
+    #[test]
+    fn mysql_and_mariadb_get_no_more_in_subqueries_than_they_plan_quickly() {
+        use sqlx::MySql;
+        for joiner in [Joiner::And, Joiner::AndGroup] {
+            let sql = forty_rows::<MySql>(joiner);
+            assert_eq!(sql.matches("IN (SELECT v.resource_id").count(), 15);
+            assert_eq!(sql.matches("/*M! resource.id ").count(), 10);
+            assert_eq!(sql.matches("/*!50700 (SELECT 1 ").count(), 10);
+            assert_eq!(sql.matches("(SELECT 1 FROM value v").count(), 35);
+            assert_eq!(sql.matches(" LIMIT 1) = 1").count(), 23);
+            assert_eq!(sql.matches(" LIMIT 1) IS NULL").count(), 12);
+        }
+        // Rows beside an `or` never become joins.
+        assert_eq!(
+            forty_rows::<MySql>(Joiner::Or),
+            forty_rows::<Sqlite>(Joiner::Or)
         );
     }
 

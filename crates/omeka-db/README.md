@@ -32,6 +32,7 @@ and never asks which engine it is running on. Those pieces are:
 | replace on a duplicate key | `ON CONFLICT (...) DO UPDATE SET x = excluded.x` | `ON DUPLICATE KEY UPDATE x = VALUES(x)` |
 | quote a reserved name | bare name | backticked (`value`, which MariaDB reserves) |
 | full-text search | `MATCH` on the FTS5 mirror, `bm25` negated | `MATCH ... AGAINST`, score as the server reports it |
+| property rows of one search | `IN (SELECT ...)` for each | `IN (SELECT ...)` for the first five (MariaDB: fifteen), then one lookup for each record |
 | append to a text column | `log \|\| ? \|\| char(10)` | `CONCAT(log, ?, char(10))`, because MySQL reads `\|\|` as OR |
 | consistent database snapshot | `VACUUM INTO ?` | refused with `DbError::Unsupported` |
 

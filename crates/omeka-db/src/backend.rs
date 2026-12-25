@@ -35,6 +35,17 @@ use sqlx::{ColumnIndex, Database, Decode, Row, Type};
 
 use crate::DbError;
 
+/// How a search tests a record against one property row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowTest {
+    /// The record is `IN` the set of records that pass the row.
+    InSet,
+    /// One lookup for each record.
+    OneByOne,
+    /// [`Self::InSet`] on MariaDB and [`Self::OneByOne`] on MySQL, in one text.
+    InSetOnMariaDb,
+}
+
 /// One SQL dialect, as the handful of shapes the repositories cannot share.
 ///
 /// The read methods are required rather than provided so that each one decodes through the
@@ -142,6 +153,12 @@ pub trait Backend: Database {
             Some(raw) => Ok(Some(id_from(raw, column)?)),
             None => Ok(None),
         }
+    }
+
+    /// How a property row of a search is written when `before` rows come before it. Every way finds
+    /// the same records.
+    fn row_test(_before: usize) -> RowTest {
+        RowTest::InSet
     }
 
     /// The `LIKE ... ESCAPE` clause, including its leading space.
@@ -434,6 +451,18 @@ impl Backend for sqlx::Sqlite {
 #[cfg(feature = "mysql")]
 impl Backend for sqlx::MySql {
     const NAME: &'static str = "mysql";
+
+    /// Both servers make a join of each `IN (SELECT ...)` and compare the orders of the joins,
+    /// which takes longer than the search itself when there are many. On MySQL each row past seven
+    /// multiplies that time by about ten. MariaDB is quick up to twenty rows and slower one by one,
+    /// so it changes later.
+    fn row_test(before: usize) -> RowTest {
+        match before {
+            0..5 => RowTest::InSet,
+            5..15 => RowTest::InSetOnMariaDb,
+            _ => RowTest::OneByOne,
+        }
+    }
 
     fn inserted_id(result: &<Self as Database>::QueryResult) -> Result<u64, DbError> {
         Ok(result.last_insert_id())
