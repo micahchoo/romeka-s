@@ -4,9 +4,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Access, ListedFile, Store, StoreError, checked_path};
+use super::{Access, ListedFile, Store, StoreError, checked_path, random_hex};
 
 /// The copy buffer of [`Store::put_stream`]: the most of a stream held at once.
 const STREAM_CHUNK: usize = 256 * 1024;
@@ -49,7 +48,7 @@ impl FileStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(io(parent))?;
         }
-        let temp = temp_sibling(&path);
+        let temp = temp_sibling(&path)?;
         let written = File::create(&temp)
             .and_then(|mut file| write(&mut file))
             .and_then(|written| std::fs::rename(&temp, &path).map(|()| written));
@@ -210,20 +209,20 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> StoreError {
 }
 
 /// A unique temporary path beside `path`, on the same filesystem so the rename
-/// into place is atomic. The process id and a process-local counter keep two
-/// writers for one target from sharing a temporary file.
-fn temp_sibling(path: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
+/// into place is atomic. The name is random because two containers can write to
+/// one store, and their process ids and counters can be equal.
+fn temp_sibling(path: &Path) -> Result<PathBuf, StoreError> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("file");
-    path.with_file_name(format!(".{name}.{}.{serial}.tmp", std::process::id()))
+    Ok(path.with_file_name(format!(".{name}.{}.tmp", random_hex::<8>()?)))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
     use crate::file_render::ThumbnailType;
     use crate::store::{StorePrefix, storage_path};
@@ -269,6 +268,29 @@ mod tests {
             })
             .collect();
         assert_eq!(names, vec!["abc123.jpg".to_string()]);
+    }
+
+    /// Two containers on one store can have the same process id, so a name made from it is not
+    /// unique: a write that took another's temporary file would mix the two files' bytes.
+    #[test]
+    fn a_put_leaves_alone_the_temporary_file_of_a_process_with_the_same_pid() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = FileStore::new(root.path(), "/files");
+        store.put(b"old", "access/film.mp4", None).expect("put");
+        let other = |serial: u32| {
+            root.path().join(format!(
+                "access/.film.mp4.{}.{serial}.tmp",
+                std::process::id()
+            ))
+        };
+        for serial in 0..3_000 {
+            std::fs::write(other(serial), b"half of another copy").expect("another's file");
+        }
+        store.put(b"new", "access/film.mp4", None).expect("put");
+        assert_eq!(store.read("access/film.mp4").expect("read"), b"new");
+        for serial in 0..3_000 {
+            assert!(other(serial).exists(), "{serial} was taken");
+        }
     }
 
     /// A reader that fails part way leaves nothing at the target.

@@ -320,7 +320,12 @@ pub struct ListedFile {
 /// Generate a storage id the way `TempFile::getStorageId` does:
 /// `bin2hex(random_bytes(20))`, 40 lowercase hex characters.
 pub fn new_storage_id() -> Result<String, StoreError> {
-    let mut bytes = [0u8; 20];
+    random_hex::<20>()
+}
+
+/// `N` random bytes as lowercase hex.
+fn random_hex<const N: usize>() -> Result<String, StoreError> {
+    let mut bytes = [0u8; N];
     getrandom::getrandom(&mut bytes).map_err(|error| StoreError::Random(error.to_string()))?;
     Ok(crate::text::hex_encode(&bytes))
 }

@@ -903,12 +903,13 @@ async fn a_starting_import_sends_a_running_copy_back_to_the_queue() {
     };
     assert_eq!(access(media).await.state, DerivativeState::Pending);
 
-    // A partial file from an earlier run must be gone after the stop.
+    // The copy an earlier run made. A stop comes before the new one is stored,
+    // so this is still the copy there is.
     let copy = format!("access/{storage_id}.mp4");
     harness
         .store
-        .put(b"half a copy", &copy, Some("video/mp4"))
-        .expect("a partial copy");
+        .put(b"the old copy", &copy, Some("video/mp4"))
+        .expect("the old copy");
 
     let dir = tempfile::tempdir().expect("tempdir");
     let ffmpeg = dir.path().join("ffmpeg");
@@ -983,9 +984,10 @@ async fn a_starting_import_sends_a_running_copy_back_to_the_queue() {
         DerivativeState::Pending,
         "the row waits for the next worker"
     );
-    assert!(
-        !harness.store.exists(&copy).expect("the store answers"),
-        "the partial copy was removed"
+    assert_eq!(
+        harness.store.read(&copy).expect("the old copy"),
+        b"the old copy",
+        "a stopped run keeps the copy that was there"
     );
 }
 
