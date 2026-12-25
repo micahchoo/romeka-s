@@ -12,6 +12,8 @@ export const knServer: ServerCatalogue = {
   'server.methodNotAllowed': 'ವಿಧಾನವು ಅನುಮತಿಸಲ್ಪಟ್ಟಿಲ್ಲ',
   'server.notFound': 'ಕಂಡುಬಂದಿಲ್ಲ',
   'server.badRequest': 'ಕೆಟ್ಟ ವಿನಂತಿ',
+  'server.tooManyConditions':
+    'ಒಂದು ಹುಡುಕಾಟದಲ್ಲಿ ಗರಿಷ್ಠ {limit} ಗುಣಲಕ್ಷಣ ಷರತ್ತುಗಳು ಇರಬಹುದು. ಕೆಲವನ್ನು ತೆಗೆದು ಮತ್ತೆ ಹುಡುಕಿ.',
   'server.requestTimeout': 'ವಿನಂತಿಯ ಸಮಯ ಮೀರಿದೆ',
   'server.bodyTooLarge': 'ವಿನಂತಿಯ ದೇಹವು ತುಂಬಾ ದೊಡ್ಡದಾಗಿದೆ',
   'server.internalError': 'ಆಂತರಿಕ ಸರ್ವರ್ ದೋಷ',

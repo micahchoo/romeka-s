@@ -61,6 +61,8 @@ pub(crate) enum Outcome {
     File(Response),
     /// A 404 document rendered inside a site that resolved.
     NotFound(String),
+    /// A 400 document rendered inside the site: a search the request may not run.
+    Refused(String),
 }
 
 /// A public route that could not be served.
@@ -112,6 +114,7 @@ fn outcome_response(outcome: Outcome) -> Response {
     match outcome {
         Outcome::Html(html) => html_response(StatusCode::OK, html),
         Outcome::NotFound(html) => html_response(StatusCode::NOT_FOUND, html),
+        Outcome::Refused(html) => html_response(StatusCode::BAD_REQUEST, html),
         Outcome::File(response) => response,
         Outcome::Redirect(location) => match HeaderValue::from_str(&location) {
             Ok(value) => Response::builder()

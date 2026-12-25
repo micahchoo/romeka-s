@@ -12,6 +12,7 @@ export const mlServer: ServerCatalogue = {
   'server.methodNotAllowed': 'രീതി അനുവദനീയമല്ല',
   'server.notFound': 'കണ്ടെത്താനായില്ല',
   'server.badRequest': 'തെറ്റായ അഭ്യർത്ഥന',
+  'server.tooManyConditions': 'ഒരു തിരയലിൽ പരമാവധി {limit} പ്രോപ്പർട്ടി വ്യവസ്ഥകൾ ഉണ്ടാകാം. ചിലത് നീക്കി വീണ്ടും തിരയുക.',
   'server.requestTimeout': 'അഭ്യർത്ഥന സമയപരിധി',
   'server.bodyTooLarge': 'അഭ്യർത്ഥനയുടെ വലിപ്പം കൂടുതലാണ്',
   'server.internalError': 'ആന്തരിക സെർവർ പിശക്',

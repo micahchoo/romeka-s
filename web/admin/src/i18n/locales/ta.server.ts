@@ -12,6 +12,8 @@ export const taServer: ServerCatalogue = {
   'server.methodNotAllowed': 'முறை அனுமதிக்கப்படவில்லை',
   'server.notFound': 'கண்டறியப்படவில்லை',
   'server.badRequest': 'தவறான கோரிக்கை',
+  'server.tooManyConditions':
+    'ஒரு தேடலில் அதிகபட்சம் {limit} பண்பு நிபந்தனைகள் இருக்கலாம். சிலவற்றை அகற்றி மீண்டும் தேடவும்.',
   'server.requestTimeout': 'கோரிக்கை காலாவதி',
   'server.bodyTooLarge': 'கோரிக்கை உடல் மிகப் பெரியது',
   'server.internalError': 'உள் சேவையகப் பிழை',

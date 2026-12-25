@@ -12,6 +12,7 @@ export const mrServer: ServerCatalogue = {
   'server.methodNotAllowed': 'पद्धत अनुमत नाही',
   'server.notFound': 'सापडले नाही',
   'server.badRequest': 'चुकीची विनंती',
+  'server.tooManyConditions': 'एका शोधात जास्तीत जास्त {limit} गुणधर्म अटी असू शकतात. काही काढा आणि पुन्हा शोधा.',
   'server.requestTimeout': 'विनंतीची वेळ संपली',
   'server.bodyTooLarge': 'विनंतीचा आकार खूप मोठा',
   'server.internalError': 'अंतर्गत सर्व्हर त्रुटी',

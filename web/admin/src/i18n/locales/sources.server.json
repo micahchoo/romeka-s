@@ -2,6 +2,7 @@
  "server.methodNotAllowed": "Method Not Allowed",
  "server.notFound": "Not Found",
  "server.badRequest": "Bad Request",
+ "server.tooManyConditions": "A search can have at most {limit} property conditions. Remove some and search again.",
  "server.requestTimeout": "Request Timeout",
  "server.bodyTooLarge": "Request body too large",
  "server.internalError": "Internal Server Error",

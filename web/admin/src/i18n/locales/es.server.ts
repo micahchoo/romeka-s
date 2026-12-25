@@ -14,6 +14,8 @@ export const esServer: ServerCatalogue = {
   'server.methodNotAllowed': 'Método no permitido',
   'server.notFound': 'No encontrado',
   'server.badRequest': 'Solicitud incorrecta',
+  'server.tooManyConditions':
+    'Una búsqueda puede tener como máximo {limit} condiciones de propiedad. Quite algunas y busque de nuevo.',
   'server.requestTimeout': 'Se agotó el tiempo de espera de la solicitud',
   'server.bodyTooLarge': 'El cuerpo de la solicitud es demasiado grande',
   'server.internalError': 'Error interno del servidor',

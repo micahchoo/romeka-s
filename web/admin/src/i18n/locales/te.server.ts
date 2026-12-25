@@ -12,6 +12,8 @@ export const teServer: ServerCatalogue = {
   'server.methodNotAllowed': 'పద్ధతి అనుమతించబడదు',
   'server.notFound': 'కనుగొనబడలేదు',
   'server.badRequest': 'తప్పుడు అభ్యర్థన',
+  'server.tooManyConditions':
+    'ఒక శోధనలో గరిష్టంగా {limit} ప్రాపర్టీ షరతులు ఉండవచ్చు. కొన్నింటిని తీసివేసి మళ్లీ శోధించండి.',
   'server.requestTimeout': 'అభ్యర్థన సమయం ముగిసింది',
   'server.bodyTooLarge': 'అభ్యర్థన బాడీ చాలా పెద్దది',
   'server.internalError': 'అంతర్గత సర్వర్ లోపం',

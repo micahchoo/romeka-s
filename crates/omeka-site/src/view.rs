@@ -641,6 +641,19 @@ impl ErrorView {
         }
     }
 
+    /// The page for a search with more than `limit` property conditions, in the catalogue's locale.
+    #[must_use]
+    pub fn search_too_long(messages: &Messages, limit: usize) -> Self {
+        Self {
+            title: messages.search_too_long.to_string(),
+            message: Some(
+                messages
+                    .search_too_long_message
+                    .replacen("%s", &limit.to_string(), 1),
+            ),
+        }
+    }
+
     /// `view/error/403.phtml`, which prints only the heading unless
     /// `display_errors` is on.
     #[must_use]

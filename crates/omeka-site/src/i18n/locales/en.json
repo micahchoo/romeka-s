@@ -38,6 +38,8 @@
   "linked_caption": "%s with \"%s: %s\"",
   "page_not_found": "Page not found",
   "page_not_found_message": "The page you are trying to view does not exist. Use the back button to return to the last page.",
+  "search_too_long": "This search is too long",
+  "search_too_long_message": "A search can have at most %s conditions. Go back, remove some and search again.",
   "forbidden": "Forbidden",
   "pager_count": "%s results · page %s of %s",
   "no_title_recorded": "No title recorded",

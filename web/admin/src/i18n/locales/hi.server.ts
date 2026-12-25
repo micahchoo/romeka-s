@@ -12,6 +12,7 @@ export const hiServer: ServerCatalogue = {
   'server.methodNotAllowed': 'विधि की अनुमति नहीं है',
   'server.notFound': 'नहीं मिला',
   'server.badRequest': 'खराब अनुरोध',
+  'server.tooManyConditions': 'एक खोज में अधिकतम {limit} प्रॉपर्टी शर्तें हो सकती हैं। कुछ हटाएँ और फिर से खोजें।',
   'server.requestTimeout': 'अनुरोध का समय समाप्त',
   'server.bodyTooLarge': 'अनुरोध का शरीर बहुत बड़ा है',
   'server.internalError': 'आंतरिक सर्वर त्रुटि',
