@@ -33,7 +33,7 @@
 
 mod jp2;
 mod large;
-mod resize;
+pub(crate) mod resize;
 
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;

@@ -724,7 +724,9 @@ writes `media.data`.
 The Image API offers level 1 plus `sizeByPct`, `sizeByConfinedWh` and `png`, with no answer edge over
 4096 pixels and no upscaling. Each answer is kept in the store under
 `iiif/<storage id>/<region>/<size>/<rotation>/<quality>.<format>`, so a repeat is a read. Those files
-are not removed with their media. `deploy/Caddyfile` forwards `/iiif-viewer` and `/iiif/*`.
+are not removed with their media. The tiles of one picture that are asked for together are cut from
+one decode, and decodes and renders have a fixed memory budget: a picture that does not fit in it now
+waits (`iiif::Decodes`). `deploy/Caddyfile` forwards `/iiif-viewer` and `/iiif/*`.
 
 ## Render contract
 

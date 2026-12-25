@@ -1,0 +1,216 @@
+//! What the Image API reads from the store to answer: one read of the original
+//! for all the tiles asked for together, and only the header for its size.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+mod iiif_fixture;
+#[path = "common/watched_store.rs"]
+mod watched_store;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::StatusCode;
+use futures_util::future::join_all;
+use iiif_fixture::{
+    CURATOR_EMAIL, CURATOR_PASSWORD, IiifSeed, get, get_with_cookie, iiif_seed, image_size,
+    send_bytes,
+};
+use omeka_media::store::Store;
+use serde_json::json;
+use watched_store::WatchedStore;
+
+/// The seeded data behind a router that runs `on_original` before each read of
+/// a whole original.
+fn watched(seed: &IiifSeed, on_original: impl Fn() + Send + Sync + 'static) -> Router {
+    common::router_with_any_store(
+        seed.pool.clone(),
+        Arc::new(WatchedStore {
+            inner: seed.store.clone(),
+            on_read: move |path: &str| {
+                if path.starts_with("original/") {
+                    on_original();
+                }
+            },
+        }),
+    )
+}
+
+/// The tiles of a screen are cut from one decode of the original, and a tile
+/// asked for later is cut from a new one: no pixels are kept.
+#[tokio::test]
+async fn tiles_asked_for_together_read_the_original_once() {
+    let seed = iiif_seed().await;
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&reads);
+    let app = watched(&seed, move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        // Long enough for every request to arrive.
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    let tile = |x: u32, y: u32| {
+        format!(
+            "/iiif/image/3/{}/{x},{y},256,256/128,128/0/default.jpg",
+            seed.media
+        )
+    };
+    let answers = join_all((0..12).map(|n| {
+        let uri = tile((n % 4) * 256, (n / 4) * 256);
+        send_bytes(app.clone(), get(&uri))
+    }))
+    .await;
+    for answer in &answers {
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(image_size(&answer.body), (128, 128));
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+
+    let later = send_bytes(app, get(&tile(64, 64))).await;
+    assert_eq!(later.status, StatusCode::OK);
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+/// Who may see a picture is asked for each request, so a visitor gets no part
+/// of the decode its owner has started.
+#[tokio::test]
+async fn a_visitor_gets_404_while_the_owner_decodes() {
+    let seed = iiif_seed().await;
+    let (started, mut decoding) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let app = watched(&seed, move || {
+        started.send(()).unwrap();
+        released.lock().unwrap().recv().unwrap();
+    });
+    let cookie = common::login_cookie(app.clone(), CURATOR_EMAIL, CURATOR_PASSWORD).await;
+    let uri = format!(
+        "/iiif/image/3/{}/0,0,512,512/256,256/0/default.jpg",
+        seed.private_media
+    );
+    let owner = tokio::spawn(send_bytes(app.clone(), get_with_cookie(&uri, &cookie)));
+    decoding.recv().await.expect("the owner's decode runs");
+    let visitor = send_bytes(app, get(&uri)).await;
+    assert_eq!(visitor.status, StatusCode::NOT_FOUND);
+    release.send(()).unwrap();
+    assert_eq!(owner.await.unwrap().status, StatusCode::OK);
+}
+
+/// A file cut short is a 500 for every request that shares its decode, and the
+/// next request reads the file again.
+#[tokio::test]
+async fn a_bad_file_answers_500_until_it_is_whole() {
+    let seed = iiif_seed().await;
+    let app = seed.app.clone();
+    let uri = |size: u32| format!("/iiif/image/3/{}/full/{size},/0/default.jpg", seed.media);
+    let info = format!("/iiif/image/3/{}/info.json", seed.media);
+    assert_eq!(
+        send_bytes(app.clone(), get(&info)).await.status,
+        StatusCode::OK
+    );
+    let original = seed.store.list("original").unwrap()[..]
+        .iter()
+        .map(|file| file.storage_path.clone())
+        .collect::<Vec<_>>();
+    let whole: Vec<_> = original
+        .iter()
+        .map(|path| (path, seed.store.read(path).unwrap()))
+        .collect();
+    for (path, bytes) in &whole {
+        seed.store
+            .put(&bytes[..bytes.len() / 2], path, None)
+            .unwrap();
+    }
+    let (one, other) = (uri(300), uri(200));
+    let answers = join_all([&one, &other].map(|uri| send_bytes(app.clone(), get(uri)))).await;
+    for answer in answers {
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    for (path, bytes) in &whole {
+        seed.store.put(bytes, path, None).unwrap();
+    }
+    assert_eq!(send_bytes(app, get(&one)).await.status, StatusCode::OK);
+}
+
+/// A TIFF of one grey strip with its directory behind the pixels, as most
+/// writers leave it.
+fn tiff(width: u32, height: u32) -> Vec<u8> {
+    let mut out = b"II*\0".to_vec();
+    out.extend((8 + width * height).to_le_bytes());
+    out.resize((8 + width * height) as usize, 90);
+    let entries: [(u16, u32); 9] = [
+        (256, width),
+        (257, height),
+        (258, 8),
+        (259, 1),
+        (262, 1),
+        (273, 8),
+        (277, 1),
+        (278, height),
+        (279, width * height),
+    ];
+    out.extend((entries.len() as u16).to_le_bytes());
+    for (tag, value) in entries {
+        out.extend(tag.to_le_bytes());
+        out.extend(4_u16.to_le_bytes());
+        out.extend(1_u32.to_le_bytes());
+        out.extend(value.to_le_bytes());
+    }
+    out.extend([0; 4]);
+    out
+}
+
+/// The size of a TIFF is read where its header points, not from the whole file,
+/// and its tiles are cut from it.
+#[tokio::test]
+async fn the_size_of_a_tiff_does_not_read_the_file() {
+    let seed = iiif_seed().await;
+    let data = json!({
+        "o:is_public": true,
+        "o:media": [{"o:ingester": "upload", "file_index": 0, "o:is_public": true}],
+    })
+    .to_string();
+    let created = common::send(
+        seed.app.clone(),
+        common::multipart_asset_request(
+            &common::append_key("/api/items"),
+            "map.tif",
+            &tiff(1600, 1200),
+            &data,
+        ),
+    )
+    .await;
+    assert!(created.status.is_success(), "{}", created.body);
+    common::settle_derivatives(seed.pool.clone(), Arc::new(seed.store.clone())).await;
+    let media = created.json()["o:media"][0]["o:id"].as_u64().unwrap();
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&reads);
+    let app = watched(&seed, move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let info = send_bytes(
+        app.clone(),
+        get(&format!("/iiif/image/3/{media}/info.json")),
+    )
+    .await
+    .json();
+    assert_eq!(
+        (&info["width"], &info["height"]),
+        (&json!(1600), &json!(1200))
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+
+    let tile = send_bytes(
+        app,
+        get(&format!(
+            "/iiif/image/3/{media}/1024,1024,512,176/512,176/0/default.jpg"
+        )),
+    )
+    .await;
+    assert_eq!(tile.status, StatusCode::OK);
+    assert_eq!(image_size(&tile.body), (512, 176));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}

@@ -1,4 +1,4 @@
-//! The one resize behind every derivative.
+//! The one resize behind every derivative and every IIIF answer.
 //!
 //! `fast_image_resize` runs the `image` crate's triangle filter with the SIMD
 //! instructions the processor has, or without them, and gives the same pixels to
@@ -13,7 +13,7 @@ use image::imageops::FilterType;
 /// The part `(x, y, width, height)` of `source` at the size
 /// `(to_width, to_height)`. A picture type `fast_image_resize` does not take is
 /// resized by the `image` crate.
-pub(super) fn part(
+pub(crate) fn part(
     source: &DynamicImage,
     area: (u32, u32, u32, u32),
     (to_width, to_height): (u32, u32),

@@ -18,15 +18,20 @@
 //! Upscaling (`^`) is not offered, so a size larger than the region is a 400,
 //! as the specification requires of a server without `sizeUpscaling`.
 
+mod header;
+
 use std::io::Cursor;
 
-use image::DynamicImage;
+pub use image::DynamicImage;
 use image::ImageDecoder as _;
 use image::codecs::jpeg::JpegEncoder;
-use image::imageops::FilterType;
 use image::metadata::Orientation;
 use serde_json::{Value, json};
 use thiserror::Error;
+
+use crate::thumbnailer::resize;
+
+pub use header::{Header, header};
 
 /// The largest edge, in pixels, any answer may have. `info.json` publishes it
 /// as `maxWidth` and `maxHeight`, so a client never asks for more.
@@ -323,24 +328,7 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage, RenderError> {
 /// pixels are the same one.
 #[must_use]
 pub fn source_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if is_svg(bytes) {
-        return crate::svg::size(bytes, MAX_EDGE).ok();
-    }
-    let mut decoder = reader(bytes).ok()?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let (width, height) = decoder.dimensions();
-    let quarter_turn = matches!(
-        orientation,
-        Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH
-    );
-    Some(if quarter_turn {
-        (height, width)
-    } else {
-        (width, height)
-    })
+    header(Cursor::new(bytes)).map(|header| header.size)
 }
 
 /// The decoder for `bytes`, guessed by content.
@@ -378,11 +366,14 @@ pub fn render(
     plan: &Plan,
     format: ImageFormat,
 ) -> Result<Vec<u8>, RenderError> {
-    let cropped = source.crop_imm(plan.x, plan.y, plan.crop_width, plan.crop_height);
     let scaled = if (plan.width, plan.height) == (plan.crop_width, plan.crop_height) {
-        cropped
+        source.crop_imm(plan.x, plan.y, plan.crop_width, plan.crop_height)
     } else {
-        cropped.resize_exact(plan.width, plan.height, FilterType::Triangle)
+        resize::part(
+            source,
+            (plan.x, plan.y, plan.crop_width, plan.crop_height),
+            (plan.width, plan.height),
+        )
     };
     let mut bytes = Vec::new();
     let encoded = match format {
@@ -521,6 +512,61 @@ mod tests {
         let bytes = render(&source, &plan, ImageFormat::Png).expect("render");
         let answer = image::load_from_memory(&bytes).expect("a png");
         assert_eq!((answer.width(), answer.height()), (16, 16));
+    }
+
+    /// An answer that is scaled, at an edge and inside, has the pixels the
+    /// `image` crate's triangle filter gives to within one level, for each
+    /// sample type a PNG holds. One that is not scaled is the pixels as decoded.
+    #[test]
+    fn a_scaled_answer_keeps_the_pixels_of_the_triangle_filter() {
+        let busy = DynamicImage::ImageRgba16(image::ImageBuffer::from_fn(500, 300, |x, y| {
+            image::Rgba(
+                [7919, 104_729, 1_299_709, 15_485_863]
+                    .map(|step: u32| ((x * 31 + y * 17 + 1).wrapping_mul(step) >> 3) as u16),
+            )
+        }));
+        let types: [DynamicImage; 8] = [
+            busy.to_luma8().into(),
+            busy.to_luma_alpha8().into(),
+            busy.to_rgb8().into(),
+            busy.to_rgba8().into(),
+            busy.to_luma16().into(),
+            busy.to_luma_alpha16().into(),
+            busy.to_rgb16().into(),
+            busy,
+        ];
+        for source in types {
+            for (region, size) in [
+                ("full", "125,75"),
+                ("256,128,244,172", "122,86"),
+                ("0,0,128,128", "77,33"),
+                ("256,128,244,172", "max"),
+            ] {
+                let plan = plan(region, size, 500, 300).expect("a plan");
+                let made = render(&source, &plan, ImageFormat::Png).expect("render");
+                let made = image::load_from_memory(&made).expect("a png");
+                let wanted = source
+                    .crop_imm(plan.x, plan.y, plan.crop_width, plan.crop_height)
+                    .resize_exact(
+                        plan.width,
+                        plan.height,
+                        image::imageops::FilterType::Triangle,
+                    );
+                let color = source.color();
+                assert_eq!(made.color(), color);
+                let apart = made
+                    .to_rgba8()
+                    .iter()
+                    .zip(wanted.to_rgba8().iter())
+                    .map(|(made, wanted)| made.abs_diff(*wanted))
+                    .max();
+                let allowed = u8::from(size != "max");
+                assert!(
+                    apart <= Some(allowed),
+                    "{color:?} {region} {size}: {apart:?}"
+                );
+            }
+        }
     }
 
     /// `info.json` names the level, the size and the limits, and its scale

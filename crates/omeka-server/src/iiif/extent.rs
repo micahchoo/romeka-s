@@ -4,10 +4,10 @@
 //!
 //! An image's size is read from its header through the store, upright as its
 //! EXIF orientation says, and remembered by storage path for the life of the
-//! process. A stored file never changes under its path, so nothing invalidates
-//! an entry. A document the image crate cannot read (an SVG) is read by
-//! [`omeka_media::svg`], which is the code the Image API renders it with, so a
-//! canvas and its image are one space.
+//! process, with the memory a decode of it takes. A stored file never changes
+//! under its path, so nothing invalidates an entry. A document the image crate
+//! cannot read (an SVG) is read by [`omeka_media::svg`], which is the code the
+//! Image API renders it with, so a canvas and its image are one space.
 //!
 //! An audio or video extent comes from `romeka_media_extent` (`MediaExtentRepo`).
 //! A miss, or a row whose storage path no longer matches the media's, is probed
@@ -17,15 +17,17 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use omeka_api::import::staging::StoredReader;
 use omeka_db::ids::MediaId;
 use omeka_db::repos::{ExtentRow, MediaExtentRepo};
 use omeka_db::rows::MediaRow;
 use omeka_db::{DbPool, with_db};
 use omeka_media::av_probe;
-use omeka_media::iiif_image::source_size;
+use omeka_media::iiif_image::{Header, header};
 use omeka_media::image_metadata;
 use omeka_media::kind::{Extent, KindInput, MediaKind};
 use omeka_media::store::{Store, StorePrefix, storage_path};
@@ -38,18 +40,18 @@ use super::manifest::Size;
 /// metadata segments, which this covers for any file a camera writes.
 const HEAD_BYTES: u64 = 256 * 1024;
 
-/// How many image sizes the process remembers before it starts over. One
+/// How many image headers the process remembers before it starts over. One
 /// entry per stored image asked for, so without a bound the map grows with the
 /// archive for as long as the server runs.
-const REMEMBERED_SIZES: usize = 100_000;
+const REMEMBERED_HEADERS: usize = 100_000;
 
 /// How many `ffprobe` runs may be in flight at once.
 const PROBES: usize = 4;
 
 /// The extents of stored media, shared by every request.
 pub(crate) struct Extents {
-    /// Image sizes by storage path, read once.
-    sizes: Mutex<HashMap<String, Size>>,
+    /// Image headers by storage path, read once.
+    headers: Mutex<HashMap<String, Header>>,
     pool: DbPool,
     store: Arc<dyn Store>,
     tools: Tools,
@@ -59,7 +61,7 @@ pub(crate) struct Extents {
 impl Extents {
     pub(crate) fn new(pool: DbPool, store: Arc<dyn Store>) -> Self {
         Self {
-            sizes: Mutex::new(HashMap::new()),
+            headers: Mutex::new(HashMap::new()),
             pool,
             store,
             tools: Tools::on_path().clone(),
@@ -70,24 +72,30 @@ impl Extents {
     /// The upright size of the stored image at `storage_path`, `None` when the
     /// file is missing or its header names no size.
     pub(crate) async fn image(&self, storage_path: &str) -> Option<Size> {
-        if let Some(size) = self.remembered(storage_path) {
-            return Some(size);
+        Some(self.header(storage_path).await?.size)
+    }
+
+    /// The size of the stored image at `storage_path`, and the memory a decode
+    /// of it takes.
+    pub(crate) async fn header(&self, storage_path: &str) -> Option<Header> {
+        if let Some(header) = self.remembered(storage_path) {
+            return Some(header);
         }
         let store = Arc::clone(&self.store);
         let path = storage_path.to_string();
-        let size = tokio::task::spawn_blocking(move || read_size(store.as_ref(), &path))
+        let header = tokio::task::spawn_blocking(move || read_header(store.as_ref(), &path))
             .await
             .ok()
             .flatten();
-        if let Some(size) = size
-            && let Ok(mut known) = self.sizes.lock()
+        if let Some(header) = header
+            && let Ok(mut known) = self.headers.lock()
         {
-            if known.len() >= REMEMBERED_SIZES {
+            if known.len() >= REMEMBERED_HEADERS {
                 known.clear();
             }
-            known.insert(storage_path.to_string(), size);
+            known.insert(storage_path.to_string(), header);
         }
-        size
+        header
     }
 
     /// The duration and frame size of `media`'s audio or video original. An
@@ -155,8 +163,8 @@ impl Extents {
         })
     }
 
-    fn remembered(&self, storage_path: &str) -> Option<Size> {
-        self.sizes.lock().ok()?.get(storage_path).copied()
+    fn remembered(&self, storage_path: &str) -> Option<Header> {
+        self.headers.lock().ok()?.get(storage_path).copied()
     }
 
     /// The recorded extent, when it was taken from the original at this path.
@@ -227,19 +235,31 @@ fn original_path(media: &MediaRow) -> String {
     }
 }
 
-fn read_size(store: &dyn Store, storage_path: &str) -> Option<Size> {
+fn read_header(store: &dyn Store, storage_path: &str) -> Option<Header> {
     let head = store.read_range(storage_path, 0..HEAD_BYTES).ok()?;
-    size_of(&head).or_else(|| size_of(&store.read(storage_path).ok()?))
+    header(Cursor::new(head)).or_else(|| {
+        // A TIFF may name its size after its pixels, so the rest is read where
+        // the header points and not as one file in memory.
+        let end = store.size(storage_path).ok()??;
+        let file = StoredReader::new(store, storage_path.to_string(), 0..end);
+        header_of(BufReader::new(file))
+    })
 }
 
-/// The upright size of an image header. The size the Image API renders from is
-/// the size a canvas reports, so both read it here.
-fn size_of(bytes: &[u8]) -> Option<Size> {
-    source_size(bytes).or_else(|| {
-        let tags = image_metadata(&mut std::io::Cursor::new(bytes));
-        let width = tags.get("Width")?.values.first()?.parse().ok()?;
-        let height = tags.get("Height")?.values.first()?.parse().ok()?;
-        Some((width, height))
+/// The header of an image. The size the Image API renders from is the size a
+/// canvas reports, so both read it here. A file only its metadata names a size
+/// for does not decode, so it takes no memory for pixels.
+fn header_of<R: BufRead + Seek>(mut reader: R) -> Option<Header> {
+    if let Some(header) = header(&mut reader) {
+        return Some(header);
+    }
+    reader.rewind().ok()?;
+    let tags = image_metadata(&mut reader);
+    let width = tags.get("Width")?.values.first()?.parse().ok()?;
+    let height = tags.get("Height")?.values.first()?.parse().ok()?;
+    Some(Header {
+        size: (width, height),
+        decode_bytes: 0,
     })
 }
 
@@ -256,6 +276,10 @@ mod tests {
             .join("../../fixtures/media-kinds")
             .join(name);
         std::fs::read(&path).unwrap_or_else(|error| panic!("{name}: {error}"))
+    }
+
+    fn size_of(bytes: &[u8]) -> Option<Size> {
+        header_of(Cursor::new(bytes)).map(|header| header.size)
     }
 
     /// image.jpg is 120 by 80 with EXIF Orientation 6: the canvas is the
