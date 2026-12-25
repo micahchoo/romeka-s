@@ -30,6 +30,9 @@ when `perf/summary.json` is absent, so it works after a build without an e2e run
   which a visitor in that locale fetches before the first render. Every other
   file is a lazy chunk a route fetches on its first visit.
   Deterministic, so it runs in any gate.
+- **Asset names.** The same script fails on a file in `dist/assets` with no
+  content hash in its name. `deploy/Caddyfile` lets a browser keep these files
+  for a year, so a name that outlives its content would pin the old file.
 - **Per-route payload.** `perf/pages.mjs` reads `dist/.vite/manifest.json` (the
   `build.manifest` option in `vite.config.ts`) and prints each route's own chunk
   and the shared chunks it pulls in, beside the initial payload. This is the

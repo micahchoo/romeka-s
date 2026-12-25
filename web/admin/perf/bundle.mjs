@@ -17,9 +17,12 @@
  * number the spec records and the number the gate enforces come from one place.
  * A `--json` flag prints the measurement alone, which is how the Playwright spec
  * folds it into `summary.json`.
+ *
+ * It also refuses an asset with no content hash in its name, because the origin
+ * lets a browser keep these files for a year (`deploy/Caddyfile`).
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
@@ -68,22 +71,36 @@ export const initialAssetNames = (distRoot = DIST_ROOT) => {
   return new Set([...html.matchAll(/assets\/([^"'()\s]+\.(?:js|css))/g)].map((match) => match[1]));
 };
 
-/**
- * The asset file names built from a locale catalogue, read from the Vite
- * manifest, the only place a hashed file is tied to its source module.
- */
-export const catalogueAssetNames = (distRoot = DIST_ROOT) => {
+/** The entries of the Vite manifest, the only place a hashed file is tied to its source module. */
+const manifestEntries = (distRoot) => {
   const path = join(distRoot, '.vite', 'manifest.json');
-  let manifest;
   try {
-    manifest = JSON.parse(readFileSync(path, 'utf8'));
+    return Object.values(JSON.parse(readFileSync(path, 'utf8')));
   } catch (error) {
     throw new Error(`${path}: run \`npm run build\` first (${String(error)})`, { cause: error });
   }
-  return new Set(
-    Object.values(manifest)
+};
+
+/** The asset file names built from a locale catalogue. */
+export const catalogueAssetNames = (distRoot = DIST_ROOT) =>
+  new Set(
+    manifestEntries(distRoot)
       .filter((entry) => typeof entry.src === 'string' && CATALOGUE_SOURCE.test(entry.src))
       .map((entry) => basename(entry.file)),
+  );
+
+/** The bundler's name for a hashed file: the chunk name, a dash, eight base64url characters. */
+const HASHED_NAME = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/;
+
+/**
+ * The names no content hash protects, of any file type. The shape alone would
+ * pass `account-messages.js`, since "messages" is eight characters too, so a
+ * file named exactly as its chunk is refused as well.
+ */
+const unhashedNames = (names, distRoot) => {
+  const chunkNames = new Set(manifestEntries(distRoot).map((entry) => entry.name));
+  return names.filter(
+    (name) => !HASHED_NAME.test(name) || chunkNames.has(basename(name, extname(name))),
   );
 };
 
@@ -126,15 +143,18 @@ export const measureBundle = (distRoot = DIST_ROOT) => {
     initialFiles: initial,
     catalogueChunks: lazy.filter((file) => catalogueNames.has(file.name)),
     chunks: lazy.filter((file) => !catalogueNames.has(file.name)),
+    unhashedNames: unhashedNames(names, distRoot),
   };
 };
 
 const over = (label, actual, limit) =>
   `${label} gzip ${String(actual)} bytes is over the ${String(limit)} byte budget by ${String(actual - limit)}`;
 
-/** The budget failures for one measurement, each a sentence naming the number. */
+/** The failures for one measurement, each a sentence naming the number or the file. */
 export const bundleFailures = (budget, measured) => {
-  const failures = [];
+  const failures = measured.unhashedNames.map(
+    (name) => `asset ${name} has no content hash in its name, and the origin caches it for a year`,
+  );
   const bundle = budget?.bundle;
   if (typeof bundle?.initialJsGzipBytes !== 'number') {
     failures.push('budget.json has no bundle.initialJsGzipBytes');
