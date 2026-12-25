@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use omeka_api::messages;
@@ -39,12 +39,23 @@ where
 }
 
 /// Answer 408 when a request runs past the configured timeout.
+///
+/// Dropping a read also stops its query, here and when the browser disconnects. A write is left to
+/// end or roll back by itself ([`omeka_db::stop_reads_when_dropped`]).
 pub(crate) async fn timeout_request(
     State(timeout): State<Duration>,
     request: Request,
     next: Next,
 ) -> Response {
-    match tokio::time::timeout(timeout, next.run(request)).await {
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let answer = async move {
+        if reads {
+            omeka_db::stop_reads_when_dropped(next.run(request)).await
+        } else {
+            next.run(request).await
+        }
+    };
+    match tokio::time::timeout(timeout, answer).await {
         Ok(response) => response,
         Err(_) => error_document(StatusCode::REQUEST_TIMEOUT, messages::REQUEST_TIMEOUT),
     }
@@ -68,10 +79,13 @@ fn error_document(status: StatusCode, message: &str) -> Response {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use std::sync::Arc;
+
     use super::*;
     use axum::Router;
     use axum::routing::get;
     use http_body_util::BodyExt;
+    use tokio::sync::Notify;
     use tower::ServiceExt;
 
     #[tokio::test]
@@ -117,5 +131,95 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         assert_eq!(app.oneshot(request).await.unwrap().status(), StatusCode::OK);
+    }
+
+    /// Work that gives no row before its end: seconds for the first bound, and far
+    /// longer than a test waits for the second.
+    const COUNT: &str =
+        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)";
+    const SECONDS: i64 = 10_000_000;
+    const ENDLESS: i64 = 200_000_000;
+
+    /// A router over a file database whose one slow route reads on GET and writes on POST. It
+    /// says when the POST has its connection and starts to write.
+    async fn slow_database(
+        file: &std::path::Path,
+        timeout: Duration,
+    ) -> (Router, sqlx::SqlitePool, Arc<Notify>) {
+        let pool = omeka_db::open_file(file).await.unwrap();
+        sqlx::query("CREATE TABLE counted (n INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (read, write) = (pool.clone(), pool.clone());
+        let writing = Arc::new(Notify::new());
+        let begun = Arc::clone(&writing);
+        let app = Router::new()
+            .route(
+                "/slow",
+                get(|| async move {
+                    let sql = format!("{COUNT} SELECT count(*) FROM c");
+                    let read = sqlx::query(&sql).bind(ENDLESS).fetch_one(&read);
+                    read.await.unwrap();
+                })
+                .post(|| async move {
+                    let sql = format!("INSERT INTO counted {COUNT} SELECT count(*) FROM c");
+                    let mut conn = write.acquire().await.unwrap();
+                    begun.notify_one();
+                    let write = sqlx::query(&sql).bind(SECONDS).execute(&mut *conn);
+                    write.await.unwrap();
+                }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                timeout,
+                timeout_request,
+            ));
+        (app, pool, writing)
+    }
+
+    async fn status(app: &Router, method: &str) -> StatusCode {
+        let request = Request::builder().method(method).uri("/slow");
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+
+    /// Wait until no connection runs a statement any more. `Pool::close` may return before that.
+    async fn all_back(pool: &sqlx::SqlitePool) {
+        while pool.num_idle() < pool.size() as usize {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_read_that_times_out_gives_its_connection_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let timeout = Duration::from_millis(200);
+        let (app, pool, _) = slow_database(&dir.path().join("db.sqlite"), timeout).await;
+        assert_eq!(status(&app, "GET").await, StatusCode::REQUEST_TIMEOUT);
+        let back = tokio::time::timeout(Duration::from_secs(5), all_back(&pool)).await;
+        assert!(
+            back.is_ok(),
+            "the timed out read still holds its connection"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_write_whose_browser_leaves_is_not_cut_short() {
+        let dir = tempfile::tempdir().unwrap();
+        let timeout = Duration::from_secs(60);
+        let (app, pool, writing) = slow_database(&dir.path().join("db.sqlite"), timeout).await;
+        tokio::select! {
+            _ = status(&app, "POST") => panic!("the write ended before the browser left"),
+            () = async {
+                writing.notified().await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            } => {}
+        }
+        all_back(&pool).await;
+        let written: i64 = sqlx::query_scalar("SELECT count(*) FROM counted")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(written, 1);
     }
 }

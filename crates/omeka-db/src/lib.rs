@@ -33,6 +33,7 @@ pub mod backend;
 pub mod fulltext;
 pub mod ids;
 mod pool;
+mod read_scope;
 pub mod repos;
 pub mod rows;
 pub mod schema;
@@ -40,6 +41,7 @@ pub mod schema;
 pub use backend::Backend;
 pub use error::DbError;
 pub use pool::{DbPool, Location};
+pub use read_scope::stop_reads_when_dropped;
 #[cfg(feature = "mysql")]
 pub use schema::MYSQL_MIGRATOR;
 pub use schema::{MIGRATOR, migrate};
@@ -89,6 +91,13 @@ pub async fn open_file(path: impl AsRef<Path>) -> Result<SqlitePool, DbError> {
     let pool = SqlitePoolOptions::new()
         .max_connections(FILE_POOL_CONNECTIONS)
         .after_release(|conn, _| Box::pin(outside_transaction(conn)))
+        // `follow_caller` waits for the connection's thread, which proves the connection alive as
+        // the default ping does. Without the ping a checkout costs what it did.
+        .test_before_acquire(false)
+        .after_connect(|conn, _| Box::pin(read_scope::follow_caller(conn)))
+        .before_acquire(|conn, _| {
+            Box::pin(async move { read_scope::follow_caller(conn).await.map(|()| true) })
+        })
         .connect_with(options)
         .await?;
     Ok(pool)
