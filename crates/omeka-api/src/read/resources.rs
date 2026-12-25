@@ -566,17 +566,7 @@ async fn media_search(api: &Api<'_>, params: &Params) -> Result<SearchQuery, Api
 }
 
 /// Every media a media search matches for the caller, before the page is cut, with the fulltext
-/// scores when the search has a fulltext term. The fixity counts read this too, so each count is
-/// the total of the list it opens.
-pub(crate) async fn listed_media(
-    api: &Api<'_>,
-    params: &Params,
-) -> Result<(Vec<MediaRow>, Option<std::collections::BTreeMap<u64, f64>>), ApiError> {
-    let search = media_search(api, params).await?;
-    matching_media(api, params, &search).await
-}
-
-/// [`listed_media`] for a search already parsed.
+/// scores when the search has a fulltext term.
 async fn matching_media(
     api: &Api<'_>,
     params: &Params,

@@ -348,3 +348,60 @@ on_both!(a_kind_list_and_the_page_list_read_every_row, |pool| {
         .collect();
     assert_eq!(all, pages);
 });
+
+on_both!(
+    the_visible_media_ids_are_the_ones_a_media_window_lists,
+    |pool| {
+        let owner = UserRepo::<Db>::new(pool)
+            .create(&NewUser {
+                email: "owner@example.org".into(),
+                name: "Owner".into(),
+                password_hash: None,
+                role: "author".into(),
+                is_active: true,
+                created: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        let item = ItemRepo::<Db>::new(pool)
+            .create(&NewItem::default())
+            .await
+            .unwrap()
+            .id();
+        let media = MediaRepo::<Db>::new(pool);
+        let mut made = Vec::new();
+        for (is_public, owner_id) in [(true, None), (false, Some(owner)), (false, None)] {
+            let row = media
+                .create(&NewMedia {
+                    resource: NewResource {
+                        is_public,
+                        owner_id,
+                        ..NewResource::default()
+                    },
+                    item_id: item,
+                    ..NewMedia::default()
+                })
+                .await
+                .unwrap();
+            made.push(row.id());
+        }
+        for (visibility, count) in [
+            (MediaVisibility::Actor(None), 1),
+            (MediaVisibility::Actor(Some(owner)), 2),
+            (MediaVisibility::All, 3),
+        ] {
+            let ids = media.visible_ids(visibility).await.unwrap();
+            assert_eq!(ids, made[..count], "{visibility:?}");
+            let query = QueryFilter {
+                visibility,
+                ..QueryFilter::default()
+            };
+            let filter = MediaFilter::default();
+            let page = media.window(&filter, &query, false, 10, 0).await.unwrap();
+            assert_eq!(page.total, count as i64, "{visibility:?}");
+            let listed: Vec<_> = page.rows.iter().map(|row| row.id()).collect();
+            assert_eq!(listed, ids, "{visibility:?}");
+        }
+    }
+);

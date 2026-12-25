@@ -663,8 +663,9 @@ read the link, and writes no row.
 the `Store` in `CHUNK` ranges and answers `ok`, `differs`, `missing` or `unreadable`; `check_all`
 walks every media with an original in id order as one job, logs each problem, and writes a
 `CheckRecord` into the job's `args.result` (ids of each outcome as runs). `view` answers the
-routes and the `romeka_fixity` filter of `GET /api/media`; the counts read `read::listed_media`,
-the same rows the media search pages, so each count is its list's total.
+routes and the `romeka_fixity` filter of `GET /api/media`; the counts read
+`MediaRepo::visible_ids`, the ids of the media the caller's list holds, so each count is its list's
+total.
 
 ## o-module extensions
 
