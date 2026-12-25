@@ -11,7 +11,9 @@ mod common;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{Answer, KEY_CREDENTIAL, KEY_IDENTITY, caller, request, router, seeded_pool, send};
+use common::{
+    Answer, Caller, KEY_CREDENTIAL, KEY_IDENTITY, caller, request, router, seeded_pool, send,
+};
 use omeka_db::ids::{ItemId, ItemSetId, PropertyId, UserId};
 use omeka_db::repos::{ItemRepo, ItemSetRepo, PropertyRepo, ValueRepo};
 use omeka_db::rows::{NewItem, NewItemSet, NewProperty, NewResource, NewValue};
@@ -301,4 +303,137 @@ async fn the_file_is_a_dated_attachment_no_cache_keeps() {
         common::header(&answer, "content-disposition"),
         Some(format!("attachment; filename=\"items-{today}.csv\"").as_str())
     );
+}
+
+/// The text of a served value: a literal's `@value`, a URI's `@id`, a record's title.
+fn text(value: &serde_json::Value) -> &str {
+    let member = if value["value_resource_id"].is_u64() {
+        "display_title"
+    } else if value["@id"].is_string() {
+        "@id"
+    } else {
+        "@value"
+    };
+    value[member].as_str().unwrap()
+}
+
+/// One record of the file, its quoted cells opened.
+fn cells(file: &str) -> Vec<Vec<String>> {
+    let mut records = vec![vec![String::new()]];
+    let mut quoted = false;
+    let mut chars = file.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let record = records.last_mut().unwrap();
+        match ch {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                record.last_mut().unwrap().push(chars.next().unwrap());
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => record.push(String::new()),
+            '\r' if !quoted => {}
+            '\n' if !quoted => records.push(vec![String::new()]),
+            _ => record.last_mut().unwrap().push(ch),
+        }
+    }
+    records.pop();
+    records
+}
+
+/// Every kind of value, private ones, annotated ones and links to records the caller may not see:
+/// for a visitor and each role, the file holds what the list answers that caller, value for value.
+#[tokio::test]
+async fn every_kind_of_value_reads_as_the_list_answers_it() {
+    let (pool, seed) = seeded_pool().await;
+    let mut callers = vec![("visitor", String::new())];
+    for role in ["researcher", "author", "reviewer", "editor", "site_admin"] {
+        let Caller { id, key } = caller(&pool, role).await;
+        // A private record of the caller's own: only a caller who is signed in reads its title.
+        sqlx::query(
+            "INSERT INTO resource (id, title, is_public, owner_id, created, resource_type) \
+             VALUES (?, ?, 0, ?, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item')",
+        )
+        .bind(910 + i64::try_from(callers.len()).unwrap())
+        .bind(format!("Own {role}"))
+        .bind(i64::try_from(id.0).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+        callers.push((role, key));
+    }
+    callers.push((
+        "global_admin",
+        format!("key_identity={KEY_IDENTITY}&key_credential={KEY_CREDENTIAL}"),
+    ));
+    let property: i64 = sqlx::query_scalar(
+        "SELECT p.id FROM property p JOIN vocabulary v ON v.id = p.vocabulary_id \
+         WHERE v.prefix = 'dcterms' AND p.local_name = 'title'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(&format!(
+        "INSERT INTO resource (id, title, is_public, owner_id, created, resource_type) VALUES \
+         (901, 'Kinds', 1, {admin}, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item'), \
+         (902, 'Closed', 0, {admin}, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item'), \
+         (904, 'Hidden name', 1, {admin}, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item'), \
+         (905, NULL, 1, {admin}, '2026-01-01 00:00:00', 'Omeka\\Entity\\ValueAnnotation'); \
+         INSERT INTO item (id) SELECT id FROM resource \
+         WHERE id > 900 AND resource_type = 'Omeka\\Entity\\Item'; \
+         INSERT INTO value_annotation (id) VALUES (905); \
+         INSERT INTO value (resource_id, property_id, type, value, uri, value_resource_id, \
+         value_annotation_id, lang, is_public) VALUES \
+         (901, {property}, 'literal', 'a \"b\", c' || char(13, 10) || 'd', NULL, NULL, 905, 'fr', 1), \
+         (901, {property}, 'literal', '', NULL, NULL, NULL, NULL, 1), \
+         (901, {property}, 'literal', NULL, NULL, NULL, NULL, NULL, 1), \
+         (901, {property}, 'literal', 'Private words', NULL, NULL, NULL, NULL, 0), \
+         (901, {property}, 'uri', 'Label', 'https://example.org/a', NULL, NULL, NULL, 1), \
+         (901, {property}, 'uri', NULL, 'https://example.org/private', NULL, NULL, NULL, 0), \
+         (901, {property}, 'resource:item', NULL, NULL, 902, NULL, NULL, 1), \
+         (901, {property}, 'uri', '', NULL, NULL, NULL, NULL, 1), \
+         (901, {property}, 'literal', '=1+1', NULL, NULL, NULL, NULL, 1), \
+         (901, {property}, 'customvocab:7', 'red', NULL, NULL, NULL, NULL, 1), \
+         (901, {property}, 'customvocab:7', 'A', 'https://example.org/list', NULL, NULL, NULL, 1), \
+         (901, {property}, 'customvocab:7', NULL, NULL, 902, NULL, NULL, 1), \
+         (901, {property}, 'resource', NULL, NULL, 904, NULL, NULL, 1), \
+         (901, {property}, 'made:up', 'odd', NULL, NULL, NULL, NULL, 1), \
+         (904, {property}, 'literal', 'Hidden name', NULL, NULL, NULL, NULL, 0), \
+         (905, {property}, 'literal', 'A note', NULL, NULL, NULL, NULL, 1); \
+         INSERT INTO value (resource_id, property_id, type, value_resource_id, is_public) \
+         SELECT 901, {property}, 'resource:item', id, 1 FROM resource WHERE title LIKE 'Own %'",
+        admin = seed.user.0,
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = router(pool);
+    for (name, key) in &callers {
+        let list = read(&app, &with_key("/api/items?id=901", key)).await.json();
+        let want: Vec<&str> = list[0]["dcterms:title"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect();
+        let file = read(&app, &with_key("/api/romeka/items.csv?id=901", key)).await;
+        let file = file.body.strip_prefix('\u{feff}').unwrap().to_string();
+        assert_eq!(cells(&file)[1], want, "{name}");
+        let sees_all = !matches!(*name, "visitor" | "researcher" | "author");
+        for secret in [
+            "Private words",
+            "example.org/private",
+            "Closed",
+            "Hidden name",
+        ] {
+            assert_eq!(file.contains(secret), sees_all, "{name} and {secret}");
+        }
+        for (owner, _) in &callers[1..callers.len() - 1] {
+            let own = format!("Own {owner}");
+            assert_eq!(
+                file.contains(&own),
+                sees_all || owner == name,
+                "{name} and {own}"
+            );
+        }
+        assert!(!file.contains("A note"), "an annotation is not a cell");
+    }
 }

@@ -55,7 +55,7 @@ use crate::errors::{ApiError, NotImplemented};
 use crate::jsonld::{self, BaseUrl};
 use crate::messages;
 use crate::routes::Operation;
-use crate::wire::{JsonLdDate, ResourceRef, ThumbnailDisplayUrls};
+use crate::wire::{JsonLdDate, ResourceRef, ThumbnailDisplayUrls, ValueMap};
 use crate::write::access::{self, SiteRole};
 
 pub use paging::Window;
@@ -148,12 +148,8 @@ impl<'a> Api<'a> {
         if let Some(reply) = self.plugin_read(resource, Operation::Search, None, params) {
             return plugin_response(reply);
         }
-        if matches!(resource, "items" | "item_sets" | "media")
-            && !query::within_condition_limit(params)
-        {
-            return Err(ApiError::bad_request(messages::too_many_conditions(
-                query::MAX_PROPERTY_CONDITIONS,
-            )));
+        if matches!(resource, "items" | "item_sets" | "media") {
+            check_condition_limit(params)?;
         }
         match resource {
             "items" => resources::search_items(self, params).await,
@@ -176,6 +172,18 @@ impl<'a> Api<'a> {
             "resources" => resources_generic::search_resources(self, params).await,
             other => Err(unimplemented_operation(other, Operation::Search)),
         }
+    }
+
+    /// What `read` makes of the values of each item [`Self::search`] lists for the caller, in its
+    /// order: the same items and the same values, without the rest of their documents.
+    pub(crate) async fn item_values<T>(
+        &self,
+        params: &Params,
+        read: impl Fn(&ValueMap) -> T,
+    ) -> Result<Vec<T>, ApiError> {
+        self.allow("items", Operation::Search)?;
+        check_condition_limit(params)?;
+        resources::item_values(self, params, read).await
     }
 
     /// The id and title of every item an items query selects for the caller, in id order, with no
@@ -504,6 +512,17 @@ impl<'a> Api<'a> {
         } else {
             Err(permission_denied(resource, operation))
         }
+    }
+}
+
+/// Refuse a resource search with more conditions than one statement takes.
+fn check_condition_limit(params: &Params) -> Result<(), ApiError> {
+    if query::within_condition_limit(params) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(messages::too_many_conditions(
+            query::MAX_PROPERTY_CONDITIONS,
+        )))
     }
 }
 

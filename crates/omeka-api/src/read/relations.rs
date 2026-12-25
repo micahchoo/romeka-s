@@ -41,6 +41,8 @@ pub(crate) enum Page {
     ItemSets,
     /// `media` and `value_annotations`: values and reverse references only.
     Plain,
+    /// The values alone: no reverse reference is read.
+    Values,
 }
 
 /// Every relation a page of documents reads, keyed by the id it hangs off.
@@ -108,9 +110,15 @@ impl Relations {
                 relations.media = media_for(api.pool(), &item_ids).await?;
                 relations.load_owners(api, item_ids).await?;
             }
-            Page::Plain => {}
+            Page::Plain | Page::Values => {}
         }
-        relations.add_shared(api, &ids, &templates).await?;
+        let pointing = match page {
+            Page::Values => HashMap::new(),
+            _ => pointing_at(api.pool(), &ids, media_visibility(api.actor())).await?,
+        };
+        relations
+            .add_shared(api, &ids, &templates, pointing)
+            .await?;
         Ok(relations)
     }
 
@@ -156,22 +164,27 @@ impl Relations {
             .media
             .extend(media_for(api.pool(), &first_items).await?);
         relations.load_owners(api, first_items).await?;
-        relations.add_shared(api, &ids, &templates).await?;
+        let pointing = pointing_at(api.pool(), &ids, media_visibility(api.actor())).await?;
+        relations
+            .add_shared(api, &ids, &templates, pointing)
+            .await?;
         Ok(relations)
     }
 
     /// The relations every document reads, whatever its kind: the values, the
-    /// values pointing at each resource, the referenced resource rows and the
-    /// template properties.
+    /// referenced resource rows and the template properties. `pointing` is the
+    /// values pointing at each resource. It is an argument because the resources
+    /// it names are read here: added later, a reverse reference has no title.
     async fn add_shared(
         &mut self,
         api: &Api<'_>,
         ids: &[u64],
         templates: &[TemplateId],
+        pointing: HashMap<u64, Vec<ValueRow>>,
     ) -> Result<(), ApiError> {
         let visibility = media_visibility(api.actor());
+        self.pointing = pointing;
         self.values = values_for(api.pool(), ids, visibility).await?;
-        self.pointing = pointing_at(api.pool(), ids, visibility).await?;
         // The resources every document may print: the targets of its
         // resource-valued values, and the subjects of its reverse references.
         let mut referenced = BTreeSet::new();

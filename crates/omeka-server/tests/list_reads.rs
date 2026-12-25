@@ -478,3 +478,32 @@ async fn a_search_with_more_hits_than_a_statement_names_counts_every_hit() {
     assert!(answer.body.contains("/s/museum/item/2001\""));
     assert!(!answer.body.contains("/s/museum/item/2002\""));
 }
+
+/// The file holds the items' values, so it reads neither their media nor the records that link to
+/// them.
+#[tokio::test]
+async fn the_items_csv_reads_no_media_and_no_records_that_link_to_the_items() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1001, "bronze").await;
+    let uri = "/api/romeka/items.csv?id=1001";
+    let before = rows_read(&pool, uri).await;
+    // Forty more media of the item, each with a value that names the item.
+    let numbers = "WITH RECURSIVE n(id) AS (SELECT 700001 UNION ALL SELECT id + 1 FROM n \
+                   WHERE id < 700040) ";
+    for statement in [
+        "INSERT INTO resource (id, title, is_public, created, resource_type) \
+         SELECT id, 'Scan', 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Media' FROM n",
+        "INSERT INTO media (id, item_id, ingester, renderer, has_original, has_thumbnails) \
+         SELECT id, 1001, 'upload', 'file', 0, 0 FROM n",
+        "INSERT INTO value (resource_id, property_id, type, value_resource_id, is_public) \
+         SELECT id, (SELECT MIN(id) FROM property), 'resource:item', 1001, 1 FROM n",
+    ] {
+        sqlx::query(&format!("{numbers}{statement}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(rows_read(&pool, uri).await, before);
+}
