@@ -57,6 +57,20 @@ where
         Ok(())
     }
 
+    /// Move the time of a session that still exists. `false` when no row has that id: a session
+    /// deleted since it was read is not written back, which [`save`](Self::save) would do.
+    ///
+    /// The count is of matched rows on both engines (sqlx connects to MySQL with
+    /// `CLIENT_FOUND_ROWS`), so writing the time a row already has is `true`.
+    pub async fn touch(&self, id: &str, modified: i64) -> Result<bool, DbError> {
+        let done = sqlx::query("UPDATE session SET modified = ? WHERE id = ?")
+            .bind(modified)
+            .bind(id)
+            .execute(self.pool)
+            .await?;
+        Ok(DB::rows_affected(&done) > 0)
+    }
+
     /// `SaveHandler\Db::destroy`. `false` when no row had that id.
     pub async fn delete(&self, id: &str) -> Result<bool, DbError> {
         let done = sqlx::query("DELETE FROM session WHERE id = ?")

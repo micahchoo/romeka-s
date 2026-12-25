@@ -5,9 +5,12 @@
 //! per-kind blocks; `AbstractResourceEntityRepresentation::getJsonLd` builds
 //! the common block. `assets`, `jobs` and `modules` live in [`super::system`].
 
+use std::collections::HashMap;
+
 use omeka_db::ids::{AssetId, ClassId, ItemId, ItemSetId, MediaId, ResourceId};
 use omeka_db::repos::{
-    ItemFilter, ItemRepo, ItemSetRepo, MediaRepo, MediaVisibility, Paging, ResourceRepo,
+    ItemFilter, ItemRepo, ItemSetRepo, MediaRepo, MediaVisibility, Paging, RelationRepo,
+    ResourceRepo,
 };
 use omeka_db::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ValueAnnotationRow, resource_type};
 use omeka_db::with_db;
@@ -44,7 +47,7 @@ pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
     let filter = item_filter(params);
     let search = item_search(api, params).await?;
     let (total, page) = if window::eligible(&filter, &search, &sort, &limit) {
-        let read = window::read(api, &filter, &search, &limit).await?;
+        let read = window::read(api, &filter, &search, &sort, &limit).await?;
         (read.total, read.rows)
     } else {
         in_memory_page(api, &filter, &search, &sort, &limit, params).await?
@@ -112,6 +115,33 @@ pub(crate) async fn query_rows(api: &Api<'_>, params: &Params) -> Result<Vec<Ite
     let search = item_search(api, params).await?;
     let matches = fulltext_matches(api, "items", search.fulltext.as_deref()).await?;
     matching_rows(api, &item_filter(params), &search, matches.as_ref()).await
+}
+
+/// [`Api::item_titles`]: the rows of [`query_rows`], and one statement for the titles that came
+/// from a value the caller may not see.
+pub(crate) async fn item_titles(
+    api: &Api<'_>,
+    params: &Params,
+) -> Result<Vec<(ItemId, Option<String>)>, ApiError> {
+    let rows = query_rows(api, params).await?;
+    let ids: Vec<ResourceId> = rows.iter().map(|row| row.resource.id).collect();
+    let mut hidden: HashMap<ResourceId, Option<String>> =
+        with_db!(api.pool(), |db| RelationRepo::new(db)
+            .hidden_titles(&ids, media_visibility(api.actor()))
+            .await)
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let title = match hidden.remove(&row.resource.id) {
+                Some(shown) => shown,
+                None => row.resource.title.clone(),
+            };
+            (row.id(), title)
+        })
+        .collect())
 }
 
 /// Every item row the query and the caller's visibility keep, in id order.

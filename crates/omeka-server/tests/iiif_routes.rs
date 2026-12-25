@@ -11,8 +11,9 @@ use iiif_fixture::{
     CURATOR_EMAIL, CURATOR_PASSWORD, HEIGHT, LARGE, WIDTH, assert_presentation_3, get,
     get_with_cookie, iiif_seed, send_bytes,
 };
-use omeka_db::ids::MediaId;
-use omeka_db::repos::{ExtentRow, MediaExtentRepo};
+use omeka_db::ids::{ItemSetId, MediaId};
+use omeka_db::repos::{ExtentRow, ItemRepo, MediaExtentRepo};
+use omeka_db::rows::{NewItem, NewResource};
 use omeka_media::store::{FileStore, Store};
 use omeka_media::tool::Tools;
 use serde_json::{Value, json};
@@ -286,6 +287,162 @@ async fn an_item_set_collection_lists_the_visible_items() {
     );
     let missing = send_bytes(seed.app, get("/iiif/3/item-set/9999/collection")).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+/// The collection's members as `(manifest id, label)`, read with `cookie` or by a visitor.
+async fn collection_members(
+    app: &axum::Router,
+    item_set: u64,
+    cookie: Option<&str>,
+) -> Vec<(String, String)> {
+    let uri = format!("/iiif/3/item-set/{item_set}/collection");
+    let request = match cookie {
+        Some(cookie) => get_with_cookie(&uri, cookie),
+        None => get(&uri),
+    };
+    let answer = send_bytes(app.clone(), request).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    let collection = answer.json();
+    assert_presentation_3(&collection);
+    collection["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| {
+            (
+                member["id"].as_str().unwrap().to_string(),
+                member["label"]["none"][0].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `POST` a document as the visibility scenario's author and return its id.
+async fn create_as_owner(app: &axum::Router, resource: &str, document: &Value) -> u64 {
+    let uri = format!(
+        "/api/{resource}?key_identity={}&key_credential={}",
+        common::OWNER_KEY_IDENTITY,
+        common::OWNER_KEY_CREDENTIAL
+    );
+    let answer = common::send(
+        app.clone(),
+        common::json_request("POST", &uri, &document.to_string()),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    answer.json()["o:id"].as_u64().expect("an id")
+}
+
+/// A collection labels each item with the title its caller may read, and lists only the items
+/// that caller may see. The owner is an author, so the owner rule is read apart from `view-all`.
+#[tokio::test]
+async fn a_collection_shows_each_caller_the_titles_and_items_they_may_see() {
+    let (pool, seed) = common::visibility_pool().await;
+    let app = common::router(pool);
+    let title_id = common::send(
+        app.clone(),
+        common::get("/api/properties?term=dcterms:title", false),
+    )
+    .await
+    .json()[0]["o:id"]
+        .as_u64()
+        .unwrap();
+    let title = |text: &str, is_public: bool| json!({"type": "literal", "property_id": title_id, "@value": text, "is_public": is_public});
+    let item_set = create_as_owner(&app, "item_sets", &json!({"o:is_public": true})).await;
+    let mut ids = Vec::new();
+    for (is_public, titles) in [
+        (
+            true,
+            vec![title("Draft name", false), title("Shown name", true)],
+        ),
+        (true, vec![title("Only draft", false)]),
+        (true, vec![]),
+        (false, vec![title("Private item", true)]),
+        (true, vec![title("Open item", true)]),
+    ] {
+        let item = json!({
+            "o:is_public": is_public,
+            "o:item_set": [{"o:id": item_set}],
+            "dcterms:title": titles,
+        });
+        let id = create_as_owner(&app, "items", &item).await;
+        ids.push(format!("http://localhost/iiif/3/item/{id}/manifest"));
+    }
+    let member = |index: usize, label: &str| (ids[index].clone(), label.to_string());
+
+    let public = [
+        member(0, "Shown name"),
+        member(1, "[Untitled]"),
+        member(2, "[Untitled]"),
+        member(4, "Open item"),
+    ];
+    assert_eq!(collection_members(&app, item_set, None).await, public);
+
+    // A signed-in user who owns none of it and holds no `view-all` reads what a visitor reads.
+    let viewer =
+        common::login_cookie(app.clone(), seed.viewer_email, common::VISIBILITY_PASSWORD).await;
+    assert_eq!(
+        collection_members(&app, item_set, Some(&viewer)).await,
+        public
+    );
+
+    let owner =
+        common::login_cookie(app.clone(), seed.owner_email, common::VISIBILITY_PASSWORD).await;
+    assert_eq!(
+        collection_members(&app, item_set, Some(&owner)).await,
+        [
+            member(0, "Draft name"),
+            member(1, "Only draft"),
+            member(2, "[Untitled]"),
+            member(3, "Private item"),
+            member(4, "Open item"),
+        ]
+    );
+}
+
+/// A collection is not paged: a set larger than an API page lists every item once, in id order.
+/// A stored title that is null or empty is `[Untitled]`.
+#[tokio::test]
+async fn a_collection_lists_a_set_larger_than_one_page_in_id_order() {
+    let seed = iiif_seed().await;
+    let omeka_db::DbPool::Sqlite(pool) = &seed.pool else {
+        panic!("the fixture is a SQLite database");
+    };
+    let items = ItemRepo::new(pool);
+    let item_set = ItemSetId(seed.item_set);
+    let mut expected = collection_members(&seed.app, seed.item_set, None).await;
+    for index in 0..205 {
+        let title = match index {
+            0 => None,
+            1 => Some(String::new()),
+            _ => Some(format!("Chart {index}")),
+        };
+        let label = match title.as_deref() {
+            None | Some("") => "[Untitled]".to_string(),
+            Some(title) => title.to_string(),
+        };
+        let item = items
+            .create(&NewItem {
+                resource: NewResource {
+                    title,
+                    is_public: true,
+                    ..NewResource::default()
+                },
+                primary_media_id: None,
+            })
+            .await
+            .unwrap()
+            .id();
+        items.add_to_item_set(item, item_set).await.unwrap();
+        expected.push((
+            format!("http://localhost/iiif/3/item/{}/manifest", item.0),
+            label,
+        ));
+    }
+    assert_eq!(
+        collection_members(&seed.app, seed.item_set, None).await,
+        expected
+    );
 }
 
 /// The item page of an item with an image links its manifest and opens it in

@@ -16,6 +16,7 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use log::LevelFilter;
+use omeka_api::auth::Actor;
 use omeka_api::read::response::ApiResponse;
 use omeka_api::read::{Api, Params};
 use omeka_db::migrate;
@@ -41,12 +42,13 @@ fn document_with_id(body: &str, id: u64) -> serde_json::Value {
 // ------------------------------------------------------------- the queries
 
 static QUERIES: AtomicUsize = AtomicUsize::new(0);
+static ROWS: AtomicUsize = AtomicUsize::new(0);
 static COUNTER: QueryCounter = QueryCounter;
 static INSTALL: Once = Once::new();
 /// The counter is process-wide, so the tests that read it run one at a time.
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Counts the statements sqlx logs at debug level.
+/// Counts the statements sqlx logs at debug level, and the rows they returned.
 struct QueryCounter;
 
 impl log::Log for QueryCounter {
@@ -57,10 +59,18 @@ impl log::Log for QueryCounter {
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
             QUERIES.fetch_add(1, Ordering::Relaxed);
+            ROWS.fetch_add(rows_returned(&record.args().to_string()), Ordering::Relaxed);
         }
     }
 
     fn flush(&self) {}
+}
+
+/// The `rows_returned=N` field of one sqlx statement record.
+fn rows_returned(record: &str) -> usize {
+    let (_, field) = record.split_once("rows_returned=").unwrap();
+    let digits = field.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+    digits.parse().unwrap()
 }
 
 fn install_counter() {
@@ -126,6 +136,30 @@ async fn items_list_query_count_is_bounded_by_the_page_size() {
     pool.close().await;
 }
 
+/// A page in id order reads its own rows, not every row the filter matches, in
+/// both directions. Descending is the order the admin's Items page opens with.
+#[tokio::test]
+async fn an_items_page_in_id_order_reads_only_its_rows() {
+    let _gate = GATE.lock().await;
+    let pool = logged_pool().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let seed = seed_plain(&pool, 200).await;
+    let api = Api::load(&db, base(), admin(seed.user)).await.unwrap();
+
+    for order in ["asc", "desc"] {
+        ROWS.store(0, Ordering::Relaxed);
+        let query = format!("per_page=2&sort_by=id&sort_order={order}");
+        let (page, _) = counted_search(&api, "items", &query).await;
+        let rows = ROWS.load(Ordering::Relaxed);
+        assert_eq!(documents(&page.body).len(), 2);
+        assert!(
+            (2..100).contains(&rows),
+            "a page of 2 of 200 items in {order} order read {rows} rows"
+        );
+    }
+    pool.close().await;
+}
+
 /// The other list endpoints that repeat the shape batch the same way.
 #[tokio::test]
 async fn every_list_query_count_is_bounded() {
@@ -184,6 +218,28 @@ async fn the_perf_dataset_page_runs_a_fixed_few_queries() {
         "the perf-shaped page should run seven queries"
     );
     eprintln!("perf shape: 1 row {one} queries, 25 rows {twenty_five} queries");
+    pool.close().await;
+}
+
+/// A caller that prints only titles reads the rows and the titles hidden from it, whatever the
+/// size of the set. The actor is an author: a role with `view-all` has no hidden title to ask for.
+#[tokio::test]
+async fn item_titles_run_two_queries_for_a_set_larger_than_a_page() {
+    let _gate = GATE.lock().await;
+    let pool = logged_pool().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let seed = seed_plain(&pool, 120).await;
+    let author = Actor::new(seed.user, "author");
+    let api = Api::load(&db, base(), author).await.unwrap();
+    let params = Params::parse(&format!("item_set_id={}", seed.item_set.0));
+
+    QUERIES.store(0, Ordering::Relaxed);
+    let titles = api.item_titles(&params).await.unwrap();
+    let count = QUERIES.load(Ordering::Relaxed);
+
+    let ids: Vec<_> = titles.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, seed.items);
+    assert_eq!(count, 2, "120 titles ran {count} queries");
     pool.close().await;
 }
 

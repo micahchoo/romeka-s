@@ -75,6 +75,8 @@ on_both!(a_window_reads_one_page_and_the_filter_total, |pool| {
     let past = items.window(&anyone, 2, 10).await.unwrap();
     assert_eq!(past.total, 3, "a window past the end still counts");
     assert!(past.rows.is_empty());
+    let none = items.window(&anyone, 0, 0).await.unwrap();
+    assert_eq!((none.total, none.rows.len()), (3, 0), "no row still counts");
 
     let signed_in = ItemWindow {
         visibility: MediaVisibility::Actor(Some(owner.id)),
@@ -83,6 +85,20 @@ on_both!(a_window_reads_one_page_and_the_filter_total, |pool| {
     let page = items.window(&signed_in, 10, 0).await.unwrap();
     assert_eq!(page.total, 4, "public rows and the caller's own");
     assert!(ids(&page).contains(&private_owned));
+
+    let newest = ItemWindow {
+        descending: true,
+        ..signed_in.clone()
+    };
+    let page = items.window(&newest, 2, 0).await.unwrap();
+    assert_eq!(
+        (page.total, ids(&page)),
+        (4, vec![private_owned, public[2]])
+    );
+    let tail = items.window(&newest, 2, 2).await.unwrap();
+    assert_eq!((tail.total, ids(&tail)), (4, vec![public[1], public[0]]));
+    let past = items.window(&newest, 2, 10).await.unwrap();
+    assert_eq!((past.total, past.rows.len()), (4, 0));
 
     let page = items.window(&ItemWindow::default(), 10, 0).await.unwrap();
     assert_eq!(page.total, 5, "view-all sees every row");
@@ -144,6 +160,14 @@ on_both!(a_window_renders_the_id_list_and_the_item_sets, |pool| {
     };
     let page = items.window(&both, 10, 0).await.unwrap();
     assert_eq!((page.total, ids(&page)), (1, vec![made[1]]));
+
+    let both_newest = ItemWindow {
+        ids: Some(vec![made[1].0 as i64, made[3].0 as i64, made[2].0 as i64]),
+        descending: true,
+        ..both.clone()
+    };
+    let page = items.window(&both_newest, 1, 0).await.unwrap();
+    assert_eq!((page.total, ids(&page)), (2, vec![made[3]]));
 
     let one_set = ItemWindow {
         filter: ItemFilter {

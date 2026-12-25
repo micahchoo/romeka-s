@@ -1,5 +1,6 @@
 # The product's CI. Five jobs: the Rust workspace, the admin SPA, the browser suite that
-# drives the two together, the generated documentation, and the container image.
+# drives the two together, the generated documentation, and the container image (not
+# on a push to main, where image.yml builds it).
 name: ci
 
 on:
@@ -121,6 +122,8 @@ jobs:
 
   image:
     name: image (docker build)
+    # On a push to main image.yml builds and publishes the same stage.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

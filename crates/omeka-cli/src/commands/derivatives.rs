@@ -23,7 +23,7 @@ use omeka_db::ids::MediaId;
 use omeka_db::repos::{MediaDerivativeRepo, MediaFilter, MediaRepo, Paging};
 use omeka_db::rows::{DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative};
 use omeka_db::with_db;
-use omeka_media::access::AccessTarget;
+use omeka_media::access::{AccessTarget, original_reader};
 use omeka_media::store::Store;
 use omeka_media::thumbnailer::thumbnails_stored;
 
@@ -154,9 +154,21 @@ impl DerivativeResultRow {
 /// job row cannot be written or run. A media that cannot be backfilled is
 /// reported in the [`DerivativeReport`], not here.
 pub async fn run(options: &DerivativeOptions) -> Result<DerivativeReport, CliError> {
-    let pool = options.database.open().await?;
     let store =
         crate::commands::file_store::open_store(&options.database, options.store.as_deref())?;
+    run_with_store(options, store).await
+}
+
+/// [`run`] over a store the caller opened, in place of the one
+/// [`DerivativeOptions::store`] names.
+///
+/// # Errors
+/// As [`run`].
+pub async fn run_with_store(
+    options: &DerivativeOptions,
+    store: Arc<dyn Store>,
+) -> Result<DerivativeReport, CliError> {
+    let pool = options.database.open().await?;
     let media = selected(&pool, options.media).await?;
     let mut report = DerivativeReport::default();
     for row in &media {
@@ -211,7 +223,12 @@ async fn access(
     let before = with_db!(pool, |db| MediaDerivativeRepo::new(db)
         .get(id, DerivativeKind::AccessCopy)
         .await)?;
-    let decided = enqueue_access(pool, store, media).await?;
+    // Deciding reads the stored file, and a row keeps its first answer, so only
+    // two media need it: one with no row, and one whose words are out of date.
+    let decided = match &before {
+        Some(row) if !words_differ(row, media) => None,
+        _ => enqueue_access(pool, store, media).await?,
+    };
     let row = match before {
         Some(row) => row,
         None => {
@@ -251,6 +268,15 @@ async fn access(
     }
     count(report, row.state);
     Ok(())
+}
+
+/// Whether a row settled on the original names another reader than its type has
+/// now. A row with a tool is settled for want of that tool, and keeps its words.
+fn words_differ(row: &DerivativeRow, media: &MediaRow) -> bool {
+    let reader = original_reader(media.media_type.as_deref(), media.extension.as_deref());
+    row.state == DerivativeState::None
+        && row.tool.is_none()
+        && row.reason.as_deref() != Some(reader.reason())
 }
 
 /// Queue one media's preview, or count the row it has.

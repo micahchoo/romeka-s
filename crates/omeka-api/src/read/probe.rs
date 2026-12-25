@@ -358,14 +358,20 @@ async fn list_cost_split() {
     let mut samples = Vec::with_capacity(RUNS);
     for _ in 0..RUNS {
         let start = Instant::now();
-        let page = super::window::read(&api, &filter, &search, &limit)
-            .await
-            .expect("window");
+        let page = super::window::read(
+            &api,
+            &filter,
+            &search,
+            &super::order::ResourceSort::ID_ASCENDING,
+            &limit,
+        )
+        .await
+        .expect("window");
         assert_eq!(page.total as usize, ITEMS);
         assert_eq!(page.rows.len(), PER_PAGE);
         samples.push(start.elapsed());
     }
-    report("  window read (COUNT OVER, 1 query)", median(samples));
+    report("  window read (page + count, 1 query)", median(samples));
 
     let rows = ItemRepo::new(&pool)
         .list_filtered(&filter, &search.filter, &Paging::default())
