@@ -6,7 +6,7 @@
 use omeka_db::DbPool;
 use omeka_db::ids::PropertyId;
 use omeka_db::repos::{
-    BulkRepo, ClassRepo, ItemSetRepo, ResourceRepo, SiteRepo, TemplateRepo, UserRepo,
+    BulkRepo, ClassRepo, ItemSetRepo, RelationRepo, SiteRepo, TemplateRepo, UserRepo,
 };
 use omeka_db::rows::{BulkStatus, NewBulk, ValueContent};
 use omeka_db::with_db;
@@ -21,6 +21,7 @@ use super::values::ValueEdits;
 use super::view::Fields;
 use crate::errors::ApiError;
 use crate::read::Api;
+use crate::read::query::media_visibility;
 use crate::write::resource::not_found;
 
 /// How many items that change the preview shows.
@@ -121,9 +122,12 @@ async fn shown(api: &Api<'_>, values: &[ValueContent]) -> Result<Vec<ShownValue>
     let mut shown = Vec::with_capacity(values.len());
     for value in values {
         let text = match value.value_resource_id {
-            Some(linked) => with_db!(api.pool(), |db| ResourceRepo::new(db).get(linked).await)?
-                .filter(|row| api.sees(row.is_public, row.owner_id))
-                .and_then(|row| row.title),
+            Some(linked) => with_db!(api.pool(), |db| RelationRepo::new(db)
+                .visible_resources(&[linked], media_visibility(api.actor()))
+                .await)?
+            .into_iter()
+            .next()
+            .and_then(|row| row.title),
             None => value.value.clone(),
         };
         shown.push(ShownValue {

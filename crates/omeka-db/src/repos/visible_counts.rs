@@ -4,12 +4,14 @@
 //!
 //! A count here must equal the `totalResults` of the list it opens for the same caller, so every
 //! counted row passes the same visibility the list applies ([`super::resource_reads`]'s
-//! `push_visibility`, which is `Actor::sees_resource`), and every counted value passes
+//! `push_visibility`, which is `Actor::sees_resource`, and for a media its item too,
+//! [`super::media_item`]), and every counted value passes
 //! `ValueVisibilityFilter` ([`super::value_visibility`]). `omeka-server/tests/place_counts.rs` holds
 //! each count against its list's total.
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
+use super::media_item::{Rows, push_item_seen};
 use super::resource_reads::{push_list, push_visibility};
 use super::resources::ITEM_FROM;
 use super::value_visibility::push_value_visibility;
@@ -168,7 +170,12 @@ where
              WHERE resource.resource_class_id IS NOT NULL"
         );
         let mut binds = Vec::new();
-        push_visibility(&mut sql, &mut binds, visibility, "resource");
+        // The unary plus keeps SQLite off the index on `is_public`, which nearly every row of a
+        // public archive is under. It changes no result, and MySQL drops it when it parses.
+        push_visibility(&mut sql, &mut binds, visibility, "+resource");
+        if kind == ClassCounted::Media {
+            push_item_seen(&mut sql, &mut binds, visibility, "resource", Rows::List);
+        }
         sql.push_str(
             " GROUP BY resource.resource_class_id) used \
              INNER JOIN resource_class ON resource_class.id = used.class_id \
@@ -272,6 +279,7 @@ where
         );
         let mut binds = vec![target.0 as i64];
         push_visibility(&mut sql, &mut binds, visibility, "resource");
+        push_item_seen(&mut sql, &mut binds, visibility, "resource", Rows::Named);
         push_value_visibility(&mut sql, &mut binds, visibility, "v");
         sql.push_str(
             " GROUP BY resource.resource_type, v.property_id \

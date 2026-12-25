@@ -39,8 +39,8 @@ use omeka_db::ids as db;
 use omeka_db::repos::{
     AssetRepo, ClassRepo, FulltextRepo, ItemRepo, ItemSetRepo, ItemWindow, ListOrder,
     MediaAnnotationRepo, MediaDerivativeRepo, MediaExtentRepo, MediaFilter, MediaRepo,
-    MediaVisibility, Paging, RelationRepo, ResourceRepo, SiteBlockAttachmentRepo, SiteFilter,
-    SiteRepo, TemplateRepo, ValueRepo, compare_opt_text_ci, compare_text_ci,
+    MediaVisibility, Paging, RelationRepo, SiteBlockAttachmentRepo, SiteFilter, SiteRepo,
+    TemplateRepo, ValueRepo, compare_opt_text_ci, compare_text_ci,
 };
 use omeka_db::rows::{
     AssetRow, DerivativeKind, DerivativeState, ItemRow, ItemSetRow, MediaRow, ResourceRow,
@@ -335,7 +335,8 @@ impl Access<'_> {
         )
     }
 
-    /// Whether the caller may see a resource (`ResourceVisibilityFilter`).
+    /// Whether the caller may see a resource (`ResourceVisibilityFilter`). For a media this is
+    /// enough only beside an item the caller sees: [`Loader::visibility`] asks for both.
     pub(crate) fn sees_resource(&self, is_public: bool, owner: Option<db::UserId>) -> bool {
         self.actor.sees_resource(is_public, owner)
     }
@@ -466,6 +467,11 @@ impl<'a> Loader<'a> {
     /// The caller's visibility facts for this site render.
     pub(crate) fn access(&self) -> &Access<'a> {
         self.access
+    }
+
+    /// Who reads, for the statements that keep the rows the caller sees.
+    pub(crate) fn visibility(&self) -> MediaVisibility {
+        media_visibility(self.access.actor)
     }
 
     pub(crate) fn pool(&self) -> &'a DbPool {
@@ -624,10 +630,9 @@ impl<'a> Loader<'a> {
             let Some(id) = attachment.media_id else {
                 continue;
             };
-            if let Some(row) = with_db!(self.pool, |db| MediaRepo::new(db).get(id).await)?
-                && self
-                    .access
-                    .sees_resource(row.resource.is_public, row.resource.owner_id)
+            if let Some(row) = with_db!(self.pool, |db| MediaRepo::new(db)
+                .get_visible(id, self.visibility())
+                .await)?
             {
                 let item_is_public = self.item_is_public(row.item_id).await?;
                 return Ok(media_thumbnail(self.files, &row, item_is_public, ""));
@@ -1475,7 +1480,7 @@ impl<'a> Loader<'a> {
             filter: item_filter(&params),
             query: search.filter,
             // `ResourceVisibilityFilter`, as in [`Self::filtered`].
-            visibility: media_visibility(self.access.actor),
+            visibility: self.visibility(),
             order: list_order,
             descending: order.is_some_and(|order| order.descending),
         };
@@ -1545,7 +1550,12 @@ impl<'a> Loader<'a> {
             .map(LoadedRow::ItemSet)
             .collect(),
             ResourceKind::Media => with_db!(self.pool, |db| MediaRepo::new(db)
-                .list_filtered(&media_filter(&params), &search.filter, &Paging::default())
+                .list_filtered(
+                    &media_filter(&params),
+                    &search.filter,
+                    self.visibility(),
+                    &Paging::default()
+                )
                 .await)?
             .into_iter()
             .map(|row| LoadedRow::Media(Box::new(row)))
@@ -2078,8 +2088,11 @@ impl<'a> Loader<'a> {
     }
 
     async fn resource_title(&self, id: db::ResourceId) -> Result<Option<String>, DbError> {
-        let mut row = with_db!(self.pool, |db| ResourceRepo::new(db).get(id).await)?
-            .filter(|row| self.access.sees_resource(row.is_public, row.owner_id));
+        let mut row = with_db!(self.pool, |db| RelationRepo::new(db)
+            .visible_resources(&[id], self.visibility())
+            .await)?
+        .into_iter()
+        .next();
         self.show_public_titles(row.iter_mut()).await?;
         Ok(row.map(|row| display_title(&row, self.messages())))
     }
@@ -2443,8 +2456,9 @@ impl<'a> Loader<'a> {
         refs: &mut HashMap<u64, ValueResource>,
     ) -> Result<(), DbError> {
         let ids: Vec<db::MediaId> = left.iter().copied().map(db::MediaId::from).collect();
-        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db).media(&ids).await)?;
-        rows.retain(|row| self.sees_media(row));
+        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db)
+            .media(&ids, self.visibility())
+            .await)?;
         self.show_public_titles(rows.iter_mut().map(|row| &mut row.resource))
             .await?;
         let mut fresh = HashSet::new();
@@ -2556,14 +2570,18 @@ impl<'a> Loader<'a> {
     /// falling through; with no primary media it takes the first media the
     /// caller can see (`ItemRepresentation::media`).
     async fn primary_media(&self, row: &ItemRow) -> Result<Option<MediaRow>, DbError> {
-        let media = match row.primary_media_id {
-            Some(id) => with_db!(self.pool, |db| MediaRepo::new(db).get(id).await)?,
+        match row.primary_media_id {
+            // The stored primary media can belong to another item.
+            Some(id) => {
+                with_db!(self.pool, |db| MediaRepo::new(db)
+                    .get_visible(id, self.visibility())
+                    .await)
+            }
             None => {
                 let media = self.media_of(row.id()).await?;
-                media.into_iter().find(|media| self.sees_media(media))
+                Ok(media.into_iter().find(|media| self.sees_media(media)))
             }
-        };
-        Ok(media.filter(|media| self.sees_media(media)))
+        }
     }
 
     /// [`Self::primary_media`] of many items, by item. An item that shows none
@@ -2576,18 +2594,21 @@ impl<'a> Loader<'a> {
             .iter()
             .filter_map(|row| row.primary_media_id)
             .collect();
+        // A stored primary media can belong to another item, which the caller may not see.
         let stored: HashMap<db::MediaId, MediaRow> =
-            with_db!(self.pool, |db| RelationRepo::new(db).media(&stored).await)?
-                .into_iter()
-                .map(|media| (media.id(), media))
-                .collect();
+            with_db!(self.pool, |db| RelationRepo::new(db)
+                .media(&stored, self.visibility())
+                .await)?
+            .into_iter()
+            .map(|media| (media.id(), media))
+            .collect();
         let unset: Vec<db::ItemId> = items
             .iter()
             .filter(|row| row.primary_media_id.is_none())
             .map(ItemRow::id)
             .collect();
         let first = with_db!(self.pool, |db| RelationRepo::new(db)
-            .first_media_of_items(&unset, media_visibility(self.access.actor))
+            .first_media_of_items(&unset, self.visibility())
             .await)?;
         let mut shown: HashMap<db::ItemId, MediaRow> = first
             .into_iter()
@@ -2595,9 +2616,7 @@ impl<'a> Loader<'a> {
             .collect();
         for row in items {
             // Two items can store one media.
-            if let Some(media) = row.primary_media_id.and_then(|id| stored.get(&id))
-                && self.sees_media(media)
-            {
+            if let Some(media) = row.primary_media_id.and_then(|id| stored.get(&id)) {
                 shown.insert(row.id(), media.clone());
             }
         }
@@ -2617,6 +2636,7 @@ impl<'a> Loader<'a> {
             .await)
     }
 
+    /// Whether the caller sees a media of an item they see.
     fn sees_media(&self, media: &MediaRow) -> bool {
         self.sees_row(&media.resource)
     }

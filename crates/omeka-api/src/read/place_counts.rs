@@ -8,7 +8,7 @@
 //! the same caller: a set's count is `GET /api/items?item_set_id=<id>`, a link row's count is the
 //! `res` property search of its kind's endpoint, and a field's count is the `ex` property search
 //! on `GET /api/items?resource_template_id=<id>`. Both read the visibility the lists read
-//! (`media_visibility`, which is `Actor::sees_resource` as SQL), so a hidden record is never
+//! (`media_visibility`, which is `Actor::sees_resource` as SQL, and for a media its item too), so a hidden record is never
 //! counted and a hidden or missing set or target answers the same.
 
 use std::collections::BTreeSet;
@@ -125,13 +125,12 @@ pub async fn links(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError>
         .filter(|id| *id > 0 && i64::try_from(*id).is_ok())
         .ok_or_else(|| not_found(CLASS, raw_id))?;
     let target = with_db!(api.pool(), |db| RelationRepo::new(db)
-        .resources(&[ResourceId(id)])
+        .visible_resources(&[ResourceId(id)], media_visibility(api.actor()))
         .await)
     .map_err(db_error)?
     .into_iter()
     .next()
     .filter(|row| KINDS.iter().any(|(kind, _)| *kind == row.resource_type))
-    .filter(|row| api.sees(row.is_public, row.owner_id))
     .ok_or_else(|| not_found(CLASS, raw_id))?;
     let counts = with_db!(api.pool(), |db| ValueRepo::new(db)
         .link_counts(target.id, media_visibility(api.actor()))

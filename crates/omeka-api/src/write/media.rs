@@ -47,6 +47,7 @@ use serde_json::Value;
 
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
+use crate::read::query::media_visibility;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::write::access;
 use crate::write::body::{Payload, php_json, ref_row};
@@ -584,19 +585,41 @@ fn ingest_errors(errors: &ErrorStore) -> ApiError {
     ApiError::Validation(map)
 }
 
+/// The media a write names, once `authorize` allows its owner. A caller who may change the media
+/// but may not see its item gets the 404 a read gets: upstream finds the media of an update or a
+/// delete through `Module::filterMedia` too, and both answer with its document.
+async fn writable(
+    api: &Api<'_>,
+    raw_id: &str,
+    authorize: impl Fn(Option<UserId>) -> Result<(), ApiError>,
+) -> Result<MediaRow, ApiError> {
+    let id = MediaId(parse_id(MEDIA_CLASS, raw_id)?);
+    let seen = with_db!(api.pool(), |db| MediaRepo::new(db)
+        .get_visible(id, media_visibility(api.actor()))
+        .await)
+    .map_err(db_error)?;
+    if let Some(row) = seen {
+        authorize(row.resource.owner_id)?;
+        return Ok(row);
+    }
+    if let Some(row) =
+        with_db!(api.pool(), |db| MediaRepo::new(db).get(id).await).map_err(db_error)?
+    {
+        authorize(row.resource.owner_id)?;
+    }
+    Err(not_found(MEDIA_CLASS, raw_id))
+}
+
 pub async fn update(
     api: &Api<'_>,
     raw_id: &str,
     payload: &Payload,
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
-    let id = parse_id(MEDIA_CLASS, raw_id)?;
-    let Some(mut row) =
-        with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(id)).await).map_err(db_error)?
-    else {
-        return Err(not_found(MEDIA_CLASS, raw_id));
-    };
-    api.authorize_resource(MEDIA_CLASS, row.resource.owner_id)?;
+    let mut row = writable(api, raw_id, |owner| {
+        api.authorize_resource(MEDIA_CLASS, owner)
+    })
+    .await?;
     let hydrated =
         resource::hydrate(api, payload, CONTROL, OWNED, Some(&row.resource), partial).await?;
     resource::apply(&mut row.resource, &hydrated.resource);
@@ -634,13 +657,10 @@ pub async fn update(
 /// Delete a media: its stored bytes, then its row, its values and its resource
 /// row.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
-    let id = parse_id(MEDIA_CLASS, raw_id)?;
-    let Some(row) =
-        with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(id)).await).map_err(db_error)?
-    else {
-        return Err(not_found(MEDIA_CLASS, raw_id));
-    };
-    access::resource_entity(api.actor(), MEDIA_CLASS, row.resource.owner_id)?;
+    let row = writable(api, raw_id, |owner| {
+        access::resource_entity(api.actor(), MEDIA_CLASS, owner)
+    })
+    .await?;
     let answer = crate::read::media_document(api, &row).await?;
     remove(api, &row).await?;
     Ok(answer)

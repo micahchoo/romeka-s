@@ -295,6 +295,13 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
          UPDATE resource SET thumbnail_id = 1 WHERE id IN (1006, 1008)",
     )
     .await;
+    // The stored primary file belongs to a private item: only who sees that item is shown it.
+    item(&pool, 1009, "Lender", true, author).await;
+    run(
+        &pool,
+        "UPDATE item SET primary_media_id = 5003 WHERE id = 1009",
+    )
+    .await;
     // Links in an order that is not the records' own; one record under two fields.
     for (from, property, public) in [
         (1005, first, true),
@@ -303,6 +310,7 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
         (1003, first, true),
         (1004, first, true),
         (1008, first, true),
+        (1009, first, true),
         (1004, second, false),
         (1001, second, true),
         (1007, second, true),
@@ -360,6 +368,7 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
             add(all && !strict, "Nobodys");
             add(!strict, "Primary");
             add(!strict, "Borrower");
+            add(!strict, "Lender");
             add(true, &caption("Items", 1));
             add(true, "Open");
             add(sees_owned || !strict, &caption("Item sets", 1));
@@ -368,7 +377,7 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
             add(true, &caption("Media", 1));
             add(sees_owned, "File 5001");
             add(true, "File 5002");
-            add(true, "File 5003");
+            add(sees_owned, "File 5003");
             assert_eq!(listed(&body), want, "{name} {uri}");
             assert!(!body.contains("Secret"), "{name} {uri}");
             let table = linked(&body);
@@ -378,6 +387,17 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
                 file(5005),
                 sees_owned && !strict,
                 "{name} {uri}: a private primary"
+            );
+            // Its own link, its item's and the lender's.
+            let shown = if sees_owned {
+                2 + usize::from(!strict)
+            } else {
+                0
+            };
+            assert_eq!(
+                table.matches("stored5003.jpg").count(),
+                shown,
+                "{name} {uri}: a public file of a private item"
             );
             assert!(!file(5004), "{name} {uri}: a file that is not the primary");
             // Its own link, the borrower's, and both of its item's where the first file is hidden.

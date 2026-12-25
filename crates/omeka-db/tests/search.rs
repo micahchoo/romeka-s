@@ -546,6 +546,7 @@ async fn media_site_filter_follows_the_item_attachment() {
                 site_id: Some(SiteId(site.id.0)),
                 ..QueryFilter::default()
             },
+            MediaVisibility::All,
             &Paging::default(),
         )
         .await
@@ -592,6 +593,7 @@ async fn media_property_filter_matches_the_media_values() {
                 value: vec![contains("helmet")],
                 ..QueryFilter::default()
             },
+            MediaVisibility::All,
             &Paging::default(),
         )
         .await

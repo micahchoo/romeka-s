@@ -107,8 +107,10 @@ export const readReach = async (
 
 /**
  * How many resources `value` shows a visitor of the site: the same count with
- * `is_public=1`, one request. The site check asks this, not [`readReach`], so
- * a list that matches only private items counts as showing nothing.
+ * `is_public=1`, one request. A visitor sees a media only when its item is
+ * public too, so a media list also asks `romeka_item_is_public=1`. The site
+ * check asks this, not [`readReach`], so a list that matches only private items
+ * or their media counts as showing nothing.
  */
 export const readVisitorCount = async (
   resource: QueryResource,
@@ -116,17 +118,9 @@ export const readVisitorCount = async (
   site: ListSite,
 ): Promise<number> => {
   const { list } = LISTS[resource];
-  return (await list({ ...countQuery(value, site), is_public: 1 })).total;
+  const ofPublicItems = resource === 'media' ? { romeka_item_is_public: 1 } : {};
+  return (await list({ ...countQuery(value, site), is_public: 1, ...ofPublicItems })).total;
 };
-
-/**
- * How many of the media `value` shows a visitor of the site belong to a
- * private item: [`readVisitorCount`]'s count with `romeka_item_is_public=0`.
- * The public site lists such a media, but a visitor can open neither its files
- * nor its item.
- */
-export const readVisitorMediaOfPrivateItems = async (value: string, site: ListSite): Promise<number> =>
-  (await listMedia(api, { ...countQuery(value, site), is_public: 1, romeka_item_is_public: 0 })).total;
 
 /** How long a typed query waits before it is counted. */
 const COUNT_DELAY_MS = 400;

@@ -6,7 +6,8 @@ mod common;
 
 use omeka_db::ids::{PropertyId, ResourceId, TemplateId};
 use omeka_db::repos::{
-    CustomVocabRepo, ItemRepo, PropertyRepo, ValueRepo, ValueRewriteRepo, VocabularyRepo,
+    CustomVocabRepo, ItemRepo, MediaVisibility, PropertyRepo, ValueRepo, ValueRewriteRepo,
+    VocabularyRepo,
 };
 use omeka_db::rows::{
     MergeWrite, NewCustomVocab, NewItem, NewProperty, NewValue, NewVocabulary, PromoteList,
@@ -76,7 +77,10 @@ async fn a_failing_promotion_leaves_no_list_and_no_retyped_value() {
     let property = subject(&pool).await;
     let item = tagged(&pool, property, "emigration").await;
     let repo = ValueRewriteRepo::new(&pool);
-    let values = repo.text_values("literal", Some(property)).await.unwrap();
+    let values = repo
+        .text_values("literal", Some(property), MediaVisibility::All)
+        .await
+        .unwrap();
     assert_eq!(values.len(), 1);
 
     let failed = repo
@@ -116,7 +120,11 @@ async fn a_merge_rewrites_only_values_of_the_type_it_names() {
     let property = subject(&pool).await;
     let item = tagged(&pool, property, "Co. Cork").await;
     let repo = ValueRewriteRepo::new(&pool);
-    let value = repo.text_values("literal", None).await.unwrap()[0].id;
+    let value = repo
+        .text_values("literal", None, MediaVisibility::All)
+        .await
+        .unwrap()[0]
+        .id;
 
     repo.merge(
         &MergeWrite {
@@ -160,7 +168,11 @@ async fn a_promotion_planned_from_stale_words_is_refused_whole() {
         .await
         .unwrap();
     let repo = ValueRewriteRepo::new(&pool);
-    let value = repo.text_values("literal", Some(property)).await.unwrap()[0].id;
+    let value = repo
+        .text_values("literal", Some(property), MediaVisibility::All)
+        .await
+        .unwrap()[0]
+        .id;
     let write = |read: serde_json::Value| PromoteWrite {
         list: PromoteList::Terms(list.id, json!(["emigration", "famine"])),
         values: vec![value],

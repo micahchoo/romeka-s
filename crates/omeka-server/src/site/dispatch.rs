@@ -627,10 +627,9 @@ async fn show_kind(common: &Common<'_>, kind: ResourceKind, id: u64) -> Result<O
         }
         ResourceKind::Media => {
             let row = with_db!(common.loader.pool(), |dbp| MediaRepo::new(dbp)
-                .get(db::MediaId::from(id))
+                .get_visible(db::MediaId::from(id), common.loader.visibility())
                 .await)?
             .ok_or(SiteError::NotFound)?;
-            require_visible(common, &row.resource)?;
             // `noindexMedia` reads the media's item (`Module.php:813-817`).
             let in_site = common.loader.item_in_site(row.item_id).await?;
             (common.media_resource_view(&row).await?, !in_site)

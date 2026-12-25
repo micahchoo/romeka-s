@@ -34,7 +34,7 @@ use omeka_api::errors::ApiError;
 use omeka_api::messages;
 use omeka_api::read::catalog::Catalog;
 use omeka_db::ids::MediaId;
-use omeka_db::repos::{ItemRepo, MediaRepo};
+use omeka_db::repos::MediaRepo;
 use omeka_db::rows::MediaRow;
 use omeka_db::with_db;
 use omeka_media::data::MediaData;
@@ -202,21 +202,12 @@ async fn visible(
     uri: &Uri,
     headers: &HeaderMap,
 ) -> Result<Visible, ApiError> {
-    let media = with_db!(&state.pool, |db| MediaRepo::new(db).get(id).await)
-        .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::not_found(messages::NOT_FOUND))?;
     let actor = actor_for(state, uri, headers).await?;
-    // A media is visible only with its item, by the rule the API applies to
-    // each (`ResourceVisibilityFilter`). A missing item leaves the media
-    // invisible, as an orphan row a caller cannot reach.
-    let item = with_db!(&state.pool, |db| ItemRepo::new(db).get(media.item_id).await)
-        .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::not_found(messages::NOT_FOUND))?;
-    let sees = actor.sees_resource(media.resource.is_public, media.resource.owner_id)
-        && actor.sees_resource(item.resource.is_public, item.resource.owner_id);
-    if !sees {
-        return Err(ApiError::not_found(messages::NOT_FOUND));
-    }
+    let media = with_db!(&state.pool, |db| MediaRepo::new(db)
+        .get_visible(id, omeka_api::read::query::media_visibility(&actor))
+        .await)
+    .map_err(ApiError::internal)?
+    .ok_or_else(|| ApiError::not_found(messages::NOT_FOUND))?;
     let catalog = Catalog::load(&state.pool).await?;
     let alt_text = omeka_api::settings::media_alt_text(
         &state.pool,

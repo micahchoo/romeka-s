@@ -3,7 +3,7 @@
 //!
 //! Upstream serves every file under `/files` with no `Content-Disposition`, so
 //! a "save as" offers the storage id. This route names the file, and it keeps
-//! the media's own visibility rule: a caller who may not see the media gets the
+//! the media's visibility rule: a caller who may not see the media gets the
 //! site's 404, as its page does.
 //!
 //! A local store's file is answered here, with the type and the name in
@@ -33,18 +33,11 @@ pub(crate) async fn media(
     id: u64,
 ) -> Result<Outcome, SiteError> {
     let Some(mut row) = with_db!(common.loader.pool(), |db| MediaRepo::new(db)
-        .get(omeka_db::ids::MediaId::from(id))
+        .get_visible(omeka_db::ids::MediaId::from(id), common.loader.visibility())
         .await)?
     else {
         return Err(SiteError::NotFound);
     };
-    if !common
-        .loader
-        .access()
-        .sees_resource(row.resource.is_public, row.resource.owner_id)
-    {
-        return Err(SiteError::NotFound);
-    }
     let Some(storage_id) = row.storage_id.as_deref().filter(|_| row.has_original) else {
         return Err(SiteError::NotFound);
     };

@@ -2,8 +2,9 @@
 //!
 //! Reading a media's notes is reading the media, and writing them is updating
 //! it, so this module adds no ACL of its own. It asks the two rules the API
-//! already has: the media's own visibility (`Api::sees`, which is what
-//! `read_media` applies) and the media-update grant the write layer uses.
+//! already has: the visibility of the media and its item
+//! (`MediaRepo::get_visible`, which `read_media` applies) and the media-update
+//! grant the write layer uses.
 //!
 //! The switch ([`crate::settings::ANNOTATIONS_PUBLIC`]) is the one thing this
 //! module owns. Off, and the caller without the write grant, gives

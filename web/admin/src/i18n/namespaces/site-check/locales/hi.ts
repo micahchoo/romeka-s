@@ -39,7 +39,7 @@ export const hi: SiteCheckMessages = {
   'siteCheck.private':
     '{count} ब्लॉक निजी वस्तुओं या मीडिया की ओर संकेत करते हैं, {pages} सार्वजनिक पृष्ठों पर',
   'siteCheck.privateNote':
-    'आगंतुक निजी वस्तुओं या मीडिया को, या निजी वस्तु की मीडिया फ़ाइलों को नहीं देख पाते।',
+    'आगंतुक निजी वस्तुओं या मीडिया को, या निजी वस्तु के मीडिया को नहीं देख पाते।',
   'siteCheck.outsideMenuOne': '1 सार्वजनिक पृष्ठ मेनू में नहीं है',
   'siteCheck.outsideMenu': '{count} सार्वजनिक पृष्ठ मेनू में नहीं हैं',
   'siteCheck.outsideMenuNote':

@@ -478,6 +478,9 @@ fn item_set_primary_media<'r>(
     set: ItemSetId,
 ) -> Option<&'r MediaRow> {
     let (item, primary) = relations.first_item_of(set.0)?;
+    if !relations.sees_item(api, item) {
+        return None;
+    }
     let media = visible_media(api, relations, ItemId(item));
     primary_media_of(&media, primary)
 }
@@ -588,7 +591,12 @@ async fn matching_media(
         Reach::Filter => {}
     }
     let rows = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .list_filtered(&filter, &query, &Paging::default())
+        .list_filtered(
+            &filter,
+            &query,
+            media_visibility(api.actor()),
+            &Paging::default()
+        )
         .await)
     .map_err(db_error)?;
     let fixity = crate::fixity::view::media_filter(
@@ -599,7 +607,6 @@ async fn matching_media(
     .await?;
     let rows: Vec<MediaRow> = rows
         .into_iter()
-        .filter(|row| api.sees(row.resource.is_public, row.resource.owner_id))
         .filter(|row| id_matches(&search.ids, row.id().0))
         .filter(|row| {
             matches
@@ -613,14 +620,13 @@ async fn matching_media(
 
 pub async fn read_media(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
     let id = parse_id(MEDIA_CLASS, raw_id)?;
-    let Some(row) =
-        with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(id)).await).map_err(db_error)?
+    let Some(row) = with_db!(api.pool(), |db| MediaRepo::new(db)
+        .get_visible(MediaId(id), media_visibility(api.actor()))
+        .await)
+    .map_err(db_error)?
     else {
         return Err(not_found(MEDIA_CLASS, raw_id));
     };
-    if !api.sees(row.resource.is_public, row.resource.owner_id) {
-        return Err(not_found(MEDIA_CLASS, raw_id));
-    }
     media_document(api, &row).await
 }
 

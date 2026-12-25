@@ -9,6 +9,8 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::media_item::{Rows, bind_item_seen};
+use super::query::push_row_visibility;
 use super::resources::{insert_resource, update_resource_columns};
 use super::{MediaVisibility, Paging, QueryFilter, Statement, bind_id, fetch_rows, push_paging};
 use crate::DbError;
@@ -30,8 +32,7 @@ pub struct MediaFilter {
     pub resource_class_id: Option<ClassId>,
     pub resource_template_id: Option<TemplateId>,
     pub is_public: Option<bool>,
-    /// `romeka_item_is_public`: media whose item has this visibility. The public site lists a
-    /// public media of a private item, and the file route refuses a visitor its files.
+    /// `romeka_item_is_public`: media whose item has this visibility.
     pub item_is_public: Option<bool>,
 }
 
@@ -173,6 +174,23 @@ where
         row.as_ref().map(MediaRow::from_db_row::<DB>).transpose()
     }
 
+    /// The media with this id when `visibility` sees it, and `None` as for a missing one when it
+    /// does not: the media and its item are each public or the caller's own.
+    pub async fn get_visible(
+        &self,
+        id: MediaId,
+        visibility: MediaVisibility,
+    ) -> Result<Option<MediaRow>, DbError> {
+        let mut statement = Statement::<DB>::new(MEDIA_PROJECTION);
+        statement.push(MEDIA_FROM).push(" WHERE media.id = ");
+        statement.bind(bind_id(id))?;
+        push_row_visibility(&mut statement, visibility, "resource")?;
+        bind_item_seen(&mut statement, visibility, "resource", Rows::Named)?;
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        rows.first().map(MediaRow::from_db_row::<DB>).transpose()
+    }
+
     pub async fn update(&self, row: &MediaRow) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
         if !update_resource_columns(&mut tx, &row.resource).await? {
@@ -284,25 +302,32 @@ where
         filter: &MediaFilter,
         paging: &Paging,
     ) -> Result<Vec<MediaRow>, DbError> {
-        self.list_filtered(filter, &QueryFilter::default(), paging)
-            .await
+        self.list_filtered(
+            filter,
+            &QueryFilter::default(),
+            MediaVisibility::All,
+            paging,
+        )
+        .await
     }
 
     /// `list` with the advanced search parameters of `MediaAdapter::buildQuery`
-    /// and its parent on top ([`QueryFilter`]).
+    /// and its parent on top ([`QueryFilter`]), cut to the media `visibility` sees.
+    ///
+    /// `query.visibility` says whose values the property rows match, which a public site page
+    /// reads as a visitor whoever asks, so it does not say who sees the rows here.
     pub async fn list_filtered(
         &self,
         filter: &MediaFilter,
         query: &QueryFilter,
+        visibility: MediaVisibility,
         paging: &Paging,
     ) -> Result<Vec<MediaRow>, DbError> {
         let mut statement = Statement::<DB>::new(MEDIA_PROJECTION);
         statement.push(MEDIA_FROM).push(" WHERE 1 = 1");
         push_filter(&mut statement, filter, query)?;
-        // Upstream orders media within an item by `position` (`Entity/Item.php`, `@OrderBy`); MySQL
-        // sorts NULL first in ascending order, and so does SQLite, so a plain `position` keeps the
-        // same order. The id breaks ties.
-        statement.push(" ORDER BY media.item_id, media.position, media.id");
+        push_seen(&mut statement, visibility)?;
+        statement.push(MEDIA_ORDER);
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
         let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
@@ -327,7 +352,7 @@ where
 
     /// The media of one window in id order, and the total the filter matches, in one statement
     /// (`ItemRepo::window` is the item half). `query.visibility` says who reads: every row for
-    /// `view-all`, else public media and the caller's own.
+    /// `view-all`, else the media that are public or the caller's own, of such an item.
     ///
     /// `limit` and `offset` are zero or more: SQLite reads a negative `LIMIT` as no limit, and
     /// MySQL refuses it.
@@ -387,7 +412,28 @@ where
 {
     statement.push(MEDIA_FROM).push(" WHERE 1 = 1");
     push_filter(statement, filter, query)?;
-    query.push_media_visibility(statement, "resource")
+    push_seen(statement, query.visibility)
+}
+
+/// Upstream orders media within an item by `position` (`Entity/Item.php`, `@OrderBy`); MySQL sorts
+/// NULL first in ascending order, and so does SQLite, so a plain `position` keeps the same order.
+/// The id breaks ties.
+const MEDIA_ORDER: &str = " ORDER BY media.item_id, media.position, media.id";
+
+/// The media of a list that `visibility` sees: the media, and its item.
+///
+/// The unary plus keeps SQLite off the index on `is_public`, which matches nearly every media of a
+/// public archive and gives up the list's own order. It changes no result, and MySQL drops it when
+/// it parses.
+fn push_seen<DB: Backend>(
+    statement: &mut Statement<'_, DB>,
+    visibility: MediaVisibility,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    push_row_visibility(statement, visibility, "+resource")?;
+    bind_item_seen(statement, visibility, "resource", Rows::List)
 }
 
 /// The clauses of a media list's filter, each led by its `AND`.
@@ -451,5 +497,41 @@ fn database_json(error: serde_json::Error) -> DbError {
     DbError::Column {
         column: "data",
         reason: format!("cannot store as JSON: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use crate::ids::UserId;
+
+    /// What a list costs on a public archive is the walk of its own order: no sort, and no search
+    /// through the index on `is_public`, which nearly every row is under.
+    #[tokio::test]
+    async fn a_list_walks_the_media_in_their_own_order() {
+        let pool = crate::open_memory().await.unwrap();
+        crate::migrate(&pool).await.unwrap();
+        for user in [None, Some(UserId(1))] {
+            let mut statement = Statement::<Sqlite>::new("EXPLAIN QUERY PLAN SELECT resource.id");
+            statement.push(MEDIA_FROM).push(" WHERE 1 = 1");
+            push_seen(&mut statement, MediaVisibility::Actor(user)).unwrap();
+            statement.push(MEDIA_ORDER);
+            let (sql, arguments) = statement.into_parts();
+            let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(&sql, arguments)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            let sorts = |step: &str| step.contains("TEMP B-TREE");
+            let by_visibility =
+                |step: &str| step.starts_with("SEARCH resource USING INDEX is_public");
+            assert!(
+                !steps
+                    .iter()
+                    .any(|step| sorts(&step.3) || by_visibility(&step.3)),
+                "{user:?}: {steps:#?}"
+            );
+        }
     }
 }

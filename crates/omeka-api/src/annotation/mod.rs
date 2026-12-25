@@ -42,7 +42,7 @@ use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::MediaRepo;
 use omeka_db::repos::{
     ChangeOutcome, Cue, InsertOutcome, MediaAnnotationRepo, MediaAnnotationRow,
-    MediaAnnotationWrite, MediaFilter, Paging, RestoredCue, TrackOutcome, UndoOutcome,
+    MediaAnnotationWrite, MediaFilter, Paging, QueryFilter, RestoredCue, TrackOutcome, UndoOutcome,
 };
 use omeka_db::rows::MediaRow;
 use omeka_db::{DbPool, with_db};
@@ -50,6 +50,7 @@ use omeka_media::kind::{Extent, KindInput, MediaKind, Surface};
 
 use crate::auth::Actor;
 use crate::read::Api;
+use crate::read::query::media_visibility;
 use crate::settings;
 
 use tracks::{ExistingCue, ParsedCue};
@@ -961,11 +962,14 @@ impl<'a> Annotations<'a> {
             if !seen.insert(*id) {
                 continue;
             }
-            if let Some(row) = self.media_row(*id).await? {
+            let row = with_db!(self.pool, |db| MediaRepo::new(db)
+                .get_visible(*id, media_visibility(self.actor))
+                .await)?;
+            if let Some(row) = row {
                 rows.push(row);
             }
         }
-        Ok(self.visible(rows, annotations_public))
+        Ok(self.with_rights(rows, annotations_public))
     }
 
     /// The media of one item the caller may read, with its rights, in the
@@ -976,28 +980,29 @@ impl<'a> Annotations<'a> {
     ) -> Result<Vec<(MediaRow, Rights)>, AnnotationError> {
         let annotations_public = settings::annotations_public(self.pool).await?;
         let rows = with_db!(self.pool, |db| MediaRepo::new(db)
-            .list(
+            .list_filtered(
                 &MediaFilter {
                     item_id: Some(item),
                     ..MediaFilter::default()
                 },
+                &QueryFilter::default(),
+                media_visibility(self.actor),
                 &Paging {
                     limit: None,
                     offset: None,
                 },
             )
             .await)?;
-        Ok(self.visible(rows, annotations_public))
+        Ok(self.with_rights(rows, annotations_public))
     }
 
-    /// The rows the caller may read, each with the rights its container would
-    /// state. Every read applies the one rule here.
-    fn visible(&self, rows: Vec<MediaRow>, annotations_public: bool) -> Vec<(MediaRow, Rights)> {
+    /// Each readable row with the rights its container would state.
+    fn with_rights(
+        &self,
+        rows: Vec<MediaRow>,
+        annotations_public: bool,
+    ) -> Vec<(MediaRow, Rights)> {
         rows.into_iter()
-            .filter(|row| {
-                self.actor
-                    .sees_resource(row.resource.is_public, row.resource.owner_id)
-            })
             .map(|row| {
                 let rights = access::level(self.actor, &row, annotations_public);
                 (row, rights)
@@ -1028,7 +1033,7 @@ impl<'a> Annotations<'a> {
         Ok(totals)
     }
 
-    /// One media row, whatever its visibility: [`Self::visible`] applies that.
+    /// One media row, whatever its visibility.
     async fn media_row(&self, media: MediaId) -> Result<Option<MediaRow>, AnnotationError> {
         Ok(with_db!(self.pool, |db| MediaRepo::new(db)
             .get(media)

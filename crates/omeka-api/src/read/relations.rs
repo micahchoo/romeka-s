@@ -19,7 +19,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use omeka_db::DbPool;
-use omeka_db::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId};
+use omeka_db::ids::{
+    ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId, UserId,
+};
 use omeka_db::repos::{MediaDerivativeRepo, MediaVisibility, RelationRepo};
 use omeka_db::rows::{AssetRow, DerivativeRow, MediaRow, ResourceRow, ValueRow, resource_type};
 use omeka_db::with_db;
@@ -59,8 +61,8 @@ pub(crate) struct Relations {
     /// id, for `AbstractRepresentation::thumbnailDisplayUrl`.
     assets: HashMap<u64, AssetRow>,
     /// Whether each item that owns a media the page shows outside its own
-    /// item is public, for the media's file URLs.
-    owners: HashMap<u64, bool>,
+    /// item is public, for the media's file URLs, and who owns it.
+    owners: HashMap<u64, (bool, Option<UserId>)>,
     /// What each page media's derivatives are doing, for
     /// `o-module-romeka:preview`, keyed by media id.
     derivatives: HashMap<u64, Vec<DerivativeRow>>,
@@ -186,7 +188,15 @@ impl Relations {
             }
         }
         let referenced: Vec<u64> = referenced.into_iter().collect();
-        self.resources = resources_for(api.pool(), &referenced).await?;
+        // Only those the caller sees: a hidden one is neither linked nor named.
+        let targets: Vec<ResourceId> = referenced.iter().copied().map(ResourceId).collect();
+        self.resources = with_db!(api.pool(), |db| RelationRepo::new(db)
+            .visible_resources(&targets, visibility)
+            .await)
+        .map_err(db_error)?
+        .into_iter()
+        .map(|row| (row.id.0, row))
+        .collect();
         let titled: Vec<ResourceId> = ids
             .iter()
             .chain(&referenced)
@@ -296,7 +306,8 @@ impl Relations {
         self.assets.get(&id)
     }
 
-    /// Read whether each of `items` is public, for [`Relations::item_is_public`].
+    /// Read whether each of `items` is public and whose it is, for
+    /// [`Relations::item_is_public`] and [`Relations::sees_item`].
     pub(crate) async fn load_owners(
         &mut self,
         api: &Api<'_>,
@@ -309,7 +320,7 @@ impl Relations {
             .into_iter()
             .collect();
         for (id, row) in resources_for(api.pool(), &ids).await? {
-            self.owners.insert(id, row.is_public);
+            self.owners.insert(id, (row.is_public, row.owner_id));
         }
         Ok(())
     }
@@ -317,7 +328,16 @@ impl Relations {
     /// Whether an item loaded by [`Relations::load_owners`] is public. An item
     /// that was not loaded counts as private, so its media's URLs are signed.
     pub(crate) fn item_is_public(&self, item: u64) -> bool {
-        self.owners.get(&item).copied().unwrap_or(false)
+        self.owners
+            .get(&item)
+            .is_some_and(|(is_public, _)| *is_public)
+    }
+
+    /// Whether the caller sees an item loaded by [`Relations::load_owners`].
+    pub(crate) fn sees_item(&self, api: &Api<'_>, item: u64) -> bool {
+        self.owners
+            .get(&item)
+            .is_some_and(|(is_public, owner)| api.sees(*is_public, *owner))
     }
 }
 

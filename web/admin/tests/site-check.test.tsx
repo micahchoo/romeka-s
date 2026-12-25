@@ -103,8 +103,8 @@ interface Stub {
   /** How many items a list query matches for visitors, by its fulltext search. */
   readonly listed?: Readonly<Record<string, number>>;
   /**
-   * A media list's visitor count by its fulltext search: every public media it
-   * matches, and how many of those belong to a private item.
+   * The public media a media list matches, by its fulltext search: those of a
+   * public item, which a visitor sees, and those of a private item.
    */
   readonly listedMedia?: Readonly<Record<string, { readonly shown: number; readonly ofPrivateItems: number }>>;
   readonly sitePublic?: boolean;
@@ -122,7 +122,7 @@ const serve = ({ pages, items = [], media: files = [], listed = {}, listedMedia 
         const fulltext = url.searchParams.get('fulltext_search');
         if (fulltext !== null) {
           const counts = listedMedia[fulltext] ?? { shown: 0, ofPrivateItems: 0 };
-          return listResponse([], url.searchParams.get('romeka_item_is_public') === '0' ? counts.ofPrivateItems : counts.shown);
+          return listResponse([], url.searchParams.get('romeka_item_is_public') === '1' ? counts.shown : counts.shown + counts.ofPrivateItems);
         }
         const found = files.filter((entry) => ids(url).includes(Number(entry['o:id'])));
         return listResponse(found, found.length);
@@ -229,7 +229,7 @@ describe('the site check', () => {
     expect(urlsFor(fetchMock, '/api/items').filter((url) => url.searchParams.has('id[]'))).toHaveLength(1);
   });
 
-  it('counts a media list whose public media belong to a private item, as visitors cannot open them', async () => {
+  it('counts a media list as empty when every media it matches belongs to a private item', async () => {
     const shelf = sitePage(3, 'Shelf', true, [
       browsePreview('fulltext_search=hidden', 'media'),
       browsePreview('fulltext_search=open', 'media'),
@@ -237,17 +237,14 @@ describe('the site check', () => {
     ]);
     const fetchMock = serve({
       pages: [welcome, shelf],
-      listedMedia: { hidden: { shown: 3, ofPrivateItems: 1 }, open: { shown: 2, ofPrivateItems: 0 } },
+      listedMedia: { hidden: { shown: 0, ofPrivateItems: 3 }, open: { shown: 2, ofPrivateItems: 1 } },
     });
     const region = await runCheck();
 
-    expect(within(region).getByText('1 list shows nothing to visitors, on 1 public page')).toBeInTheDocument();
-    expect(
-      within(region).getByText('1 block points to private items or media, on 1 public page'),
-    ).toBeInTheDocument();
-    const asked = urlsFor(fetchMock, '/api/media').filter((url) => url.searchParams.get('romeka_item_is_public') === '0');
-    // A list that shows a visitor nothing has no media to ask about.
-    expect(asked.map((url) => url.searchParams.get('fulltext_search')).sort()).toEqual(['hidden', 'open']);
+    expect(within(region).getByText('2 lists show nothing to visitors, on 1 public page')).toBeInTheDocument();
+    expect(within(region).queryByText(/private items or media/)).not.toBeInTheDocument();
+    const asked = urlsFor(fetchMock, '/api/media');
+    expect(asked.map((url) => url.searchParams.get('fulltext_search')).sort()).toEqual(['hidden', 'none', 'open']);
     expect(asked.every((url) => url.searchParams.get('is_public') === '1')).toBe(true);
   });
 

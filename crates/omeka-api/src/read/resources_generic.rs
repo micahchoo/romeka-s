@@ -26,8 +26,8 @@ use std::collections::HashMap;
 
 use omeka_db::ids::ResourceId;
 use omeka_db::repos::{
-    ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, MediaFilter, MediaRepo, Paging, RelationRepo,
-    ResourceRepo,
+    ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, MediaFilter, MediaRepo, Paging, QueryFilter,
+    RelationRepo,
 };
 use omeka_db::rows::{
     ItemRow, ItemSetRow, MediaRow, ResourceRow, ValueAnnotationRow, resource_type,
@@ -158,16 +158,13 @@ pub async fn search_resources(api: &Api<'_>, params: &Params) -> Result<ApiRespo
 /// it is on `/api/value_annotations`.
 pub async fn read_resource(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
     let id = parse_id(RESOURCE_CLASS, raw_id)?;
-    let Some(row) = with_db!(api.pool(), |db| ResourceRepo::new(db)
-        .get(ResourceId(id))
+    let row = with_db!(api.pool(), |db| RelationRepo::new(db)
+        .visible_resources(&[ResourceId(id)], media_visibility(api.actor()))
         .await)
     .map_err(db_error)?
-    else {
-        return Err(not_found(RESOURCE_CLASS, raw_id));
-    };
-    if !api.sees(row.is_public, row.owner_id) {
-        return Err(not_found(RESOURCE_CLASS, raw_id));
-    }
+    .into_iter()
+    .next()
+    .ok_or_else(|| not_found(RESOURCE_CLASS, raw_id))?;
     let kind = typed_row(api, row).await?;
     api.allow(kind.kind_resource_name(), Operation::Read)?;
     let mut relations = Relations::load_many(api, std::iter::once(kind.resource())).await?;
@@ -180,7 +177,8 @@ pub async fn read_resource(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, A
     )?)?))
 }
 
-/// Every resource row, with the kind row that carries its extra columns.
+/// Every resource row, with the kind row that carries its extra columns. The media are those the
+/// caller sees: the shared row does not say whose item one belongs to.
 async fn all_rows(api: &Api<'_>) -> Result<Vec<KindRow>, ApiError> {
     let mut rows: Vec<KindRow> = Vec::new();
     for row in with_db!(api.pool(), |db| ItemRepo::new(db)
@@ -198,7 +196,12 @@ async fn all_rows(api: &Api<'_>) -> Result<Vec<KindRow>, ApiError> {
         rows.push(KindRow::ItemSet(Box::new(row)));
     }
     for row in with_db!(api.pool(), |db| MediaRepo::new(db)
-        .list(&MediaFilter::default(), &Paging::default())
+        .list_filtered(
+            &MediaFilter::default(),
+            &QueryFilter::default(),
+            media_visibility(api.actor()),
+            &Paging::default()
+        )
         .await)
     .map_err(db_error)?
     {

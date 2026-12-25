@@ -35,6 +35,7 @@ use serde_json::Value;
 
 use crate::errors::ApiError;
 use crate::publish;
+use crate::read::query::media_visibility;
 use crate::read::response::serialize;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::routes::Operation;
@@ -147,14 +148,14 @@ fn adapter_of(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// The scope's stored rows.
+/// The scope's stored rows on the resources the caller sees.
 pub(crate) async fn rows(api: &Api<'_>, scope: Scope) -> Result<Vec<TextValueRow>, ApiError> {
     let property = match scope {
         Scope::Tags => Some(tag_property(api).await?),
         Scope::List(_) => None,
     };
     with_db!(api.pool(), |db| ValueRewriteRepo::new(db)
-        .text_values(&scope.of_type(), property)
+        .text_values(&scope.of_type(), property, media_visibility(api.actor()))
         .await)
     .map_err(db_error)
 }

@@ -28,7 +28,7 @@ export const es: SiteCheckMessages = {
   'siteCheck.privateOne': '1 bloque apunta a elementos o medios privados, en 1 página pública',
   'siteCheck.privateOnePage': '{count} bloques apuntan a elementos o medios privados, en 1 página pública',
   'siteCheck.private': '{count} bloques apuntan a elementos o medios privados, en {pages} páginas públicas',
-  'siteCheck.privateNote': 'Los visitantes no ven los elementos ni los medios privados, ni los archivos de los medios de un elemento privado.',
+  'siteCheck.privateNote': 'Los visitantes no ven los elementos ni los medios privados, ni los medios de un elemento privado.',
   'siteCheck.outsideMenuOne': '1 página pública no está en el menú',
   'siteCheck.outsideMenu': '{count} páginas públicas no están en el menú',
   'siteCheck.outsideMenuNote': 'A una página fuera del menú los visitantes solo llegan por su enlace.',

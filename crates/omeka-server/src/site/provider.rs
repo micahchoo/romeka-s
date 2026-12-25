@@ -402,20 +402,14 @@ async fn load_image(
     if loaded.images.iter().any(|(stored, _)| *stored == id) {
         return Ok(());
     }
-    let access = loader.access();
     let Some(media) = with_db!(loader.pool(), |dbp| MediaRepo::new(dbp)
-        .get(db::MediaId(id.get()))
+        .get_visible(db::MediaId(id.get()), loader.visibility())
         .await)?
-    .filter(|media| access.sees_resource(media.resource.is_public, media.resource.owner_id)) else {
+    else {
         return Ok(());
     };
-    let item = with_db!(loader.pool(), |db| ItemRepo::new(db)
-        .get(media.item_id)
-        .await)?;
-    let item_seen = item
-        .as_ref()
-        .is_some_and(|item| access.sees_resource(item.resource.is_public, item.resource.owner_id));
-    if let Some(path) = media_image_path(&media).filter(|_| item_seen) {
+    let item_is_public = loader.item_is_public(media.item_id).await?;
+    if let Some(path) = media_image_path(&media) {
         let url = if let Some(filename) = path.strip_prefix("original/") {
             let download = Download::of(
                 media.media_type.as_deref(),
@@ -425,8 +419,7 @@ async fn load_image(
             loader.files().original(&path, &download)
         } else {
             let kind = FileKind::Thumbnail {
-                public: media.resource.is_public
-                    && item.is_some_and(|item| item.resource.is_public),
+                public: media.resource.is_public && item_is_public,
             };
             loader.files().url(&path, kind)
         };
@@ -487,13 +480,12 @@ async fn load_attachments(
             None => None,
         };
         let media_row = match media_id {
-            Some(id) => match with_db!(loader.pool(), |db| MediaRepo::new(db).get(id).await)? {
-                Some(media)
-                    if access.sees_resource(media.resource.is_public, media.resource.owner_id) =>
-                {
-                    Some(media)
-                }
-                _ => continue,
+            Some(id) => match with_db!(loader.pool(), |db| MediaRepo::new(db)
+                .get_visible(id, loader.visibility())
+                .await)?
+            {
+                Some(media) => Some(media),
+                None => continue,
             },
             None => None,
         };

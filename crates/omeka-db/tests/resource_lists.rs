@@ -306,8 +306,9 @@ on_both!(a_media_window_reads_one_page_and_the_filter_total, |pool| {
         ..MediaFilter::default()
     };
     let everyone = [0, 1, 2, 3, 4, 5].map(|index| made[index]).to_vec();
-    let own = [0, 1, 3, 4].map(|index| made[index]).to_vec();
-    let public = [0, 3].map(|index| made[index]).to_vec();
+    // Nobody owns the private item, so only `view-all` sees its media, the owner's own included.
+    let own = [0, 1].map(|index| made[index]).to_vec();
+    let public = vec![made[0]];
     for (visibility, mut expected) in [
         (MediaVisibility::All, everyone),
         (MediaVisibility::Actor(Some(owner)), own),
@@ -337,7 +338,7 @@ on_both!(a_media_window_reads_one_page_and_the_filter_total, |pool| {
         }
     }
 
-    // Property rows join with a bare OR, which must not lift a private media into the answer.
+    // Property rows join with a bare OR, which must not lift a hidden media into the answer.
     let without_value = |joiner| ValueQuery {
         property: None,
         kind: MatchKind::Exists,
@@ -352,7 +353,7 @@ on_both!(a_media_window_reads_one_page_and_the_filter_total, |pool| {
     };
     let page = media.window(&png, &either, false, 10, 0).await.unwrap();
     let ids: Vec<_> = page.rows.iter().map(|row| row.id()).collect();
-    assert_eq!((page.total, ids), (2, public.clone()));
+    assert_eq!((page.total, ids), (1, public.clone()));
 
     let named = |ids: Vec<i64>| QueryFilter {
         ids: Some(ids),

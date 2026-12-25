@@ -36,7 +36,7 @@ export const te: SiteCheckMessages = {
   'siteCheck.private':
     '{count} బ్లాక్‌లు ప్రైవేట్ అంశాలు లేదా మీడియాను సూచిస్తాయి, {pages} పబ్లిక్ పేజీలలో',
   'siteCheck.privateNote':
-    'సందర్శకులు ప్రైవేట్ అంశాలు లేదా మీడియాను, లేదా ప్రైవేట్ అంశంలోని ఫైల్‌లను చూడలేరు.',
+    'సందర్శకులు ప్రైవేట్ అంశాలు లేదా మీడియాను, లేదా ప్రైవేట్ అంశంలోని మీడియాను చూడలేరు.',
   'siteCheck.outsideMenuOne': '1 పబ్లిక్ పేజీ మెనూలో లేదు',
   'siteCheck.outsideMenu': '{count} పబ్లిక్ పేజీలు మెనూలో లేవు',
   'siteCheck.outsideMenuNote':

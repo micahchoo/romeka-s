@@ -17,7 +17,7 @@ import type { ItemId, MediaId, PageId, SiteId, SitePage, SitePageBlock } from '.
 import { BLOCK_REGISTRY } from './blockRegistry';
 import { blockList, blockRefs } from './editor/blockFields';
 import type { ResourceRef } from './editor/blockFields';
-import { listsAttachedOnly, readVisitorCount, readVisitorMediaOfPrivateItems } from './editor/fields/listReach';
+import { listsAttachedOnly, readVisitorCount } from './editor/fields/listReach';
 import type { ListSite } from './editor/fields/listReach';
 import { readLayoutData } from './editor/values';
 import { templateTextKeys, unwrittenField } from './editor/written';
@@ -112,47 +112,30 @@ const chunks = <T>(values: readonly T[]): readonly (readonly T[])[] =>
     values.slice(index * ID_BATCH, (index + 1) * ID_BATCH),
   );
 
-/** What a visitor meets in one list: how many resources, and of those media how many belong to a private item. */
-interface ListShown {
-  readonly count: number;
-  readonly mediaOfPrivateItems: number;
-}
-
-/**
- * The written list blocks a visitor meets nothing in (`empty`), and those that
- * show a visitor media of a private item (`privateMedia`). Each distinct list
- * costs one request, and a media list that shows something one more.
- */
-const listsShown = async (
-  site: ListSite,
-  blocks: readonly Found[],
-): Promise<{ readonly empty: readonly Found[]; readonly privateMedia: readonly Found[] }> => {
+/** The written list blocks a visitor meets nothing in. Each distinct list costs one request. */
+const emptyLists = async (site: ListSite, blocks: readonly Found[]): Promise<readonly Found[]> => {
   const lists = blocks.flatMap((found) => {
     const list = blockList(BLOCK_REGISTRY, found.block);
     return list === null ? [] : [{ found, key: `${list.resource}\n${list.query}`, list }];
   });
   const distinct = [...new Map(lists.map((entry) => [entry.key, entry.list])).entries()];
   const shown = new Map(
-    await mapLimited(distinct, LIST_REQUESTS_AT_ONCE, async ([key, list]): Promise<readonly [string, ListShown]> => {
-      const count = await readVisitorCount(list.resource, list.query, site);
-      const mediaOfPrivateItems =
-        list.resource === 'media' && count > 0 ? await readVisitorMediaOfPrivateItems(list.query, site) : 0;
-      return [key, { count, mediaOfPrivateItems }];
-    }),
+    await mapLimited(
+      distinct,
+      LIST_REQUESTS_AT_ONCE,
+      async ([key, list]): Promise<readonly [string, number]> => [
+        key,
+        await readVisitorCount(list.resource, list.query, site),
+      ],
+    ),
   );
-  return {
-    empty: lists.filter((entry) => shown.get(entry.key)?.count === 0).map((entry) => entry.found),
-    privateMedia: lists
-      .filter((entry) => (shown.get(entry.key)?.mediaOfPrivateItems ?? 0) > 0)
-      .map((entry) => entry.found),
-  };
+  return lists.filter((entry) => shown.get(entry.key) === 0).map((entry) => entry.found);
 };
 
 /**
  * The written blocks that name an item or media a visitor cannot see: a
  * private item, a private media, or a media of a private item. An id the
- * server no longer has is not counted. A media list showing media of a private
- * item counts in the same line (`listsShown`).
+ * server no longer has is not counted.
  */
 const privateResources = async (blocks: readonly Found[]): Promise<readonly Found[]> => {
   const refs = blocks.map((found) => ({ found, refs: blockRefs(BLOCK_REGISTRY, found.block, found.attachments) }));
@@ -205,12 +188,10 @@ export const readSiteCheck = async (siteId: SiteId): Promise<SiteCheckResult> =>
   const written = blocks.filter((found) => unwrittenField(BLOCK_REGISTRY, found.block) === null);
   // The editor's "Template text" mark, by the same rule, so the two never disagree.
   const templateText = written.filter((found) => templateTextKeys(BLOCK_REGISTRY, found.block).length > 0);
-  const [lists, hidden] = await Promise.all([
-    listsShown({ id: siteId, attachedOnly: listsAttachedOnly(site.siteSettings) }, written),
+  const [empty, hidden] = await Promise.all([
+    emptyLists({ id: siteId, attachedOnly: listsAttachedOnly(site.siteSettings) }, written),
     privateResources(written),
   ]);
-  // A block that both names a private record and lists media of a private item counts once.
-  const pointsToPrivate = [...new Set([...hidden, ...lists.privateMedia])];
   const homepage = homepageOf(site);
   const inMenu = linkedPages(site.navigation);
   const outside = pages
@@ -221,8 +202,8 @@ export const readSiteCheck = async (siteId: SiteId): Promise<SiteCheckResult> =>
     lines: [
       lineOf('unwritten', unwritten),
       lineOf('templateText', templateText),
-      lineOf('emptyLists', lists.empty),
-      lineOf('privateResources', written.filter((found) => pointsToPrivate.includes(found))),
+      lineOf('emptyLists', empty),
+      lineOf('privateResources', hidden),
       lineOf('outsideMenu', outside),
     ].filter((line) => line.count > 0),
   };

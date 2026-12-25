@@ -1,8 +1,7 @@
 //! `GET /api/media?romeka_item_is_public=<0|1>`: the media whose item carries that visibility.
 //!
-//! The public site lists a public media of a private item, but the file route refuses its files to
-//! a visitor, who cannot open its item either. The site check asks this filter, with `is_public=1`,
-//! to find a media list that shows a visitor such media.
+//! A visitor sees a media only when it and its item are public (`media_of_hidden_item.rs`). The site
+//! check asks this filter, with `is_public=1`, for what a media list shows a visitor.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -94,7 +93,12 @@ async fn the_filter_reads_the_media_item_visibility_not_its_own() {
     assert_eq!(
         mine(ids(&app, "is_public=1&romeka_item_is_public=0").await),
         [public_of_private],
-        "what the site check asks: a public media a visitor cannot open"
+        "a public media a visitor does not see"
+    );
+    assert_eq!(
+        mine(ids(&app, "is_public=1&romeka_item_is_public=1").await),
+        [public_of_public],
+        "what the site check asks: the media a visitor sees"
     );
     assert_eq!(
         mine(ids(&app, "romeka_item_is_public=maybe").await),

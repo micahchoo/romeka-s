@@ -1,9 +1,8 @@
 //! The media list's SQL window answers what its in-memory path answers.
 //!
 //! `search_media` reads a page in id order straight from SQL (`read::window`) and keeps the
-//! in-memory path for every other shape. A media list keeps a row by the media's own visibility
-//! and owner; the item's visibility only decides the file links inside a document. The seed
-//! crosses the two, so a rule that reads the wrong one fails here.
+//! in-memory path for every other shape. A media list keeps a row by the visibility and owner of
+//! the media and of its item. The seed crosses the two, so a rule that reads only one fails here.
 //!
 //! The in-memory path is forced with `id[]` naming every media: it excludes nothing, and an id
 //! list is one of the shapes the window declines.
@@ -25,6 +24,8 @@ struct Seeded {
     id: u64,
     is_public: bool,
     owner: Option<UserId>,
+    item_is_public: bool,
+    item_owner: UserId,
 }
 
 struct Seed {
@@ -85,13 +86,13 @@ async fn open_seeded() -> (SqlitePool, Seed) {
     let admin = user(&pool, "admin@example.com", "global_admin").await;
     let author = user(&pool, "author@example.com", "author").await;
     let reader = user(&pool, "reader@example.com", "researcher").await;
-    let items = vec![
-        item(&pool, admin, true).await,
-        item(&pool, admin, false).await,
-        item(&pool, author, false).await,
-    ];
+    let states = [(admin, true), (admin, false), (author, false)];
+    let mut items = Vec::new();
+    for (owner, is_public) in states {
+        items.push(item(&pool, owner, is_public).await);
+    }
     let mut media = Vec::new();
-    for (index, item) in items.iter().enumerate() {
+    for (index, (item, (item_owner, item_is_public))) in items.iter().zip(states).enumerate() {
         for owner in [Some(admin), Some(author), None] {
             for is_public in [true, false] {
                 let number = media.len() as i64;
@@ -126,6 +127,8 @@ async fn open_seeded() -> (SqlitePool, Seed) {
                     id: row.resource.id.0,
                     is_public,
                     owner,
+                    item_is_public,
+                    item_owner,
                 });
             }
         }
@@ -235,10 +238,10 @@ async fn the_window_and_the_in_memory_path_answer_the_same_media() {
     pool.close().await;
 }
 
-/// A caller lists the media that are public or their own, whatever the visibility of the item;
-/// `view-all` lists every media.
+/// A caller lists the media that are public or their own, of the items that are public or their
+/// own; `view-all` lists every media.
 #[tokio::test]
-async fn a_media_list_reads_the_media_s_own_visibility() {
+async fn a_media_list_reads_the_visibility_of_the_media_and_its_item() {
     let (pool, seed) = open_seeded().await;
     let db = DbPool::from(pool.clone());
     for (actor, sees_all, caller, count) in [
@@ -247,16 +250,18 @@ async fn a_media_list_reads_the_media_s_own_visibility() {
             Actor::new(seed.author, "author"),
             false,
             Some(seed.author),
-            12,
+            8,
         ),
-        (Actor::anonymous(), false, None, 9),
+        (Actor::anonymous(), false, None, 3),
     ] {
         let api = Api::load(&db, base(), actor).await.unwrap();
         let mut expected: Vec<u64> = seed
             .media
             .iter()
             .filter(|media| {
-                sees_all || media.is_public || (caller.is_some() && media.owner == caller)
+                sees_all
+                    || (media.is_public || (caller.is_some() && media.owner == caller))
+                        && (media.item_is_public || caller == Some(media.item_owner))
             })
             .map(|media| media.id)
             .collect();
@@ -265,8 +270,9 @@ async fn a_media_list_reads_the_media_s_own_visibility() {
         assert_eq!((ids(&listed), total), (expected.clone(), count));
 
         expected.reverse();
-        let (listed, total) = page(&api, "per_page=4&page=2&sort_by=id&sort_order=desc").await;
-        assert_eq!((ids(&listed), total), (expected[4..8].to_vec(), count));
+        let (listed, total) = page(&api, "per_page=2&page=2&sort_by=id&sort_order=desc").await;
+        let second: Vec<u64> = expected.iter().copied().skip(2).take(2).collect();
+        assert_eq!((ids(&listed), total), (second, count));
         let (past, total) = page(&api, "per_page=4&page=99&sort_order=desc").await;
         assert_eq!((past.len(), total), (0, count));
     }
@@ -280,10 +286,15 @@ async fn a_limit_of_zero_or_less_answers_no_media_and_the_total() {
     let (pool, seed) = open_seeded().await;
     let db = DbPool::from(pool.clone());
     let api = Api::load(&db, base(), Actor::anonymous()).await.unwrap();
+    let seen = seed
+        .media
+        .iter()
+        .filter(|media| media.is_public && media.item_is_public)
+        .count();
     for order in ["asc", "desc"] {
         for limit in ["-1", "0"] {
             let query = format!("page=&limit={limit}&sort_order={order}");
-            assert_eq!(page(&api, &query).await, (vec![], seed.media.len() / 2));
+            assert_eq!(page(&api, &query).await, (vec![], seen));
         }
     }
     pool.close().await;
