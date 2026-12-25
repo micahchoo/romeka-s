@@ -22,6 +22,29 @@ const totalBy =
   (url: URL): Response =>
     listResponse([], totals[url.searchParams.get(param) ?? ''] ?? 0);
 
+/** The classes in use with their item counts; the route leaves out a class with none. */
+const classCounts = (counts: Readonly<Record<string, number>>): Response =>
+  jsonResponse({
+    classes: Object.entries(counts).map(([id, count]) => ({
+      id: Number(id),
+      term: `t:C${id}`,
+      label: `Class ${id}`,
+      vocabulary_label: 'T',
+      count,
+    })),
+  });
+
+const resourceClass = (id: number): Record<string, unknown> => ({
+  '@id': `http://localhost/api/resource_classes/${String(id)}`,
+  '@type': 'o:ResourceClass',
+  'o:id': id,
+  'o:local_name': `C${String(id)}`,
+  'o:label': `Class ${String(id)}`,
+  'o:comment': null,
+  'o:term': `t:C${String(id)}`,
+  'o:vocabulary': { '@id': 'http://localhost/api/vocabularies/3', 'o:id': 3 },
+});
+
 /** The cells of the table row that holds `text`. */
 const rowCells = (text: string): readonly string[] => {
   const row = screen.getByText(text).closest('tr');
@@ -135,7 +158,7 @@ describe('standards tabs', () => {
         '/api/vocabularies': () => listResponse(loadFixture('vocabularies-page.json'), 2),
         '/api/resource_templates': () =>
           listResponse(loadFixture('resource-templates-page.json'), 2),
-        '/api/items': totalBy('resource_class_id', { '13': 7 }),
+        '/api/romeka/classes/counts': () => classCounts({ '13': 7 }),
       }),
     );
     render(<StandardsPage rest={['classes']} />);
@@ -147,6 +170,57 @@ describe('standards tabs', () => {
     await waitFor(() => {
       expect(rowCells('bibo:Book').slice(3)).toEqual(['0', '0']);
     });
+  });
+
+  it('the_classes_tab_asks_for_the_item_counts_once', async () => {
+    const classes = Array.from({ length: 105 }, (_, index) => resourceClass(index + 1));
+    const fetchMock = installFetch(
+      route({
+        '/api/resource_classes': (url) =>
+          listResponse(
+            url.searchParams.get('page') === '2' ? classes.slice(100) : classes.slice(0, 100),
+            105,
+          ),
+        '/api/vocabularies': () => listResponse(loadFixture('vocabularies-page.json'), 2),
+        '/api/resource_templates': () =>
+          listResponse(loadFixture('resource-templates-page.json'), 2),
+        '/api/romeka/classes/counts': () => classCounts({ '2': 41, '104': 9 }),
+      }),
+    );
+    render(<StandardsPage rest={['classes']} />);
+
+    await screen.findByRole('link', { name: 't:C2' });
+    await waitFor(() => {
+      expect(rowCells('t:C2')[4]).toBe('41');
+    });
+    expect(rowCells('t:C3')[4]).toBe('0');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByRole('link', { name: 't:C104' });
+    expect(rowCells('t:C104')[4]).toBe('9');
+    expect(requestsFor(fetchMock, '/api/romeka/classes/counts')).toHaveLength(1);
+    expect(requestsFor(fetchMock, '/api/items')).toHaveLength(0);
+  });
+
+  it('the_classes_tab_still_lists_the_classes_when_the_counts_fail', async () => {
+    const fetchMock = installFetch(
+      route({
+        '/api/resource_classes': () => listResponse(loadFixture('resource-classes-page.json'), 2),
+        '/api/vocabularies': () => listResponse(loadFixture('vocabularies-page.json'), 2),
+        '/api/resource_templates': () =>
+          listResponse(loadFixture('resource-templates-page.json'), 2),
+        '/api/romeka/classes/counts': () =>
+          jsonResponse({ errors: { error: 'offline' } }, { status: 503 }),
+      }),
+    );
+    render(<StandardsPage rest={['classes']} />);
+
+    await screen.findByRole('link', { name: 'dctype:StillImage' });
+    await waitFor(() => {
+      expect(requestsFor(fetchMock, '/api/romeka/classes/counts')).toHaveLength(1);
+    });
+    // Blank, not 0: the number is unknown.
+    expect(rowCells('dctype:StillImage').slice(3)).toEqual(['1', '']);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('an_unknown_tab_reports_no_such_page', () => {
