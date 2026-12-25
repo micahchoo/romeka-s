@@ -1,0 +1,265 @@
+//! A fulltext search reads the rows its hits name, not every row of the list.
+//!
+//! The index answers first, so a search with no hit reads no list row and a search with a few
+//! reads those. What a search answers does not change: the named ids, a property row joined with
+//! `or`, the order and the total are the ones `Module::searchFulltext` gives.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::http::StatusCode;
+use common::{append_key, get, header, json_request, request, router, send, site_pool};
+use serde_json::json;
+use sqlx::SqlitePool;
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
+/// Rows sqlx has reported, over the whole process.
+static ROWS: AtomicU64 = AtomicU64::new(0);
+/// The counter is process-wide, so the tests in this file run one at a time.
+static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct RowCounter;
+
+struct RowsReturned;
+
+impl Visit for RowsReturned {
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "rows_returned" {
+            ROWS.fetch_add(value, Ordering::Relaxed);
+        }
+    }
+
+    fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> Layer<S> for RowCounter {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() == "sqlx::query" {
+            event.record(&mut RowsReturned);
+        }
+    }
+}
+
+/// Count from here on. The first caller installs the counter for the process.
+fn install_counter() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(RowCounter))
+            .unwrap();
+    });
+}
+
+/// Add public items `from..=to` to the seeded site, each with one media of the same number plus
+/// 500,000, and index the text of both.
+async fn shelve(pool: &SqlitePool, from: i64, to: i64, text: &str) {
+    let numbers = format!(
+        "WITH RECURSIVE n(id) AS (SELECT {from} UNION ALL SELECT id + 1 FROM n WHERE id < {to}) "
+    );
+    let media = "id + 500000";
+    for statement in [
+        "INSERT INTO resource (id, title, is_public, created, resource_type) \
+         SELECT id, 'Plate ' || id, 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item' FROM n"
+            .to_string(),
+        "INSERT INTO item (id) SELECT id FROM n".to_string(),
+        "INSERT INTO item_site (item_id, site_id) \
+         SELECT id, (SELECT MIN(id) FROM site) FROM n"
+            .to_string(),
+        format!(
+            "INSERT INTO resource (id, title, is_public, created, resource_type) \
+             SELECT {media}, 'Scan ' || id, 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Media' FROM n"
+        ),
+        format!(
+            "INSERT INTO media (id, item_id, ingester, renderer, has_original, has_thumbnails) \
+             SELECT {media}, id, 'upload', 'file', 0, 0 FROM n"
+        ),
+        format!(
+            "INSERT INTO fulltext_search (id, resource, is_public, title, text) \
+             SELECT id, 'items', 1, 'Plate', '{text}' FROM n"
+        ),
+        format!(
+            "INSERT INTO fulltext_search (id, resource, is_public, title, text) \
+             SELECT {media}, 'media', 1, 'Scan', '{text}' FROM n"
+        ),
+    ] {
+        // `WITH` leads the statement; SQLite takes it before an `INSERT`.
+        sqlx::query(&format!("{numbers}{statement}"))
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// The rows one request reads. Asked twice, so what the first request caches is not counted.
+async fn rows_read(pool: &SqlitePool, uri: &str) -> u64 {
+    let app = router(pool.clone());
+    for last in [false, true] {
+        ROWS.store(0, Ordering::Relaxed);
+        let answer = send(app.clone(), get(uri, false)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{uri}: {}", answer.body);
+        if last {
+            break;
+        }
+    }
+    ROWS.load(Ordering::Relaxed)
+}
+
+#[tokio::test]
+async fn a_fulltext_search_reads_as_many_rows_as_it_has_hits() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1003, "bronze").await;
+    let uris = [
+        "/api/items?fulltext_search=nosuchword",
+        "/api/items?fulltext_search=bronze",
+        "/api/items?fulltext_search=bronze&sort_by=created",
+        "/api/media?fulltext_search=nosuchword",
+        "/api/media?fulltext_search=bronze",
+        "/s/museum/item?fulltext_search=nosuchword",
+        "/s/museum/item?fulltext_search=bronze",
+        "/s/museum/index/search?fulltext_search=nosuchword",
+    ];
+    let mut before = Vec::new();
+    for uri in uris {
+        before.push(rows_read(&pool, uri).await);
+    }
+    shelve(&pool, 2001, 2200, "pewter").await;
+    for (uri, before) in uris.into_iter().zip(before) {
+        assert_eq!(rows_read(&pool, uri).await, before, "{uri}");
+    }
+}
+
+/// The ids and the total a list answers to the administrator.
+async fn listed(pool: &SqlitePool, path: &str) -> (Vec<u64>, String) {
+    let answer = send(router(pool.clone()), request("GET", &append_key(path))).await;
+    assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+    let ids = answer
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|document| document["o:id"].as_u64().unwrap())
+        .collect();
+    let total = header(&answer, "omeka-s-total-results")
+        .unwrap()
+        .to_string();
+    (ids, total)
+}
+
+#[tokio::test]
+async fn named_ids_and_an_or_property_row_never_widen_a_fulltext_search() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1003, "bronze").await;
+    shelve(&pool, 2001, 2003, "pewter").await;
+    // No value on these items, so both rows keep every item and media.
+    let either = "&property[0][property]=&property[0][type]=nex\
+                  &property[1][property]=&property[1][type]=nex&property[1][joiner]=or";
+    for (list, first) in [("items", 1001), ("media", 501_001)] {
+        let search = format!("/api/{list}?fulltext_search=bronze");
+        let all = (vec![first, first + 1, first + 2], "3".to_string());
+        assert_eq!(listed(&pool, &search).await, all, "{list}");
+        assert_eq!(listed(&pool, &format!("{search}{either}")).await, all);
+        let hit = first + 1;
+        let miss = first + 1000;
+        for rows in ["", either] {
+            assert_eq!(
+                listed(&pool, &format!("{search}&id[]={hit}&id[]={miss}{rows}")).await,
+                (vec![hit], "1".to_string()),
+                "{list}{rows}"
+            );
+            assert_eq!(
+                listed(&pool, &format!("{search}&id[]={miss}{rows}")).await,
+                (vec![], "0".to_string()),
+                "{list}{rows}"
+            );
+        }
+    }
+
+    // The public list reads its rows on a path of its own.
+    for rows in ["", either] {
+        let uri = format!("/s/museum/item?fulltext_search=bronze&id[]=1002&id[]=2002{rows}");
+        let answer = send(router(pool.clone()), get(&uri, false)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{uri}: {}", answer.body);
+        let shown: Vec<i64> = (1001..=1003)
+            .chain(2001..=2003)
+            .filter(|id| answer.body.contains(&format!("/s/museum/item/{id}\"")))
+            .collect();
+        assert_eq!(shown, vec![1002], "{uri}");
+    }
+}
+
+/// A selector hands its ids to the database itself. The hits narrow those ids and never replace
+/// them, or an action on two named items would reach every hit.
+#[tokio::test]
+async fn a_selector_with_ids_and_a_fulltext_search_takes_only_the_items_in_both() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1003, "bronze").await;
+    shelve(&pool, 2001, 2003, "pewter").await;
+    let site: i64 = sqlx::query_scalar("SELECT MIN(id) FROM site")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (ids, matched) in [(json!([1002, 2002]), 1), (json!([2002]), 0)] {
+        let body = json!({
+            "action": "remove",
+            "query": { "fulltext_search": "bronze", "id": ids },
+            "dry_run": true,
+        });
+        let uri = append_key(&format!("/api/sites/{site}/items"));
+        let answer = send(
+            router(pool.clone()),
+            json_request("POST", &uri, &body.to_string()),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.json()["matched"], matched, "{body}");
+    }
+}
+
+/// More hits than one statement names: the list is read whole, and answers the same.
+#[tokio::test]
+async fn a_search_with_more_hits_than_a_statement_names_counts_every_hit() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 2000, "bronze").await;
+    let search = "/api/items?fulltext_search=bronze&per_page=2&sort_by=id&sort_order=desc";
+    assert_eq!(
+        listed(&pool, search).await,
+        (vec![2000, 1999], "1000".to_string())
+    );
+    shelve(&pool, 2001, 2002, "bronze").await;
+    assert_eq!(
+        listed(&pool, search).await,
+        (vec![2002, 2001], "1002".to_string())
+    );
+
+    // The request names every hit but the last, which is still more than one statement names.
+    let named = |from: i64| -> String {
+        (from..=from + 1000)
+            .map(|id| format!("&id[]={id}"))
+            .collect()
+    };
+    assert_eq!(
+        listed(&pool, &format!("{search}{}", named(1001))).await,
+        (vec![2001, 2000], "1001".to_string())
+    );
+    let media = search.replace("items", "media");
+    assert_eq!(
+        listed(&pool, &format!("{media}{}", named(501_001))).await,
+        (vec![502_001, 502_000], "1001".to_string())
+    );
+    let uri = format!(
+        "/s/museum/item?fulltext_search=bronze&sort_by=id&sort_order=desc{}",
+        named(1001)
+    );
+    let answer = send(router(pool.clone()), get(&uri, false)).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert!(answer.body.contains("/s/museum/item/2001\""));
+    assert!(!answer.body.contains("/s/museum/item/2002\""));
+}

@@ -22,7 +22,9 @@ use omeka_api::annotation::{
 use omeka_api::jsonld::BaseUrl;
 use omeka_api::read::catalog::Catalog;
 use omeka_api::read::params::Params;
-use omeka_api::read::query::{SearchQuery, id_matches, item_filter, item_set_filter, media_filter};
+use omeka_api::read::query::{
+    Reach, SearchQuery, id_matches, item_filter, item_set_filter, media_filter, reach,
+};
 use omeka_core::ids::{BlockId, ItemId, MediaId, PageId, ResourceId, SiteId};
 use omeka_core::resource::{Media, ResourceKind, Timestamp};
 use omeka_core::site::{
@@ -1421,7 +1423,7 @@ impl<'a> Loader<'a> {
         query: &[(String, String)],
     ) -> Result<Filtered, DbError> {
         let params = Params::from_decoded(query.to_vec());
-        let search = SearchQuery::parse(&params, self.catalog, MediaVisibility::Actor(None));
+        let mut search = SearchQuery::parse(&params, self.catalog, MediaVisibility::Actor(None));
         let resource = resource_name(kind);
         let ranks = match &search.fulltext {
             Some(needle) => Some(
@@ -1434,6 +1436,18 @@ impl<'a> Loader<'a> {
             ),
             None => None,
         };
+        let sort_by_default = params.sort_by_is_default();
+        match reach(ranks.as_ref(), search.ids.as_deref()) {
+            Reach::Nothing => {
+                return Ok(Filtered {
+                    rows: Vec::new(),
+                    ranks,
+                    sort_by_default,
+                });
+            }
+            Reach::Ids(ids) => search.filter.ids = Some(ids),
+            Reach::Filter => {}
+        }
         let rows: Vec<LoadedRow> = match kind {
             ResourceKind::Item => with_db!(self.pool, |db| ItemRepo::new(db)
                 .list_filtered(&item_filter(&params), &search.filter, &Paging::default())
@@ -1483,7 +1497,7 @@ impl<'a> Loader<'a> {
         Ok(Filtered {
             rows,
             ranks,
-            sort_by_default: params.sort_by_is_default(),
+            sort_by_default,
         })
     }
 
