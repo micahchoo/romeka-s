@@ -358,9 +358,6 @@ where
 }
 
 /// The `FROM` and `WHERE` of the media a window's caller may see.
-///
-/// The filter stands in brackets, because property rows join with a bare `OR`
-/// ([`super::query::Joiner`]) that would otherwise lift a row past the visibility test.
 fn push_matching<'q, DB: Backend>(
     statement: &mut Statement<'q, DB>,
     filter: &'q MediaFilter,
@@ -371,9 +368,8 @@ where
     for<'x> bool: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
 {
-    statement.push(MEDIA_FROM).push(" WHERE (1 = 1");
+    statement.push(MEDIA_FROM).push(" WHERE 1 = 1");
     push_filter(statement, filter, query)?;
-    statement.push(")");
     query.push_media_visibility(statement, "resource")
 }
 
