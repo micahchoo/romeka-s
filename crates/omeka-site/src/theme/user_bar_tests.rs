@@ -5,7 +5,7 @@
 use crate::blocks::test_support::{TestResources, context, page, site};
 use crate::theme::DefaultTheme;
 use crate::theme::Theme;
-use crate::view::{RenderContext, ResourceView, View, Viewer};
+use crate::view::{RenderContext, ResourceView, ShownResource, View, Viewer};
 use omeka_core::ids::{ResourceId, SiteId, UserId};
 use omeka_core::permissions::{Role, RoleSet, SitePermissionRole};
 use omeka_core::resource::ResourceKind;
@@ -37,10 +37,10 @@ fn bar_for(view: &View<'_>, ctx: &RenderContext<'_>) -> String {
 }
 
 /// A resource of one kind, owned by one user.
-fn owned(kind: ResourceKind, id: u64, owner: u64) -> ResourceView {
+fn owned(kind: ResourceKind, id: u64, owner: u64) -> ShownResource {
     let mut resource = ResourceView::new(ResourceId::new(id), kind, "/s/main/x", "A thing");
     resource.owner = Some(UserId::new(owner));
-    resource
+    resource.into()
 }
 
 #[test]

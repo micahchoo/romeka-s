@@ -36,7 +36,7 @@ use omeka_site::slug::{PublicRoute, kind_for_controller, page_url, parse_public_
 use omeka_site::theme::tokens::ThemeSettings;
 use omeka_site::theme::{DefaultTheme, Theme, theme_for};
 use omeka_site::view::{
-    ErrorView, NoResources, RenderContext, ResourceProvider, ResourceView, View, Viewer,
+    ErrorView, NoResources, RenderContext, ResourceProvider, ShownResource, View, Viewer,
 };
 use serde_json::Value;
 
@@ -309,7 +309,7 @@ impl<'a> Common<'a> {
     /// player and choose the transcript's language; the loader holds the start
     /// inside the file's probed duration. `?notes_after=` pages the notes and
     /// `?note=` opens the page that holds a cited note.
-    async fn media_resource_view(&self, row: &MediaRow) -> Result<ResourceView, SiteError> {
+    async fn media_resource_view(&self, row: &MediaRow) -> Result<ShownResource, SiteError> {
         let mut view = self
             .loader
             .media_resource_view(row, self.media_start(), self.transcript_language())
@@ -623,7 +623,8 @@ async fn show_kind(common: &Common<'_>, kind: ResourceKind, id: u64) -> Result<O
             .ok_or(SiteError::NotFound)?;
             require_visible(common, &row.resource)?;
             let in_site = common.loader.item_set_in_site(row.id()).await?;
-            (common.loader.item_set_resource_view(&row).await?, !in_site)
+            let view = common.loader.item_set_resource_view(&row).await?;
+            (view.into(), !in_site)
         }
         ResourceKind::Media => {
             let row = with_db!(common.loader.pool(), |dbp| MediaRepo::new(dbp)

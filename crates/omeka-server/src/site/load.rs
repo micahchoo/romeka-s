@@ -60,8 +60,8 @@ use omeka_site::slug::{controller_for, page_url, resource_show_url, site_url};
 use omeka_site::transcript::{Cue, Language, Transcript};
 use omeka_site::view::{
     AssetKind, BrowseQuery, BrowseView, DownloadLink, LinkedResource, MediaIcon, MediaKindCue,
-    MediaPosition, MediaRef, PageCard, ResourcePage, ResourceRef, ResourceView, SiteQuery,
-    SiteSearch, SiteSort, SiteView, Thumbnail, ValueRef,
+    MediaPosition, MediaRef, PageCard, ResourcePage, ResourceRef, ResourceView, ShownResource,
+    SiteQuery, SiteSearch, SiteSort, SiteView, Thumbnail, ValueRef,
 };
 
 use omeka_media::data::MediaData;
@@ -426,29 +426,14 @@ impl<'a> Loader<'a> {
         Ok(())
     }
 
-    /// Learn the titles the full views of a list read, in a fixed number of queries whatever its
-    /// length: [`Self::learn_card_titles`], and every resource whose value points at one. `items`
-    /// are the listed resources that are items.
+    /// Learn the titles a list of resources prints, in a fixed number of queries whatever its
+    /// length: each resource's own, each item's media and item sets, and every resource a value of
+    /// one points at. No card and no page block names the records that link to a resource, so they
+    /// are not read. `items` are the listed resources that are items.
     pub(crate) async fn learn_list_titles(
         &self,
         ids: &[db::ResourceId],
         items: &[db::ItemId],
-    ) -> Result<(), DbError> {
-        let pointing = with_db!(self.pool, |db| RelationRepo::new(db)
-            .values_pointing_at(ids, MediaVisibility::Actor(None))
-            .await)?;
-        let pointing: Vec<db::ResourceId> =
-            pointing.iter().map(|value| value.resource_id).collect();
-        self.learn_card_titles(ids, items, &pointing).await
-    }
-
-    /// Learn the titles the cards of a list print: each resource's own, each item's media and item
-    /// sets, and every resource a value of one points at. `more` are learned in the same query.
-    async fn learn_card_titles(
-        &self,
-        ids: &[db::ResourceId],
-        items: &[db::ItemId],
-        more: &[db::ResourceId],
     ) -> Result<(), DbError> {
         let media = with_db!(self.pool, |db| RelationRepo::new(db)
             .media_of_items(items)
@@ -464,17 +449,15 @@ impl<'a> Loader<'a> {
                 .copied()
                 .chain(media.iter().map(|media| media.resource.id))
                 .chain(item_sets.iter().map(|(_, set)| set.as_resource()))
-                .chain(values.iter().filter_map(|value| value.value_resource_id))
-                .chain(more.iter().copied()),
+                .chain(values.iter().filter_map(|value| value.value_resource_id)),
         )
         .await
     }
 
-    /// [`Self::learn_card_titles`] for loaded rows. No card names the records that link to it, so
-    /// they are not read.
+    /// [`Self::learn_list_titles`] for loaded rows.
     async fn learn_page_titles(&self, rows: &[LoadedRow]) -> Result<(), DbError> {
         let ids: Vec<db::ResourceId> = rows.iter().map(|row| row.resource().id).collect();
-        self.learn_card_titles(&ids, &item_ids(rows), &[]).await
+        self.learn_list_titles(&ids, &item_ids(rows)).await
     }
 
     /// The caller's visibility facts for this site render.
@@ -681,7 +664,7 @@ impl<'a> Loader<'a> {
         match row {
             LoadedRow::Item(row) => self.item_card(row).await,
             LoadedRow::ItemSet(row) => self.item_set_resource_view(row).await,
-            LoadedRow::Media(row) => self.media_resource_view(row, None, None).await,
+            LoadedRow::Media(row) => Ok(self.media_resource_view(row, None, None).await?.resource),
         }
     }
 
@@ -782,19 +765,41 @@ impl<'a> Loader<'a> {
     }
 
     /// An item as the item view shows it.
-    pub(crate) async fn item_resource_view(&self, row: &ItemRow) -> Result<ResourceView, DbError> {
-        self.item_resource_view_with(row, &media_options(None, None))
-            .await
+    pub(crate) async fn item_resource_view(&self, row: &ItemRow) -> Result<ShownResource, DbError> {
+        let (view, media) = self
+            .item_with_media(row, &media_options(None, None))
+            .await?;
+        let mut shown = ShownResource::from(view);
+        let manifest = self.add_page_lists(row, &media, &mut shown).await?;
+        let share = self.share_view(
+            ShareTarget::Item,
+            &shown.title,
+            &shown.url,
+            shown.thumbnail.as_ref(),
+            manifest,
+        );
+        shown.share = Some(share);
+        Ok(shown)
     }
 
-    /// An item as the item view shows it, with the primary media rendered under
-    /// the given options. The media block's attachments use this so an
-    /// item-only attachment honours the block's `thumbnail_type` and link type.
-    pub(crate) async fn item_resource_view_with(
+    /// An item as a page block shows it, with the primary media rendered under
+    /// the given options, so an item-only attachment honours the media block's
+    /// `thumbnail_type` and link type. No block prints the other files, the
+    /// notes, the site pages or the linked records, so none is read here.
+    pub(crate) async fn block_item(
         &self,
         row: &ItemRow,
         options: &RenderOptions,
     ) -> Result<ResourceView, DbError> {
+        Ok(self.item_with_media(row, options).await?.0)
+    }
+
+    /// An item, and the rows of the media the caller can see.
+    async fn item_with_media(
+        &self,
+        row: &ItemRow,
+        options: &RenderOptions,
+    ) -> Result<(ResourceView, Vec<MediaRow>), DbError> {
         let mut view = self.base_view(ResourceKind::Item, &row.resource).await?;
         if let Some(media_row) = self.primary_media(row).await? {
             let item_is_public = row.resource.is_public;
@@ -806,16 +811,8 @@ impl<'a> Loader<'a> {
                     .await?,
             );
         }
-        self.add_item_lists(row, &mut view).await?;
-        let share = self.share_view(
-            ShareTarget::Item,
-            &view.title,
-            &view.url,
-            view.thumbnail.as_ref(),
-            view.iiif_manifest.clone(),
-        );
-        view.share = Some(share);
-        Ok(view)
+        let media = self.add_item_lists(row, &mut view).await?;
+        Ok((view, media))
     }
 
     /// A media as the media block shows it: the stored or fallback thumbnail
@@ -1027,7 +1024,7 @@ impl<'a> Loader<'a> {
         row: &MediaRow,
         start: Option<MediaStart>,
         transcript: Option<&str>,
-    ) -> Result<ResourceView, DbError> {
+    ) -> Result<ShownResource, DbError> {
         let mut shown = row.clone();
         self.show_public_titles([&mut shown.resource]).await?;
         let row = &shown;
@@ -1071,8 +1068,8 @@ impl<'a> Loader<'a> {
         // the renderer's own defaults (the large thumbnail, linked to the
         // original). This is the file's own page, so a document may draw its
         // reader here and nowhere else.
-        view.media_embeds.push(
-            self.media_ref(
+        let embed = self
+            .media_ref(
                 row,
                 &item_url,
                 item_is_public,
@@ -1082,26 +1079,27 @@ impl<'a> Loader<'a> {
                     ..RenderOptions::default()
                 },
             )
-            .await?,
-        );
+            .await?;
         // The media manifest exists only for a kind that paints a canvas. The
         // page head links it and the "Use elsewhere" block opens it, so a
         // model or a document with no PDF copy yet links neither. A document's
         // canvas is its copy's first page, so it exists once that page does.
         let paints = kind.canvas_body().is_some()
             || (kind == MediaKind::Document && self.document_canvas_ready(row).await?);
-        view.iiif_manifest = paints.then(|| Iris::new(self.base.as_str()).media_manifest(row.id()));
+        let manifest = paints.then(|| Iris::new(self.base.as_str()).media_manifest(row.id()));
         let mut share = self.share_view(
             ShareTarget::Media,
             &view.title,
             &view.url,
             view.thumbnail.as_ref(),
-            view.iiif_manifest.clone(),
+            manifest,
         );
         share.captions = self.share_captions(row, kind).await?;
-        view.share = Some(share);
         view.download = download_link(row, &view.url);
-        Ok(view)
+        let mut shown = ShownResource::from(view);
+        shown.media_embeds.push(embed);
+        shown.share = Some(share);
+        Ok(shown)
     }
 
     /// Whether an office document paints a canvas: its PDF copy is ready and
@@ -1342,7 +1340,7 @@ impl<'a> Loader<'a> {
     /// Wrap a media's rendered markup with its notes. The item page shows its
     /// first file whole, so that file's notes are drawn on it; the other files
     /// are cropped tiles, which name their count instead.
-    pub(crate) fn annotate_first(&self, view: &mut ResourceView, notes: &NotesView) {
+    pub(crate) fn annotate_first(&self, view: &mut ShownResource, notes: &NotesView) {
         let Some(embed) = view
             .media_embeds
             .first_mut()
@@ -2167,11 +2165,15 @@ impl<'a> Loader<'a> {
         }))
     }
 
-    /// The item's item sets, media and site pages, plus the resources that link
-    /// to it, for the resource page blocks and the item-with-metadata block. A
-    /// hidden item set, media row or site page is dropped, matching
-    /// `ResourceVisibilityFilter` and `SitePageVisibilityFilter`.
-    async fn add_item_lists(&self, row: &ItemRow, view: &mut ResourceView) -> Result<(), DbError> {
+    /// The item's item sets and media, for the resource page blocks and the
+    /// item-with-metadata block. A hidden item set or media row is dropped,
+    /// matching `ResourceVisibilityFilter`. Answers the media rows it kept, in
+    /// the order of the view's.
+    async fn add_item_lists(
+        &self,
+        row: &ItemRow,
+        view: &mut ResourceView,
+    ) -> Result<Vec<MediaRow>, DbError> {
         view.item_sets = self
             .item_set_refs(&[row.id()])
             .await?
@@ -2186,7 +2188,6 @@ impl<'a> Loader<'a> {
                 &Paging::default()
             )
             .await)?;
-        let item_url = view.url.clone();
         let mut visible: Vec<MediaRow> = media
             .into_iter()
             .filter(|entry| {
@@ -2196,6 +2197,34 @@ impl<'a> Loader<'a> {
             .collect();
         self.show_public_titles(visible.iter_mut().map(|entry| &mut entry.resource))
             .await?;
+        for entry in &visible {
+            let title = media_display_title(entry, self.messages());
+            view.media.push(ResourceRef {
+                url: resource_show_url(&self.site.slug, "media", entry.id().0),
+                title: title.clone(),
+                thumbnail: square_thumbnail(self.files, entry, row.resource.is_public, &title),
+                media_kind: Some(media_kind_cue(media_kind(entry), self.messages())),
+                notes: 0,
+            });
+        }
+        view.file_count = view.media.len();
+        Ok(visible)
+    }
+
+    /// What only the item's own page prints: each file's markup and notes, the
+    /// site pages that attach the item and the records that link to it. A hidden
+    /// site page is dropped, matching `SitePageVisibilityFilter`. `visible` are
+    /// the rows [`Self::add_item_lists`] answered, so they stand in the order
+    /// of the view's files. Answers the address of the item's IIIF manifest,
+    /// when a file paints a canvas.
+    async fn add_page_lists(
+        &self,
+        row: &ItemRow,
+        visible: &[MediaRow],
+        view: &mut ShownResource,
+    ) -> Result<Option<String>, DbError> {
+        let item_url = view.url.clone();
+        let mut manifest = None;
         // One summary read for every file's notes: the first file's are drawn
         // on the picture, and each tile of the strip names its own count.
         let ids: Vec<db::MediaId> = visible.iter().map(MediaRow::id).collect();
@@ -2204,25 +2233,17 @@ impl<'a> Loader<'a> {
         } else {
             self.item_notes(&ids).await?
         };
-        for entry in &visible {
-            let kind = media_kind(entry);
+        for (entry, file) in visible.iter().zip(&mut view.resource.media) {
             // A kind that paints a canvas gives the item a manifest to share;
             // a PDF without a first page, a model or an embed gives none.
-            if view.iiif_manifest.is_none() && kind.canvas_body().is_some() {
-                view.iiif_manifest = Some(format!(
+            if manifest.is_none() && media_kind(entry).canvas_body().is_some() {
+                manifest = Some(format!(
                     "{}/iiif/3/item/{}/manifest",
                     self.base.as_str(),
                     row.id().0
                 ));
             }
-            let title = media_display_title(entry, self.messages());
-            view.media.push(ResourceRef {
-                url: resource_show_url(&self.site.slug, "media", entry.id().0),
-                title: title.clone(),
-                thumbnail: square_thumbnail(self.files, entry, row.resource.is_public, &title),
-                media_kind: Some(media_kind_cue(kind, self.messages())),
-                notes: notes.get(&entry.id()).map_or(0, |summary| summary.total),
-            });
+            file.notes = notes.get(&entry.id()).map_or(0, |summary| summary.total);
             // `media-embeds.phtml`: `$media->render()` with the renderer's own
             // defaults, except that the file opens its media page rather than
             // the raw original (a Romeka divergence, `docs/compat.md`).
@@ -2250,7 +2271,6 @@ impl<'a> Loader<'a> {
                 summary_view(first.id(), media_kind(first), summary, page_url, more_url);
             self.annotate_first(view, &view_notes);
         }
-        view.file_count = view.media.len();
         for page in with_db!(self.pool, |db| SiteRepo::new(db)
             .list_pages_attaching_item(self.db_site_id(), row.id())
             .await)?
@@ -2269,7 +2289,7 @@ impl<'a> Loader<'a> {
             }
         }
         view.linked_resources = self.linked_resources(row.resource.id).await?;
-        Ok(())
+        Ok(manifest)
     }
 
     /// The resources whose values point at this resource, for the

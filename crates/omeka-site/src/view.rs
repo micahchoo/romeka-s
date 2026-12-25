@@ -113,20 +113,12 @@ pub struct ResourceView {
     /// `romeka_media_extent`; `None` when no extent row exists or the kind is
     /// not a recording.
     pub duration_ms: Option<u64>,
-    /// The resource's media with their rendered markup, for the `mediaEmbeds`
-    /// resource page block (`$item->media()` then `$media->render()`).
-    pub media_embeds: Vec<MediaRef>,
     /// The item's item sets, for the item-with-metadata block and the
     /// `itemSets` resource page block.
     pub item_sets: Vec<ResourceRef>,
-    /// The item's media, for the item-with-metadata and `mediaList` blocks.
+    /// The item's media, for the item-with-metadata and `mediaList` blocks. Only
+    /// the item's own page counts the notes on each; elsewhere the count is zero.
     pub media: Vec<ResourceRef>,
-    /// The site pages that attach this item, for the `sitePages` block
-    /// (`ItemRepresentation::sitePages`).
-    pub site_pages: Vec<ResourceRef>,
-    /// The resources whose values point at this resource, for the
-    /// `linkedResources` block (`subjectValues`).
-    pub linked_resources: Vec<LinkedResource>,
     /// The item's primary media, for the media block.
     pub primary_media: Option<MediaRef>,
     /// For a media resource, the item it belongs to (`Media::item()`), for the
@@ -145,16 +137,58 @@ pub struct ResourceView {
     /// `view.show.after` / `view.browse.after`, honouring
     /// `disable_jsonld_embed`). `None` when the caller did not build one.
     pub jsonld: Option<String>,
-    /// The item's IIIF manifest URL, absolute, when the item has a media a
-    /// canvas can paint. The item view links it and opens it in the viewer.
-    pub iiif_manifest: Option<String>,
     /// The file's original, for the media page's download line. `None` for a
     /// media with no stored original, such as an embed.
     pub download: Option<DownloadLink>,
+}
+
+/// A resource on its own page: the resource, and what only that page prints.
+///
+/// A page block gets a [`ResourceView`], so it cannot read what the loader
+/// reads for a resource's own page only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownResource {
+    /// The resource itself.
+    pub resource: ResourceView,
+    /// The resource's media with their rendered markup, for the `mediaEmbeds`
+    /// resource page block (`$item->media()` then `$media->render()`).
+    pub media_embeds: Vec<MediaRef>,
+    /// The site pages that attach this item, for the `sitePages` block
+    /// (`ItemRepresentation::sitePages`).
+    pub site_pages: Vec<ResourceRef>,
+    /// The resources whose values point at this resource, for the
+    /// `linkedResources` block (`subjectValues`).
+    pub linked_resources: Vec<LinkedResource>,
     /// The "Use elsewhere" block: the manifest, the viewer, the captions files,
     /// the notes container and the citation. `None` on a resource kind whose
     /// page does not offer one.
     pub share: Option<crate::share::ShareView>,
+}
+
+impl From<ResourceView> for ShownResource {
+    fn from(resource: ResourceView) -> Self {
+        Self {
+            resource,
+            media_embeds: Vec::new(),
+            site_pages: Vec::new(),
+            linked_resources: Vec::new(),
+            share: None,
+        }
+    }
+}
+
+impl std::ops::Deref for ShownResource {
+    type Target = ResourceView;
+
+    fn deref(&self) -> &ResourceView {
+        &self.resource
+    }
+}
+
+impl std::ops::DerefMut for ShownResource {
+    fn deref_mut(&mut self) -> &mut ResourceView {
+        &mut self.resource
+    }
 }
 
 /// A media's stored original, as the media page offers it to save.
@@ -193,19 +227,14 @@ impl ResourceView {
             media_kind: None,
             file_count: 0,
             duration_ms: None,
-            media_embeds: Vec::new(),
             item_sets: Vec::new(),
             media: Vec::new(),
-            site_pages: Vec::new(),
-            linked_resources: Vec::new(),
             primary_media: None,
             parent_item: None,
             media_position: None,
             transcript: None,
             jsonld: None,
-            iiif_manifest: None,
             download: None,
-            share: None,
         }
     }
 }
@@ -601,11 +630,11 @@ pub enum View<'a> {
     /// `view/omeka/site/item/browse.phtml` and its item-set and page siblings.
     Browse(&'a BrowseView),
     /// `view/omeka/site/item/show.phtml`.
-    Item(&'a ResourceView),
+    Item(&'a ShownResource),
     /// `view/omeka/site/item-set/browse.phtml` with a single item set.
-    ItemSet(&'a ResourceView),
+    ItemSet(&'a ShownResource),
     /// `view/omeka/site/media/show.phtml`.
-    Media(&'a ResourceView),
+    Media(&'a ShownResource),
     /// `view/omeka/site/index/search.phtml`: the combined site search results.
     Search(&'a SearchResults),
     /// `view/omeka/site/cross-site-search/*.phtml`: one cross-site search page.

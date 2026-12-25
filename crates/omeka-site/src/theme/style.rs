@@ -32,7 +32,7 @@ mod tests {
     use crate::theme::{DefaultTheme, Theme};
     use crate::view::{
         AssetView, AttachmentRef, BrowseView, ErrorView, MediaRef, ResourceRef, ResourceView,
-        SiteView, Thumbnail, View,
+        ShownResource, SiteView, Thumbnail, View,
     };
     use omeka_core::ids::{AssetId, ItemId, PageId, SiteId};
     use omeka_core::resource::ResourceKind;
@@ -469,19 +469,20 @@ mod tests {
             documents.push(DefaultTheme.render(&View::Browse(&browse), &ctx));
         }
 
-        let attached = resources.items.get(&7).cloned().unwrap_or_else(|| {
-            ResourceView::new(
-                omeka_core::ids::ResourceId::new(7),
-                ResourceKind::Item,
-                "/s/main/item/7",
-                "An attached item",
-            )
-        });
+        let attached: ShownResource = resources
+            .items
+            .get(&7)
+            .cloned()
+            .unwrap_or_else(|| {
+                ResourceView::new(
+                    omeka_core::ids::ResourceId::new(7),
+                    ResourceKind::Item,
+                    "/s/main/item/7",
+                    "An attached item",
+                )
+            })
+            .into();
         documents.push(DefaultTheme.render(&View::Item(&attached), &ctx));
-        let mut with_manifest = attached.clone();
-        with_manifest.iiif_manifest =
-            Some("https://example.org/iiif/3/item/7/manifest".to_string());
-        documents.push(DefaultTheme.render(&View::Item(&with_manifest), &ctx));
         documents.push(DefaultTheme.render(&View::ItemSet(&attached), &ctx));
         documents.push(DefaultTheme.render(&View::Media(&attached), &ctx));
         documents.push(DefaultTheme.render(&View::Index, &ctx));

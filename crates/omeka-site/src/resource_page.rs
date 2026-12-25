@@ -26,7 +26,8 @@ use crate::html::{escape_html, hyperlink};
 use crate::i18n::{Messages, sprintf, sprintf1};
 use crate::settings::SiteSettings;
 use crate::view::{
-    LinkedResource, MediaRef, RenderContext, ResourceRef, ResourceView, Thumbnail, ValueRef,
+    LinkedResource, MediaRef, RenderContext, ResourceRef, ResourceView, ShownResource, Thumbnail,
+    ValueRef,
 };
 
 /// One registered resource page block layout, as the manager lists it.
@@ -182,7 +183,7 @@ fn names(blocks: &serde_json::Value, resource: &str) -> Vec<String> {
 /// Render the configured blocks for a resource, in order. An unknown name
 /// renders nothing, as the manager's fallback does.
 #[must_use]
-pub fn render_blocks(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+pub fn render_blocks(resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     let configured;
     let names: Vec<&str> = match &ctx.resource_page_blocks {
         Some(blocks) => {
@@ -198,7 +199,7 @@ pub fn render_blocks(resource: &ResourceView, ctx: &RenderContext<'_>) -> String
     out
 }
 
-fn render_block(name: &str, resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn render_block(name: &str, resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     match name {
         "mediaEmbeds" => media_embeds(resource, ctx),
         "values" => values(resource, &ctx.settings),
@@ -222,7 +223,7 @@ fn render_block(name: &str, resource: &ResourceView, ctx: &RenderContext<'_>) ->
 ///
 /// The empty element after the first file is the place the notes list takes
 /// (contract unit 9). It carries no text of its own.
-fn media_embeds(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn media_embeds(resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     if resource.media_embeds.is_empty() {
         return format!(
             "<div class=\"media-embeds media-empty\">{}</div>",
@@ -306,7 +307,7 @@ fn media_strip(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
 
 /// `media-render.phtml`: the media's own renderer markup, the line that saves
 /// the original, and the ways to take the file elsewhere.
-fn media_render(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn media_render(resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     let mut out = resource
         .media_embeds
         .first()
@@ -369,7 +370,7 @@ fn download_line(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
 
 /// The "Use elsewhere" block, after the file it describes and before the
 /// record's values.
-fn share_block(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn share_block(resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     resource.share.as_ref().map_or_else(String::new, |share| {
         crate::share::block(share, ctx.translator().messages(), &ctx.asset_base)
     })
@@ -410,7 +411,7 @@ fn resource_class(resource: &ResourceView, messages: &Messages) -> String {
 /// A media page whose file is not an image falls back to `media-render.phtml`,
 /// as upstream does. Upstream's "Other Media" list under an item's gallery is
 /// not reproduced; the media list block shows every media.
-fn lightbox_gallery(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn lightbox_gallery(resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     let images: Vec<String> = resource
         .media_embeds
         .iter()
@@ -524,7 +525,7 @@ fn item_sets(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
 
 /// `site-pages.phtml`: the pages of this site that attach the item, unless
 /// `show_attached_pages` is false.
-fn site_pages(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
+fn site_pages(resource: &ShownResource, ctx: &RenderContext<'_>) -> String {
     if !ctx.settings.show_attached_pages() || resource.site_pages.is_empty() {
         return String::new();
     }
@@ -561,7 +562,7 @@ fn media_list(resource: &ResourceView, ctx: &RenderContext<'_>) -> String {
 
 /// `linked-resources.phtml`: one table per property, one row per linking
 /// resource. The filter and pagination controls are not reproduced.
-fn linked_resources(resource: &ResourceView, messages: &Messages) -> String {
+fn linked_resources(resource: &ShownResource, messages: &Messages) -> String {
     if resource.linked_resources.is_empty() {
         return String::new();
     }

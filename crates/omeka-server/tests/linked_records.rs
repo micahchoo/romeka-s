@@ -416,6 +416,89 @@ async fn a_linked_record_shows_only_to_callers_who_may_see_it() {
     }
 }
 
+/// The files a page shows of the target, as the item with metadata lists them.
+fn files_listed(body: &str) -> Vec<String> {
+    let list = body
+        .split_once("<dl class=\"media-list\">")
+        .map_or("", |(_, rest)| rest.split("</dl>").next().unwrap());
+    list.split("<span class=\"resource-name\">")
+        .skip(1)
+        .map(|part| part.split('<').next().unwrap().to_string())
+        .collect()
+}
+
+/// A page whose blocks show the target: a media block, an item with metadata and a featured item.
+async fn block_page(pool: &SqlitePool) -> &'static str {
+    // The hash is the one of an empty plain rendering, so the site draws the featured item itself.
+    run(
+        pool,
+        &format!(
+            "INSERT INTO site_page (id, site_id, slug, title, is_public, created) \
+             SELECT 700, id, 'pictures', 'Pictures', 1, '2026-01-01 00:00:00' FROM site \
+             WHERE slug = 'museum'; \
+             INSERT INTO site_page_block (id, page_id, layout, data, position, layout_data) \
+             VALUES (701, 700, 'media', '{{}}', 1, NULL), \
+             (702, 700, 'itemWithMetadata', '{{}}', 2, NULL), \
+             (703, 700, 'html', '{{\"html\":\"\"}}', 3, '{{\"romeka\":{{\"block\":\"featuredItem\",\
+             \"v\":2,\"plain_hash\":\"cbf29ce484222325\",\"settings\":{{\"item\":{TARGET}}}}}}}'); \
+             INSERT INTO site_block_attachment (block_id, item_id, caption, position) \
+             VALUES (701, {TARGET}, '', 1), (702, {TARGET}, '', 1)"
+        ),
+    )
+    .await;
+    "/s/museum/page/pictures"
+}
+
+/// No block prints an item's other files' markup, so 20 more files cost a block page no statement.
+/// The item with metadata still lists every one.
+#[tokio::test]
+async fn more_files_of_an_attached_item_cost_a_block_page_no_statement() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    item(&pool, TARGET, "Person", true, "").await;
+    media(&pool, 5001, TARGET, 1, true, "").await;
+    let uri = block_page(&pool).await;
+    let (_, few, _) = cost(&pool, uri).await;
+    for id in 5002..=5021 {
+        media(&pool, id, TARGET, id - 5000, true, "").await;
+    }
+    let (body, many, _) = cost(&pool, uri).await;
+    assert_eq!(files_listed(&body).len(), 21, "{body}");
+    assert_eq!(many, few, "20 more files cost no statement");
+}
+
+/// A block lists an item's private file to its owner, and to no visitor.
+#[tokio::test]
+async fn a_block_lists_a_private_file_only_to_callers_who_may_see_it() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    let author = "author@example.com";
+    caller(&pool, "author").await;
+    let hash = bcrypt::hash("linked-pass-1", 4).unwrap();
+    sqlx::query("UPDATE user SET password_hash = ?")
+        .bind(hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    item(&pool, TARGET, "Person", true, author).await;
+    media(&pool, 5001, TARGET, 1, false, author).await;
+    media(&pool, 5002, TARGET, 2, true, author).await;
+    let uri = block_page(&pool).await;
+    let app = router(pool.clone());
+
+    let visitor = send(app.clone(), get(uri, false)).await.body;
+    assert_eq!(files_listed(&visitor), ["File 5002"], "{visitor}");
+    assert!(!visitor.contains("stored5001"), "{visitor}");
+    // Each of the three blocks draws the file that stands first for this caller.
+    assert!(visitor.matches("stored5002").count() >= 3, "{visitor}");
+
+    let cookie = login_cookie(app.clone(), author, "linked-pass-1").await;
+    let owner = send(app, get_cookie(uri, &cookie)).await.body;
+    assert_eq!(files_listed(&owner), ["File 5001", "File 5002"], "{owner}");
+    assert!(owner.matches("stored5001").count() >= 3, "{owner}");
+}
+
 /// A card prints no record that links to its item, so a list reads none.
 #[tokio::test]
 async fn a_list_reads_no_record_that_links_to_its_cards() {
@@ -439,48 +522,19 @@ async fn a_list_reads_no_record_that_links_to_its_cards() {
     assert_eq!((many, many_rows), (few, few_rows), "200 links cost nothing");
 }
 
-/// A block builds the full view of each item it attaches, with the records that link to it, and
-/// learns the titles of all those records in one statement.
+/// No block prints the records that link to the item it shows, so a block page reads none.
 #[tokio::test]
-async fn a_block_learns_the_titles_of_linking_records_together() {
+async fn records_that_link_to_an_attached_item_cost_a_block_page_nothing() {
     let _gate = GATE.lock().await;
     install_counter();
     let (pool, _) = site_pool().await;
-    let property = properties(&pool).await[0].0;
-    run(
-        &pool,
-        "INSERT INTO site_page (id, site_id, slug, title, is_public, created) \
-         SELECT 700, id, 'attached', 'Attached', 1, '2026-01-01 00:00:00' FROM site \
-         WHERE slug = 'museum'; \
-         INSERT INTO site_page_block (id, page_id, layout, data, position) \
-         VALUES (700, 700, 'itemWithMetadata', '{}', 1)",
-    )
-    .await;
-    // At first one record links to every item.
-    for id in 901..=910 {
-        item(&pool, id, "Person", true, "").await;
-        item(&pool, id + 100, "Letter", true, "").await;
-        run(
-            &pool,
-            &format!(
-                "INSERT INTO site_block_attachment (block_id, item_id, caption, position) \
-                 VALUES (700, {id}, '', {id}); \
-                 INSERT INTO value (resource_id, property_id, value_resource_id, type, is_public) \
-                 VALUES (1001, {property}, {id}, 'resource', 1)"
-            ),
-        )
-        .await;
-    }
-    let uri = "/s/museum/page/attached";
-    let (shared_body, shared, _) = cost(&pool, uri).await;
-    let shown = shared_body.matches("class=\"resource show\"").count();
-    assert_eq!(shown, 10, "{shared_body}");
-    run(
-        &pool,
-        "UPDATE value SET resource_id = value_resource_id + 100 WHERE resource_id = 1001",
-    )
-    .await;
-    let (own_body, own, _) = cost(&pool, uri).await;
-    assert_eq!(own_body, shared_body, "a block prints no linking record");
-    assert_eq!(own, shared, "ten linking records cost what one does");
+    item(&pool, TARGET, "Person", true, "").await;
+    media(&pool, 5001, TARGET, 1, true, "").await;
+    let uri = block_page(&pool).await;
+    let (before, few, few_rows) = cost(&pool, uri).await;
+    linkers(&pool, 1001, 1200, 2).await;
+    let (after, many, many_rows) = cost(&pool, uri).await;
+    assert!(before.contains("Person"), "{before}");
+    assert_eq!(after, before, "a block prints no linking record");
+    assert_eq!((many, many_rows), (few, few_rows), "200 links cost nothing");
 }
