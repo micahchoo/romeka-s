@@ -104,7 +104,12 @@ async fn a_visitor_gets_404_while_the_owner_decodes() {
 async fn a_bad_file_answers_500_until_it_is_whole() {
     let seed = iiif_seed().await;
     let app = seed.app.clone();
-    let uri = |size: u32| format!("/iiif/image/3/{}/full/{size},/0/default.jpg", seed.media);
+    let uri = |size: u32| {
+        format!(
+            "/iiif/image/3/{}/0,0,600,600/{size},/0/default.jpg",
+            seed.media
+        )
+    };
     let info = format!("/iiif/image/3/{}/info.json", seed.media);
     assert_eq!(
         send_bytes(app.clone(), get(&info)).await.status,
@@ -213,4 +218,34 @@ async fn the_size_of_a_tiff_does_not_read_the_file() {
     assert_eq!(tile.status, StatusCode::OK);
     assert_eq!(image_size(&tile.body), (512, 176));
     assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+/// A small size of the whole picture is made from the large derivative. A part
+/// of the picture, or a size the derivative does not cover, is made from the
+/// original, and so is every size when the derivative does not decode.
+#[tokio::test]
+async fn a_small_whole_picture_is_made_from_the_large_derivative() {
+    let seed = iiif_seed().await;
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&reads);
+    let app = watched(&seed, move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let ask = async |path: &str, size: (u32, u32), reads_after: usize| {
+        let uri = format!("/iiif/image/3/{}/{path}/0/default.jpg", seed.media);
+        let answer = send_bytes(app.clone(), get(&uri)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}");
+        assert_eq!(image_size(&answer.body), size, "{path}");
+        assert_eq!(reads.load(Ordering::SeqCst), reads_after, "{path}");
+    };
+    ask("full/300,225", (300, 225), 0).await;
+    ask("full/!800,800", (800, 600), 0).await;
+    ask("full/801,", (801, 601), 1).await;
+    ask("0,0,600,450/300,", (300, 225), 2).await;
+    for file in seed.store.list("large").unwrap() {
+        seed.store
+            .put(b"not a picture", &file.storage_path, None)
+            .unwrap();
+    }
+    ask("full/200,", (200, 150), 3).await;
 }

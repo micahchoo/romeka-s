@@ -13,6 +13,8 @@ use super::{MAX_EDGE, is_svg};
 pub struct Header {
     /// The pixel size, upright as the EXIF orientation says.
     pub size: (u32, u32),
+    /// Whether a pixel can be transparent.
+    pub alpha: bool,
     /// The most bytes a decode holds at one time beside the file's own.
     pub decode_bytes: u64,
 }
@@ -27,6 +29,7 @@ pub fn header<R: BufRead + Seek>(mut reader: R) -> Option<Header> {
         let (width, height) = crate::svg::size(&bytes, MAX_EDGE).ok()?;
         return Some(Header {
             size: (width, height),
+            alpha: true,
             // The canvas and the picture made from it, four bytes a pixel.
             decode_bytes: u64::from(width) * u64::from(height) * 8,
         });
@@ -43,6 +46,7 @@ pub fn header<R: BufRead + Seek>(mut reader: R) -> Option<Header> {
     };
     let mut decoder = reader.into_decoder().ok()?;
     let pixels = decoder.total_bytes();
+    let alpha = decoder.color_type().has_alpha();
     let (width, height) = decoder.dimensions();
     let turned = matches!(
         decoder.orientation().unwrap_or(Orientation::NoTransforms),
@@ -55,11 +59,13 @@ pub fn header<R: BufRead + Seek>(mut reader: R) -> Option<Header> {
         // A quarter turn writes the pixels to a second buffer.
         Header {
             size: (height, width),
+            alpha,
             decode_bytes: pixels.saturating_mul(copies.max(2)),
         }
     } else {
         Header {
             size: (width, height),
+            alpha,
             decode_bytes: pixels.saturating_mul(copies),
         }
     })
@@ -117,7 +123,10 @@ mod tests {
             let header = header(Cursor::new(encoded(source, format))).expect("a header");
             assert_eq!(header.size, (60, 40), "{format:?}");
             assert_eq!(header.decode_bytes, wanted, "{format:?}");
+            assert!(!header.alpha, "{format:?}");
         }
+        let clear = encoded(&rgb.to_rgba8().into(), ImageFormat::Png);
+        assert!(header(Cursor::new(clear)).expect("a header").alpha);
     }
 
     /// The marker of the frame decides, behind other segments and fill bytes.

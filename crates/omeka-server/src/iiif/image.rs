@@ -2,13 +2,14 @@
 //! becomes in a manifest.
 //!
 //! The pixel work is [`omeka_media::iiif_image`]; this module reads the media
-//! as a visitor may see it, finds its file, and keeps each answer in the store
-//! under `iiif/v2/<storage id>/<request path>`. A second request for the same
-//! path is a read of those bytes, with no decode. [`super::decodes`] shares and
-//! bounds the decodes that the other requests need. The version segment keeps an
-//! answer rendered before the cache learned EXIF orientation and SVG from
-//! outliving the change. A media's answers are not deleted with the media; see
-//! the unit report.
+//! as a visitor may see it, finds its file, and keeps the tiles `info.json`
+//! offers in the store under `iiif/v2/<storage id>/<tile path>`. A second request
+//! for the same tile is a read of those bytes, with no decode. Every other answer
+//! is made anew, a small one of the whole picture from its large derivative.
+//! [`super::decodes`] shares and bounds the decodes these requests need. The
+//! version segment keeps an answer rendered before the cache learned EXIF
+//! orientation and SVG from outliving the change. A media's tiles are not deleted
+//! with the media; see the unit report.
 
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use omeka_db::ids::MediaId;
-use omeka_media::iiif_image::{self, Header, ImageRequest};
+use omeka_media::iiif_image::{self, Header, ImageFormat, ImageRequest, Plan};
 use omeka_media::kind::{KindInput, MediaKind};
 use omeka_media::store::Store;
 use serde_json::Value;
@@ -313,28 +314,82 @@ pub(super) async fn image(
         Ok(plan) => plan,
         Err(error) => return bad_request(&error.to_string()),
     };
-    // A version segment, so an answer rendered before this cache learned
-    // EXIF orientation (or SVG) is never served in place of a fresh one.
-    let cached = format!(
-        "iiif/v2/{}/{region}/{size}/{rotation}/{file}",
-        image.storage_id
-    );
     let format = request.format;
-    let bytes = match kept_answer(&state.store, &cached).await {
+    // Only the tiles `info.json` offers are stored, each in the one form it has
+    // there. A version segment, so an answer rendered before this cache learned
+    // EXIF orientation (or SVG) is never served in place of a fresh one.
+    let cached = plan
+        .offered_tile(width, height)
+        .filter(|_| format == ImageFormat::Jpg)
+        .map(|tile| format!("iiif/v2/{}/{tile}/0/default.jpg", image.storage_id));
+    let kept = match &cached {
+        Some(cached) => kept_answer(&state.store, cached).await,
+        None => None,
+    };
+    let bytes = match kept {
         Some(bytes) => Some(bytes),
-        None => {
-            let store = Arc::clone(&state.store);
-            let keep = move |bytes: &[u8]| keep_answer(store.as_ref(), &cached, bytes, format);
-            state
-                .decodes
-                .render(&image.display_path, header.decode_bytes, plan, format, keep)
-                .await
-        }
+        None => rendered(&state, &image, header, plan, format, cached).await,
     };
     match bytes {
         Some(bytes) => answer(format.media_type(), image.is_public, Body::from(bytes)),
         None => crate::empty_internal_error(),
     }
+}
+
+/// The answer to `plan` made now, and stored at `cached` when it has a place.
+async fn rendered(
+    state: &AppState,
+    image: &StoredImage,
+    header: Header,
+    plan: Plan,
+    format: ImageFormat,
+    cached: Option<String>,
+) -> Option<Vec<u8>> {
+    let keep = || {
+        let (store, cached) = (Arc::clone(&state.store), cached.clone());
+        move |bytes: &[u8]| {
+            if let Some(cached) = cached {
+                keep_answer(store.as_ref(), &cached, bytes, format);
+            }
+        }
+    };
+    // The large derivative shows what the picture shows, except that it is white
+    // where a picture is transparent. An answer that is not scaled keeps the
+    // picture's own pixels.
+    if !header.alpha
+        && plan.is_whole(header.size.0, header.size.1)
+        && (plan.width, plan.height) != header.size
+    {
+        let path = image.large_path();
+        if let Some(large) = state.extents.header(&path).await
+            && plan.width <= large.size.0
+            && plan.height <= large.size.1
+        {
+            let plan = Plan {
+                crop_width: large.size.0,
+                crop_height: large.size.1,
+                ..plan
+            };
+            let bytes = state
+                .decodes
+                .render(&path, large.decode_bytes, plan, format, keep())
+                .await;
+            // One that does not decode leaves the answer to the picture.
+            if bytes.is_some() {
+                return bytes;
+            }
+        }
+    }
+    state
+        .decodes
+        .render(
+            &image.display_path,
+            header.decode_bytes,
+            plan,
+            format,
+            keep(),
+        )
+        .await
 }
 
 /// The answer stored at `cached`, `None` when it has to be rendered.
@@ -354,7 +409,7 @@ async fn kept_answer(store: &Arc<dyn Store>, cached: &str) -> Option<Vec<u8>> {
 
 /// Store an answer at `cached`. After a failed write the next request renders
 /// again.
-fn keep_answer(store: &dyn Store, cached: &str, bytes: &[u8], format: iiif_image::ImageFormat) {
+fn keep_answer(store: &dyn Store, cached: &str, bytes: &[u8], format: ImageFormat) {
     if let Err(error) = store.put(bytes, cached, Some(format.media_type())) {
         tracing::warn!(%error, cached, "the IIIF image cache could not keep an answer");
     }
