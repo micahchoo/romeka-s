@@ -58,6 +58,38 @@ fn png() -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// A TIFF of one grey 8-bit strip, the plainest layout the image server reads,
+/// so its original stands without a copy.
+fn grey_tiff() -> Vec<u8> {
+    const SIDE: u32 = 16;
+    const SHORT: u16 = 3;
+    const LONG: u16 = 4;
+    let pixels = SIDE * SIDE;
+    let mut bytes = b"II*\0".to_vec();
+    bytes.extend((8 + pixels).to_le_bytes());
+    bytes.extend(std::iter::repeat_n(0x80_u8, pixels as usize));
+    let entries = [
+        (256_u16, LONG, SIDE), // width
+        (257, LONG, SIDE),     // height
+        (258, SHORT, 8),       // bits per sample
+        (259, SHORT, 1),       // no compression
+        (262, SHORT, 1),       // black is zero
+        (273, LONG, 8),        // where the strip starts
+        (277, SHORT, 1),       // samples per pixel
+        (278, LONG, SIDE),     // rows in the strip
+        (279, LONG, pixels),   // bytes in the strip
+    ];
+    bytes.extend((entries.len() as u16).to_le_bytes());
+    for (tag, kind, value) in entries {
+        bytes.extend(tag.to_le_bytes());
+        bytes.extend(kind.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0_u32.to_le_bytes());
+    bytes
+}
+
 /// Records each composed job instead of starting a process.
 struct Recorder {
     jobs: Mutex<Vec<JobId>>,
@@ -88,6 +120,8 @@ impl JobDispatch for Recorder {
 struct CountingStore {
     inner: FileStore,
     ranges: Mutex<usize>,
+    /// The path of every read, whole or in part.
+    reads: Mutex<Vec<String>>,
 }
 
 impl Store for CountingStore {
@@ -104,9 +138,11 @@ impl Store for CountingStore {
         self.inner.put_stream(reader, size_hint, path, media_type)
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, StoreError> {
+        self.reads.lock().unwrap().push(path.to_string());
         self.inner.read(path)
     }
     fn read_range(&self, path: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        self.reads.lock().unwrap().push(path.to_string());
         *self.ranges.lock().unwrap() += 1;
         self.inner.read_range(path, range)
     }
@@ -1137,6 +1173,83 @@ async fn the_backfill_corrects_the_words_a_copy_row_was_given() {
     );
 }
 
+/// The same correction for a TIFF, which needs no command: an install without
+/// `vips` must get the right words too.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backfill_corrects_the_words_of_a_tiff_without_any_tool() {
+    let harness = harness().await;
+    let (media, _) = insert_media(&harness, "image/tiff", "tif", &grey_tiff()).await;
+    with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .plan(
+            &NewDerivative {
+                media_id: media,
+                kind: DerivativeKind::AccessCopy,
+            },
+            DerivativeState::None,
+            Some("a browser shows the original"),
+            None,
+        )
+        .await)
+    .expect("the old row");
+
+    let report = derivatives::run(&DerivativeOptions {
+        database: harness._dir.path().join("romeka.db").into(),
+        store: Some(harness._dir.path().join("files")),
+        retry: true,
+        redo: None,
+        media: None,
+    })
+    .await
+    .expect("the backfill ran");
+
+    let copy = report
+        .rows
+        .iter()
+        .find(|row| row.kind == DerivativeKind::AccessCopy)
+        .expect("the access row");
+    assert_eq!(copy.state, DerivativeState::None, "{report:?}");
+    assert_eq!(
+        copy.reason.as_deref(),
+        Some("the image server reads the original"),
+        "{report:?}"
+    );
+}
+
+/// The office worker runs `--retry` every hour. Once an original has its
+/// answer, a pass must not open the file to reach the same answer again: a
+/// large collection would be read from disk, or paid for in a bucket, all day.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_pass_reads_no_settled_original() {
+    let harness = harness().await;
+    insert_media(&harness, "image/tiff", "tif", &grey_tiff()).await;
+    insert_media(&harness, "video/mp4", "mp4", &video()).await;
+    let store = Arc::new(CountingStore {
+        inner: FileStore::new(harness._dir.path().join("files"), "/files"),
+        ranges: Mutex::new(0),
+        reads: Mutex::new(Vec::new()),
+    });
+    let options = DerivativeOptions {
+        database: harness._dir.path().join("romeka.db").into(),
+        store: None,
+        retry: true,
+        redo: None,
+        media: None,
+    };
+
+    let first = derivatives::run_with_store(&options, store.clone())
+        .await
+        .expect("the first pass ran");
+    let reads = std::mem::take(&mut *store.reads.lock().unwrap());
+    assert!(!reads.is_empty(), "the first pass decides from the files");
+
+    let second = derivatives::run_with_store(&options, store.clone())
+        .await
+        .expect("the second pass ran");
+    let reads = std::mem::take(&mut *store.reads.lock().unwrap());
+    assert!(reads.is_empty(), "the second pass read {reads:?}");
+    assert_eq!(second.rows, first.rows, "and it left every row as it was");
+}
+
 /// A ready copy can be made again: `--redo` queues it, the worker writes the
 /// new file over the same path, and the original is untouched. The old copy is
 /// never removed first, so a worker that fails leaves the copy that played.
@@ -1452,6 +1565,7 @@ fn a_stored_original_with_no_local_path_is_streamed_not_read_whole() {
     let counting = CountingStore {
         inner: FileStore::new(dir.path(), "/files"),
         ranges: Mutex::new(0),
+        reads: Mutex::new(Vec::new()),
     };
     let bytes = video();
     counting
