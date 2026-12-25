@@ -223,25 +223,7 @@ where
         const IDS_PER_STATEMENT: usize = 1000;
         let mut shown = Vec::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
-            let mut statement = Statement::<DB>::new(&format!(
-                "SELECT r.id AS id, (SELECT v.value FROM value v WHERE v.resource_id = r.id \
-                 AND v.value IS NOT NULL AND v.value <> '' AND v.property_id = {}",
-                title_property("r")
-            ));
-            bind_value_visibility(&mut statement, visibility, "v")?;
-            statement.push(
-                " ORDER BY v.id LIMIT 1) AS shown FROM resource r \
-                 WHERE r.title IS NOT NULL AND r.id IN (",
-            );
-            for (index, id) in chunk.iter().enumerate() {
-                if index > 0 {
-                    statement.push(", ");
-                }
-                statement.bind(bind_id(*id))?;
-            }
-            statement.push(") AND NOT (1 = 1");
-            bind_title_visible(&mut statement, visibility, "r")?;
-            statement.push(")");
+            let statement = hidden_titles_statement::<DB>(chunk, visibility)?;
             let (sql, arguments) = statement.into_parts();
             let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
             for row in &rows {
@@ -306,5 +288,76 @@ where
         statement.push(tail);
         let (sql, arguments) = statement.into_parts();
         fetch_rows(&sql, arguments, self.pool).await
+    }
+}
+
+/// The statement [`RelationRepo::hidden_titles`] runs for one chunk of ids.
+fn hidden_titles_statement<'q, DB: Backend>(
+    ids: &[ResourceId],
+    visibility: MediaVisibility,
+) -> Result<Statement<'q, DB>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let mut statement = Statement::<DB>::new(&format!(
+        "SELECT r.id AS id, (SELECT v.value FROM value v WHERE v.resource_id = r.id \
+         AND v.value IS NOT NULL AND v.value <> '' AND +v.property_id = {}",
+        title_property("r")
+    ));
+    bind_value_visibility(&mut statement, visibility, "v")?;
+    statement.push(
+        " ORDER BY v.id LIMIT 1) AS shown FROM resource r \
+         WHERE r.title IS NOT NULL AND r.id IN (",
+    );
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            statement.push(", ");
+        }
+        statement.bind(bind_id(*id))?;
+    }
+    statement.push(") AND NOT (1 = 1");
+    bind_title_visible(&mut statement, visibility, "r")?;
+    statement.push(")");
+    Ok(statement)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use crate::ids::UserId;
+    use crate::{migrate, open_memory};
+
+    /// A database has no planner statistics unless someone runs `ANALYZE`, and without them SQLite
+    /// is free to read every public value, or every title, once per resource.
+    #[tokio::test]
+    async fn hidden_titles_reads_the_values_of_each_resource_only() {
+        let pool = open_memory().await.expect("open in-memory database");
+        migrate(&pool).await.expect("apply migrations");
+        for actor in [None, Some(UserId(1))] {
+            let (sql, arguments) = hidden_titles_statement::<Sqlite>(
+                &[ResourceId(1), ResourceId(2)],
+                MediaVisibility::Actor(actor),
+            )
+            .unwrap()
+            .into_parts();
+            let sql = format!("EXPLAIN QUERY PLAN {sql}");
+            let rows = fetch_rows(&sql, arguments, &pool).await.unwrap();
+            let plan: Vec<String> = rows
+                .iter()
+                .map(|row| Sqlite::text(row, "detail").unwrap())
+                .collect();
+            for alias in ["v", "title_any", "title_seen"] {
+                let by_resource =
+                    format!("SEARCH {alias} USING INDEX ix_value_resource_id (resource_id=?)");
+                assert!(plan.contains(&by_resource), "{actor:?} {alias}: {plan:#?}");
+            }
+            assert!(
+                !plan.iter().any(|step| step.contains("ix_value_is_public")
+                    || step.contains("ix_value_property_id")),
+                "{actor:?}: {plan:#?}"
+            );
+        }
     }
 }
