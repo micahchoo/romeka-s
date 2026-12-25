@@ -38,6 +38,17 @@ const isSessionProbeAnswer = (response: Response): boolean =>
   response.request().method() === 'GET' &&
   isSessionProbe(response.url());
 
+/**
+ * A player's load that Chromium dropped.
+ *
+ * React can build the media page's player, throw that render away and build it
+ * again. The first player has asked for the file by then, and Chromium drops
+ * its request. That is no failure when the player on the page got the whole
+ * file, so such a request counts only when no other request for it finished.
+ */
+const isDroppedMediaLoad = (request: Request): boolean =>
+  request.resourceType() === 'media' && request.failure()?.errorText === 'net::ERR_ABORTED';
+
 export interface Diagnostics {
   /** Console errors since the last reset. */
   readonly consoleErrors: string[];
@@ -62,6 +73,9 @@ export const test = base.extend<Fixtures>({
     const consoleErrors: string[] = [];
     const failedRequests: string[] = [];
     const pending = new Map<Request, string>();
+    const droppedMedia: Request[] = [];
+    const answeredMedia = new Set<Request>();
+    const loadedMedia = new Set<string>();
     let lastChange = Date.now();
     // The request for a new document, from when it is sent until that document
     // takes over the page.
@@ -82,6 +96,34 @@ export const test = base.extend<Fixtures>({
       pending.delete(request);
       lastChange = Date.now();
     };
+    const onRequestFinished = (request: Request): void => {
+      if (answeredMedia.has(request)) {
+        loadedMedia.add(request.url());
+      }
+    };
+    const recordFailure = (request: Request): void => {
+      failedRequests.push(
+        `${request.method()} ${request.url()} ${request.failure()?.errorText ?? 'failed'}`,
+      );
+    };
+    const onRequestFailed = (request: Request): void => {
+      if (request === navigation) {
+        navigation = null;
+      }
+      if (isDroppedMediaLoad(request)) {
+        droppedMedia.push(request);
+        return;
+      }
+      recordFailure(request);
+    };
+    // Judged once the page is quiet: the load that replaces a dropped one ends after it.
+    const judgeDroppedMedia = (): void => {
+      for (const request of droppedMedia.splice(0)) {
+        if (!loadedMedia.has(request.url())) {
+          recordFailure(request);
+        }
+      }
+    };
     // The old page goes on asking until the new document takes over: an image it
     // starts in that gap is answered, and the browser never reports it finished.
     // So the old page's requests are dropped here, not when the navigation starts.
@@ -95,18 +137,16 @@ export const test = base.extend<Fixtures>({
           pending.delete(request);
         }
       }
+      // A load by the old page's player says nothing about the new page's.
+      judgeDroppedMedia();
+      loadedMedia.clear();
       navigation = null;
       lastChange = Date.now();
     };
-    const onRequestFailed = (request: Request): void => {
-      if (request === navigation) {
-        navigation = null;
-      }
-      failedRequests.push(
-        `${request.method()} ${request.url()} ${request.failure()?.errorText ?? 'failed'}`,
-      );
-    };
     const onResponse = (response: Response): void => {
+      if (response.request().resourceType() === 'media' && [200, 206].includes(response.status())) {
+        answeredMedia.add(response.request());
+      }
       if (response.status() >= 400 && !isSessionProbeAnswer(response)) {
         failedRequests.push(`${String(response.status())} ${response.url()}`);
       }
@@ -114,6 +154,7 @@ export const test = base.extend<Fixtures>({
     page.on('console', onConsole);
     page.on('request', onRequest);
     page.on('requestfinished', onRequestDone);
+    page.on('requestfinished', onRequestFinished);
     page.on('requestfailed', onRequestDone);
     page.on('requestfailed', onRequestFailed);
     page.on('response', onResponse);
@@ -128,18 +169,22 @@ export const test = base.extend<Fixtures>({
         consoleErrors.length = 0;
         failedRequests.length = 0;
         pending.clear();
+        droppedMedia.length = 0;
+        loadedMedia.clear();
         lastChange = Date.now();
       },
       idle: async () => {
         const deadline = Date.now() + IDLE_TIMEOUT_MS;
         while (Date.now() < deadline) {
           if (pending.size === 0 && Date.now() - lastChange >= QUIET_MS) {
+            judgeDroppedMedia();
             return;
           }
           await new Promise<void>((done) => {
             setTimeout(done, POLL_MS);
           });
         }
+        judgeDroppedMedia();
         // A request still in flight is not a failure the browser reported, so
         // name it here rather than letting the step pass as clean.
         for (const url of pending.values()) {
