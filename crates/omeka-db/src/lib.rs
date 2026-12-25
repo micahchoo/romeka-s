@@ -47,8 +47,8 @@ pub use schema::{MIGRATOR, migrate};
 use std::path::Path;
 use std::time::Duration;
 
-use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 /// How long a connection waits on a locked database before returning `SQLITE_BUSY`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -66,7 +66,8 @@ fn base_options() -> SqliteConnectOptions {
 /// Open a private in-memory SQLite database, ready for [`migrate`].
 ///
 /// One connection: SQLite gives every `:memory:` connection its own database, so a pool of two
-/// would expose an empty schema on the second connection.
+/// would expose an empty schema on the second connection. For the same reason it has no
+/// `after_release` hook as [`open_file`] has: closing the connection would drop the database.
 pub async fn open_memory() -> Result<SqlitePool, DbError> {
     let options = base_options().in_memory(true);
     let pool = SqlitePoolOptions::new()
@@ -87,9 +88,27 @@ pub async fn open_file(path: impl AsRef<Path>) -> Result<SqlitePool, DbError> {
         .journal_mode(SqliteJournalMode::Wal);
     let pool = SqlitePoolOptions::new()
         .max_connections(FILE_POOL_CONNECTIONS)
+        .after_release(|conn, _| Box::pin(outside_transaction(conn)))
         .connect_with(options)
         .await?;
     Ok(pool)
+}
+
+/// Whether a connection coming back to the pool may be used again: `false` closes it, which rolls
+/// back what it had open.
+///
+/// sqlx 0.8 can leave a transaction open when the caller of `begin_with` is dropped (a browser
+/// that disconnects, a request that times out). The write lock would then stay taken, and a later
+/// write on the connection would be answered as saved but never committed.
+///
+/// The common release reads one counter in memory. A `Transaction` dropped in the ordinary way
+/// has only queued its rollback, so the ping lets the queue run before the second look.
+async fn outside_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
+    if !conn.is_in_transaction() {
+        return Ok(true);
+    }
+    conn.ping().await?;
+    Ok(!conn.is_in_transaction())
 }
 
 /// Connections a MySQL pool keeps open, matching [`FILE_POOL_CONNECTIONS`] so both backends hand
@@ -107,11 +126,23 @@ const MYSQL_POOL_CONNECTIONS: u32 = 5;
 pub async fn open_mysql(url: &str) -> Result<sqlx::MySqlPool, DbError> {
     use std::str::FromStr;
 
+    use sqlx::Executor;
     use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 
     let options = MySqlConnectOptions::from_str(url)?;
     let pool = MySqlPoolOptions::new()
         .max_connections(MYSQL_POOL_CONNECTIONS)
+        // sqlx 0.8 does not know of a transaction whose `BEGIN` was sent for a caller that then
+        // went away, so [`outside_transaction`] cannot see it. A rollback proves the connection
+        // is alive as well as the default ping does, for the same one round trip, and ends what
+        // was left open. `BEGIN` alone holds no lock, so the next use is soon enough.
+        .test_before_acquire(false)
+        .before_acquire(|conn, _| {
+            Box::pin(async move {
+                conn.execute("ROLLBACK").await?;
+                Ok(true)
+            })
+        })
         .connect_with(options)
         .await?;
     Ok(pool)
