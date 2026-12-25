@@ -646,21 +646,26 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     Ok(answer)
 }
 
+/// [`remove_with_item`], then the index row of the item, which stays.
+pub(crate) async fn remove(api: &Api<'_>, row: &MediaRow) -> Result<(), ApiError> {
+    remove_with_item(api, row).await?;
+    // `Module::deleteFulltextMedia`: the item's index text included this media,
+    // so the item is re-indexed after the media row is gone.
+    fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await
+}
+
 /// Remove one media row and the bytes it owns, in the order a failure should
 /// leave things: the files first, so a store failure keeps a readable row.
 ///
 /// `Item::$media` cascades remove, so an item delete reaches this for each of
 /// its media; `item.primary_media_id` and any site block attachment lose the
-/// reference (`ON DELETE SET NULL`).
-pub(crate) async fn remove(api: &Api<'_>, row: &MediaRow) -> Result<(), ApiError> {
+/// reference (`ON DELETE SET NULL`). The item's index row is left as it is: it
+/// goes with the item, and to write it for each media reads all the others.
+pub(crate) async fn remove_with_item(api: &Api<'_>, row: &MediaRow) -> Result<(), ApiError> {
     crate::write::files::delete_media_files(api.store().map(|store| store.as_ref()), row)?;
     values::clear(api, row.resource.id).await?;
     with_db!(api.pool(), |db| MediaRepo::new(db).delete(row.id()).await).map_err(db_error)?;
-    fulltext::remove(api, "media", row.resource.id).await?;
-    // `Module::deleteFulltextMedia`: the item's index text included this media,
-    // so the item is re-indexed after the media row is gone.
-    fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
-    Ok(())
+    fulltext::remove(api, "media", row.resource.id).await
 }
 
 /// The item a create names. `MediaAdapter::validateEntity` rejects a media with

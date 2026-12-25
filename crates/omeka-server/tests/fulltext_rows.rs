@@ -11,6 +11,7 @@ use common::{append_key, caller, json_request, router, seeded_pool, send};
 use omeka_db::ids::ItemId;
 use omeka_db::repos::{FulltextRepo, MediaRepo};
 use omeka_db::rows::NewMedia;
+use omeka_media::store::FileStore;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
@@ -203,4 +204,141 @@ async fn only_the_html_renderer_gives_a_file_text() {
         assert_eq!(indexed(&pool, "media", file).await.unwrap().3, text);
     }
     assert_eq!(indexed(&pool, "items", item).await.unwrap().3, "Box\nshown");
+}
+
+/// The item's index row goes with the item. To write it after each file read the text of all the
+/// files left, so the delete of an item with 1,600 files ran into the time limit half way.
+#[tokio::test]
+async fn deleting_an_item_does_not_index_it_for_each_of_its_files() {
+    let (pool, _) = seeded_pool().await;
+    let app = router(pool.clone());
+    let file = |n: usize| json!({ "o:ingester": "html", "html": format!("<p>leaf{n}</p>") });
+    let media: Vec<Value> = (0..5).map(file).collect();
+    let item = write(&app, "POST", "/api/items", json!({ "o:media": media })).await["o:id"]
+        .as_u64()
+        .unwrap();
+    let before = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM fulltext_search")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for sql in [
+        "CREATE TABLE seen (id INTEGER)",
+        "CREATE TRIGGER seen_update AFTER UPDATE ON fulltext_search
+         BEGIN INSERT INTO seen VALUES (new.id); END",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+
+    write(&app, "DELETE", &format!("/api/items/{item}"), json!({})).await;
+
+    let count =
+        async |sql: &str| -> i64 { sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap() };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM seen").await,
+        0,
+        "rows written again"
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM fulltext_search").await,
+        before - 6
+    );
+    assert_eq!(indexed(&pool, "items", item).await, None);
+}
+
+/// An item with two files that have text and a third that the store cannot delete: a folder with
+/// something in it is in the place of its original.
+async fn item_with_a_stuck_file(pool: &SqlitePool, dir: &std::path::Path) -> (Router, u64) {
+    let app = common::router_with_store(pool.clone(), FileStore::new(dir, "/files"));
+    let html = |text: &str| json!({ "o:ingester": "html", "html": format!("<p>{text}</p>") });
+    let body = json!({ "o:media": [html("gone"), html("also gone")] });
+    let item = id(&write(&app, "POST", "/api/items", body).await);
+    MediaRepo::new(pool)
+        .create(&NewMedia {
+            item_id: ItemId(item),
+            ingester: "upload".to_string(),
+            renderer: "file".to_string(),
+            storage_id: Some("stuck".to_string()),
+            extension: Some("jpg".to_string()),
+            has_original: true,
+            position: Some(3),
+            ..NewMedia::default()
+        })
+        .await
+        .unwrap();
+    std::fs::create_dir_all(dir.join("original/stuck.jpg/x")).unwrap();
+    (app, item)
+}
+
+/// The answer to a delete that must fail.
+async fn failed_delete(app: Router, item: u64) -> Value {
+    let path = append_key(&format!("/api/items/{item}"));
+    let answer = send(app, json_request("DELETE", &path, "{}")).await;
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    answer.json()
+}
+
+/// A stored file that cannot be deleted ends the delete with the item and the files not yet
+/// reached in place. The item's index row then holds the text of those files only.
+#[tokio::test]
+async fn a_delete_that_stops_half_way_leaves_the_index_row_of_what_is_left() {
+    let (pool, _) = seeded_pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (app, item) = item_with_a_stuck_file(&pool, dir.path()).await;
+    let before = indexed(&pool, "items", item).await.unwrap().3;
+    assert_eq!(before, "gone\nalso gone");
+
+    failed_delete(app, item).await;
+
+    assert_eq!(indexed(&pool, "items", item).await.unwrap().3, "");
+}
+
+/// The files are gone but the row of the item does not go: the same holds.
+#[tokio::test]
+async fn a_delete_that_stops_at_the_item_leaves_the_index_row_of_what_is_left() {
+    let (pool, _) = seeded_pool().await;
+    let app = router(pool.clone());
+    let body = json!({
+        "dcterms:title": title("Box"),
+        "o:media": [{ "o:ingester": "html", "html": "<p>gone</p>" }],
+    });
+    let item = id(&write(&app, "POST", "/api/items", body).await);
+    assert_eq!(indexed(&pool, "items", item).await.unwrap().3, "Box\ngone");
+    sqlx::query(&format!(
+        "CREATE TRIGGER stay BEFORE DELETE ON resource WHEN old.id = {item}
+         BEGIN SELECT RAISE(ABORT, 'the item stays'); END"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    failed_delete(app, item).await;
+
+    let text = indexed(&pool, "items", item).await.unwrap().3;
+    assert!(!text.contains("gone"), "{text}");
+}
+
+/// When the index row cannot be written either, the answer still names what stopped the delete.
+#[tokio::test]
+async fn a_failed_index_write_does_not_hide_why_the_delete_stopped() {
+    let mut answers = Vec::new();
+    for index_fails in [false, true] {
+        let (pool, _) = seeded_pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, item) = item_with_a_stuck_file(&pool, dir.path()).await;
+        if index_fails {
+            sqlx::query(
+                "CREATE TRIGGER broken BEFORE UPDATE ON fulltext_search
+                 BEGIN SELECT RAISE(ABORT, 'the index is broken'); END",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let answer = failed_delete(app, item).await.to_string();
+        answers.push(answer.replace(&dir.path().display().to_string(), "STORE"));
+        let text = indexed(&pool, "items", item).await.unwrap().3;
+        assert_eq!(text.is_empty(), !index_fails, "{text}");
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert!(!answers[1].contains("the index is broken"));
 }
