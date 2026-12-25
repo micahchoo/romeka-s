@@ -15,7 +15,8 @@ mod common;
 use axum::Router;
 use axum::http::StatusCode;
 use common::{
-    Answer, KEY_CREDENTIAL, KEY_IDENTITY, caller, json_request, request, router, seeded_pool, send,
+    Answer, KEY_CREDENTIAL, KEY_IDENTITY, caller, get_cookie, json_request, login_cookie, request,
+    router, seeded_pool, send,
 };
 use omeka_db::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId};
 use omeka_db::repos::{
@@ -29,6 +30,8 @@ use sqlx::SqlitePool;
 
 /// The text of every private value in the world. No public value contains it.
 const SECRET: &str = "Zqxsecret";
+
+const PASSWORD: &str = "a-made-up-password";
 
 struct Who {
     name: &'static str,
@@ -611,6 +614,230 @@ async fn a_title_drawn_from_a_private_value_shows_only_to_callers_who_may_see_it
                 "{}: {search}",
                 who.name
             );
+        }
+    }
+}
+
+/// A search uses a linked record's title only for a caller who may see that record, as upstream's
+/// `ResourceVisibilityFilter` decides.
+#[tokio::test]
+async fn a_search_uses_a_linked_title_only_for_callers_who_may_see_the_linked_record() {
+    let world = world().await;
+    let create = |path: &str, key: &str, body: serde_json::Value| {
+        let app = world.app.clone();
+        let uri = format!("{path}?{key}");
+        async move {
+            let created = send(app, json_request("POST", &uri, &body.to_string())).await;
+            assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+            created.json()
+        }
+    };
+    let titled = |title: &str| json!([{"type": "literal", "property_id": "auto", "@value": title}]);
+    let host = create(
+        "/api/items",
+        &world.owner_key,
+        json!({
+            "o:is_public": true,
+            "dcterms:title": titled("Host"),
+            "o:media": [{
+                "o:ingester": "html", "html": "<p>x</p>", "o:is_public": false,
+                "dcterms:title": titled("Quartzbell"),
+            }],
+        }),
+    )
+    .await;
+    let private = json!({"o:is_public": false, "dcterms:title": titled("Quartzbell")});
+    let item = create("/api/items", &world.owner_key, private.clone()).await;
+    let item_set = create("/api/item_sets", &world.owner_key, private).await;
+    let admin_key = &world.callers.last().unwrap().key;
+
+    for (kind, target, collection) in [
+        ("resource:item", item["o:id"].as_u64().unwrap(), "items"),
+        (
+            "resource:itemset",
+            item_set["o:id"].as_u64().unwrap(),
+            "item_sets",
+        ),
+        (
+            "resource:media",
+            host["o:media"][0]["o:id"].as_u64().unwrap(),
+            "media",
+        ),
+    ] {
+        let link = json!([{"type": kind, "property_id": "auto", "value_resource_id": target}]);
+        let linker = create(
+            "/api/items",
+            admin_key,
+            json!({
+                "o:is_public": true,
+                "dcterms:creator": link,
+                "o:media": [{"o:ingester": "html", "html": "<p>y</p>", "dcterms:creator": link}],
+            }),
+        )
+        .await;
+        let set = create(
+            "/api/item_sets",
+            admin_key,
+            json!({"o:is_public": true, "dcterms:creator": link}),
+        )
+        .await;
+        let linkers = [
+            ("items", linker["o:id"].as_u64().unwrap()),
+            ("media", linker["o:media"][0]["o:id"].as_u64().unwrap()),
+            ("item_sets", set["o:id"].as_u64().unwrap()),
+        ];
+        for who in &world.callers {
+            let target = send(
+                world.app.clone(),
+                request("GET", &who.uri(&format!("/api/{collection}/{target}"))),
+            )
+            .await;
+            assert_eq!(
+                target.status == StatusCode::OK,
+                who.sees_private,
+                "{}",
+                who.name
+            );
+            let seen = u64::from(who.sees_private);
+            for (list, id) in linkers {
+                for property in [world.creator.0.to_string(), String::new()] {
+                    for search in ["eq", "in", "sw", "ew"] {
+                        for (negated, want) in [("", seen), ("n", 1 - seen)] {
+                            let uri = format!(
+                                "/api/{list}?id={id}&property[0][property]={property}\
+                                 &property[0][type]={negated}{search}&property[0][text]=Quartzbell"
+                            );
+                            let found = total(&world.app, &who.uri(&uri)).await;
+                            assert_eq!(found, want, "{}: {kind} {uri}", who.name);
+                        }
+                    }
+                }
+                let uri = format!("/api/{list}?id={id}&search=Quartzbell");
+                assert_eq!(
+                    total(&world.app, &who.uri(&uri)).await,
+                    seen,
+                    "{}: {uri}",
+                    who.name
+                );
+            }
+        }
+    }
+}
+
+/// A session cookie for every signed-in caller of [`world`], and whether they may see any record.
+async fn cookies(world: &World) -> Vec<(&'static str, String, bool)> {
+    let mut cookies = Vec::new();
+    for (email, sees_all) in [
+        ("author@example.com", false),
+        ("researcher@example.com", false),
+        ("reviewer@example.com", true),
+        ("admin@example.com", true),
+    ] {
+        sqlx::query("UPDATE user SET password_hash = ? WHERE email = ?")
+            .bind(bcrypt::hash(PASSWORD, 4).unwrap())
+            .bind(email)
+            .execute(&world.pool)
+            .await
+            .unwrap();
+        let cookie = login_cookie(world.app.clone(), email, PASSWORD).await;
+        cookies.push((email, cookie, sees_all));
+    }
+    cookies
+}
+
+/// Make the record the site's public item links to one titled "Quartzbell", with a public link.
+async fn link_to_quartzbell(world: &World, owner: &str, is_public: bool) {
+    sqlx::query(
+        "UPDATE resource SET is_public = ?, title = 'Quartzbell', \
+         owner_id = (SELECT id FROM user WHERE email = ?) WHERE id = ?",
+    )
+    .bind(is_public)
+    .bind(owner)
+    .bind(world.target.0 as i64)
+    .execute(&world.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE value SET is_public = 1 WHERE value_resource_id = ?")
+        .bind(world.target.0 as i64)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+}
+
+/// A site may head its browse list with any field. `AbstractResourceEntityRepresentation::values`
+/// leaves out a link to a record the caller may not see, so the heading passes on to the next
+/// value of the field, and to the item's own title when there is none.
+#[tokio::test]
+async fn a_browse_list_names_a_linked_record_only_to_callers_who_may_see_it() {
+    let world = world().await;
+    link_to_quartzbell(&world, "author@example.com", false).await;
+    for term in ["browse_heading_property_term", "browse_body_property_term"] {
+        sqlx::query("INSERT INTO site_setting (id, site_id, value) VALUES (?, 1, ?)")
+            .bind(term)
+            .bind("\"dcterms:creator\"")
+            .execute(&world.pool)
+            .await
+            .unwrap();
+    }
+    let mut callers = vec![("anonymous", String::new(), false)];
+    for (email, cookie, sees_all) in cookies(&world).await {
+        callers.push((email, cookie, sees_all || email == "author@example.com"));
+    }
+    // A list value that is an item reads as that item's title too.
+    for kind in ["resource:item", "customvocab:1"] {
+        sqlx::query("UPDATE value SET type = ? WHERE value_resource_id = ?")
+            .bind(kind)
+            .bind(world.target.0 as i64)
+            .execute(&world.pool)
+            .await
+            .unwrap();
+        for next in [None, Some("Second creator")] {
+            if let Some(text) = next {
+                let item = world.item.as_resource();
+                value(&world.pool, item, world.creator, text, None, true).await;
+            }
+            for (name, cookie, sees) in &callers {
+                let page = send(world.app.clone(), get_cookie("/s/museum/item", cookie)).await;
+                assert_eq!(page.status, StatusCode::OK);
+                let shown = |text: &str| page.body.contains(text);
+                assert_eq!(shown("Quartzbell"), *sees, "{name}, {kind}: {}", page.body);
+                if !sees {
+                    let instead = next.unwrap_or("Open letter");
+                    assert!(shown(instead), "{name}, {kind}: {}", page.body);
+                }
+            }
+        }
+        sqlx::query("DELETE FROM value WHERE value = 'Second creator'")
+            .execute(&world.pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// A site's item list searches as a visitor does, for signed-in callers too.
+#[tokio::test]
+async fn a_site_item_list_uses_a_linked_title_only_when_the_linked_record_is_public() {
+    let world = world().await;
+    let mut callers = vec![("anonymous", String::new())];
+    for (email, cookie, _) in cookies(&world).await {
+        callers.push((email, cookie));
+    }
+    for is_public in [true, false] {
+        link_to_quartzbell(&world, "author@example.com", is_public).await;
+        for (name, cookie) in &callers {
+            for search in ["eq", "in", "sw", "ew"] {
+                for (negated, want) in [("", is_public), ("n", !is_public)] {
+                    let uri = format!(
+                        "/s/museum/item?property[0][property]={}\
+                         &property[0][type]={negated}{search}&property[0][text]=Quartzbell",
+                        world.creator.0
+                    );
+                    let page = send(world.app.clone(), get_cookie(&uri, cookie)).await;
+                    assert_eq!(page.status, StatusCode::OK, "{uri}");
+                    let listed = page.body.contains("Open letter");
+                    assert_eq!(listed, want, "{name}, public {is_public}: {uri}");
+                }
+            }
         }
     }
 }
