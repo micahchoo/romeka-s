@@ -188,13 +188,24 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     };
     access::resource_entity(api.actor(), ITEM_CLASS, row.resource.owner_id)?;
     let answer = crate::read::item_document(api, &row).await?;
+    if let Err(error) = remove_rows(api, &row).await {
+        // The item is still there with the files that are left, so its index row must not
+        // hold the text of those that went. The answer is the first error either way.
+        let _ = fulltext::reindex(api, "items", row.resource.id).await;
+        return Err(error);
+    }
+    fulltext::remove(api, "items", row.resource.id).await?;
+    Ok(answer)
+}
+
+/// The files of an item one by one, each with its rows, then the rows of the item.
+async fn remove_rows(api: &Api<'_>, row: &ItemRow) -> Result<(), ApiError> {
     for media in media_rows(api, row.id()).await? {
-        media::remove(api, &media).await?;
+        media::remove_with_item(api, &media).await?;
     }
     values::clear(api, row.resource.id).await?;
     with_db!(api.pool(), |db| ItemRepo::new(db).delete(row.id()).await).map_err(db_error)?;
-    fulltext::remove(api, "items", row.resource.id).await?;
-    Ok(answer)
+    Ok(())
 }
 
 /// Every media the item owns, in the order `MediaRepo` stores them.
