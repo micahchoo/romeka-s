@@ -1584,18 +1584,22 @@ impl<'a> Loader<'a> {
     }
 
     /// The hits and the total one search page's section shows for a resource
-    /// kind, at most `limit` hits.
+    /// kind: at most `limit` hits after the first `skip`. The total counts every
+    /// match. Only the hits returned are built, because each one costs several
+    /// queries.
     pub(crate) async fn search_hits(
         &self,
         kind: ResourceKind,
         query: &[(String, String)],
-        limit: Option<usize>,
+        skip: usize,
+        limit: usize,
         scope: BrowseScope,
     ) -> Result<(Vec<SearchHit>, usize), SiteError> {
         let rows = self.selected_rows(kind, query, scope).await?;
         let total = rows.len();
-        let take = limit.unwrap_or(usize::MAX);
-        let rows = &rows[..rows.len().min(take)];
+        // `skip` comes from the request's `page`, so it can be past the end.
+        let rows = &rows[skip.min(total)..];
+        let rows = &rows[..rows.len().min(limit)];
         self.learn_page_titles(rows).await?;
         let mut hits = Vec::with_capacity(rows.len());
         for row in rows {

@@ -198,15 +198,18 @@ pub(crate) fn paints(media: &CanvasMedia) -> bool {
 }
 
 /// The collection of one item set at `collection_id`: one manifest reference
-/// per item, `(manifest id, item representation)`.
+/// per item, `(manifest id, item title)`.
 pub(crate) fn item_set_collection(
     collection_id: &str,
     item_set: &Value,
-    items: &[(String, Value)],
+    items: &[(String, Option<String>)],
 ) -> Value {
     let members: Vec<Value> = items
         .iter()
-        .map(|(id, item)| json!({"id": id, "type": "Manifest", "label": none_map(&title(item))}))
+        .map(|(id, title)| {
+            let label = none_map(title_or_untitled(title.as_deref()));
+            json!({"id": id, "type": "Manifest", "label": label})
+        })
         .collect();
     let mut collection = Map::new();
     collection.insert("@context".into(), json!(CONTEXT));
@@ -454,12 +457,13 @@ fn level_of(profile: &str) -> &'static str {
 }
 
 fn title(resource: &Value) -> String {
-    resource
-        .get("o:title")
-        .and_then(Value::as_str)
+    title_or_untitled(resource.get("o:title").and_then(Value::as_str)).to_string()
+}
+
+fn title_or_untitled(title: Option<&str>) -> &str {
+    title
         .filter(|title| !title.is_empty())
         .unwrap_or("[Untitled]")
-        .to_string()
 }
 
 fn none_map(text: &str) -> Value {

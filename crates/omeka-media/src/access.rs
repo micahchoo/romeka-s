@@ -272,6 +272,19 @@ impl OriginalReader {
     }
 }
 
+/// What reads an original of this type when it needs no copy. The type alone
+/// answers, so a caller can check a row's words without a read of the file.
+#[must_use]
+pub fn original_reader(media_type: Option<&str>, extension: Option<&str>) -> OriginalReader {
+    if matches!(media_type, Some("image/tiff" | "image/jp2"))
+        || names_any(&JP2_EXTENSIONS, extension)
+    {
+        OriginalReader::ImageServer
+    } else {
+        OriginalReader::Browser
+    }
+}
+
 impl Access {
     /// The decision for one stored file, or `None` when this wave has no rule
     /// for its type.
@@ -761,6 +774,34 @@ mod tests {
         }
         if skipped > 0 {
             eprintln!("skipped {skipped} audio and video rows: no ffprobe on PATH");
+        }
+    }
+
+    /// The reader named from the type alone is the one the full decision names,
+    /// for every type whose original can stand. A difference would make the
+    /// backfill read that original again on every pass.
+    #[test]
+    fn the_reader_from_the_type_is_the_reader_the_decision_names() {
+        let image_server = [
+            ("scan.tif", "image/tiff", "tif", Some(SERVER)),
+            ("scan.jp2", "image/jp2", "jp2", Some(SERVER)),
+            ("scan.j2k", "image/x-jp2-codestream", "j2k", Some(SERVER)),
+        ];
+        for (name, media_type, extension, expected) in CORPUS.into_iter().chain(image_server) {
+            let Some(Access::Original(reader)) = expected else {
+                continue;
+            };
+            assert_eq!(
+                original_reader(Some(media_type), Some(extension)),
+                reader,
+                "{name}"
+            );
+            if reader == OriginalReader::ImageServer {
+                let mut facts = Facts::new(Some(media_type), Some(extension), None);
+                facts.tiff = Some(TiffTest::Decodes);
+                facts.jp2 = Some(Jp2Test::Decodes);
+                assert_eq!(Access::of(&facts), expected, "{name}");
+            }
         }
     }
 
