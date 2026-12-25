@@ -168,11 +168,15 @@ where
         Ok(true)
     }
 
-    /// Recompute the title from the values and refresh the index rows the write changed. The
-    /// title follows `ResourceTitleHydrator`: the first non-empty text of the template's title
-    /// property, else of `dcterms:title`. A link has no text.
+    /// Recompute the title from the values and refresh the index rows the write changed.
     pub(super) async fn settle(&mut self, target: ImportResource) -> Result<(), DbError> {
-        let id = target.id();
+        self.write_title(target.id()).await?;
+        self.reindex(target).await
+    }
+
+    /// The title follows `ResourceTitleHydrator`: the first non-empty text of the template's title
+    /// property, else of `dcterms:title`. A link has no text.
+    pub(super) async fn write_title(&mut self, id: ResourceId) -> Result<(), DbError> {
         let template_title: Option<i64> = sqlx::query_scalar::<DB, Option<i64>>(
             "SELECT resource_template.title_property_id FROM resource
              JOIN resource_template ON resource_template.id = resource.resource_template_id
@@ -213,7 +217,7 @@ where
             .bind(bind_id(id))
             .execute(&mut *self.conn)
             .await?;
-        self.reindex(target).await
+        Ok(())
     }
 
     /// A resource's values as an image keeps them, each with its annotation's values.

@@ -6,7 +6,7 @@
 //! whose bytes arrived, the ledger rows, and each before-image. If it does
 //! not commit, every record in it fails and the stored bytes are removed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -235,7 +235,7 @@ where
     ) -> Result<Wrote, UnitError> {
         let named = self.named();
         let mut wrote = Vec::new();
-        let (item, mut position) = match (self.target_of(record.id), record.fate) {
+        let (item, position) = match (self.target_of(record.id), record.fate) {
             (Some(ImportTarget::Item(item)), Fate::Create) => (item, 0),
             (_, Fate::Act(raw)) if !self.written.holds(&record.origin.key()) => {
                 let item: ItemId = id(raw).ok_or(UnitError::Gone)?;
@@ -278,12 +278,7 @@ where
                 (item, 0)
             }
         };
-        for one in media {
-            let target = self
-                .write_media(tx, item, one, &mut position, record)
-                .await?;
-            wrote.push((one.record.id, one.record.origin.key(), target));
-        }
+        wrote.extend(self.write_files(tx, item, media, position, record).await?);
         if record.fate == Fate::Create {
             let first = record.media.first().and_then(|first| {
                 wrote
@@ -301,8 +296,35 @@ where
         Ok(wrote)
     }
 
+    /// The media of a unit, then the index row of each item that holds one of them: once for all
+    /// its media, because the row holds the text of every one.
+    async fn write_files(
+        &self,
+        tx: &mut Transaction<'static, DB>,
+        item: ItemId,
+        media: &[Media<'_>],
+        mut position: i64,
+        parent: &Record,
+    ) -> Result<Wrote, UnitError> {
+        let mut wrote = Vec::new();
+        let mut owners = BTreeSet::new();
+        for one in media {
+            let (target, owner) = self
+                .write_media(tx, item, one, &mut position, parent)
+                .await?;
+            owners.insert(owner);
+            wrote.push((one.record.id, one.record.origin.key(), target));
+        }
+        for owner in owners {
+            ImportWrites::<DB>::new(tx).index_item(owner).await?;
+        }
+        Ok(wrote)
+    }
+
     /// One media under `item`. A created item numbers its media by their
     /// place in media order; an item in the install gets them after its own.
+    /// Answers the item that holds the media, whose index row is still old: a
+    /// matched media can be in another item than `item`.
     async fn write_media(
         &self,
         tx: &mut Transaction<'static, DB>,
@@ -310,21 +332,19 @@ where
         one: &Media<'_>,
         position: &mut i64,
         parent: &Record,
-    ) -> Result<ImportTarget, UnitError> {
+    ) -> Result<(ImportTarget, ItemId), UnitError> {
         let record = one.record;
         let named = self.named();
-        let target = match (record.fate, &one.arrived) {
+        let (target, owner) = match (record.fate, &one.arrived) {
             (Fate::Act(raw), _) => {
                 let media: MediaId = id(raw).ok_or(UnitError::Gone)?;
                 self.before(tx, ImportResource::Media(media)).await?;
                 let fields = named.changed(record, RecordKind::Media);
-                if !ImportWrites::<DB>::new(tx)
-                    .apply_media(media, self.action, &fields)
+                let owner = ImportWrites::<DB>::new(tx)
+                    .apply_media_of_unit(media, self.action, &fields)
                     .await?
-                {
-                    return Err(UnitError::Gone);
-                }
-                ImportTarget::Media(media)
+                    .ok_or(UnitError::Gone)?;
+                (ImportTarget::Media(media), owner)
             }
             (_, Some(arrived)) => {
                 let place = if parent.fate == Fate::Create {
@@ -347,12 +367,15 @@ where
                     source: arrived.source.clone(),
                     position: place,
                 };
-                ImportTarget::Media(ImportWrites::<DB>::new(tx).create_media(&new).await?)
+                let media = ImportWrites::<DB>::new(tx)
+                    .create_media_of_unit(&new)
+                    .await?;
+                (ImportTarget::Media(media), item)
             }
             (_, None) => return Err(UnitError::Gone),
         };
         self.ledger(tx, record, target).await?;
-        Ok(target)
+        Ok((target, owner))
     }
 
     /// A media record of an item already in the install.
@@ -389,12 +412,11 @@ where
             .map(|arrived| arrived.stored.clone())
             .unwrap_or_default();
         let one = Media { record, arrived };
-        let mut position = self.media_count(item).await?;
+        let position = self.media_count(item).await?;
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let wrote = self
-            .write_media(&mut tx, item, &one, &mut position, record)
-            .await
-            .map(|target| vec![(record.id, key.clone(), target)]);
+            .write_files(&mut tx, item, &[one], position, record)
+            .await;
         self.settle(tx, wrote, stored, &key).await
     }
 
