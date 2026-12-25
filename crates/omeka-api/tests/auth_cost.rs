@@ -21,7 +21,7 @@ use omeka_api::auth_cache::{AuthCache, CredentialVerifier};
 use omeka_db::DbPool;
 use omeka_db::ids::UserId;
 use omeka_db::repos::{ApiKeyRepo, UserRepo};
-use omeka_db::rows::{NewApiKey, NewUser};
+use omeka_db::rows::{NewApiKey, NewUser, UserChange};
 use omeka_db::{migrate, open_memory};
 use sqlx::SqlitePool;
 
@@ -184,13 +184,16 @@ async fn a_deactivated_owner_stops_working_on_the_next_request() {
     assert_eq!(before, Actor::new(fixture.owner, "global_admin"));
 
     let users = UserRepo::new(&fixture.pool);
-    let mut owner = users
-        .get(fixture.owner)
-        .await
-        .expect("get user")
-        .expect("the owner exists");
-    owner.is_active = false;
-    assert!(users.update(&owner).await.expect("update user"));
+    let off = UserChange {
+        is_active: Some(false),
+        ..UserChange::default()
+    };
+    assert!(
+        users
+            .update(fixture.owner, &off)
+            .await
+            .expect("update user")
+    );
 
     let after = authenticate_with(&fixture.db, &cache, pairs(IDENTITY, CREDENTIAL))
         .await

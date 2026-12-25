@@ -19,7 +19,7 @@ use omeka_api::password;
 use omeka_api::session;
 use omeka_db::ids::UserId;
 use omeka_db::repos::{PasswordCreationRepo, UserRepo};
-use omeka_db::rows::{NewUser, UserRow};
+use omeka_db::rows::{NewUser, UserChange, UserRow};
 use omeka_db::{migrate, open_memory};
 use omeka_server::{Config, build_router, build_router_with_config};
 use sqlx::SqlitePool;
@@ -238,13 +238,14 @@ async fn a_deactivated_users_live_session_stops_working() {
     let app = router(pool.clone());
     let token = sign_in(&app, "editor@example.org").await;
 
-    let mut row = UserRepo::new(&pool)
-        .get(editor.id)
+    let off = UserChange {
+        is_active: Some(false),
+        ..UserChange::default()
+    };
+    UserRepo::new(&pool)
+        .update(editor.id, &off)
         .await
-        .expect("read the user")
-        .expect("the user exists");
-    row.is_active = false;
-    UserRepo::new(&pool).update(&row).await.expect("deactivate");
+        .expect("deactivate");
 
     let me = send(app, with_cookie(request("GET", "/api/me"), &token)).await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED, "{}", me.body);

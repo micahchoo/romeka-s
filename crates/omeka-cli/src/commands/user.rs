@@ -17,7 +17,7 @@ use omeka_api::login;
 use omeka_api::password;
 use omeka_db::Location;
 use omeka_db::repos::{NewPassword, Paging, UserFilter, UserRepo};
-use omeka_db::rows::{NewUser, UserRow};
+use omeka_db::rows::{NewUser, UserChange, UserRow};
 use omeka_db::with_db;
 
 use omeka_core::permissions::Role;
@@ -168,10 +168,13 @@ pub async fn set_password(options: &SetPasswordOptions) -> Result<UserRow, CliEr
 /// A [`CliError::Message`] when no account has this email.
 pub async fn grant_admin(options: &GrantAdminOptions) -> Result<UserRow, CliError> {
     let pool = options.database.open().await?;
-    let mut user = find_by_email(&pool, &options.email).await?;
-    user.role = Role::GlobalAdmin.wire_name().to_string();
-    with_db!(&pool, |db| UserRepo::new(db).update(&user).await)?;
-    Ok(user)
+    let user = find_by_email(&pool, &options.email).await?;
+    let change = UserChange {
+        role: Some(Role::GlobalAdmin.wire_name().to_string()),
+        ..UserChange::default()
+    };
+    with_db!(&pool, |db| UserRepo::new(db).update(user.id, &change).await)?;
+    find_by_email(&pool, &options.email).await
 }
 
 async fn find_by_email(pool: &omeka_db::DbPool, email: &str) -> Result<UserRow, CliError> {

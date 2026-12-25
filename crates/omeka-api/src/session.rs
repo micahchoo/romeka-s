@@ -239,6 +239,7 @@ mod tests {
 
     use super::*;
     use crate::testing::{now, temp_db, test_user};
+    use omeka_db::rows::UserChange;
 
     fn payload(user: UserId) -> Vec<u8> {
         session_data(user).unwrap()
@@ -370,9 +371,11 @@ mod tests {
         let at = now();
 
         assert!(store.resolve(&token, at).await.unwrap().is_some());
-        let mut row = UserRepo::new(&pool).get(user.id).await.unwrap().unwrap();
-        row.is_active = false;
-        UserRepo::new(&pool).update(&row).await.unwrap();
+        let off = UserChange {
+            is_active: Some(false),
+            ..UserChange::default()
+        };
+        UserRepo::new(&pool).update(user.id, &off).await.unwrap();
         assert_eq!(store.resolve(&token, at).await.unwrap(), None);
     }
 

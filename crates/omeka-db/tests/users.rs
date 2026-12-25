@@ -7,7 +7,7 @@ mod common;
 
 use chrono::NaiveDate;
 use omeka_db::repos::{ApiKeyRepo, Paging, SiteRepo, UserFilter, UserRepo};
-use omeka_db::rows::{NewApiKey, NewSite, NewUser};
+use omeka_db::rows::{NewApiKey, NewSite, NewUser, UserChange};
 
 fn new_user(email: &str) -> NewUser {
     NewUser {
@@ -35,10 +35,12 @@ async fn user_roundtrip_and_case_insensitive_email() {
         "email is unique case-insensitively, as utf8mb4_unicode_ci is"
     );
 
-    let mut edited = user.clone();
-    edited.name = "Curator (renamed)".to_string();
-    edited.is_active = false;
-    assert!(users.update(&edited).await.unwrap());
+    let edit = UserChange {
+        name: Some("Curator (renamed)".to_string()),
+        is_active: Some(false),
+        ..UserChange::default()
+    };
+    assert!(users.update(user.id, &edit).await.unwrap());
     let after = users.get(user.id).await.unwrap().unwrap();
     assert_eq!(after.name, "Curator (renamed)");
     assert!(!after.is_active);
