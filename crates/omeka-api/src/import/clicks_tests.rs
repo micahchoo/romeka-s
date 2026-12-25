@@ -4,6 +4,9 @@
 
 #![allow(clippy::expect_used)]
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use serde_json::json;
 
 use super::clicks::{Click, Metered, meter, meter_first_phase};
@@ -22,7 +25,20 @@ use super::sheet;
 
 #[test]
 fn bhc006_needs_two_offered_clicks() {
-    let metered = meter(bhc006_tests::judge());
+    // Judging this archive is nearly all the time of this crate's tests, and the two meters ask
+    // about the same edits, so one judge answers both and keeps its answers.
+    let judge = bhc006_tests::judge();
+    let known = RefCell::new(HashMap::new());
+    let remembering = |edits: &[Edit]| {
+        let key = serde_json::to_string(edits).expect("the edits as JSON");
+        if let Some(answer) = known.borrow().get(&key) {
+            return Clone::clone(answer);
+        }
+        let answer: (Proposal, Vec<Difference>) = judge(edits);
+        known.borrow_mut().insert(key, answer.clone());
+        answer
+    };
+    let metered = meter(remembering);
     let extras = Edit::LeaveOut {
         scope: FolderScope {
             source: SourceId("s1".into()),
@@ -43,6 +59,26 @@ fn bhc006_needs_two_offered_clicks() {
         metered.as_found
     );
     assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
+    phase_one_is_todays("bhc006", &remembering);
+    // The memory would hide a judge that answers the same edits in two ways.
+    let taken: Vec<Edit> = metered
+        .clicks
+        .iter()
+        .filter_map(|click| match click {
+            Click::Edit(edit) => Some(edit.clone()),
+            _ => None,
+        })
+        .collect();
+    for edits in [&[], &taken[..1], &taken[..]] {
+        let (again, left) = judge(edits);
+        let (first, found) = remembering(edits);
+        assert_eq!(left, found, "the differences after {edits:?}");
+        assert_eq!(
+            serde_json::to_string(&again).expect("the proposal as JSON"),
+            serde_json::to_string(&first).expect("the proposal as JSON"),
+            "the proposal after {edits:?}"
+        );
+    }
 }
 
 #[test]
@@ -335,31 +371,32 @@ fn a_typo_and_a_split_need_two_corrections() {
 /// A meter's judge, as the tests hand it over.
 type Judge<'j> = &'j dyn Fn(&[Edit]) -> (Proposal, Vec<Difference>);
 
+fn phase_one_is_todays(name: &str, judge: Judge<'_>) {
+    let first = meter_first_phase(judge);
+    let both = meter(judge);
+    assert!(first.corrections.is_empty(), "{name}");
+    assert_eq!(
+        both.clicks, first.clicks,
+        "{name}: phase 1 takes today's clicks"
+    );
+    assert_eq!(both.as_found, first.as_found, "{name}");
+    assert!(
+        both.left.len() <= first.left.len(),
+        "{name}: the second phase leaves at most what the first left"
+    );
+    if both.corrections.is_empty() {
+        assert_eq!(
+            both.left, first.left,
+            "{name}: no correction, the same gaps"
+        );
+    }
+}
+
 #[test]
 fn phase_one_is_todays_meter() {
-    let check = |name: &str, judge: Judge<'_>| {
-        let first = meter_first_phase(judge);
-        let both = meter(judge);
-        assert!(first.corrections.is_empty(), "{name}");
-        assert_eq!(
-            both.clicks, first.clicks,
-            "{name}: phase 1 takes today's clicks"
-        );
-        assert_eq!(both.as_found, first.as_found, "{name}");
-        assert!(
-            both.left.len() <= first.left.len(),
-            "{name}: the second phase leaves at most what the first left"
-        );
-        if both.corrections.is_empty() {
-            assert_eq!(
-                both.left, first.left,
-                "{name}: no correction, the same gaps"
-            );
-        }
-    };
     for (shape, build) in S1_TO_S8 {
         let scenario = build();
-        check(shape, &|edits| judge(&scenario, edits));
+        phase_one_is_todays(shape, &|edits| judge(&scenario, edits));
     }
     for (name, build) in [
         (
@@ -376,9 +413,8 @@ fn phase_one_is_todays_meter() {
     ] {
         let scenario = build();
         let judge = scenario.judge();
-        check(name, &judge);
+        phase_one_is_todays(name, &judge);
     }
-    check("bhc006", &bhc006_tests::judge());
 }
 
 #[test]
