@@ -165,8 +165,9 @@ where
     pub async fn media_totals(&self, items: &[ItemId]) -> Result<(u64, u64), DbError> {
         let (mut count, mut bytes) = (0, 0);
         for chunk in items.chunks(CHUNK) {
+            // MySQL and MariaDB sum integers to a DECIMAL, which does not read as an integer.
             let mut statement = Statement::<DB>::new(
-                "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM media",
+                "SELECT COUNT(*) AS n, CAST(COALESCE(SUM(size), 0) AS SIGNED) AS bytes FROM media",
             );
             push_ids(&mut statement, " WHERE item_id IN (", chunk)?;
             let (sql, arguments) = statement.into_parts();
