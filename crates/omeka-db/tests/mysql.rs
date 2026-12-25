@@ -1233,8 +1233,9 @@ async fn a_connection_the_server_closed_is_replaced() {
     let mut other = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
     common::settled(&db.pool).await;
 
-    let pooled: Vec<u64> = sqlx::query_scalar(
-        "SELECT ID FROM information_schema.PROCESSLIST
+    // The cast, because the column is unsigned on MySQL and signed on MariaDB.
+    let pooled: Vec<i64> = sqlx::query_scalar(
+        "SELECT CAST(ID AS SIGNED) FROM information_schema.PROCESSLIST
          WHERE DB = DATABASE() AND ID <> CONNECTION_ID()",
     )
     .fetch_all(&mut other)
