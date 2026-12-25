@@ -77,6 +77,18 @@ where
             .collect()
     }
 
+    /// Every `(item, item set)` membership of the install, by item then item set.
+    pub async fn item_set_pairs(&self) -> Result<Vec<(ItemId, ItemSetId)>, DbError> {
+        let rows = sqlx::query::<DB>(
+            "SELECT item_id, item_set_id FROM item_item_set ORDER BY item_id, item_set_id",
+        )
+        .fetch_all(self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| Ok((DB::id(row, "item_id")?, DB::id(row, "item_set_id")?)))
+            .collect()
+    }
+
     /// The `(item, site)` memberships of the items, by item then site.
     pub async fn sites_of_items(&self, items: &[ItemId]) -> Result<Vec<(ItemId, SiteId)>, DbError> {
         let rows = self
