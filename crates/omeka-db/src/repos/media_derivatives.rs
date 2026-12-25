@@ -230,7 +230,8 @@ where
         if commands.is_empty() {
             return Ok(None);
         }
-        let mut statement = super::Statement::<DB>::new("SELECT * FROM romeka_media_derivative");
+        let mut statement =
+            super::Statement::<DB>::new("SELECT * FROM romeka_media_derivative WHERE ");
         push_claimable(&mut statement, commands)?;
         statement.push(" ORDER BY queued, media_id, kind LIMIT 8");
         let (sql, arguments) = statement.into_parts();
@@ -339,7 +340,7 @@ where
             return Ok(0);
         }
         let mut statement =
-            super::Statement::<DB>::new("SELECT count(*) FROM romeka_media_derivative");
+            super::Statement::<DB>::new("SELECT count(*) FROM romeka_media_derivative WHERE ");
         push_claimable(&mut statement, commands)?;
         let (sql, arguments) = statement.into_parts();
         let count: i64 = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
@@ -364,7 +365,7 @@ where
         statement.push(" AND status = 'in_progress'");
         // A worker with no command claims nothing (`claim_next`), so no row can hold it.
         if !commands.is_empty() {
-            statement.push(" AND NOT EXISTS (SELECT 1 FROM romeka_media_derivative");
+            statement.push(" AND NOT EXISTS (SELECT 1 FROM romeka_media_derivative WHERE ");
             push_claimable(&mut statement, commands)?;
             statement.push(")");
         }
@@ -373,6 +374,52 @@ where
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
+    }
+
+    /// Whether a worker with `commands` could have something to do: a row it can claim, a copy
+    /// [`Self::queue_for_tools`] would queue, or a `running` row, which can be one a dead worker
+    /// left. One read, for a caller that asks often.
+    pub async fn work_waits(&self, commands: &[&str], attempts: u32) -> Result<bool, DbError> {
+        if commands.is_empty() {
+            return Ok(false);
+        }
+        // The list of states is what lets the index leave out the ready rows.
+        let mut statement = super::Statement::<DB>::new(
+            "SELECT 1 FROM romeka_media_derivative
+             WHERE state IN ('running', 'pending', 'none')
+               AND (state = 'running' OR (",
+        );
+        push_claimable(&mut statement, commands)?;
+        statement.push(") OR (");
+        push_lacked(&mut statement, commands, attempts)?;
+        statement.push(")) LIMIT 1");
+        let (sql, arguments) = statement.into_parts();
+        let found: Option<i64> = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+            .fetch_optional(self.pool)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Queue each access copy that another install settled because it lacked one of `commands`.
+    /// Never a failed row. A row that has had `attempts` runs is left too: it came back to `none`
+    /// from a worker, and would do so each time. Answers how many it queued.
+    pub async fn queue_for_tools(&self, commands: &[&str], attempts: u32) -> Result<u64, DbError> {
+        if commands.is_empty() {
+            return Ok(0);
+        }
+        let mut statement = super::Statement::<DB>::new(
+            "UPDATE romeka_media_derivative
+             SET state = 'pending', reason = NULL, progress = NULL, started = NULL,
+                 finished = NULL, queued = ",
+        );
+        statement.bind(time::now())?;
+        statement.push(" WHERE ");
+        push_lacked(&mut statement, commands, attempts)?;
+        let (sql, arguments) = statement.into_parts();
+        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+            .execute(self.pool)
+            .await?;
+        Ok(DB::rows_affected(&done))
     }
 
     /// Take back what dead workers left: put every `running` row in the queue again. A row that
@@ -435,13 +482,42 @@ fn push_claimable<'q, DB: Backend>(
 where
     for<'x> String: Encode<'x, DB> + Type<DB>,
 {
-    statement.push(" WHERE state = 'pending' AND (kind <> 'access_copy' OR tool IN (");
+    statement.push("state = 'pending' AND (kind <> 'access_copy' OR tool IN (");
+    push_commands(statement, commands)?;
+    statement.push("))");
+    Ok(())
+}
+
+/// The access copies settled `none` for want of one of `commands`, in fewer than `attempts` runs.
+fn push_lacked<'q, DB: Backend>(
+    statement: &mut super::Statement<'q, DB>,
+    commands: &[&str],
+    attempts: u32,
+) -> Result<(), DbError>
+where
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    statement.push("state = 'none' AND kind = 'access_copy' AND attempts < ");
+    statement.bind(i64::from(attempts))?;
+    statement.push(" AND tool IN (");
+    push_commands(statement, commands)?;
+    statement.push(")");
+    Ok(())
+}
+
+fn push_commands<'q, DB: Backend>(
+    statement: &mut super::Statement<'q, DB>,
+    commands: &[&str],
+) -> Result<(), DbError>
+where
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
     for (index, command) in commands.iter().enumerate() {
         if index > 0 {
             statement.push(", ");
         }
         statement.bind((*command).to_string())?;
     }
-    statement.push("))");
     Ok(())
 }

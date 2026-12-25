@@ -287,6 +287,14 @@ ready A, nothing to do N`. A pass that finds nothing to do prints that line
 alone. The exit code is 1 when any row ended failed. `--media ID` narrows the
 run to one media and always prints its rows.
 
+`--waiting` is the look the office worker takes each minute. It queues the copies
+settled `needs <tool>, not installed` whose tool is here, takes back a file that a
+dead worker left, runs the worker and prints its log. It leaves failed rows and
+media with no row to a pass of `--retry`, and does nothing while another worker
+runs. With nothing to do it reads the database once, writes nothing, does not open
+the store and prints nothing. A copy the worker itself settles for want of a tool
+comes back at most 3 times.
+
 ## Media sweep
 
 `romeka media sweep` finds store files that no row names. An import stores an

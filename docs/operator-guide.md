@@ -196,7 +196,7 @@ arrived ([`../crates/omeka-media/src/access.rs`](../crates/omeka-media/src/acces
   an import starts ([`../crates/omeka-api/src/derivatives.rs`](../crates/omeka-api/src/derivatives.rs)).
 - **After a restart.** A restart, or a kill for want of memory, cuts off the file that is being made.
   The next start of a worker queues it again: the start of the server, a create, or a pass of the
-  office worker, which comes at least every hour. A file cut off in 3 runs is marked failed, with the
+  office worker, which looks each minute. A file cut off in 3 runs is marked failed, with the
   reason, and Retry on its media page starts it again. A file check that was cut off is ended as
   `error` at the next start of the server or of a check.
 - **The tools.** The worker runs `ffmpeg`, `ffprobe`, `pdftoppm`, `exiftool`, `vips` and `soffice`
@@ -206,12 +206,15 @@ arrived ([`../crates/omeka-media/src/access.rs`](../crates/omeka-media/src/acces
 - **The backfill.** `romeka media derivatives -d DB --store DIR` queues what each media is missing
   and then runs the worker. `--retry` queues again the rows a tool failed on or skipped; a row that
   failed 3 times stays failed. `--redo [video|audio|image|document]` makes ready copies again.
-  `--media ID` does one media. The Retry on a media's admin page queues that media's access copy again
+  `--media ID` does one media. `--waiting` makes only what waits for a tool that is here, and with
+  nothing to do it reads the database once and prints nothing. The Retry on a media's admin page queues that media's access copy again
   (`POST /api/romeka/media/{id}/derivatives/retry`).
 - **The office worker.** The server image has no LibreOffice. `deploy/compose.office.yaml` adds an
   `office-worker` service from the `office-tools` image, which has LibreOffice, `vips`, `libraw`
-  and `ghostscript`. It runs `romeka media derivatives --retry` against the same database and store
-  every `ROMEKA_OFFICE_INTERVAL_SECS` (3600 by default). The two containers share one queue and one
+  and `ghostscript`. It runs `romeka media derivatives --waiting` each minute against the same
+  database and store, so a new document has its copy a minute or so after its upload. Every
+  `ROMEKA_OFFICE_INTERVAL_SECS` (3600 by default) it runs `--retry`, which also tries failed copies
+  again. The two containers share one queue and one
   lock, so one of them works at a time, and each takes only the rows whose tools it has. Update the
   server image and the office image together: a version before this lock does not hold it, so the
   other container takes its live worker for a dead one and makes the same file twice.
@@ -528,7 +531,7 @@ says what that means for a compatibility claim.
 | The Import page has no folder to choose | `ROMEKA_ARCHIVE_ROOTS` and `ROMEKA_ARCHIVE_ROOT` are unset or empty in the server's environment. Files from the person's computer still work |
 | The admin has no Import link | the signed-in user is not a global or site administrator |
 | An import stays on "Adding" | the job process is still working, or it stopped less than two minutes ago. Reload the page. Two minutes after the last heartbeat the import shows "Stopped before the end" (`run_failed`). Read the job's log on the Jobs page for the cause, then use Try again |
-| A media stays on "Making a playable copy" and the percentage stands still | the worker was cut off. The next start of a worker takes the file up again, at the latest within an hour. On MySQL and MariaDB it stays: see [Media derivatives](#media-derivatives) |
+| A media stays on "Making a playable copy" and the percentage stands still | the worker was cut off. The next start of a worker takes the file up again: a restart, a new upload, or the office worker within a minute. On MySQL and MariaDB it stays: see [Media derivatives](#media-derivatives) |
 | A second import answers "busy" | one import or undo works at a time. Wait for it, or stop it |
 | An upload answers 413 or says the import is full | `import_upload_max_file` or `import_upload_max_total` is reached. Raise it with `PATCH /api/settings` |
 | The store holds files no row names (after an import that crashed, or an undo) | run `romeka media sweep -d PATH --store DIR` to list them, then add `--delete` to remove them. It keeps the files of records in the trash, so an undo still works. It skips files younger than 10 minutes and, while an import runs, files stored since that import started. See the `romeka-cli` README |

@@ -77,7 +77,13 @@ services:
   #     - |
   #       while :; do
   #         romeka media derivatives --retry --database "$$ROMEKA_DB" --store "$$ROMEKA_STORE" || true
-  #         sleep "$${ROMEKA_OFFICE_INTERVAL_SECS:-3600}"
+  #         left="$${ROMEKA_OFFICE_INTERVAL_SECS:-3600}"
+  #         while [ "$$left" -gt 60 ]; do
+  #           sleep 60
+  #           left=$$((left - 60))
+  #           romeka media derivatives --waiting --database "$$ROMEKA_DB" --store "$$ROMEKA_STORE" || true
+  #         done
+  #         sleep "$$left"
   #       done
   #   environment:
   #     ROMEKA_DB: /db/romeka.db

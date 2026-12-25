@@ -12,20 +12,20 @@
 //! command records its work in the queue and the job log, can retry a row a
 //! tool failed on (`--retry`), and can make ready copies again (`--redo`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use omeka_api::derivatives::{enqueue_access, preview_kind, queue_worker};
+use omeka_api::dead_jobs::worker_lock;
+use omeka_api::derivatives::{DERIVATIVES_JOB, enqueue_access, preview_kind, queue_worker};
 use omeka_api::jsonld::BaseUrl;
-use omeka_db::DbPool;
-use omeka_db::Location;
-use omeka_db::ids::MediaId;
-use omeka_db::repos::{MediaDerivativeRepo, MediaFilter, MediaRepo, Paging};
+use omeka_db::ids::{JobId, MediaId};
+use omeka_db::repos::{JobRepo, MediaDerivativeRepo, MediaFilter, MediaRepo, Paging};
 use omeka_db::rows::{DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative};
-use omeka_db::with_db;
+use omeka_db::{DbPool, Location, LockAttempt, with_db};
 use omeka_media::access::{AccessTarget, original_reader};
 use omeka_media::store::Store;
 use omeka_media::thumbnailer::thumbnails_stored;
+use omeka_media::tool::Tools;
 
 use crate::CliError;
 use crate::jobs::{JobEnv, Runner};
@@ -186,6 +186,57 @@ pub async fn run_with_store(
     }
     report.rows = finished(&pool, &shown).await?;
     Ok(report)
+}
+
+/// `--waiting`: make what waits for a tool this install has, and nothing else.
+///
+/// The office worker runs this each minute, so with nothing to do it costs one read of the
+/// database: no write, no lock, and the store is not opened. It queues each copy the server
+/// settled for want of a tool that is here, takes back a file a dead worker left, and starts the
+/// one worker. It never retries a failed row and does not look at media with no row; a pass of
+/// [`run`] does both. While another worker runs it leaves everything to that one.
+///
+/// Answers the log of the job it ran, or `None` when it ran none.
+///
+/// # Errors
+/// As [`run`].
+pub async fn run_waiting(
+    database: &Location,
+    store: Option<&Path>,
+) -> Result<Option<String>, CliError> {
+    run_waiting_with(database, || {
+        crate::commands::file_store::open_store(database, store)
+    })
+    .await
+}
+
+/// [`run_waiting`] over a store the caller opens, when it is needed.
+///
+/// # Errors
+/// As [`run`].
+pub async fn run_waiting_with(
+    database: &Location,
+    open_store: impl FnOnce() -> Result<Arc<dyn Store>, CliError>,
+) -> Result<Option<String>, CliError> {
+    let pool = database.open().await?;
+    let commands = Tools::on_path().derivative_commands();
+    if !with_db!(&pool, |db| MediaDerivativeRepo::new(db)
+        .work_waits(&commands, RETRY_ATTEMPTS)
+        .await)?
+    {
+        return Ok(None);
+    }
+    if let LockAttempt::Held = worker_lock(&pool, DERIVATIVES_JOB)? {
+        return Ok(None);
+    }
+    with_db!(&pool, |db| MediaDerivativeRepo::new(db)
+        .queue_for_tools(&commands, RETRY_ATTEMPTS)
+        .await)?;
+    let Some(job) = run_worker(&pool, open_store()?).await? else {
+        return Ok(None);
+    };
+    let row = with_db!(&pool, |db| JobRepo::new(db).get(job).await)?;
+    Ok(row.and_then(|row| row.log))
 }
 
 /// The media rows the command works: one, or every row.
@@ -367,9 +418,11 @@ fn files_stored(store: &dyn Store, media: &MediaRow) -> bool {
 /// install can claim is waiting and no worker already holds the queue, so the
 /// command shares D1's cap with a server: when another worker holds it, this
 /// run leaves the rows to that worker and its report says they are waiting.
-async fn run_worker(pool: &DbPool, store: Arc<dyn Store>) -> Result<(), CliError> {
+///
+/// Answers the job it ran.
+async fn run_worker(pool: &DbPool, store: Arc<dyn Store>) -> Result<Option<JobId>, CliError> {
     let Some(job) = queue_worker(pool, None).await? else {
-        return Ok(());
+        return Ok(None);
     };
     let env = JobEnv {
         store,
@@ -381,7 +434,7 @@ async fn run_worker(pool: &DbPool, store: Arc<dyn Store>) -> Result<(), CliError
         jobs: None,
     };
     Runner::with_env(pool, env).run(job).await?;
-    Ok(())
+    Ok(Some(job))
 }
 
 /// Every derivative row of the media the report names, after the run.

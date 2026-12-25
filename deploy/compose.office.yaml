@@ -6,9 +6,10 @@
 #
 #     cd deploy && docker compose -f compose.yaml -f compose.office.yaml up -d
 #
-# The worker is the same CLI against the same database and store. Each pass
-# re-decides every media, so it runs hourly: a document added since the last
-# pass waits up to an hour for its copy. `--retry` also puts back a copy that
+# The worker is the same CLI against the same database and store. Each minute
+# `--waiting` looks for a copy the server could not make, and makes it; with
+# none it only reads the database. Each ROMEKA_OFFICE_INTERVAL_SECS (an hour)
+# a full pass re-decides every media, and `--retry` puts back a copy that
 # failed, until it has failed 3 times: then it stays failed, with its reason,
 # and the admin's Retry on its media page is how it is tried again.
 # The image also carries vips, libraw and ghostscript, so the RAW, 16-bit TIFF
@@ -26,7 +27,13 @@ services:
       - |
         while :; do
           romeka media derivatives --retry --database "$$ROMEKA_DB" --store "$$ROMEKA_STORE" || true
-          sleep "$${ROMEKA_OFFICE_INTERVAL_SECS:-3600}"
+          left="$${ROMEKA_OFFICE_INTERVAL_SECS:-3600}"
+          while [ "$$left" -gt 60 ]; do
+            sleep 60
+            left=$$((left - 60))
+            romeka media derivatives --waiting --database "$$ROMEKA_DB" --store "$$ROMEKA_STORE" || true
+          done
+          sleep "$$left"
         done
     environment:
       ROMEKA_DB: ${ROMEKA_DB:-/db/romeka.db}

@@ -362,7 +362,15 @@ fn media_command() -> Command {
                              every kind when the word is left out",
                         ),
                 )
-                .arg(option("media").value_name("ID").help("Only this media")),
+                .arg(option("media").value_name("ID").help("Only this media"))
+                .arg(
+                    flag("waiting")
+                        .conflicts_with_all(["retry", "redo", "media"])
+                        .help(
+                            "Make only what waits for a tool that is here; \
+                             prints nothing when nothing waits",
+                        ),
+                ),
         )
         .subcommand(
             Command::new("sweep")
@@ -870,6 +878,15 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(("derivatives", m)) = args.subcommand() {
+        if m.get_flag("waiting") {
+            let database = location(m)?;
+            let store = value_of(m, "store").map(PathBuf::from);
+            let log = media_derivatives_cmd::run_waiting(&database, store.as_deref()).await?;
+            if let Some(log) = log {
+                println!("{}", log.trim_end());
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         let report = media_derivatives_cmd::run(&DerivativeOptions {
             database: location(m)?,
             store: value_of(m, "store").map(PathBuf::from),

@@ -135,7 +135,9 @@ Both are commented out in the stack files.
 - **Office worker**: uncomment the `office-worker` service. It makes the PDF
   copies of office documents and the RAW, 16-bit TIFF and PostScript copies
   the main image cannot. Give it the same tag as `ROMEKA_IMAGE`, under the
-  `romeka-s-office-tools` name.
+  `romeka-s-office-tools` name. If your stack runs it already, copy its
+  `command` from the new `stack.yaml`: with the old one a new document still
+  waits up to an hour for its copy.
 
 Then update the stack.
 
