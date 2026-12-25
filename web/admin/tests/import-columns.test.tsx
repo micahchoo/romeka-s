@@ -203,7 +203,8 @@ describe('a list whose header is on line 2, under a title, with an empty first c
     open(ADVANCED_LISTS, titled(file), onLine2(file));
     const read = await block(file);
     expect(await within(read).findByRole('spinbutton', { name: 'Line' }, { timeout: 5000 })).toHaveValue(2);
-    expect(within(read).getByText(TITLE, { selector: 'code' })).toBeInTheDocument();
+    // The line field stands before the list is read; the lines come with the reading.
+    expect(await within(read).findByText(TITLE, { selector: 'code' })).toBeInTheDocument();
     cleanup();
 
     // Each column's own first cell, under the title line, in Simple's table on the folder's node.
