@@ -17,12 +17,17 @@ use super::{MediaVisibility, Statement};
 use crate::DbError;
 use crate::backend::Backend;
 
+/// The unary plus, here and on the title property below, is deliberate: it stops SQLite from
+/// answering through `ix_value_is_public` or `ix_value_property_id`. Without planner statistics
+/// SQLite ranks those level with `ix_value_resource_id`, then reads every public value, or every
+/// title, once per resource. The plus changes no result, and MySQL drops it when it parses.
+///
 /// The condition, led by ` AND `, and the owner id its one placeholder binds; `None` for
 /// `view-all`, which sees every value.
 fn clause(visibility: MediaVisibility, alias: &str) -> Option<(String, Option<i64>)> {
     match visibility {
         MediaVisibility::All => None,
-        MediaVisibility::Actor(None) => Some((format!(" AND {alias}.is_public = 1"), None)),
+        MediaVisibility::Actor(None) => Some((format!(" AND +{alias}.is_public = 1"), None)),
         MediaVisibility::Actor(Some(user)) => Some((
             format!(
                 " AND ({alias}.is_public = 1 OR EXISTS (SELECT 1 FROM resource value_owner \
@@ -96,9 +101,9 @@ where
     let property = title_property(resource);
     statement.push(&format!(
         " AND (NOT EXISTS (SELECT 1 FROM value title_any WHERE title_any.resource_id = {resource}.id \
-         AND title_any.value = {resource}.title AND title_any.property_id = {property}) \
+         AND title_any.value = {resource}.title AND +title_any.property_id = {property}) \
          OR EXISTS (SELECT 1 FROM value title_seen WHERE title_seen.resource_id = {resource}.id \
-         AND title_seen.value = {resource}.title AND title_seen.property_id = {property}"
+         AND title_seen.value = {resource}.title AND +title_seen.property_id = {property}"
     ));
     bind_value_visibility(statement, visibility, "title_seen")?;
     statement.push("))");
