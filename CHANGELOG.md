@@ -102,8 +102,7 @@ semantic versioning.
   and the index job now write the same row for a record. Rows written before this version stay as they are
   until the index is rebuilt: run the job once after the upgrade (operator guide, "Upgrade and roll back").
 - `PUT /api/users/<id>` checks `update`, `change-role`, `change-role-admin` and `activate-user` as upstream's
-  `UserAdapter` does. Before, any signed-in user could set their own `o:role` (to `global_admin` too) or
-  `o:is_active`, and a site admin could edit a global admin's account.
+  `UserAdapter` does: only an account that may change a role or an activation can set `o:role` or `o:is_active`.
 
 ## [0.2.1] - 2026-10-24
 

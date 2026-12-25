@@ -88,7 +88,7 @@ The application is a hash-routed single page pointed at the same `/api` endpoint
 | Assets, jobs, modules | one browse list each; assets and jobs have a detail view with the update and delete controls |
 | Query | the advanced search form; `Preview` runs a real search and lists the matches |
 | Columns | which columns a browse table shows, in page state only |
-| Settings | the global settings form. It saves the locale, the alt text field, the three file validation settings, the private address switch and whether visitors see notes, through `PATCH /api/settings`. The other fields keep your edits on the page only |
+| Settings | the global settings form. Save stores every field, through `PATCH /api/settings`, and can start the job that rebuilds the full-text search index. Two fields have no effect yet, and their help text says so: the administrator's address and the version notices |
 | System information | the version from the response header, and the registered API resource names |
 
 **Add media** on an item's page opens the add-media panel. Choose or drop files, or paste a link.
@@ -427,8 +427,6 @@ FTS5's, which differs from MySQL's ([`compat.md`](compat.md)).
 
 ## What is limited, and why
 
-- The settings page saves only the fields that [The admin pages](#the-admin-pages) names. Its other
-  fields keep your edits on the page and lose them on a reload.
 - Modules and themes from the wider PHP ecosystem are out: extension here is a Rust registry
   ([`compat.md`](compat.md)).
 - A link to a YouTube video, an oEmbed page or a remote IIIF image is fetched through one URL guard.
