@@ -278,21 +278,7 @@ impl QueryFilter {
     where
         for<'x> i64: Encode<'x, DB> + Type<DB>,
     {
-        match self.visibility {
-            MediaVisibility::All => {}
-            MediaVisibility::Actor(owner) => {
-                statement.push(" AND (").push(alias).push(".is_public = 1");
-                if let Some(owner) = owner {
-                    statement
-                        .push(" OR ")
-                        .push(alias)
-                        .push(".owner_id = ")
-                        .bind(bind_id(owner))?;
-                }
-                statement.push(")");
-            }
-        }
-        Ok(())
+        push_row_visibility(statement, self.visibility, alias)
     }
 
     /// The `value` table clause from the property rows.
@@ -344,7 +330,10 @@ impl QueryFilter {
 }
 
 /// `resource.id` is one of `ids`.
-fn push_ids<'q, DB: Backend>(statement: &mut Statement<'q, DB>, ids: &[i64]) -> Result<(), DbError>
+pub(super) fn push_ids<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    ids: &[i64],
+) -> Result<(), DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -355,6 +344,33 @@ where
         statement.bind(*id)?;
     }
     statement.push(")");
+    Ok(())
+}
+
+/// `Actor::sees_resource` as SQL on the alias that carries a resource's `is_public` and
+/// `owner_id`.
+pub(super) fn push_row_visibility<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    visibility: MediaVisibility,
+    alias: &str,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    match visibility {
+        MediaVisibility::All => {}
+        MediaVisibility::Actor(owner) => {
+            statement.push(" AND (").push(alias).push(".is_public = 1");
+            if let Some(owner) = owner {
+                statement
+                    .push(" OR ")
+                    .push(alias)
+                    .push(".owner_id = ")
+                    .bind(bind_id(owner))?;
+            }
+            statement.push(")");
+        }
+    }
     Ok(())
 }
 

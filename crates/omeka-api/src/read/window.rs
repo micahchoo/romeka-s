@@ -8,9 +8,8 @@
 //! `ItemRepo::window` does both in one statement, so the page's query count
 //! does not grow.
 //!
-//! The window is read in SQL only when the request's filter is one
-//! [`ItemWindow`] carries: the [`ItemFilter`] fields, `item_set_id`, the
-//! caller's visibility, the `id` order in either direction, and no fulltext.
+//! The window is read in SQL when the order is `id`, `created` or `modified` in
+//! either direction and [`SearchQuery::fits_item_window`] holds.
 //! Everything else keeps the in-memory path, which stays the documented
 //! fallback in [`super::params::sorted_page`]. `tests/list_window.rs` runs both
 //! paths over the same seeded database and asserts they answer the same page
@@ -20,12 +19,12 @@
 //! (`tests/media_window.rs`).
 
 use omeka_db::repos::{
-    ItemFilter, ItemRepo, ItemWindow, MediaFilter, MediaPage, MediaRepo, WorkFilters,
+    ItemFilter, ItemRepo, ItemWindow, ListOrder, MediaFilter, MediaPage, MediaRepo,
 };
 use omeka_db::rows::ItemRow;
 use omeka_db::with_db;
 
-use super::order::ResourceSort;
+use super::order::{Column, ResourceSort, SortKey};
 use super::paging::Limit;
 use super::query::{SearchQuery, media_visibility};
 use super::{Api, db_error};
@@ -37,36 +36,29 @@ pub(crate) struct ListPage {
     pub rows: Vec<ItemRow>,
 }
 
-/// Whether SQL can order and cut this request's page.
+/// Whether SQL can cut this request's page.
 ///
 /// A window that applies no `LIMIT` keeps the in-memory path, which reads every
 /// row and slices it without a `LIMIT` of its own. So does a negative `limit` or
 /// `offset`, which the slice clamps to zero: SQLite reads `LIMIT -1` as every
 /// row, and MySQL refuses it.
-fn in_id_order(sort: &ResourceSort, limit: &Limit) -> bool {
-    limit.max.is_some_and(|max| max >= 0)
-        && limit.offset >= 0
-        && sort.key == ResourceSort::ID_ASCENDING.key
+fn bounded(limit: &Limit) -> bool {
+    limit.max.is_some_and(|max| max >= 0) && limit.offset >= 0
 }
 
-/// Whether this items request's filter is one the SQL window renders.
-pub(crate) fn eligible(
-    filter: &ItemFilter,
-    search: &SearchQuery,
-    sort: &ResourceSort,
-    limit: &Limit,
-) -> bool {
-    in_id_order(sort, limit)
-        && filter.item_set_id.is_none()
-        && search.fulltext.is_none()
-        && search.filter.value.is_empty()
-        && search.filter.site_id.is_none()
-        && search.filter.in_sites.is_none()
-        && search.filter.has_media.is_none()
-        && search.filter.has_media_kind.is_none()
-        && search.filter.not_item_set_ids.is_empty()
-        && search.filter.ids.is_none()
-        && search.filter.work == WorkFilters::default()
+/// The order SQL gives an item window, `None` for one that is read in memory.
+fn list_order(sort: &ResourceSort) -> Option<ListOrder> {
+    match sort.key {
+        SortKey::Column(Column::Id) => Some(ListOrder::Id),
+        SortKey::Column(Column::Created) => Some(ListOrder::Created),
+        SortKey::Column(Column::Modified) => Some(ListOrder::Modified),
+        SortKey::Column(Column::IsPublic) | SortKey::Text(_) => None,
+    }
+}
+
+/// Whether this items request is one the SQL window answers.
+pub(crate) fn eligible(search: &SearchQuery, sort: &ResourceSort, limit: &Limit) -> bool {
+    bounded(limit) && list_order(sort).is_some() && search.fits_item_window()
 }
 
 /// Read the total and one window, as the caller may see them.
@@ -80,8 +72,9 @@ pub(crate) async fn read(
     let window = ItemWindow {
         ids: search.ids.clone(),
         filter: filter.clone(),
-        item_set_ids: search.filter.item_set_ids.clone(),
+        query: search.filter.clone(),
         visibility: media_visibility(api.actor()),
+        order: list_order(sort).unwrap_or_default(),
         descending: sort.descending,
     };
     let page = with_db!(api.pool(), |db| ItemRepo::new(db)
@@ -106,7 +99,8 @@ pub(crate) fn media_eligible(
     limit: &Limit,
     fixity: bool,
 ) -> bool {
-    in_id_order(sort, limit)
+    bounded(limit)
+        && sort.key == ResourceSort::ID_ASCENDING.key
         && !fixity
         && search.fulltext.is_none()
         && search.ids.is_none()
@@ -139,14 +133,14 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use crate::read::order::{Column, Shelved, SortKey};
+    use crate::read::order::Shelved;
 
     fn no_sort() -> ResourceSort {
         ResourceSort::ID_ASCENDING
     }
 
     /// A limit that applies a `LIMIT`, which the SQL window needs.
-    fn bounded() -> Limit {
+    fn a_page() -> Limit {
         Limit {
             max: Some(25),
             offset: 0,
@@ -155,12 +149,7 @@ mod tests {
 
     #[test]
     fn an_unfiltered_default_request_is_eligible() {
-        assert!(eligible(
-            &ItemFilter::default(),
-            &SearchQuery::default(),
-            &no_sort(),
-            &bounded()
-        ));
+        assert!(eligible(&SearchQuery::default(), &no_sort(), &a_page()));
     }
 
     #[test]
@@ -169,12 +158,7 @@ mod tests {
             descending: true,
             ..ResourceSort::ID_ASCENDING
         };
-        assert!(eligible(
-            &ItemFilter::default(),
-            &SearchQuery::default(),
-            &descending,
-            &bounded()
-        ));
+        assert!(eligible(&SearchQuery::default(), &descending, &a_page()));
     }
 
     #[test]
@@ -184,54 +168,29 @@ mod tests {
                 max: Some(max),
                 offset,
             };
-            assert!(!eligible(
-                &ItemFilter::default(),
-                &SearchQuery::default(),
-                &no_sort(),
-                &limit
-            ));
+            assert!(!eligible(&SearchQuery::default(), &no_sort(), &limit));
         }
     }
 
     #[test]
-    fn a_fulltext_other_sort_or_unbounded_request_is_not() {
+    fn a_fulltext_text_sort_or_unbounded_request_is_not() {
         let fulltext = SearchQuery {
             fulltext: Some("cat".to_string()),
             ..SearchQuery::default()
         };
-        assert!(!eligible(
-            &ItemFilter::default(),
-            &fulltext,
-            &no_sort(),
-            &bounded()
-        ));
+        assert!(!eligible(&fulltext, &no_sort(), &a_page()));
         let title = ResourceSort {
             key: SortKey::Text(Shelved::Title),
             descending: false,
         };
-        assert!(!eligible(
-            &ItemFilter::default(),
-            &SearchQuery::default(),
-            &title,
-            &bounded()
-        ));
+        assert!(!eligible(&SearchQuery::default(), &title, &a_page()));
         let created = ResourceSort {
             key: SortKey::Column(Column::Created),
             descending: true,
         };
-        assert!(!eligible(
-            &ItemFilter::default(),
-            &SearchQuery::default(),
-            &created,
-            &bounded()
-        ));
+        assert!(eligible(&SearchQuery::default(), &created, &a_page()));
         // A non-numeric `page` keeps no `LIMIT`, so the window is read in
         // memory (`params::ordered_page`).
-        assert!(!eligible(
-            &ItemFilter::default(),
-            &SearchQuery::default(),
-            &no_sort(),
-            &Limit::ALL
-        ));
+        assert!(!eligible(&SearchQuery::default(), &no_sort(), &Limit::ALL));
     }
 }

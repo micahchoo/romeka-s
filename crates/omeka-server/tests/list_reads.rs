@@ -1,4 +1,7 @@
-//! A fulltext search reads the rows its hits name, not every row of the list.
+//! A list reads the rows it shows, not every row it matches.
+//!
+//! A browse and an item list by site or date are cut by the database. A fulltext search reads the
+//! rows its hits name.
 //!
 //! The index answers first, so a search with no hit reads no list row and a search with a few
 //! reads those. What a search answers does not change: the named ids, a property row joined with
@@ -130,6 +133,218 @@ async fn a_fulltext_search_reads_as_many_rows_as_it_has_hits() {
     shelve(&pool, 2001, 2200, "pewter").await;
     for (uri, before) in uris.into_iter().zip(before) {
         assert_eq!(rows_read(&pool, uri).await, before, "{uri}");
+    }
+}
+
+/// A browse, a preview's search and an item list by site or date are cut by the database.
+#[tokio::test]
+async fn a_list_page_reads_as_many_rows_however_long_the_list_is() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1030, "bronze").await;
+    // A page whose block previews the newest items.
+    let page = json!({
+        "o:site": { "o:id": 1 },
+        "o:title": "Newest",
+        "o:slug": "newest",
+        "o:is_public": true,
+        "o:block": [{
+            "o:layout": "browsePreview",
+            "o:data": { "resource_type": "items", "query": "", "limit": 5 },
+        }],
+    });
+    let uri = append_key("/api/site_pages");
+    let made = send(
+        router(pool.clone()),
+        json_request("POST", &uri, &page.to_string()),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let uris = [
+        "/s/museum/page/newest",
+        "/s/museum/item?per_page=5",
+        "/s/museum/item?per_page=5&sort_by=modified&sort_order=asc",
+        "/s/museum/cross-site-search/items?per_page=5",
+        "/api/items?per_page=5&site_id=1",
+        "/api/items?per_page=5&sort_by=created",
+        "/api/items?per_page=5&sort_by=modified&sort_order=desc",
+    ];
+    let mut before = Vec::new();
+    for uri in uris {
+        before.push(rows_read(&pool, uri).await);
+    }
+    // Newer items stand on the newest page, and each has as much to print as the ones before.
+    shelve(&pool, 2001, 2200, "bronze").await;
+    for (uri, before) in uris.into_iter().zip(before) {
+        assert_eq!(rows_read(&pool, uri).await, before, "{uri}");
+    }
+}
+
+/// The item ids a browse page links, in order.
+fn browsed(body: &str) -> Vec<u64> {
+    let mut ids: Vec<u64> = body
+        .split("href=\"/s/museum/item/")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next().unwrap().parse().ok())
+        .collect();
+    ids.dedup();
+    ids
+}
+
+/// A browse lists a private item to its owner alone, and items of one time by id, newest first.
+#[tokio::test]
+async fn a_browse_page_keeps_the_caller_s_visibility_and_the_id_tie() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1004, "bronze").await;
+    let author = common::caller(&pool, "author").await;
+    let password = "browse-pass-1";
+    for (sql, value) in [
+        (
+            "UPDATE user SET password_hash = ? WHERE email = 'author@example.com'",
+            bcrypt::hash(password, 4).unwrap(),
+        ),
+        (
+            "UPDATE resource SET is_public = 0, owner_id = CAST(? AS INTEGER) WHERE id = 1003",
+            author.id.0.to_string(),
+        ),
+    ] {
+        sqlx::query(sql).bind(value).execute(&pool).await.unwrap();
+    }
+    let app = router(pool.clone());
+    let cookie = common::login_cookie(app.clone(), "author@example.com", password).await;
+    let uri = "/s/museum/item?id[]=1001&id[]=1002&id[]=1003&id[]=1004&per_page=2";
+    for (request, first, second) in [
+        (get(uri, false), vec![1004, 1002], vec![1001]),
+        (
+            common::get_cookie(uri, &cookie),
+            vec![1004, 1003],
+            vec![1002, 1001],
+        ),
+    ] {
+        let signed_in = request.headers().contains_key("cookie");
+        assert_eq!(browsed(&send(app.clone(), request).await.body), first);
+        let next = format!("{uri}&page=2");
+        let next = if signed_in {
+            common::get_cookie(&next, &cookie)
+        } else {
+            get(&next, false)
+        };
+        assert_eq!(browsed(&send(app.clone(), next).await.body), second);
+    }
+}
+
+/// The words and numbers of a browse page's paging links, which follow from the total.
+fn pager(body: &str) -> Vec<String> {
+    let Some((_, nav)) = body.split_once("<nav class=\"pagination\">") else {
+        return Vec::new();
+    };
+    let nav = nav.split("</nav>").next().unwrap();
+    nav.split('<')
+        .filter_map(|part| part.split_once('>'))
+        .map(|(_, text)| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+/// The database and the server cut the same pages: a property row every item passes, joined with
+/// `or`, sends a browse to the path that reads the list whole.
+#[tokio::test]
+async fn a_browse_page_is_the_same_cut_by_the_database_or_in_memory() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1012, "bronze").await;
+    let author = common::caller(&pool, "author").await;
+    let password = "browse-pass-1";
+    let hash = bcrypt::hash(password, 4).unwrap();
+    let owner = author.id.0;
+    for sql in [
+        format!("UPDATE user SET password_hash = '{hash}' WHERE id = {owner}"),
+        // Every fourth item is private, and every eighth is the author's.
+        format!(
+            "UPDATE resource SET is_public = 0, \
+             owner_id = CASE WHEN id % 8 = 0 THEN {owner} END \
+             WHERE id BETWEEN 1001 AND 1012 AND id % 4 = 0"
+        ),
+        // Items share a time in pairs, and some were never changed.
+        "UPDATE resource SET created = '2026-01-0' || (1 + (id / 2) % 3) || ' 00:00:00', \
+         modified = CASE WHEN id % 3 > 0 THEN '2026-02-0' || (1 + (id / 2) % 2) || ' 00:00:00' END \
+         WHERE id BETWEEN 1001 AND 1012"
+            .to_string(),
+        "INSERT INTO site (id, slug, theme, title, navigation, item_pool, created, is_public) \
+         VALUES (77, 'annex', 'default', 'Annex', '[]', '{}', '2026-01-01 00:00:00', 1)"
+            .to_string(),
+        "UPDATE item_site SET site_id = 77 WHERE item_id = 1001".to_string(),
+        "INSERT INTO resource (id, title, is_public, created, resource_type) \
+         VALUES (3001, 'Drawer', 0, '2026-01-01 00:00:00', 'Omeka\\Entity\\ItemSet')"
+            .to_string(),
+        "INSERT INTO item_set (id, is_open) VALUES (3001, 1)".to_string(),
+        "INSERT INTO item_item_set (item_id, item_set_id) \
+         SELECT id, 3001 FROM item WHERE id BETWEEN 1002 AND 1009"
+            .to_string(),
+    ] {
+        sqlx::query(&sql).execute(&pool).await.unwrap();
+    }
+    let app = router(pool.clone());
+    let cookie = common::login_cookie(app.clone(), "author@example.com", password).await;
+    let whole = "property[0][property]=&property[0][type]=ex\
+                 &property[1][property]=&property[1][type]=nex&property[1][joiner]=or";
+    let mut listed = Vec::new();
+    for cookie in ["", cookie.as_str()] {
+        for filter in [
+            "",
+            "&item_set_id=3001",
+            "&not_item_set_id=3001",
+            "&is_public=0",
+            "&has_media=1",
+            "&id[]=1001&id[]=1002&id[]=1004&id[]=1008",
+            "&site_id=77",
+        ] {
+            for sort in [
+                "",
+                "&sort_by=created&sort_order=asc",
+                "&sort_by=created&sort_order=desc",
+                "&sort_by=modified&sort_order=asc",
+                "&sort_by=modified&sort_order=desc",
+                "&sort_by=id&sort_order=asc",
+            ] {
+                // The last of these stands past the end.
+                for page in [1, 2, 3, 4, 9] {
+                    let uri = format!("/s/museum/item?per_page=4&page={page}{filter}{sort}");
+                    let mut answers = Vec::new();
+                    for uri in [uri.clone(), format!("{uri}&{whole}")] {
+                        let answer = send(app.clone(), common::get_cookie(&uri, cookie)).await;
+                        assert_eq!(answer.status, StatusCode::OK, "{uri}: {}", answer.body);
+                        answers.push((browsed(&answer.body), pager(&answer.body)));
+                    }
+                    assert_eq!(answers[0], answers[1], "{uri}");
+                    if filter.is_empty() && sort.is_empty() {
+                        listed.extend(answers.swap_remove(0).0);
+                    }
+                }
+            }
+        }
+    }
+    // 1001 stands on the other site, 1004 and 1012 are nobody's, 1008 is the author's.
+    for (id, times) in [(1001, 0), (1002, 2), (1004, 0), (1008, 1), (1012, 0)] {
+        let shown = listed.iter().filter(|shown| **shown == id).count();
+        assert_eq!(shown, times, "{id}: {listed:?}");
+    }
+}
+
+/// A request may name more ids than a statement has parameters.
+#[tokio::test]
+async fn a_browse_page_takes_a_long_list_of_ids() {
+    let _gate = GATE.lock().await;
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1003, "bronze").await;
+    let many = format!("id=1002{}", ",1".repeat(20_000));
+    for path in ["/s/museum/item", "/api/items"] {
+        let uri = format!("{path}?per_page=5&{many}");
+        let answer = send(router(pool.clone()), get(&uri, false)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.body);
+        assert!(answer.body.contains("/1002\""), "{path}: {}", answer.body);
     }
 }
 

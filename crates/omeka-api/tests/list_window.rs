@@ -7,9 +7,8 @@
 //! `Omeka-S-Total-Results`, so a divergence in the SQL the fast path copies from
 //! `omeka_db::repos` fails here.
 //!
-//! The fallback is forced with `not_item_set_id` naming a set that holds no
-//! item: the clause excludes nothing, and a `not_item_set_id` is one of the
-//! shapes the fast path declines.
+//! The fallback is forced with a property row that every item passes: each one
+//! has a public value, and the fast path declines a property row.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,21 +16,21 @@ use omeka_api::auth::Actor;
 use omeka_api::jsonld::BaseUrl;
 use omeka_api::read::response::TOTAL_RESULTS_HEADER;
 use omeka_api::read::{Api, Params};
-use omeka_db::ids::{ClassId, ItemId, ItemSetId, PropertyId, TemplateId, UserId};
+use omeka_db::ids::{ClassId, ItemId, ItemSetId, PropertyId, SiteId, TemplateId, UserId};
 use omeka_db::repos::{
-    ClassRepo, ItemRepo, ItemSetRepo, PropertyRepo, TemplateRepo, UserRepo, ValueRepo,
+    ClassRepo, ItemRepo, ItemSetRepo, PropertyRepo, SiteRepo, TemplateRepo, UserRepo, ValueRepo,
     VocabularyRepo,
 };
 use omeka_db::rows::{
-    NewClass, NewItem, NewItemSet, NewProperty, NewResource, NewTemplate, NewUser, NewValue,
-    NewVocabulary,
+    NewClass, NewItem, NewItemSet, NewProperty, NewResource, NewSite, NewTemplate, NewUser,
+    NewValue, NewVocabulary,
 };
 use omeka_db::{migrate, open_memory};
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-/// A set id no item belongs to, so `not_item_set_id` excludes nothing.
-const ABSENT_SET: u64 = 999_999;
+/// "Has any value", which excludes nothing here.
+const ANY_VALUE: &str = "property[0][property]=&property[0][type]=ex";
 
 struct Seed {
     admin: UserId,
@@ -44,6 +43,8 @@ struct Seed {
     in_a: Vec<ItemId>,
     /// One public item in set B.
     in_b: ItemId,
+    /// It holds every second item of set A.
+    site: SiteId,
 }
 
 fn base() -> BaseUrl {
@@ -214,6 +215,30 @@ async fn seed(pool: &SqlitePool) -> Seed {
         true,
     )
     .await;
+    let site = SiteRepo::new(pool)
+        .create(&NewSite {
+            slug: "museum".to_string(),
+            title: "Museum".to_string(),
+            theme: "default".to_string(),
+            is_public: true,
+            ..NewSite::default()
+        })
+        .await
+        .unwrap()
+        .id;
+    for item in in_a.iter().step_by(2) {
+        ItemRepo::new(pool).add_to_site(*item, site).await.unwrap();
+    }
+    // Two items share each time, and every third was never changed, so the id breaks the ties.
+    sqlx::query(
+        "UPDATE resource SET \
+         created = '2026-01-0' || (1 + (id / 2) % 3) || ' 00:00:00', \
+         modified = CASE WHEN id % 3 = 0 THEN NULL \
+                    ELSE '2026-02-0' || (1 + (id / 2) % 2) || ' 00:00:00' END",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     Seed {
         admin,
         author,
@@ -223,7 +248,44 @@ async fn seed(pool: &SqlitePool) -> Seed {
         template,
         in_a,
         in_b,
+        site,
     }
+}
+
+/// The oldest first, then the id, and both turned round: the ties of `created` and the items with
+/// no `modified` keep one place whatever the page size.
+#[tokio::test]
+async fn a_date_order_breaks_its_ties_by_the_id_in_the_same_direction() {
+    let (pool, seed) = open_seeded().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let api = Api::load(&db, base(), Actor::new(seed.admin, "global_admin"))
+        .await
+        .unwrap();
+    for column in ["created", "modified"] {
+        let mut expected: Vec<(Option<String>, u64)> = sqlx::query_as::<_, (Option<String>, i64)>(
+            &format!("SELECT {column}, id FROM resource WHERE id IN (SELECT id FROM item)"),
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(at, id)| (at, u64::try_from(id).unwrap()))
+        .collect();
+        expected.sort();
+        let mut expected: Vec<u64> = expected.into_iter().map(|(_, id)| id).collect();
+        for order in ["asc", "desc"] {
+            let mut walked = Vec::new();
+            for number in 1..=5 {
+                let query = format!("sort_by={column}&sort_order={order}&per_page=2&page={number}");
+                let (documents, total) = page(&api, &query).await;
+                assert_eq!(total, 9);
+                walked.extend(ids(&documents));
+            }
+            assert_eq!(walked, expected, "{column} {order}");
+            expected.reverse();
+        }
+    }
+    pool.close().await;
 }
 
 async fn open_seeded() -> (SqlitePool, Seed) {
@@ -263,7 +325,7 @@ async fn page(api: &Api<'_>, query: &str) -> (Vec<Value>, u64) {
 
 /// The fast path's answer equals the in-memory fallback's for the same filter.
 async fn same_page(api: &Api<'_>, fast: &str) {
-    let fallback = format!("{fast}&not_item_set_id={ABSENT_SET}");
+    let fallback = format!("{fast}&{ANY_VALUE}");
     let (fast_documents, fast_total) = page(api, fast).await;
     let (slow_documents, slow_total) = page(api, &fallback).await;
     assert_eq!(
@@ -293,6 +355,15 @@ fn window_queries(seed: &Seed) -> Vec<String> {
         format!("resource_class_id={}&per_page=3", seed.class.0),
         format!("resource_template_id={}&per_page=3", seed.template.0),
         format!("item_set_id={}&per_page=0", seed.set_a.0),
+        format!("not_item_set_id={}&per_page=3", seed.set_b.0),
+        format!("site_id={}&per_page=3", seed.site.0),
+        format!("site_id={}&site_attachments_only=1", seed.site.0),
+        "in_sites=1&per_page=3".to_string(),
+        "in_sites=0&per_page=3".to_string(),
+        "has_media=1&per_page=3".to_string(),
+        "has_media=0&per_page=3".to_string(),
+        "has_media_kind=pdf&per_page=3".to_string(),
+        "romeka_no_item_set=1".to_string(),
         format!("id[]={}&id[]={}&per_page=1", seed.in_a[0].0, seed.in_a[7].0),
     ]
 }
@@ -309,7 +380,12 @@ async fn the_window_and_the_in_memory_fallback_answer_the_same_page() {
         let api = Api::load(&db, base(), actor).await.unwrap();
         for query in window_queries(&seed) {
             same_page(&api, &query).await;
-            same_page(&api, &format!("{query}&sort_by=id&sort_order=desc")).await;
+            for sort in ["id", "created", "modified"] {
+                for order in ["asc", "desc"] {
+                    let sorted = format!("{query}&sort_by={sort}&sort_order={order}");
+                    same_page(&api, &sorted).await;
+                }
+            }
         }
     }
     pool.close().await;

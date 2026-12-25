@@ -9,11 +9,14 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
-use super::resources::{ITEM_FROM, ITEM_PROJECTION};
-use super::{ItemFilter, ItemRepo, MediaVisibility, ResourceRepo};
+use super::query::{push_ids, push_row_visibility};
+use super::resources::{ITEM_FROM, ITEM_PROJECTION, push_item_filter};
+use super::{
+    ItemFilter, ItemRepo, MediaVisibility, Paging, QueryFilter, ResourceRepo, Statement,
+    fetch_rows, push_paging,
+};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::ItemSetId;
 use crate::rows::{ItemRow, ResourceRow};
 
 /// The filter of one item window.
@@ -23,13 +26,35 @@ pub struct ItemWindow {
     /// nothing; an empty list matches no item.
     pub ids: Option<Vec<i64>>,
     pub filter: ItemFilter,
-    /// `item_set_id[]`: items in any of these sets.
-    pub item_set_ids: Vec<ItemSetId>,
+    /// The advanced search half, `item_set_id[]` and `site_id` among it.
+    pub query: QueryFilter,
     /// Who reads: every row for `view-all`, else public rows and the caller's own, the rule
     /// `Actor::sees_resource` applies.
     pub visibility: MediaVisibility,
-    /// The highest id first, where the default is the lowest.
+    pub order: ListOrder,
+    /// The highest first, where the default is the lowest.
     pub descending: bool,
+}
+
+/// The resource column a window is ordered by. Rows with the same time follow the id, in the
+/// order's own direction, and a row with no `modified` stands before every row with one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListOrder {
+    #[default]
+    Id,
+    Created,
+    Modified,
+}
+
+impl ListOrder {
+    /// The column read before the id, which orders alone when there is none.
+    fn column(self) -> Option<&'static str> {
+        match self {
+            Self::Id => None,
+            Self::Created => Some("resource.created"),
+            Self::Modified => Some("resource.modified"),
+        }
+    }
 }
 
 /// One window of items and the number of items the filter matches.
@@ -54,7 +79,7 @@ where
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
-    /// The items of one window in id order, and the total the filter matches.
+    /// The items of one window in the window's order, and the total the filter matches.
     ///
     /// `limit` and `offset` are zero or more: SQLite reads a negative `LIMIT` as no limit, and
     /// MySQL refuses it.
@@ -68,28 +93,29 @@ where
         limit: i64,
         offset: i64,
     ) -> Result<ItemPage, DbError> {
-        let (where_sql, binds) = predicate(window);
+        let mut statement = Statement::<DB>::new(ITEM_PROJECTION);
+        statement.push(", (SELECT COUNT(*)");
+        push_matching(&mut statement, window)?;
+        statement.push(") AS total");
+        push_matching(&mut statement, window)?;
         let direction = if window.descending { "DESC" } else { "ASC" };
-        let sql = format!(
-            "{ITEM_PROJECTION}, (SELECT COUNT(*){ITEM_FROM}{where_sql}) AS total\
-             {ITEM_FROM}{where_sql} ORDER BY resource.id {direction} LIMIT ? OFFSET ?"
-        );
-        let mut query = sqlx::query::<DB>(&sql);
-        // The predicate stands in the count and in the page, so its values bind twice.
-        for bind in binds.iter().chain(&binds) {
-            query = query.bind(*bind);
+        statement.push(" ORDER BY ");
+        if let Some(column) = window.order.column() {
+            statement.push(&format!("{column} {direction}, "));
         }
-        let rows = query.bind(limit).bind(offset).fetch_all(self.pool).await?;
+        statement.push(&format!("resource.id {direction}"));
+        push_paging(&mut statement, &Paging::new(limit, offset))?;
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
         let total = match rows.first() {
             Some(row) => DB::int(row, "total")?,
             None if offset == 0 && limit > 0 => 0,
             None => {
-                let sql = format!("SELECT COUNT(*){ITEM_FROM}{where_sql}");
-                let mut query = sqlx::query_scalar::<DB, i64>(&sql);
-                for bind in &binds {
-                    query = query.bind(*bind);
-                }
-                query.fetch_one(self.pool).await?
+                let mut statement = Statement::<DB>::new("SELECT COUNT(*) AS total");
+                push_matching(&mut statement, window)?;
+                let (sql, arguments) = statement.into_parts();
+                let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+                rows.first().map_or(Ok(0), |row| DB::int(row, "total"))?
             }
         };
         let rows = rows
@@ -125,53 +151,22 @@ where
     }
 }
 
-/// The window's `WHERE`, and the values it binds in clause order.
-fn predicate(window: &ItemWindow) -> (String, Vec<i64>) {
-    let mut sql = String::from(" WHERE 1 = 1");
-    let mut binds: Vec<i64> = Vec::new();
+/// The `FROM` and `WHERE` of the items a window's caller may see.
+fn push_matching<'q, DB: Backend>(
+    statement: &mut Statement<'q, DB>,
+    window: &ItemWindow,
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    statement.push(ITEM_FROM);
+    push_item_filter(statement, &window.filter, &window.query)?;
     if let Some(ids) = &window.ids {
-        sql.push_str(" AND resource.id IN (");
-        push_list(&mut sql, &mut binds, ids.iter().copied());
-        sql.push(')');
+        push_ids(statement, ids)?;
     }
-    let filter = &window.filter;
-    if let Some(owner_id) = filter.owner_id {
-        sql.push_str(" AND resource.owner_id = ?");
-        binds.push(owner_id.0 as i64);
-    }
-    if let Some(class_id) = filter.resource_class_id {
-        sql.push_str(" AND resource.resource_class_id = ?");
-        binds.push(class_id.0 as i64);
-    }
-    if let Some(template_id) = filter.resource_template_id {
-        sql.push_str(" AND resource.resource_template_id = ?");
-        binds.push(template_id.0 as i64);
-    }
-    if let Some(item_set_id) = filter.item_set_id {
-        sql.push_str(
-            " AND EXISTS (SELECT 1 FROM item_item_set WHERE item_item_set.item_id = resource.id \
-             AND item_item_set.item_set_id = ?)",
-        );
-        binds.push(item_set_id.0 as i64);
-    }
-    if let Some(is_public) = filter.is_public {
-        sql.push_str(" AND resource.is_public = ?");
-        binds.push(i64::from(is_public));
-    }
-    if !window.item_set_ids.is_empty() {
-        sql.push_str(
-            " AND EXISTS (SELECT 1 FROM item_item_set WHERE item_item_set.item_id = resource.id \
-             AND item_item_set.item_set_id IN (",
-        );
-        push_list(
-            &mut sql,
-            &mut binds,
-            window.item_set_ids.iter().map(|id| id.0 as i64),
-        );
-        sql.push_str("))");
-    }
-    push_visibility(&mut sql, &mut binds, window.visibility, "resource");
-    (sql, binds)
+    push_row_visibility(statement, window.visibility, "resource")
 }
 
 /// `Actor::sees_resource` as SQL on one resource alias: every row for `view-all`, else public rows
@@ -215,78 +210,49 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use crate::ids::{ClassId, TemplateId, UserId};
+    use crate::ids::{ItemSetId, UserId};
+    use sqlx::Sqlite;
 
-    #[test]
-    fn a_predicate_renders_the_fields_it_carries_in_order() {
-        let window = ItemWindow {
-            filter: ItemFilter {
-                owner_id: Some(UserId(3)),
-                resource_class_id: Some(ClassId(4)),
-                resource_template_id: Some(TemplateId(5)),
-                item_set_id: None,
-                is_public: Some(true),
-            },
-            item_set_ids: vec![ItemSetId(6), ItemSetId(7)],
-            visibility: MediaVisibility::Actor(None),
-            ..ItemWindow::default()
-        };
-        let (sql, binds) = predicate(&window);
-        assert_eq!(
-            sql,
-            " WHERE 1 = 1 AND resource.owner_id = ? AND resource.resource_class_id = ? \
-             AND resource.resource_template_id = ? AND resource.is_public = ? \
-             AND EXISTS (SELECT 1 FROM item_item_set WHERE item_item_set.item_id = resource.id \
-             AND item_item_set.item_set_id IN (?, ?)) AND resource.is_public = 1"
-        );
-        assert_eq!(binds, vec![3, 4, 5, 1, 6, 7]);
+    fn matching(window: &ItemWindow) -> String {
+        let mut statement = Statement::<Sqlite>::new("");
+        push_matching(&mut statement, window).unwrap();
+        statement.into_parts().0
     }
 
-    /// `buildBaseQuery` renders the `id` list first, before the adapter's own filters.
     #[test]
-    fn a_predicate_renders_the_id_list_first() {
+    fn the_filter_stands_before_the_id_list_and_the_visibility() {
         let window = ItemWindow {
             ids: Some(vec![149, 150]),
-            visibility: MediaVisibility::Actor(None),
-            ..ItemWindow::default()
-        };
-        let (sql, binds) = predicate(&window);
-        assert_eq!(
-            sql,
-            " WHERE 1 = 1 AND resource.id IN (?, ?) AND resource.is_public = 1"
-        );
-        assert_eq!(binds, vec![149, 150]);
-    }
-
-    #[test]
-    fn a_privileged_caller_adds_no_visibility_clause() {
-        let (sql, binds) = predicate(&ItemWindow::default());
-        assert_eq!(sql, " WHERE 1 = 1");
-        assert!(binds.is_empty());
-    }
-
-    #[test]
-    fn a_signed_in_caller_sees_public_rows_and_their_own() {
-        let window = ItemWindow {
+            filter: ItemFilter {
+                owner_id: Some(UserId(3)),
+                is_public: Some(true),
+                ..ItemFilter::default()
+            },
+            query: QueryFilter {
+                item_set_ids: vec![ItemSetId(6), ItemSetId(7)],
+                ..QueryFilter::default()
+            },
             visibility: MediaVisibility::Actor(Some(UserId(9))),
             ..ItemWindow::default()
         };
-        let (sql, binds) = predicate(&window);
         assert_eq!(
-            sql,
-            " WHERE 1 = 1 AND (resource.is_public = 1 OR resource.owner_id = ?)"
+            matching(&window),
+            " FROM item JOIN resource ON resource.id = item.id \
+             WHERE 1 = 1 AND resource.owner_id = ? AND resource.is_public = ? \
+             AND EXISTS (SELECT 1 FROM item_item_set WHERE item_item_set.item_id = resource.id \
+             AND item_item_set.item_set_id IN (?, ?)) \
+             AND resource.id IN (NULL, ?, ?) \
+             AND (resource.is_public = 1 OR resource.owner_id = ?)"
         );
-        assert_eq!(binds, vec![9]);
     }
 
     #[test]
-    fn an_anonymous_caller_sees_public_rows() {
-        let window = ItemWindow {
+    fn an_anonymous_caller_sees_public_rows_and_a_privileged_one_every_row() {
+        let anyone = ItemWindow {
             visibility: MediaVisibility::Actor(None),
             ..ItemWindow::default()
         };
-        let (sql, binds) = predicate(&window);
-        assert_eq!(sql, " WHERE 1 = 1 AND resource.is_public = 1");
-        assert!(binds.is_empty());
+        assert!(matching(&anyone).ends_with(" WHERE 1 = 1 AND (resource.is_public = 1)"));
+        assert!(matching(&ItemWindow::default()).ends_with(" WHERE 1 = 1"));
     }
 }

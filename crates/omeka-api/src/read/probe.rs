@@ -310,7 +310,6 @@ async fn list_cost_split() {
                      WHERE item_item_set.item_id = resource.id \
                      AND item_item_set.item_set_id IN (?))";
     assert!(super::window::eligible(
-        &filter,
         &search,
         &super::order::ResourceSort::ID_ASCENDING,
         &limit

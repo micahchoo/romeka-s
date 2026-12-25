@@ -11,6 +11,7 @@
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::item_history::{images_before, record_each};
+use super::query::push_row_visibility;
 use super::values::insert_value;
 use super::{
     MediaVisibility, Paging, QueryFilter, Statement, bind_id, bind_opt_id, fetch_rows, insert_id,
@@ -412,17 +413,7 @@ where
     ) -> Result<i64, DbError> {
         let mut statement = Statement::<DB>::new(&format!("SELECT COUNT(*) AS total{ITEM_FROM}"));
         push_item_filter(&mut statement, filter, query)?;
-        match visibility {
-            MediaVisibility::All => {}
-            MediaVisibility::Actor(Some(user)) => {
-                statement.push(" AND (resource.is_public = 1 OR resource.owner_id = ");
-                statement.bind(bind_id(user))?;
-                statement.push(")");
-            }
-            MediaVisibility::Actor(None) => {
-                statement.push(" AND resource.is_public = 1");
-            }
-        }
+        push_row_visibility(&mut statement, visibility, "resource")?;
         let (sql, arguments) = statement.into_parts();
         let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
         let row = rows.first().ok_or(DbError::Column {
@@ -699,7 +690,7 @@ where
 }
 
 /// The `WHERE` of an item query: the [`ItemFilter`] columns, then the [`QueryFilter`].
-fn push_item_filter<'q, DB: Backend>(
+pub(super) fn push_item_filter<'q, DB: Backend>(
     statement: &mut Statement<'q, DB>,
     filter: &ItemFilter,
     query: &QueryFilter,
