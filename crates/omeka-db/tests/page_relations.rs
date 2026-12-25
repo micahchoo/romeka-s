@@ -7,14 +7,14 @@ mod common;
 mod import_db;
 
 use import_db::on_both;
-use omeka_db::ids::{ItemId, ItemSetId, ResourceId, TemplateId};
+use omeka_db::ids::{ItemId, ItemSetId, MediaId, ResourceId, TemplateId};
 use omeka_db::repos::{
     AssetRepo, ItemRepo, ItemSetRepo, MediaRepo, MediaVisibility, PropertyRepo, RelationRepo,
-    SiteRepo, TemplateRepo, ValueRepo, VocabularyRepo,
+    SiteRepo, TemplateRepo, UserRepo, ValueRepo, VocabularyRepo,
 };
 use omeka_db::rows::{
     NewAsset, NewItem, NewItemSet, NewMedia, NewProperty, NewResource, NewSite, NewTemplate,
-    NewTemplateProperty, NewVocabulary, ValueContent,
+    NewTemplateProperty, NewUser, NewVocabulary, ValueContent,
 };
 
 on_both!(a_page_reads_each_relation_over_its_ids, |pool| {
@@ -250,6 +250,11 @@ on_both!(an_empty_id_list_reads_nothing, |pool| {
             .is_empty()
     );
     assert!(reads.sites_of_items(&no_items).await.unwrap().is_empty());
+    assert!(reads.items(&no_items).await.unwrap().is_empty());
+    assert!(reads.item_sets(&no_sets).await.unwrap().is_empty());
+    assert!(reads.media(&[]).await.unwrap().is_empty());
+    let first = reads.first_media_of_items(&no_items, MediaVisibility::All);
+    assert!(first.await.unwrap().is_empty());
     assert!(reads.first_items(&no_sets).await.unwrap().is_empty());
     assert!(
         reads
@@ -376,3 +381,103 @@ on_both!(every_membership_is_read_private_sets_included, |pool| {
         "by item then item set, without the item that is in no set"
     );
 });
+
+on_both!(
+    the_first_media_of_an_item_is_the_first_the_caller_may_see,
+    |pool| {
+        let owner = UserRepo::<Db>::new(pool)
+            .create(&NewUser {
+                email: "owner@example.org".into(),
+                name: "Owner".into(),
+                password_hash: None,
+                role: "author".into(),
+                is_active: true,
+                created: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        // The files of each item: position, public, owned.
+        let files: [&[(Option<i64>, bool, bool)]; 4] = [
+            &[
+                (Some(3), true, false),
+                (Some(1), false, true),
+                (Some(2), true, false),
+            ],
+            // No position stands first, and the lower id decides a tie.
+            &[
+                (Some(1), true, false),
+                (None, true, false),
+                (None, true, false),
+            ],
+            &[(Some(1), false, false)],
+            &[],
+        ];
+        let mut items = Vec::new();
+        let mut made: Vec<Vec<MediaId>> = Vec::new();
+        for files in files {
+            let item = ItemRepo::<Db>::new(pool)
+                .create(&NewItem::default())
+                .await
+                .unwrap()
+                .id();
+            items.push(item);
+            let mut ids = Vec::new();
+            for (position, is_public, owned) in files {
+                ids.push(
+                    MediaRepo::<Db>::new(pool)
+                        .create(&NewMedia {
+                            resource: NewResource {
+                                is_public: *is_public,
+                                owner_id: owned.then_some(owner),
+                                ..NewResource::default()
+                            },
+                            item_id: item,
+                            ingester: "upload".into(),
+                            renderer: "file".into(),
+                            data: None,
+                            source: None,
+                            media_type: None,
+                            storage_id: None,
+                            extension: None,
+                            sha256: None,
+                            size: None,
+                            has_original: false,
+                            has_thumbnails: false,
+                            position: *position,
+                            lang: None,
+                            alt_text: None,
+                        })
+                        .await
+                        .unwrap()
+                        .id(),
+                );
+            }
+            made.push(ids);
+        }
+        let relations = RelationRepo::<Db>::new(pool);
+        for (visibility, want) in [
+            (
+                MediaVisibility::All,
+                vec![made[0][1], made[1][1], made[2][0]],
+            ),
+            (
+                MediaVisibility::Actor(Some(owner)),
+                vec![made[0][1], made[1][1]],
+            ),
+            (MediaVisibility::Actor(None), vec![made[0][2], made[1][1]]),
+        ] {
+            let mut found: Vec<MediaId> = relations
+                .first_media_of_items(&items, visibility)
+                .await
+                .unwrap()
+                .iter()
+                .map(omeka_db::rows::MediaRow::id)
+                .collect();
+            found.sort_unstable();
+            let mut want = want;
+            want.sort_unstable();
+            assert_eq!(found, want, "{visibility:?}");
+        }
+    }
+);
