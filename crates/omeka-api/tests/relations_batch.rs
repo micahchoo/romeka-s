@@ -41,12 +41,13 @@ fn document_with_id(body: &str, id: u64) -> serde_json::Value {
 // ------------------------------------------------------------- the queries
 
 static QUERIES: AtomicUsize = AtomicUsize::new(0);
+static ROWS: AtomicUsize = AtomicUsize::new(0);
 static COUNTER: QueryCounter = QueryCounter;
 static INSTALL: Once = Once::new();
 /// The counter is process-wide, so the tests that read it run one at a time.
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Counts the statements sqlx logs at debug level.
+/// Counts the statements sqlx logs at debug level, and the rows they returned.
 struct QueryCounter;
 
 impl log::Log for QueryCounter {
@@ -57,10 +58,18 @@ impl log::Log for QueryCounter {
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
             QUERIES.fetch_add(1, Ordering::Relaxed);
+            ROWS.fetch_add(rows_returned(&record.args().to_string()), Ordering::Relaxed);
         }
     }
 
     fn flush(&self) {}
+}
+
+/// The `rows_returned=N` field of one sqlx statement record.
+fn rows_returned(record: &str) -> usize {
+    let (_, field) = record.split_once("rows_returned=").unwrap();
+    let digits = field.split(|c: char| !c.is_ascii_digit()).next().unwrap();
+    digits.parse().unwrap()
 }
 
 fn install_counter() {
@@ -123,6 +132,30 @@ async fn items_list_query_count_is_bounded_by_the_page_size() {
         "a page of 20 rows ran {large_count} queries; the batched path runs a fixed few"
     );
     eprintln!("items list: 2 rows {small_count} queries, 20 rows {large_count} queries");
+    pool.close().await;
+}
+
+/// A page in id order reads its own rows, not every row the filter matches, in
+/// both directions. Descending is the order the admin's Items page opens with.
+#[tokio::test]
+async fn an_items_page_in_id_order_reads_only_its_rows() {
+    let _gate = GATE.lock().await;
+    let pool = logged_pool().await;
+    let db = omeka_db::DbPool::from(pool.clone());
+    let seed = seed_plain(&pool, 200).await;
+    let api = Api::load(&db, base(), admin(seed.user)).await.unwrap();
+
+    for order in ["asc", "desc"] {
+        ROWS.store(0, Ordering::Relaxed);
+        let query = format!("per_page=2&sort_by=id&sort_order={order}");
+        let (page, _) = counted_search(&api, "items", &query).await;
+        let rows = ROWS.load(Ordering::Relaxed);
+        assert_eq!(documents(&page.body).len(), 2);
+        assert!(
+            (2..100).contains(&rows),
+            "a page of 2 of 200 items in {order} order read {rows} rows"
+        );
+    }
     pool.close().await;
 }
 
