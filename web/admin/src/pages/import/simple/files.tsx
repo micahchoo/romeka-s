@@ -36,7 +36,7 @@ export const YourFiles = (): ReactElement => {
             <a href="#/import">{t('guided.files.choose')}</a>
           </p>
         </div>
-        <ComputerFiles lookAgain={look} />
+        <ComputerFiles key="computer" lookAgain={look} />
       </>
     );
   }
@@ -44,7 +44,13 @@ export const YourFiles = (): ReactElement => {
     return <p role="status" className="import-slow">{t('shell.loading')}</p>;
   }
   if (read.status === 'error') {
-    return <ErrorNotice error={read.error} />;
+    // The same key in each branch keeps the queue: a count that fails must not stop the sending.
+    return (
+      <>
+        <ErrorNotice error={read.error} />
+        <ComputerFiles key="computer" lookAgain={look} />
+      </>
+    );
   }
   const sources = read.data.sources;
   const files = total(sources);
@@ -74,7 +80,7 @@ export const YourFiles = (): ReactElement => {
       {again.at === 'working' ? <p role="status">{t('guided.files.againJob')}</p> : null}
       {again.at === 'done' ? <p role="status">{t('guided.files.againDone', { count: number(total(again.sources)) })}</p> : null}
       {again.at === 'failed' ? <ErrorNotice error={again.error} /> : null}
-      <ComputerFiles lookAgain={look} />
+      <ComputerFiles key="computer" lookAgain={look} />
     </>
   );
 };

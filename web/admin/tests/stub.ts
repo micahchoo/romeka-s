@@ -107,6 +107,9 @@ export const requestBody = (request: CapturedRequest): Record<string, unknown> =
   return value;
 };
 
+/** The bytes a chunk of an upload carries. */
+export const sentSize = (init: RequestInit | undefined): number => (init?.body instanceof ArrayBuffer ? init.body.byteLength : 0);
+
 export const first = <T,>(values: readonly T[]): T => {
   const value = values[0];
   if (value === undefined) {

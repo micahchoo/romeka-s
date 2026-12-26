@@ -74,9 +74,7 @@ export const useLookAgain = (): { readonly look: Look; readonly lookAgain: () =>
     setLook({ at: 'looking' });
     const settle = (next: Look): void => {
       out.current = false;
-      if (!mounted.current) {
-        return;
-      }
+      // Also after the person left this screen: the next one counts the same files.
       setLook(next);
       looked();
       if (asked.current) {

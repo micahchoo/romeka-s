@@ -4,7 +4,7 @@
  * `session.ts` and `text.ts`; this view renders a snapshot and forwards
  * presses.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DragEvent, ReactElement } from 'react';
 import type { ImportId } from '../../../api/import-plan';
 import { importTarget } from '../../../api/import-uploads';
@@ -22,6 +22,8 @@ export interface UploadFilesProps {
   readonly importId: ImportId;
   /** The files on the server changed (one arrived whole, a zip was unpacked, one was removed): look at the files again. */
   readonly onFilesChanged?: () => void;
+  /** Files are on their way, or none is any more: all sent, paused or failed. */
+  readonly onMoving?: (moving: boolean) => void;
   /** Every change of what the view shows, for a shell that holds Next while files are still on their way. */
   readonly onChange?: (snapshot: UploadSnapshot) => void;
   /** For tests: the destination, and the delay between tries and job polls. */
@@ -106,12 +108,13 @@ const useLeaveGuard = (busy: boolean): void => {
   }, [busy]);
 };
 
-const FileRow = ({ row, session, translator, closed }: {
+/** Memoised: a file that moves on draws its own row, not the 200 of each list. */
+const FileRow = memo(function FileRow({ row, session, translator, closed }: {
   readonly row: UploadRow;
   readonly session: UploadSession;
   readonly translator: ImportTranslator;
   readonly closed: boolean;
-}): ReactElement => {
+}): ReactElement {
   const { t, locale } = translator;
   const { kind } = row.phase;
   const failed = row.phase.kind === 'failed';
@@ -153,7 +156,7 @@ const FileRow = ({ row, session, translator, closed }: {
       </span>
     </li>
   );
-};
+});
 
 const RowList = ({ rows, label, ...rest }: {
   readonly rows: readonly UploadRow[];
@@ -247,6 +250,10 @@ export const UploadFiles = (props: UploadFilesProps): ReactElement => {
   const rows = snapshot?.rows ?? [];
   const moving = rows.some((row) => row.phase.kind === 'sending' || row.phase.kind === 'waiting');
   useLeaveGuard(moving);
+  const onMoving = props.onMoving;
+  useEffect(() => {
+    onMoving?.(moving);
+  }, [moving, onMoving]);
   const sum = totals(rows);
   const closed = snapshot?.closed ?? null;
   const open = rows.filter((row) => row.phase.kind !== 'done');

@@ -11,7 +11,7 @@ import AddMediaPanel from '../src/pages/items/add-media/panel';
 import { forgetAdds } from '../src/pages/items/add-media/store';
 import { loadFixture } from './loadFixture';
 import type { Mock } from 'vitest';
-import { first, jsonResponse, requestBody, requestUrl, requestsFor, route } from './stub';
+import { first, jsonResponse, requestBody, requestUrl, requestsFor, route, sentSize } from './stub';
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
 
@@ -92,8 +92,7 @@ const tus = (state: TusState, url: URL, init: RequestInit | undefined): Response
     return new Response(null, { status: 200, headers: { 'Upload-Offset': String(held.offset), 'Upload-Length': String(held.length) } });
   }
   if (method === 'PATCH') {
-    const body = init?.body;
-    const size = body instanceof Blob ? body.size : 0;
+    const size = sentSize(init);
     const store = (): Response => {
       held.offset += size;
       return new Response(null, { status: 204, headers: { 'Upload-Offset': String(held.offset) } });

@@ -94,6 +94,21 @@ describe('the wire', () => {
     await expect(at('/api/romeka/imports/4/uploads/u9').create('a.tif', 1)).rejects.toBeInstanceOf(ParseError);
   });
 
+  it('gives fetch the bytes, not a blob it would read later', async () => {
+    let sent = '';
+    const patched = new TusUploads({
+      basePath: '/api/romeka/uploads',
+      baseUrl: '',
+      readListing: parseTusListing,
+      fetchFn: (_, init) => {
+        sent = init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : 'not in memory';
+        return Promise.resolve(new Response(null, { status: 204, headers: { 'Upload-Offset': '5' } }));
+      },
+    });
+    await patched.append('u1', 0, new Blob(['12345']));
+    expect(sent).toBe('12345');
+  });
+
   it('reads the unzip job from the last PATCH and the reason from the last line of its log', async () => {
     const patched = answering(() => new Response(null, { status: 204, headers: { 'Upload-Offset': '15', 'Romeka-Unzip-Job': '12' } }));
     expect(await patched.append('u1', 10, new Blob(['12345']), { readHeader: 'Romeka-Unzip-Job' })).toEqual({ offset: 15, header: '12' });

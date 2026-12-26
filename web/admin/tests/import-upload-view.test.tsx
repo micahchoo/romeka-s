@@ -10,6 +10,7 @@ import { importTarget } from '../src/api/import-uploads';
 import { brandId } from '../src/api/parse';
 import type { UploadTarget } from '../src/app/upload/target';
 import { UploadFiles } from '../src/pages/import/upload/upload-files';
+import { sentSize } from './stub';
 
 const ID = brandId<'ImportId'>(2);
 const BASE = '/api/romeka/imports/2/uploads';
@@ -49,7 +50,7 @@ const serverApi = (options: Options = {}): { readonly api: UploadTarget; readonl
           new Promise((_, reject) => init?.signal?.addEventListener('abort', () => { reject(new DOMException('aborted', 'AbortError')); })),
         ]);
       }
-      offset += init?.body instanceof Blob ? init.body.size : 0;
+      offset += sentSize(init);
       return new Response(null, { status: 204, headers: { 'Upload-Offset': String(offset) } });
     }
     return new Response(null, { status: 204 });

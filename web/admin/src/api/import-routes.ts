@@ -134,8 +134,8 @@ export class ImportApi {
     await this.json('DELETE', one(id));
   }
 
-  async scan(id: ImportId): Promise<ScanResult> {
-    return parseScanResult(await this.json('POST', `${one(id)}/scan`));
+  async scan(id: ImportId, options: { readonly keepalive?: boolean } = {}): Promise<ScanResult> {
+    return parseScanResult(await this.json('POST', `${one(id)}/scan`, options));
   }
 
   /**
