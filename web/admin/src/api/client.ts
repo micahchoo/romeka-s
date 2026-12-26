@@ -240,13 +240,15 @@ const parseJson = (text: string): unknown => {
   return value;
 };
 
-const readJsonBody = async (response: Response): Promise<unknown> => {
-  const text = await response.text();
-  if (text === '') {
-    return null;
-  }
-  return parseJson(text);
-};
+const parseBody = (text: string): unknown => (text === '' ? null : parseJson(text));
+
+const readJsonBody = async (response: Response): Promise<unknown> => parseBody(await response.text());
+
+/** What a read answered. The body stays text, so callers that share a read each parse their own. */
+interface ReadAnswer {
+  readonly headers: Headers;
+  readonly text: string;
+}
 
 /**
  * The request encoders, fetched with the first save rather than with the shell.
@@ -275,6 +277,8 @@ export interface ApiInfo {
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
+  /** The reads asked for in this turn, by address (`get`). */
+  private readonly asked = new Map<string, Promise<ReadAnswer>>();
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? defaultBaseUrl();
@@ -645,11 +649,10 @@ export class ApiClient {
 
   /** `GET /api` and the `Omeka-S-Version` header, for the system info page. */
   async getApiInfo(): Promise<ApiInfo> {
-    const response = await this.get(this.apiUrl('/api'));
-    const raw = await readJsonBody(response);
+    const { headers, text } = await this.get(this.apiUrl('/api'));
     return {
-      resources: parseListOf(parseApiResource)(raw, []),
-      version: response.headers.get('Omeka-S-Version'),
+      resources: parseListOf(parseApiResource)(parseBody(text), []),
+      version: headers.get('Omeka-S-Version'),
     };
   }
 
@@ -764,12 +767,11 @@ export class ApiClient {
     parse: Parser<T>,
   ): Promise<ApiPage<T>> {
     const params = toSearchParams(query);
-    const response = await this.get(this.apiUrl(`/api/${resource}`, params));
-    const raw = await readJsonBody(response);
-    const items = parseListOf(parse)(raw, []);
-    const total = readTotal(response.headers.get('Omeka-S-Total-Results'), items.length);
+    const { headers, text } = await this.get(this.apiUrl(`/api/${resource}`, params));
+    const items = parseListOf(parse)(parseBody(text), []);
+    const total = readTotal(headers.get('Omeka-S-Total-Results'), items.length);
     const perPage = query.perPage ?? DEFAULT_PER_PAGE;
-    const links = parseLinkHeader(response.headers.get('Link'));
+    const links = parseLinkHeader(headers.get('Link'));
     return {
       items,
       total,
@@ -780,14 +782,12 @@ export class ApiClient {
   }
 
   async requestJson(path: string, params?: URLSearchParams): Promise<unknown> {
-    const response = await this.get(this.apiUrl(path, params));
-    return readJsonBody(response);
+    return parseBody((await this.get(this.apiUrl(path, params))).text);
   }
 
   /** A `text/plain` answer, such as a job's log. */
   async requestText(path: string): Promise<string> {
-    const response = await this.get(this.apiUrl(path));
-    return response.text();
+    return (await this.get(this.apiUrl(path))).text;
   }
 
   async writeJson(
@@ -820,7 +820,28 @@ export class ApiClient {
     check(await readJsonBody(response));
   }
 
-  private async get(url: string): Promise<Response> {
+  /**
+   * Reads of one address asked for in the same turn share one request. A browser
+   * holds a second request for an address until the first has its answer, so a
+   * frame and its page that ask together would wait two round trips.
+   *
+   * The entry is gone before the next answer or event can run code, so a caller
+   * that has learned of a change, by its own write or any other way, never gets
+   * the answer of a read sent before it.
+   */
+  private get(url: string): Promise<ReadAnswer> {
+    let answer = this.asked.get(url);
+    if (answer === undefined) {
+      answer = this.read(url);
+      this.asked.set(url, answer);
+      queueMicrotask(() => {
+        this.asked.delete(url);
+      });
+    }
+    return answer;
+  }
+
+  private async read(url: string): Promise<ReadAnswer> {
     const response = await this.fetchFn(url, {
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
@@ -828,7 +849,7 @@ export class ApiClient {
     if (!response.ok) {
       throw await this.apiError(response);
     }
-    return response;
+    return { headers: response.headers, text: await response.text() };
   }
 
   private async apiError(response: Response): Promise<ApiError> {
