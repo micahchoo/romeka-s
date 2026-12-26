@@ -4,8 +4,11 @@
 //! ordering below matches the one upstream guarantees: `Entity/Resource.php` orders values by id
 //! ascending.
 
+use std::collections::HashSet;
+
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::own_notes::own_notes;
 use super::relations::push_ids;
 use super::{Paging, Statement, bind_id, bind_opt_id, fetch_rows, insert_id, push_paging};
 use crate::DbError;
@@ -338,7 +341,8 @@ where
 }
 
 /// Delete every value on `resource_id` and on the annotation resources they carry, at any depth, on
-/// this connection. Answers those annotation resources, for [`delete_annotations`].
+/// this connection. Answers those annotation resources, for [`delete_annotations`]. A record that is
+/// no annotation keeps its values, and so does a note of another record.
 ///
 /// The values go by their ids, and no statement runs when there are none. MySQL and MariaDB lock the
 /// place after the rows a delete by resource finds, even when it finds none, and the values of the
@@ -352,28 +356,36 @@ async fn clear_values<DB: Backend>(
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
     for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
-    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
 {
     const IDS_PER_STATEMENT: usize = 500;
-    let mut owners = vec![resource_id];
+    let mut owners = HashSet::from([resource_id]);
+    let mut notes: Vec<ResourceId> = Vec::new();
     let mut stored: Vec<ValueId> = Vec::new();
-    let mut next = 0;
-    while let Some(owner) = owners.get(next).copied() {
-        next += 1;
-        let rows = sqlx::query(
-            "SELECT id, value_annotation_id FROM value WHERE resource_id = ? ORDER BY id",
-        )
-        .bind(bind_id(owner))
-        .fetch_all(&mut *conn)
-        .await?;
-        for row in &rows {
-            stored.push(DB::id(row, "id")?);
-            if let Some(annotation) = DB::opt_id::<ResourceId>(row, "value_annotation_id")?
-                && !owners.contains(&annotation)
-            {
-                owners.push(annotation);
+    let mut next = vec![resource_id];
+    while !next.is_empty() {
+        let mut named: Vec<ResourceId> = Vec::new();
+        for ids in next.chunks(IDS_PER_STATEMENT) {
+            let mut statement = Statement::<DB>::new(
+                "SELECT id, value_annotation_id FROM value WHERE resource_id IN (",
+            );
+            push_ids(&mut statement, ids)?;
+            statement.push(") ORDER BY id");
+            let (sql, arguments) = statement.into_parts();
+            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+                .fetch_all(&mut *conn)
+                .await?;
+            for row in &rows {
+                stored.push(DB::id(row, "id")?);
+                named.extend(DB::opt_id::<ResourceId>(row, "value_annotation_id")?);
             }
         }
+        named.retain(|id| !owners.contains(id));
+        next = own_notes::<DB>(&mut *conn, &owners, &named).await?;
+        owners.extend(&next);
+        notes.extend(&next);
     }
     for ids in stored.chunks(IDS_PER_STATEMENT) {
         let mut statement = Statement::<DB>::new("DELETE FROM value WHERE id IN (");
@@ -384,8 +396,7 @@ where
             .execute(&mut *conn)
             .await?;
     }
-    owners.remove(0);
-    Ok(owners)
+    Ok(notes)
 }
 
 /// Delete annotation resources that no value names any more.

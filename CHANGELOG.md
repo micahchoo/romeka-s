@@ -117,6 +117,8 @@ semantic versioning.
   annotations from the search index. It now writes the rows a save writes.
 - On an update of an item, item set or media, the stored record is read in one step, so a note cannot be left out when
   several people save the same record. The last save still wins for what its author sent.
+- A save, an import, a bulk change, a delete and an undo remove a note only when the stored row is a note, and only of the
+  record they change. Marking the thumbnails of a media changes only that mark.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
   set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
   A pool applied before may have put other items on its site: apply it again with "Replace with these".
