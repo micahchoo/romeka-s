@@ -487,23 +487,12 @@ async fn parse_one(
     }))
 }
 
-/// Replace a resource's values with `values`, in one transaction: the old
-/// values and their annotation resources go and the new ones arrive together,
-/// as upstream's single flush writes them.
-pub async fn store(
-    api: &Api<'_>,
-    resource: ResourceId,
-    values: &[ValueTree],
-) -> Result<(), ApiError> {
-    with_db!(api.pool(), |db| ValueRepo::new(db)
-        .replace_all(resource, values)
-        .await)
-    .map_err(db_error)
-}
-
 /// Delete every value on a resource, and each value's annotation resource.
 pub async fn clear(api: &Api<'_>, resource: ResourceId) -> Result<(), ApiError> {
-    store(api, resource, &[]).await
+    with_db!(api.pool(), |db| ValueRepo::new(db)
+        .replace_all(resource, &[])
+        .await)
+    .map_err(db_error)
 }
 
 /// The columns a parsed value stores.

@@ -14,7 +14,7 @@
 use omeka_core::ids::UserId as CoreUserId;
 use omeka_core::permissions::{Action, Context, SubjectKind};
 use omeka_db::DbError;
-use omeka_db::ids::{AssetId, ClassId, PropertyId, ResourceId, TemplateId, UserId};
+use omeka_db::ids::{AssetId, ClassId, PropertyId, TemplateId, UserId};
 use omeka_db::repos::{AssetRepo, ClassRepo, PropertyRepo, TemplateRepo, UserRepo};
 use omeka_db::rows::{ImageValue, NewResource, ResourceRow, ValueTree};
 use omeka_db::with_db;
@@ -65,20 +65,6 @@ pub(crate) fn unless_changed<T>(saved: Result<T, DbError>) -> Result<Option<T>, 
         Err(error) if error.is_conflict() => Ok(None),
         saved => saved.map(Some).map_err(db_error),
     }
-}
-
-/// Write the values one hydration produced, unless the write keeps the stored
-/// set (`ValueHydrator` line 162).
-pub async fn store_values(
-    api: &Api<'_>,
-    resource: ResourceId,
-    values: &[ValueTree],
-    keep_stored_values: bool,
-) -> Result<(), ApiError> {
-    if keep_stored_values {
-        return Ok(());
-    }
-    values::store(api, resource, values).await
 }
 
 /// The entity one hydration writes: its ACL kind, and the owner it holds
