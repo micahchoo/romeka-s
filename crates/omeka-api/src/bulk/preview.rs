@@ -17,10 +17,11 @@ use super::BulkError;
 use super::access::{denied, holds};
 use super::change::{Assign, BulkChange, BulkEdit};
 use super::scope::{Scope, select};
-use super::values::ValueEdits;
+use super::values::{Planned, ValueEdits};
 use super::view::Fields;
 use crate::errors::ApiError;
 use crate::read::Api;
+use crate::read::value_sight::ValueSight;
 use crate::write::resource::not_found;
 
 /// How many items that change the preview shows.
@@ -185,6 +186,9 @@ async fn edit_preview(
     let mut held = with_db!(api.pool(), |db| BulkRepo::new(db)
         .values(&items, &properties)
         .await)?;
+    let linked = held.values().flatten();
+    let linked = linked.filter_map(|value| value.value_resource_id);
+    let sight = ValueSight::load(api.pool(), api.actor(), linked).await?;
     let mut preview = Preview {
         id: 0,
         status: BulkStatus::Previewed.as_str(),
@@ -196,25 +200,26 @@ async fn edit_preview(
     let mut changing = Vec::new();
     for item in described {
         let after = edit.apply(&item.fields);
-        let before_values = held.remove(&item.item).unwrap_or_default();
-        let after_values = match &values {
-            Some(values) => values.plan(&before_values).applied(&before_values),
-            None => before_values.clone(),
-        };
+        let planned = Planned::new(
+            values.as_ref(),
+            &sight,
+            item.fields.owner,
+            held.remove(&item.item).unwrap_or_default(),
+        );
         if api
             .authorize_resource(ITEM_CLASS, item.fields.owner)
             .is_err()
         {
             preview.denied += 1;
-        } else if after == item.fields && after_values == before_values {
+        } else if after == item.fields && planned.after == planned.before {
             preview.unchanged += 1;
         } else if changing.len() < SAMPLES {
-            changing.push((item, after, before_values, after_values));
+            changing.push((item, after, planned));
         }
     }
     let linked: Vec<ResourceId> = changing
         .iter()
-        .flat_map(|(_, _, before, after)| before.iter().chain(after))
+        .flat_map(|(_, _, planned)| planned.before.iter().chain(&planned.after))
         .filter_map(|value| value.value_resource_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -222,12 +227,12 @@ async fn edit_preview(
     let titles = api.shown_titles(&linked).await?;
     preview.samples = changing
         .into_iter()
-        .map(|(item, after, before_values, after_values)| Sample {
+        .map(|(item, after, planned)| Sample {
             id: item.item.0,
             title: item.title,
             before: Fields::of(&item.fields),
             after: Fields::of(&after),
-            values: field_changes(api, &titles, &properties, &before_values, &after_values),
+            values: field_changes(api, &titles, &properties, &planned.before, &planned.after),
         })
         .collect();
     let row = with_db!(api.pool(), |db| BulkRepo::new(db)

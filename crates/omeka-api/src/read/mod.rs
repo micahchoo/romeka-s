@@ -18,6 +18,7 @@ pub mod params;
 pub mod place_counts;
 pub mod query;
 pub mod response;
+pub mod value_sight;
 
 mod meta;
 mod order;

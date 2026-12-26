@@ -13,14 +13,25 @@
 //! and inserts that result commit in one transaction, so a failed insert keeps
 //! the values a replace would have deleted. An edit joins no site: a synced site
 //! takes an item only when it is created (`omeka_api::site_items::attach_on_create`).
+//!
+//! The job acts on the values its owner reads, as the item form does: a record
+//! the owner may not open is left out, and a value outside their read stays as
+//! stored, in its place. A job with no owner, one an operator starts, reads
+//! everything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use omeka_db::ids::{PropertyId, ResourceId, ValueId};
-use omeka_db::repos::{ItemRepo, ItemSetRepo, JobRepo, MediaRepo, Paging, ResourceRepo, ValueRepo};
+use omeka_api::auth::Actor;
+use omeka_api::read::query::media_visibility;
+use omeka_api::read::value_sight::ValueSight;
+use omeka_db::ids::{PropertyId, ResourceId, UserId, ValueId};
+use omeka_db::repos::{
+    ItemRepo, ItemSetRepo, JobRepo, MediaRepo, Paging, RelationRepo, ResourceRepo, UserRepo,
+    ValueRepo,
+};
 use omeka_db::rows::{HistorySource, HistoryStamp, ValueContent, ValueRow};
 use omeka_db::with_db;
 
@@ -58,7 +69,8 @@ struct Edit {
 /// The rows one resource's edit deletes and inserts.
 struct ValuePlan {
     delete: Vec<ValueId>,
-    insert: Vec<ValueContent>,
+    /// Each with the deleted value whose place it takes.
+    insert: Vec<(Option<ValueId>, ValueContent)>,
 }
 
 impl Edit {
@@ -66,17 +78,23 @@ impl Edit {
         self.replace.is_empty() && self.append.is_empty() && self.remove.is_empty()
     }
 
-    /// Apply replace, then append, then remove to `existing`. A remove also drops a literal an
-    /// earlier map would have inserted, as upstream's third `batchUpdate` sees the second's values.
-    fn plan(&self, existing: &[ValueRow]) -> ValuePlan {
-        let mut kept: Vec<&ValueRow> = existing.iter().collect();
+    /// Apply replace, then append, then remove to `existing`, whose values `reads` tells the job
+    /// may act on. Where a replaced property keeps others, the new values take the places of the
+    /// old. A remove also drops a literal an earlier map would have inserted, as upstream's third
+    /// `batchUpdate` sees the second's values.
+    fn plan(&self, existing: &[ValueRow], reads: impl Fn(&ValueRow) -> bool) -> ValuePlan {
+        let (mut kept, unread): (Vec<&ValueRow>, Vec<&ValueRow>) =
+            existing.iter().partition(|value| reads(value));
         let mut delete = Vec::new();
         let mut insert: Vec<(PropertyId, &str)> = Vec::new();
+        let mut free: Vec<(PropertyId, ValueId)> = Vec::new();
         for (property, literals) in &self.replace {
+            let shared = unread.iter().any(|value| value.property_id == *property);
             kept.retain(|value| {
                 let drops = value.property_id == *property;
                 if drops {
                     delete.push(value.id);
+                    free.extend(shared.then_some((*property, value.id)));
                 }
                 !drops
             });
@@ -101,7 +119,11 @@ impl Edit {
             delete,
             insert: insert
                 .into_iter()
-                .map(|(property, text)| ValueContent::literal(property, text))
+                .map(|(property, text)| {
+                    let place = free.iter().position(|(at, _)| *at == property);
+                    let place = place.map(|at| free.remove(at).1);
+                    (place, ValueContent::literal(property, text))
+                })
                 .collect(),
         }
     }
@@ -140,25 +162,87 @@ impl Job for BatchUpdate {
         };
 
         // An item's history names the person who started the job, as an edit.
+        let owner = with_db!(context.pool, |db| JobRepo::new(db)
+            .get(context.job_id)
+            .await)?
+        .and_then(|job| job.owner_id);
         let stamp = HistoryStamp {
-            user: with_db!(context.pool, |db| JobRepo::new(db)
-                .get(context.job_id)
-                .await)?
-            .and_then(|job| job.owner_id),
+            user: owner,
             source: HistorySource::Edit,
         };
+        let actor = actor(context, owner).await?;
         let chunk = chunk_size(context).await?;
         for ids in ids.chunks(chunk) {
             if context.should_stop().await? {
                 return Ok(());
             }
+            let targets = Targets::load(context, actor.as_ref(), ids).await?;
             for id in ids {
-                if let Err(error) = update_one(context, *id, &edit, &stamp).await {
+                if let Err(error) = update_one(context, *id, &edit, &targets, &stamp).await {
                     context.log(&format!("resource {}: {error}", id.0)).await?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// The person the job acts for; `None` for a job with no owner.
+async fn actor(context: &JobContext<'_>, owner: Option<UserId>) -> Result<Option<Actor>, JobError> {
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    let row = with_db!(context.pool, |db| UserRepo::new(db).get(owner).await)?;
+    let row = row.ok_or_else(|| JobError::Runtime("the job's owner is gone".to_string()))?;
+    Ok(Some(Actor::new(row.id, row.role)))
+}
+
+/// What the job's owner reads of one chunk; `None` for all of it.
+struct Targets<'a> {
+    read: Option<(HashMap<ResourceId, Option<UserId>>, ValueSight<'a>)>,
+}
+
+impl<'a> Targets<'a> {
+    /// Three statements for a chunk, and none for an owner who reads everything.
+    async fn load(
+        context: &JobContext<'_>,
+        actor: Option<&'a Actor>,
+        ids: &[ResourceId],
+    ) -> Result<Self, JobError> {
+        let Some(actor) = actor.filter(|actor| !actor.is_privileged()) else {
+            return Ok(Self { read: None });
+        };
+        let visibility = media_visibility(actor);
+        let (rows, values) = with_db!(context.pool, |db| {
+            let repo = RelationRepo::new(db);
+            match repo.visible_resources(ids, visibility).await {
+                Ok(rows) => repo
+                    .values_of(ids, visibility)
+                    .await
+                    .map(|values| (rows, values)),
+                Err(error) => Err(error),
+            }
+        })?;
+        let linked = values.into_iter().filter_map(|row| row.value_resource_id);
+        let sight = ValueSight::load(context.pool, actor, linked)
+            .await
+            .map_err(|error| JobError::Runtime(error.to_string()))?;
+        let owners = rows.into_iter().map(|row| (row.id, row.owner_id)).collect();
+        Ok(Self {
+            read: Some((owners, sight)),
+        })
+    }
+
+    fn opens(&self, resource: ResourceId) -> bool {
+        let read = self.read.as_ref();
+        read.is_none_or(|(owners, _)| owners.contains_key(&resource))
+    }
+
+    fn reads(&self, value: &ValueRow) -> bool {
+        self.read.as_ref().is_none_or(|(owners, sight)| {
+            let owner = owners.get(&value.resource_id).copied().flatten();
+            sight.reads(owner, value.is_public, value.value_resource_id)
+        })
     }
 }
 
@@ -223,11 +307,16 @@ async fn update_one(
     context: &JobContext<'_>,
     resource: ResourceId,
     edit: &Edit,
+    targets: &Targets<'_>,
     stamp: &HistoryStamp,
 ) -> Result<(), JobError> {
-    let plan = edit.plan(&with_db!(context.pool, |db| ValueRepo::new(db)
+    if !targets.opens(resource) {
+        return Ok(());
+    }
+    let stored = with_db!(context.pool, |db| ValueRepo::new(db)
         .list_for_resource(resource)
-        .await)?);
+        .await)?;
+    let plan = edit.plan(&stored, |value| targets.reads(value));
     if plan.delete.is_empty() && plan.insert.is_empty() {
         return Ok(());
     }

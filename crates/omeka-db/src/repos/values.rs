@@ -72,15 +72,16 @@ where
         })
     }
 
-    /// Delete some of a resource's values and insert new ones, all in one transaction: a failed
-    /// insert keeps the values it would have replaced. An id that is not a value of this
-    /// resource deletes nothing. When the resource is an item, the same transaction records its
+    /// Delete some of a resource's values, with their annotations, and insert new ones, all in one
+    /// transaction: a failed insert keeps the values it would have replaced. An id that is not a
+    /// value of this resource deletes nothing. A new value may name the deleted one whose id, and
+    /// so whose place, it takes. When the resource is an item, the same transaction records its
     /// history entry under `stamp`.
     pub async fn rewrite(
         &self,
         resource_id: ResourceId,
         delete: &[ValueId],
-        insert: &[ValueContent],
+        insert: &[(Option<ValueId>, ValueContent)],
         stamp: &HistoryStamp,
     ) -> Result<(), DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
@@ -88,15 +89,22 @@ where
         let before = ImportWrites::<DB>::new(&mut tx)
             .before_image(ImportResource::Item(item))
             .await?;
-        for id in delete {
-            sqlx::query("DELETE FROM value WHERE id = ? AND resource_id = ?")
-                .bind(bind_id(*id))
-                .bind(bind_id(resource_id))
-                .execute(&mut *tx)
-                .await?;
+        if !delete.is_empty() {
+            let mut writes = ImportWrites::<DB>::new(&mut tx);
+            for row in writes.values_of(resource_id).await? {
+                if delete.contains(&row.id) {
+                    writes.delete_value(&row).await?;
+                }
+            }
         }
-        for content in insert {
-            insert_value(&mut tx, &content.on(resource_id)).await?;
+        for (place, content) in insert {
+            let new = content.on(resource_id);
+            match place {
+                Some(place) => insert_value_at(&mut tx, *place, &new).await?,
+                None => {
+                    insert_value(&mut tx, &new).await?;
+                }
+            }
         }
         if let Some(before) = before {
             ImportWrites::<DB>::new(&mut tx)
@@ -286,6 +294,31 @@ where
         .bind(&new.uri)
         .bind(new.is_public);
     Ok(ValueId::from(insert_id(query, conn).await?))
+}
+
+/// [`insert_value`] under the id `place` of a value this transaction deleted. Values are read in id
+/// order, so the new one stands where the old one stood.
+pub(crate) async fn insert_value_at<DB: Backend>(
+    conn: &mut DB::Connection,
+    place: ValueId,
+    new: &NewValue,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
+{
+    let id = insert_value(conn, new).await?;
+    sqlx::query("UPDATE value SET id = ? WHERE id = ?")
+        .bind(bind_id(place))
+        .bind(bind_id(id))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Delete every value on `resource_id` and the annotation resources they carry,

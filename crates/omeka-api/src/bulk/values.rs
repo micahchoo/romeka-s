@@ -20,11 +20,14 @@
 //! Each field takes at most one of clear, replace and visibility, which runs first, and then any
 //! number of different values to add. So the order of the list never matters, and a list that
 //! names two of the first kind for one field is refused.
+//!
+//! The edits act on the values the person reads ([`ValueSight`]), as the item form does. The
+//! others stay as stored, and nothing a preview or a run answers counts them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use omeka_core::value::{literal_is_valid, uri_is_valid};
-use omeka_db::ids::{ItemId, PropertyId};
+use omeka_db::ids::{ItemId, PropertyId, UserId};
 use omeka_db::repos::ResourceRepo;
 use omeka_db::rows::{ValueContent, ValueWrites, resource_type};
 use omeka_db::with_db;
@@ -35,6 +38,7 @@ use super::BulkError;
 use super::change::Id;
 use crate::errors::ApiError;
 use crate::read::Api;
+use crate::read::value_sight::ValueSight;
 use crate::write::body::Payload;
 use crate::write::resource::not_found;
 
@@ -266,6 +270,83 @@ impl ValueEdits<ValueContent> {
         }
         writes
     }
+}
+
+/// What a change does to the values of one item.
+#[derive(Debug, Default)]
+pub(super) struct Planned {
+    /// The values the person reads, before and after.
+    pub before: Vec<ValueContent>,
+    pub after: Vec<ValueContent>,
+    /// The rows to write, each named by its place among all the values of the item.
+    pub writes: ValueWrites,
+}
+
+impl Planned {
+    /// Plan `edits` over `values`, every value of an item of `owner` in id order.
+    pub fn new(
+        edits: Option<&ValueEdits<ValueContent>>,
+        sight: &ValueSight<'_>,
+        owner: Option<UserId>,
+        values: Vec<ValueContent>,
+    ) -> Self {
+        let mut read = Vec::with_capacity(values.len());
+        let mut before = Vec::with_capacity(values.len());
+        let mut unread = BTreeSet::new();
+        for (at, value) in values.into_iter().enumerate() {
+            if sight.reads(owner, value.is_public, value.value_resource_id) {
+                read.push(at);
+                before.push(value);
+            } else {
+                unread.insert(value.property_id);
+            }
+        }
+        let writes = edits.map(|edits| edits.plan(&before)).unwrap_or_default();
+        let after = writes.applied(&before);
+        let writes = if unread.is_empty() {
+            writes
+        } else {
+            among_all(writes, &before, &read, &unread)
+        };
+        Self {
+            before,
+            after,
+            writes,
+        }
+    }
+}
+
+/// `writes` over the values at `read` as writes over all of them. In a field that also holds
+/// values the person does not read, new values take the places of those removed, so the others
+/// stay where they were.
+fn among_all(
+    writes: ValueWrites,
+    before: &[ValueContent],
+    read: &[usize],
+    unread: &BTreeSet<PropertyId>,
+) -> ValueWrites {
+    let mut out = ValueWrites::default();
+    let mut free: BTreeMap<PropertyId, VecDeque<usize>> = BTreeMap::new();
+    for at in writes.delete {
+        out.delete.insert(read[at]);
+        let property = before[at].property_id;
+        if unread.contains(&property) {
+            free.entry(property).or_default().push_back(read[at]);
+        }
+    }
+    for (at, content) in writes.update {
+        out.update.insert(read[at], content);
+    }
+    for content in writes.insert {
+        let place = free.get_mut(&content.property_id);
+        match place.and_then(VecDeque::pop_front) {
+            Some(at) => {
+                out.place.insert(at, content);
+            }
+            None => out.insert.push(content),
+        }
+    }
+    out
 }
 
 /// A value after a rewrite; `None` when it goes.
