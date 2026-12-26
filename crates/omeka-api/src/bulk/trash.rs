@@ -45,7 +45,7 @@ use crate::messages;
 use crate::read::Api;
 use crate::read::query::media_visibility;
 use crate::write::access::resource_entity;
-use crate::write::files::media_paths;
+use crate::write::files::{drop_tiles, media_paths};
 use crate::write::fulltext;
 
 /// The entity class whose delete right a record of `kind` needs.
@@ -342,6 +342,11 @@ enum Toward {
 /// Move every file the snapshot's media own, each one converging when retried.
 fn move_files(store: &dyn Store, image: &TrashImage, toward: Toward) -> Result<(), BulkError> {
     for media in image.media_files() {
+        // The trash keeps no tiles: they are made again after an undo. First, so
+        // that a file that cannot move does not keep them.
+        if toward == Toward::Trash {
+            drop_tiles(store, &media.storage_id);
+        }
         let paths = media_paths(
             Some(&media.storage_id),
             media.extension.as_deref(),
@@ -473,6 +478,9 @@ async fn empty_files(
         let in_use = with_db!(pool, |db| BulkRepo::new(db)
             .storage_in_use(&media.storage_id)
             .await)?;
+        if !in_use {
+            drop_tiles(store, &media.storage_id);
+        }
         let paths = media_paths(
             Some(&media.storage_id),
             media.extension.as_deref(),

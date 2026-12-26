@@ -685,6 +685,11 @@ pub(crate) async fn remove_with_item(api: &Api<'_>, row: &MediaRow) -> Result<()
     crate::write::files::delete_media_files(api.store().map(|store| store.as_ref()), row)?;
     values::clear(api, row.resource.id).await?;
     with_db!(api.pool(), |db| MediaRepo::new(db).delete(row.id()).await).map_err(db_error)?;
+    // After the row: a request that still makes a tile looks for the row once
+    // the tile is stored, so either this or that request drops it.
+    if let (Some(store), Some(storage_id)) = (api.store(), row.storage_id.as_deref()) {
+        crate::write::files::drop_tiles(store.as_ref(), storage_id);
+    }
     fulltext::remove(api, "media", row.resource.id).await
 }
 

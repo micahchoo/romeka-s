@@ -19,6 +19,11 @@
 //! again for each file just before it deletes it, because a long list grows old.
 //! A dry run asks the same questions, so it reports what `--delete` removes.
 //!
+//! It also lists the folders of picture tiles under `iiif/` whose storage id no
+//! `media` row names: a delete the store refused leaves one. No age, import or
+//! trash rule spares a tile, because the server makes it again when somebody
+//! looks at the picture.
+//!
 //! Idempotent: the decision for each file is derived from the rows and the
 //! store as they are now, so a second `--delete` finds nothing left to remove.
 
@@ -30,6 +35,7 @@ use chrono::{NaiveDateTime, TimeDelta, Utc};
 use omeka_api::write::files::media_paths;
 use omeka_db::repos::{AssetRepo, BulkRepo, ImportRepo, MediaRepo};
 use omeka_db::{DbPool, Location, with_db};
+use omeka_media::iiif_image::{TILES, TILES_VERSION};
 use omeka_media::store::{Store, StorePrefix, storage_path};
 
 use crate::error::CliError;
@@ -65,7 +71,10 @@ pub struct SweepReport {
     pub young: usize,
     /// Older orphans left alone because a running import may still name them.
     pub importing: usize,
-    /// Orphans `--delete` could not remove, with the reason.
+    /// Folders of picture tiles no media row names, as storage paths. Under
+    /// `--delete` these were removed unless they are also in `failed`.
+    pub tile_folders: Vec<String>,
+    /// Orphans and tile folders `--delete` could not remove, with the reason.
     pub failed: Vec<(String, String)>,
 }
 
@@ -105,7 +114,7 @@ pub async fn sweep(
     }
     listed.sort_by(|a, b| a.storage_path.cmp(&b.storage_path));
     for file in listed {
-        if named.contains(&file.storage_path) {
+        if named.paths.contains(&file.storage_path) {
             continue;
         }
         // A modification time in the future counts as young.
@@ -128,20 +137,63 @@ pub async fn sweep(
         }
         report.orphans.push(file.storage_path);
     }
+    for (storage_id, folder) in tile_folders(store)? {
+        if named.pictures.contains(&storage_id)
+            || with_db!(pool, |db| BulkRepo::new(db)
+                .storage_in_use(&storage_id)
+                .await)?
+        {
+            continue;
+        }
+        if delete && let Err(error) = store.delete_folder(&folder) {
+            report.failed.push((folder.clone(), error.to_string()));
+        }
+        report.tile_folders.push(folder);
+    }
     Ok(report)
 }
 
+/// The storage id and the path of every folder of tiles. The first servers that
+/// made tiles kept them in `iiif/<storage id>`, with no folder for the version.
+fn tile_folders(store: &dyn Store) -> Result<Vec<(String, String)>, CliError> {
+    let versioned = format!("{TILES}/{TILES_VERSION}");
+    let mut folders = Vec::new();
+    for parent in [TILES, versioned.as_str()] {
+        for name in store.list_folders(parent)? {
+            let folder = format!("{parent}/{name}");
+            if folder != versioned {
+                folders.push((name, folder));
+            }
+        }
+    }
+    Ok(folders)
+}
+
+/// What the rows name.
+struct Named {
+    /// The storage paths, those of the records in the trash with them.
+    paths: BTreeSet<String>,
+    /// The first folder of each media's storage id, which is the whole id but
+    /// for an adopted one with a slash in it.
+    pictures: BTreeSet<String>,
+}
+
 /// Every path a media row, a record in the trash or an asset row names.
-async fn named_paths(pool: &DbPool) -> Result<BTreeSet<String>, CliError> {
+async fn named_paths(pool: &DbPool) -> Result<Named, CliError> {
     // The rows before the trash: a record deleted between the two reads is in one of them.
     let mut media = with_db!(pool, |db| MediaRepo::new(db).stored_names().await)?;
+    let pictures = media
+        .iter()
+        .filter_map(|(storage_id, _)| storage_id.split('/').next())
+        .map(str::to_string)
+        .collect();
     media.extend(with_db!(pool, |db| BulkRepo::new(db)
         .trashed_names()
         .await)?);
     let assets = with_db!(pool, |db| AssetRepo::new(db).stored_names().await)?;
-    let mut named: BTreeSet<String> = media.iter().flat_map(paths_of).collect();
-    named.extend(assets.iter().map(asset_path));
-    Ok(named)
+    let mut paths: BTreeSet<String> = media.iter().flat_map(paths_of).collect();
+    paths.extend(assets.iter().map(asset_path));
+    Ok(Named { paths, pictures })
 }
 
 /// Whether a row or the trash names `path` at this moment.

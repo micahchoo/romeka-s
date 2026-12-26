@@ -6,10 +6,8 @@
 //! offers in the store under `iiif/v2/<storage id>/<tile path>`. A second request
 //! for the same tile is a read of those bytes, with no decode. Every other answer
 //! is made anew, a small one of the whole picture from its large derivative.
-//! [`super::decodes`] shares and bounds the decodes these requests need. The
-//! version segment keeps an answer rendered before the cache learned EXIF
-//! orientation and SVG from outliving the change. A media's tiles are not deleted
-//! with the media; see the unit report.
+//! [`super::decodes`] shares and bounds the decodes these requests need. A media's
+//! tiles go with it ([`drop_tiles`]).
 
 use std::sync::Arc;
 
@@ -17,11 +15,16 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
+use omeka_api::write::files::drop_tiles;
 use omeka_db::ids::MediaId;
-use omeka_media::iiif_image::{self, Header, ImageFormat, ImageRequest, Plan};
+use omeka_db::repos::BulkRepo;
+use omeka_db::{DbPool, with_db};
+use omeka_media::access::{AccessTarget, copy_path};
+use omeka_media::iiif_image::{self, Header, ImageFormat, ImageRequest, Plan, tiles_folder};
 use omeka_media::kind::{KindInput, MediaKind};
 use omeka_media::store::Store;
 use serde_json::Value;
+use tokio::runtime::Handle;
 
 use super::manifest::{CanvasMedia, LocalImage, Original, Painting};
 use crate::AppState;
@@ -111,6 +114,7 @@ impl StoredFile {
 /// media representation.
 struct StoredImage {
     storage_id: String,
+    extension: Option<String>,
     /// The file the Image API decodes: the JPEG access master when one exists,
     /// else the original, or for a file whose original no decoder here reads (a
     /// camera RAW, an AVIF, a HEIC), the derivative that stands in for it.
@@ -144,6 +148,7 @@ impl StoredImage {
         );
         Some(Self {
             storage_id: file.storage_id,
+            extension: file.extension,
             display_path,
             original_url: file.original_url?,
             media_type,
@@ -151,6 +156,29 @@ impl StoredImage {
             square_url,
             is_public: media.get("o:is_public").and_then(Value::as_bool) == Some(true),
         })
+    }
+
+    /// Whether the media row is gone, or the display file is another one than
+    /// when this image was read. A row that cannot be read counts as there.
+    fn is_outdated(&self, store: &dyn Store, pool: &DbPool) -> bool {
+        let row = Handle::current().block_on(async {
+            with_db!(pool, |db| BulkRepo::new(db)
+                .storage_in_use(&self.storage_id)
+                .await)
+        });
+        matches!(row, Ok(false))
+            || self.display_path
+                != omeka_media::access::display_path(
+                    store,
+                    &self.storage_id,
+                    self.extension.as_deref(),
+                    Some(&self.media_type),
+                )
+    }
+
+    /// Whether the Image API decodes the JPEG access master.
+    fn has_master(&self) -> bool {
+        self.display_path == copy_path(&self.storage_id, AccessTarget::Jpeg)
     }
 
     fn large_path(&self) -> String {
@@ -315,13 +343,13 @@ pub(super) async fn image(
         Err(error) => return bad_request(&error.to_string()),
     };
     let format = request.format;
+    let image = Arc::new(image);
     // Only the tiles `info.json` offers are stored, each in the one form it has
-    // there. A version segment, so an answer rendered before this cache learned
-    // EXIF orientation (or SVG) is never served in place of a fresh one.
+    // there.
     let cached = plan
         .offered_tile(width, height)
         .filter(|_| format == ImageFormat::Jpg)
-        .map(|tile| format!("iiif/v2/{}/{tile}/0/default.jpg", image.storage_id));
+        .map(|tile| format!("{}/{tile}/0/default.jpg", tiles_folder(&image.storage_id)));
     let kept = match &cached {
         Some(cached) => kept_answer(&state.store, cached).await,
         None => None,
@@ -339,24 +367,27 @@ pub(super) async fn image(
 /// The answer to `plan` made now, and stored at `cached` when it has a place.
 async fn rendered(
     state: &AppState,
-    image: &StoredImage,
+    image: &Arc<StoredImage>,
     header: Header,
     plan: Plan,
     format: ImageFormat,
     cached: Option<String>,
 ) -> Option<Vec<u8>> {
     let keep = || {
-        let (store, cached) = (Arc::clone(&state.store), cached.clone());
+        let (store, pool) = (Arc::clone(&state.store), state.pool.clone());
+        let (image, cached) = (Arc::clone(image), cached.clone());
         move |bytes: &[u8]| {
             if let Some(cached) = cached {
-                keep_answer(store.as_ref(), &cached, bytes, format);
+                keep_answer(store.as_ref(), &pool, &image, &cached, bytes, format);
             }
         }
     };
     // The large derivative shows what the picture shows, except that it is white
     // where a picture is transparent. An answer that is not scaled keeps the
-    // picture's own pixels.
+    // picture's own pixels. The worker makes the derivative again after it stored
+    // the master, so a tile that stays is cut from the master itself.
     if !header.alpha
+        && (cached.is_none() || !image.has_master())
         && plan.is_whole(header.size.0, header.size.1)
         && (plan.width, plan.height) != header.size
     {
@@ -365,9 +396,11 @@ async fn rendered(
             && plan.width <= large.size.0
             && plan.height <= large.size.1
         {
+            // The whole of the file as it is now: the remembered size can be
+            // that of an earlier derivative.
             let plan = Plan {
-                crop_width: large.size.0,
-                crop_height: large.size.1,
+                crop_width: u32::MAX,
+                crop_height: u32::MAX,
                 ..plan
             };
             let bytes = state
@@ -409,9 +442,24 @@ async fn kept_answer(store: &Arc<dyn Store>, cached: &str) -> Option<Vec<u8>> {
 
 /// Store an answer at `cached`. After a failed write the next request renders
 /// again.
-fn keep_answer(store: &dyn Store, cached: &str, bytes: &[u8], format: ImageFormat) {
+///
+/// The tiles are dropped after the row is gone, or after the full-size copy is
+/// stored. This asks for both once the answer is stored, so whichever is last
+/// drops it. It asks here, on the blocking pool, because a browser that gives up
+/// on a tile ends the request and not this.
+fn keep_answer(
+    store: &dyn Store,
+    pool: &DbPool,
+    image: &StoredImage,
+    cached: &str,
+    bytes: &[u8],
+    format: ImageFormat,
+) {
     if let Err(error) = store.put(bytes, cached, Some(format.media_type())) {
         tracing::warn!(%error, cached, "the IIIF image cache could not keep an answer");
+    }
+    if image.is_outdated(store, pool) {
+        drop_tiles(store, &image.storage_id);
     }
 }
 

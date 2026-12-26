@@ -728,9 +728,11 @@ The Image API offers level 1 plus `sizeByPct`, `sizeByConfinedWh` and `png`, wit
 4096 pixels and no upscaling. Only the JPEG tiles `info.json` offers are kept in the store, under
 `iiif/v2/<storage id>/<region>/<size>/0/default.jpg`, so a repeat is a read. Every other region and size
 is made anew. The whole of a picture without transparency, at a size its "large" derivative covers, is
-made from that derivative. The tiles are not removed with their media. The tiles of one picture that are asked for together are cut from
-one decode, and decodes and renders have a fixed memory budget: a picture that does not fit in it now
-waits (`iiif::Decodes`). `deploy/Caddyfile` forwards `/iiif-viewer` and `/iiif/*`.
+made from that derivative, but a tile of a picture with a full-size copy is always cut from the copy. The
+folder of tiles is removed when the media is deleted or goes to the trash, and when the full-size copy
+replaces the picture the first tiles were cut from. The tiles of one picture that are asked for together
+are cut from one decode, and decodes and renders have a fixed memory budget: a picture that does not fit
+in it now waits (`iiif::Decodes`). `deploy/Caddyfile` forwards `/iiif-viewer` and `/iiif/*`.
 
 ## Render contract
 

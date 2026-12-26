@@ -206,6 +206,7 @@ async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     let id = site.draft(bhc_plan).await;
     assert_eq!(site.run(id).await.status, ImportStatus::Done);
     let edited = an_artifact(&site).await;
+    let pictures = site.view_every_picture().await;
     next_second().await;
     let patch = site
         .send(
@@ -219,6 +220,8 @@ async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     let row = undo(&site, id, None).await;
 
     assert_eq!(row.status, ImportStatus::PartlyUndone, "kept rows stay");
+    assert!(pictures > 2, "{pictures}");
+    assert_eq!(site.pictures_with_tiles(), 2, "those of the kept item");
     let report = report(&row);
     let kept = kept_of(&report, "item", edited.id().0).expect("the edited item is kept");
     assert_eq!(reasons(kept), ["edited"]);
@@ -258,6 +261,7 @@ async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     assert!(site.media().await.is_empty());
     assert!(site.item_sets().await.is_empty());
     assert_eq!(originals(&site), 0);
+    assert_eq!(site.pictures_with_tiles(), 0);
     assert!(site.ledger(id).await.is_empty());
 }
 

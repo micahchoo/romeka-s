@@ -180,7 +180,8 @@ The key pair needs `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBu
 missing object, and every existence check fails.
 
 Backups (`romeka backup`, `deploy/backup.sh`) copy the local store only. With `s3`, back the bucket
-up with the service's own tools (versioning, replication, `mc mirror`).
+up with the service's own tools (versioning, replication, `mc mirror`). You can leave out `iiif/`: it
+holds the tiles made for the zoom viewer, and the server makes them again.
 
 ## Media derivatives
 
@@ -438,7 +439,8 @@ Both commands are for a SQLite database. On MySQL or MariaDB they refuse; see
 [MySQL and MariaDB](#mysql-and-mariadb).
 
 `backup` writes one uncompressed tar holding a consistent copy of the database, every file under the
-store, and a `manifest.json` with the commit, the row counts and a checksum per file. The database
+store but the tiles made for the zoom viewer (`iiif/`, which the server makes again), and a
+`manifest.json` with the commit, the row counts and a checksum per file. The database
 copy comes from SQLite's `VACUUM INTO`, not a file copy, so the archive holds one point in time with
 no `-wal` frames missing and no torn page. Before writing, it checks that every media row's original
 and thumbnails are present in the store and refuses the run when one is not, so an archive never
@@ -532,6 +534,7 @@ says what that means for a compatibility claim.
 | A second import answers "busy" | one import or undo works at a time. Wait for it, or stop it |
 | An upload answers 413 or says the import is full | `import_upload_max_file` or `import_upload_max_total` is reached. Raise it with `PATCH /api/settings` |
 | The store holds files no row names (after an import that crashed, or an undo) | run `romeka media sweep -d PATH --store DIR` to list them, then add `--delete` to remove them. It keeps the files of records in the trash, so an undo still works. It skips files younger than 10 minutes and, while an import runs, files stored since that import started. See the `romeka-cli` README |
+| The store holds tiles of pictures that are gone (after a store error, or after an upgrade) | `romeka media sweep` lists each folder as `orphan tiles iiif/...`, and `--delete` removes it. If `iiif/` in a local store is a symlink, Romeka S does not follow it to delete anything: empty the folder it points to yourself. The server makes the tiles it needs again |
 | The admin application answers 404 for everything | the static origin is not forwarding `/api` to the process |
 | The public site renders without styling | the origin is serving the SPA's `assets` files instead of forwarding `/assets/` to the process |
 | `/ready` answers 503 | the database is unreachable. `/health` still answers 200, because it touches no shared state |

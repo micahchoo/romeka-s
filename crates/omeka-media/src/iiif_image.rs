@@ -37,6 +37,21 @@ pub use header::{Header, header};
 /// as `maxWidth` and `maxHeight`, so a client never asks for more.
 pub const MAX_EDGE: u32 = 4096;
 
+/// The store folder that holds every answer of the Image API, and nothing else.
+/// Each can be made again from the picture, so a backup leaves the folder out.
+pub const TILES: &str = "iiif";
+
+/// The folder in [`TILES`] that names the version of the answers. It keeps an
+/// answer made before the server learned EXIF orientation and SVG from being
+/// served in place of a fresh one.
+pub const TILES_VERSION: &str = "v2";
+
+/// The store folder of every answer made from the picture `storage_id`.
+#[must_use]
+pub fn tiles_folder(storage_id: &str) -> String {
+    format!("{TILES}/{TILES_VERSION}/{storage_id}")
+}
+
 /// The tile edge `info.json` offers, and the scale factors a tiled client may
 /// request at. A service offers factors down to the one where the whole image
 /// fits in one tile.
@@ -391,7 +406,8 @@ fn find_svg(bytes: &[u8]) -> bool {
 /// How far into an SVG the root element is looked for.
 const PROLOG_BYTES: usize = 4 * 1024;
 
-/// Crop, scale and encode one planned answer from a decoded image.
+/// Crop, scale and encode one planned answer from a decoded image. A crop ends
+/// where the image does.
 ///
 /// # Errors
 /// [`RenderError::Encode`] when the answer does not encode.
@@ -400,6 +416,11 @@ pub fn render(
     plan: &Plan,
     format: ImageFormat,
 ) -> Result<Vec<u8>, RenderError> {
+    let plan = Plan {
+        crop_width: plan.crop_width.min(source.width().saturating_sub(plan.x)),
+        crop_height: plan.crop_height.min(source.height().saturating_sub(plan.y)),
+        ..*plan
+    };
     let scaled = if (plan.width, plan.height) == (plan.crop_width, plan.crop_height) {
         source.crop_imm(plan.x, plan.y, plan.crop_width, plan.crop_height)
     } else {

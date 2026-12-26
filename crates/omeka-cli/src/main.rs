@@ -837,18 +837,26 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
             min_age: MIN_AGE,
         })
         .await?;
-        for path in &report.orphans {
-            match report.failed.iter().find(|(failed, _)| failed == path) {
-                Some((_, reason)) => println!("failed to remove {path}: {reason}"),
-                None if delete => println!("removed {path}"),
-                None => println!("orphan {path}"),
+        let failed = |path: &String| report.failed.iter().find(|(failed, _)| failed == path);
+        for (what, paths) in [("", &report.orphans), ("tiles ", &report.tile_folders)] {
+            for path in paths {
+                match failed(path) {
+                    Some((_, reason)) => println!("failed to remove {what}{path}: {reason}"),
+                    None if delete => println!("removed {what}{path}"),
+                    None => println!("orphan {what}{path}"),
+                }
             }
         }
+        let count = |paths: &[String]| {
+            let failed = paths.iter().filter(|path| failed(path).is_some()).count();
+            (paths.len() - failed, failed)
+        };
+        let (done, refused) = count(&report.orphans);
         let verb = if delete { "removed" } else { "found" };
         println!(
             "{verb} {}, failed {}, skipped {} younger than 10 minutes{}{}",
-            report.orphans.len() - report.failed.len(),
-            report.failed.len(),
+            done,
+            refused,
             report.young,
             if report.importing == 0 {
                 String::new()
@@ -864,6 +872,17 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
                 "; run again with --delete to remove them"
             }
         );
+        if !report.tile_folders.is_empty() {
+            let (done, refused) = count(&report.tile_folders);
+            println!(
+                "{verb} {done} tile folders whose picture is gone, failed {refused}{}",
+                if delete {
+                    ""
+                } else {
+                    "; run again with --delete to remove them"
+                }
+            );
+        }
         if !report.failed.is_empty() {
             return Ok(ExitCode::from(1));
         }

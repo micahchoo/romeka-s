@@ -340,3 +340,65 @@ async fn only_the_offered_tiles_are_stored() {
         ]
     );
 }
+
+/// A tile made before the worker stored a camera file's master was cut from the
+/// 800 pixel derivative. The worker drops it, so the next answer is the master's.
+#[tokio::test]
+async fn the_worker_drops_the_tiles_made_before_the_master() {
+    let seed = iiif_seed().await;
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/media-kinds/image.nef"),
+    )
+    .expect("image.nef");
+    let data = json!({
+        "o:is_public": true,
+        "o:media": [{"o:ingester": "upload", "file_index": 0, "o:is_public": true}],
+    })
+    .to_string();
+    let created = common::send(
+        seed.app.clone(),
+        common::multipart_asset_request(
+            &common::append_key("/api/items"),
+            "image.nef",
+            &bytes,
+            &data,
+        ),
+    )
+    .await;
+    assert!(created.status.is_success(), "{}", created.body);
+    let media = created.json()["o:media"][0]["o:id"].as_u64().expect("id");
+    let store = std::sync::Arc::new(seed.store.clone());
+    common::settle_derivatives(seed.pool.clone(), store.clone()).await;
+    let master = seed.store.list("access").unwrap().remove(0).storage_path;
+    let storage_id = master
+        .trim_start_matches("access/")
+        .trim_end_matches(".jpg")
+        .to_string();
+    let uri = format!("/iiif/image/3/{media}/0,0,512,512/512,512/0/default.jpg");
+
+    // As it was before the worker came to the copy: thumbnails and no master.
+    seed.store.delete(&master).unwrap();
+    omeka_db::with_db!(&seed.pool, |db| sqlx::query(
+        "UPDATE romeka_media_derivative SET state = 'pending' WHERE kind = 'access_copy'"
+    )
+    .execute(db)
+    .await
+    .map(drop))
+    .unwrap();
+    let early = send_bytes(seed.app.clone(), get(&uri)).await;
+    assert_eq!(early.status, StatusCode::OK);
+    let overview = format!("/iiif/image/3/{media}/full/267,400/0/default.jpg");
+    let overview = send_bytes(seed.app.clone(), get(&overview)).await;
+    assert_eq!(overview.status, StatusCode::OK);
+    assert_eq!(stored(&seed).len(), 2);
+    let folder = || seed.store.list_folders("iiif/v2").unwrap();
+    assert_eq!(folder(), [storage_id]);
+
+    common::settle_derivatives(seed.pool.clone(), store).await;
+    assert!(seed.store.exists(&master).unwrap(), "the master is back");
+    assert!(folder().is_empty(), "the early tile is gone");
+    let sharp = send_bytes(seed.app.clone(), get(&uri)).await;
+    assert_eq!(sharp.status, StatusCode::OK);
+    assert_ne!(sharp.body, early.body);
+}

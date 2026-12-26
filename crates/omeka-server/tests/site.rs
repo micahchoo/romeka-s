@@ -1376,6 +1376,13 @@ impl Store for CountingStore {
         self.inner.list(prefix)
     }
 
+    fn list_folders(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list_folders(prefix)
+    }
+    fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        self.inner.delete_folder(folder)
+    }
+
     fn url(&self, path: &str, access: Access) -> String {
         self.inner.url(path, access)
     }

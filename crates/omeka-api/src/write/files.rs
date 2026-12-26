@@ -14,6 +14,7 @@
 use omeka_db::rows::MediaRow;
 use omeka_media::access::{AccessTarget, copy_path};
 use omeka_media::file_render::ThumbnailType;
+use omeka_media::iiif_image::tiles_folder;
 use omeka_media::store::{Store, StorePrefix, storage_path};
 
 use crate::errors::ApiError;
@@ -34,6 +35,13 @@ pub fn delete_media_files(store: Option<&dyn Store>, row: &MediaRow) -> Result<(
         store.delete(&path).map_err(ApiError::internal)?;
     }
     Ok(())
+}
+
+/// Drop every tile made from the picture `storage_id`, after its row is gone or
+/// its display file is another one. They are made again when somebody looks, so a
+/// store that refuses fails nothing: `romeka media sweep` finds what is left.
+pub fn drop_tiles(store: &dyn Store, storage_id: &str) {
+    let _ = store.delete_folder(&tiles_folder(storage_id));
 }
 
 /// Every storage path a media row may own: its original, its thumbnails, and

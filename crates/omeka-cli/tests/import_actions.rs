@@ -327,6 +327,7 @@ async fn s13_a_delete_needs_its_count_takes_media_and_files_and_is_never_undone(
     let site = site().await;
     created(&site).await;
     assert_eq!(originals(&site), 15);
+    site.view_every_picture().await;
     let delete = site
         .draft(|plan| {
             plan["grouping"]["pattern"] = json!(BHC_PATTERN);
@@ -363,6 +364,7 @@ async fn s13_a_delete_needs_its_count_takes_media_and_files_and_is_never_undone(
     assert!(site.items().await.is_empty());
     assert!(site.media().await.is_empty(), "an item takes its media");
     assert_eq!(originals(&site), 0, "and their files");
+    assert_eq!(site.pictures_with_tiles(), 0);
     assert_eq!(site.item_sets().await.len(), 3, "sets are not matched");
     let ledger = site.ledger(delete).await;
     assert_eq!(ledger.len(), 9);
