@@ -431,6 +431,8 @@ pub struct ValueWrites {
     pub delete: BTreeSet<usize>,
     /// Values whose columns become these.
     pub update: BTreeMap<usize, ValueContent>,
+    /// New values that take the place of one in `delete`.
+    pub place: BTreeMap<usize, ValueContent>,
     /// New values, after the item's others.
     pub insert: Vec<ValueContent>,
 }
@@ -447,9 +449,14 @@ impl ValueWrites {
         before
             .iter()
             .enumerate()
-            .filter(|(at, _)| !self.delete.contains(at))
-            .map(|(at, value)| self.update.get(&at).unwrap_or(value).clone())
-            .chain(self.insert.iter().cloned())
+            .filter_map(|(at, value)| {
+                if self.delete.contains(&at) {
+                    return self.place.get(&at);
+                }
+                Some(self.update.get(&at).unwrap_or(value))
+            })
+            .chain(&self.insert)
+            .cloned()
             .collect()
     }
 }

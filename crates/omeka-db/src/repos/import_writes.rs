@@ -383,12 +383,30 @@ where
             .execute(&mut *self.conn)
             .await?;
         for annotation in annotations {
-            Box::pin(self.delete_values(annotation, None)).await?;
-            sqlx::query("DELETE FROM resource WHERE id = ?")
-                .bind(bind_id(annotation))
-                .execute(&mut *self.conn)
-                .await?;
+            self.delete_annotation(annotation).await?;
         }
+        Ok(())
+    }
+
+    /// Delete one stored value and the annotation it carries.
+    pub(super) async fn delete_value(&mut self, row: &ValueRow) -> Result<(), DbError> {
+        sqlx::query("DELETE FROM value WHERE id = ?")
+            .bind(bind_id(row.id))
+            .execute(&mut *self.conn)
+            .await?;
+        match row.value_annotation_id {
+            Some(annotation) => self.delete_annotation(annotation.as_resource()).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Delete an annotation no value names any more, with its own values.
+    async fn delete_annotation(&mut self, annotation: ResourceId) -> Result<(), DbError> {
+        Box::pin(self.delete_values(annotation, None)).await?;
+        sqlx::query("DELETE FROM resource WHERE id = ?")
+            .bind(bind_id(annotation))
+            .execute(&mut *self.conn)
+            .await?;
         Ok(())
     }
 

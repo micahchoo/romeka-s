@@ -19,7 +19,7 @@ use super::pairing::{self, Plan};
 use super::resource::{self, Owned};
 use super::values::{self, MAX_ANNOTATION_DEPTH, Sent, SentNote};
 use crate::errors::ApiError;
-use crate::read::query::media_visibility;
+use crate::read::value_sight::ValueSight;
 use crate::read::{Api, db_error};
 
 /// A stored resource and its values in id order, as an update finds them. A note is one too.
@@ -89,15 +89,9 @@ impl Stored {
                 .flat_map(|(note, values)| read.add(note, values))
                 .collect();
         }
-        if !read.linked.is_empty() && !api.actor().is_privileged() {
-            let linked: Vec<ResourceId> = read.linked.iter().copied().collect();
-            let visible = with_db!(api.pool(), |db| RelationRepo::new(db)
-                .visible_resources(&linked, media_visibility(api.actor()))
-                .await)
-            .map_err(db_error)?;
-            read.visible = Some(visible.into_iter().map(|row| row.id).collect());
-        }
-        Ok(read.build(api, row.clone()))
+        let linked = std::mem::take(&mut read.linked);
+        let sight = ValueSight::load(api.pool(), api.actor(), linked).await?;
+        Ok(read.build(api, &sight, row.clone()))
     }
 
     /// The properties of the values the caller's read holds.
@@ -142,8 +136,6 @@ struct Read {
     values: HashMap<ResourceId, Vec<ValueRow>>,
     notes: HashMap<ResourceId, ResourceRow>,
     linked: HashSet<ResourceId>,
-    /// The linked resources the caller may open; `None` for all.
-    visible: Option<HashSet<ResourceId>>,
 }
 
 impl Read {
@@ -162,22 +154,19 @@ impl Read {
     }
 
     /// `row` with its values. Each note is taken once, so a loop of notes ends.
-    fn build(&mut self, api: &Api<'_>, row: ResourceRow) -> Stored {
+    fn build(&mut self, api: &Api<'_>, sight: &ValueSight<'_>, row: ResourceRow) -> Stored {
         let private_shown = api.sees(false, row.owner_id);
         let rows = self.values.remove(&row.id).unwrap_or_default();
         let mut values = Vec::with_capacity(rows.len());
         for value in rows {
             let target_shown = match value.value_resource_id {
-                Some(id) => self
-                    .visible
-                    .as_ref()
-                    .is_none_or(|visible| visible.contains(&id)),
+                Some(id) => sight.opens(id),
                 None => shape(&value) != ValueShape::Resource,
             };
             let note = value
                 .value_annotation_id
                 .and_then(|id| self.notes.remove(&id.as_resource()))
-                .map(|note| self.build(api, note));
+                .map(|note| self.build(api, sight, note));
             values.push(StoredValue {
                 shown: (value.is_public || private_shown) && target_shown,
                 private_shown,

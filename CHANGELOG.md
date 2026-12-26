@@ -78,6 +78,9 @@ semantic versioning.
 
 ### Fixed
 
+- Bulk changes and batch jobs follow the same value rules as the item form: a change acts on the values the person it
+  acts for reads, and the preview of a bulk change lists and counts those. The other values stay as stored, in their place.
+- `Omeka\Job\BatchUpdate` removes the note of a value it removes. The note stayed in the database.
 - An update keeps the data type, the link address and the note details of values that did not change, also when the
   body holds the values in a new order or without some of them.
 - A value whose data type comes from a module Romeka S does not have, and which holds a link address, reads as `uri` with

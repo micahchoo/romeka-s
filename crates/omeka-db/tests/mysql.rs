@@ -532,7 +532,7 @@ async fn a_whole_item_create_and_a_value_rewrite_commit_or_roll_back_as_one() {
         .rewrite(
             item.resource.id,
             &[old[0].id],
-            &[ValueContent::literal(no_such_property, "new")],
+            &[(None, ValueContent::literal(no_such_property, "new"))],
             &EDIT,
         )
         .await;
@@ -543,12 +543,19 @@ async fn a_whole_item_create_and_a_value_rewrite_commit_or_roll_back_as_one() {
         .rewrite(
             item.resource.id,
             &[old[0].id],
-            &[ValueContent::literal(property, "new")],
+            &[
+                (None, ValueContent::literal(property, "last")),
+                (Some(old[0].id), ValueContent::literal(property, "new")),
+            ],
             &EDIT,
         )
         .await
         .expect("rewrite");
-    assert_eq!(value_texts(&values, item.resource.id).await, ["new"]);
+    assert_eq!(
+        value_texts(&values, item.resource.id).await,
+        ["new", "last"],
+        "a value takes the place of the one it names"
+    );
 
     db.cleanup().await;
 }

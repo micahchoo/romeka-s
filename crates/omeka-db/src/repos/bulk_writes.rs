@@ -19,7 +19,7 @@
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Type};
 
-use super::values::insert_value;
+use super::values::{insert_value, insert_value_at};
 use super::{BulkRepo, ImportWrites, bind_id, bind_opt_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
@@ -190,19 +190,10 @@ where
             .ok_or(DbError::Conflict("a value the run planned from is gone"))
     };
     for at in &changes.delete {
-        let row = row(*at)?;
-        sqlx::query("DELETE FROM value WHERE id = ?")
-            .bind(bind_id(row.id))
-            .execute(&mut *writes.conn)
-            .await?;
-        if let Some(annotation) = row.value_annotation_id {
-            let annotation = annotation.as_resource();
-            writes.delete_values(annotation, None).await?;
-            sqlx::query("DELETE FROM resource WHERE id = ?")
-                .bind(bind_id(annotation))
-                .execute(&mut *writes.conn)
-                .await?;
-        }
+        writes.delete_value(row(*at)?).await?;
+    }
+    for (at, content) in &changes.place {
+        insert_value_at(writes.conn, row(*at)?.id, &content.on(resource)).await?;
     }
     for (at, content) in &changes.update {
         sqlx::query(

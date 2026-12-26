@@ -10,7 +10,7 @@
 //! again then, and the role decides, item by item, whether the item may be updated, as the item
 //! `PATCH` decides it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,14 +28,15 @@ use omeka_db::with_db;
 
 use super::BulkError;
 use super::access::{denied, holds};
-use super::change::{BulkChange, BulkEdit};
+use super::change::{Assign, BulkChange, BulkEdit};
 use super::preview::check;
 use super::scope::Scope;
-use super::values::ValueEdits;
+use super::values::{Planned, ValueEdits};
 use crate::auth::Actor;
 use crate::errors::ApiError;
 use crate::jsonld::BaseUrl;
 use crate::read::Api;
+use crate::read::value_sight::ValueSight;
 
 /// Targets per chunk: one heartbeat and one stop check each.
 const CHUNK: i64 = 50;
@@ -147,11 +148,13 @@ async fn run(ground: &Ground<'_>, row: &BulkRow, job: JobId) -> Result<Step, Bul
     chunks(pool, row, job, BulkPhase::Run, |items| async move {
         let api = permitted(ground, row.owner_id, right).await?;
         let values = check(&api, change).await?;
+        let sight = sight(&api, &items, edit, values.as_ref(), required).await?;
         let rules = Rules {
             api: &api,
             edit,
             values: values.as_ref(),
             required,
+            sight: &sight,
         };
         let stamp = HistoryStamp {
             user: api.actor().user(),
@@ -360,12 +363,39 @@ async fn required(pool: &DbPool) -> Result<HashMap<TemplateId, BTreeSet<Property
     Ok(required)
 }
 
+/// What the run's owner reads of the values a chunk's rules look at: those of the fields it
+/// edits, and of the fields a new item type requires. A link stored after this lookup counts as
+/// one the owner does not read, so the run leaves it.
+async fn sight<'a>(
+    api: &'a Api<'_>,
+    items: &[ItemId],
+    edit: &BulkEdit,
+    values: Option<&ValueEdits<ValueContent>>,
+    required: &HashMap<TemplateId, BTreeSet<PropertyId>>,
+) -> Result<ValueSight<'a>, BulkError> {
+    let mut properties = values.map(ValueEdits::properties).unwrap_or_default();
+    if let Some(Assign::Set(template)) = edit.template {
+        properties.extend(required.get(&template).into_iter().flatten());
+    }
+    let held = if api.actor().is_privileged() {
+        BTreeMap::new()
+    } else {
+        with_db!(api.pool(), |db| BulkRepo::new(db)
+            .values(items, &properties)
+            .await)?
+    };
+    let linked = held.values().flatten();
+    let linked = linked.filter_map(|value| value.value_resource_id);
+    Ok(ValueSight::load(api.pool(), api.actor(), linked).await?)
+}
+
 /// What a run decides for one item, from its before-image alone.
 struct Rules<'r, 'a> {
     api: &'r Api<'a>,
     edit: &'r BulkEdit,
     values: Option<&'r ValueEdits<ValueContent>>,
     required: &'r HashMap<TemplateId, BTreeSet<PropertyId>>,
+    sight: &'r ValueSight<'r>,
 }
 
 impl Rules<'_, '_> {
@@ -381,22 +411,15 @@ impl Rules<'_, '_> {
             return Verdict::Refuse(FailReason::Denied);
         }
         let after = self.edit.apply(&before);
-        let held: Vec<ValueContent> = image
-            .values
-            .iter()
-            .map(|value| value.content.clone())
-            .collect();
-        let values = self
-            .values
-            .map(|values| values.plan(&held))
-            .unwrap_or_default();
-        if after == before && values.is_empty() {
+        let held = image.values.iter().map(|value| value.content.clone());
+        let planned = Planned::new(self.values, self.sight, image.owner, held.collect());
+        if after == before && planned.writes.is_empty() {
             return Verdict::Unchanged;
         }
         let fields = |values: &[ValueContent]| -> BTreeSet<PropertyId> {
             values.iter().map(|value| value.property_id).collect()
         };
-        let (had, has) = (fields(&held), fields(&values.applied(&held)));
+        let (had, has) = (fields(&planned.before), fields(&planned.after));
         let required = after
             .template
             .and_then(|template| self.required.get(&template))
@@ -413,7 +436,7 @@ impl Rules<'_, '_> {
         }
         Verdict::Write(Written {
             fields: after,
-            values,
+            values: planned.writes,
         })
     }
 }

@@ -445,7 +445,9 @@ its annotation goes on with it. An annotation keeps its owner, class, template,
 thumbnail and visibility unless the body names them. The body stands for the
 values its caller reads; any other value of the resource, and an item's primary
 media, stay as they were, in their place. A caller with `view-all` reads every
-value, so what they leave out is deleted.
+value, so what they leave out is deleted. A bulk change follows the same rule
+(`src/bulk/values.rs`); `src/read/value_sight.rs` says which values a person
+reads.
 
 Every reference a body names is resolved before the first write, so a failure
 leaves the stored row untouched. The references are a value object's
