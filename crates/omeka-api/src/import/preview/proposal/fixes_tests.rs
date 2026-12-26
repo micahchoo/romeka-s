@@ -4,10 +4,12 @@
 
 #![allow(clippy::expect_used)]
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use serde_json::{Value as Json, json};
 
+use super::fixes::{folded, near};
 use super::{Evidence, Fix, FoundList, NodeEvidence, Proposal, SeriesNode, propose};
 use crate::import::decisions::{FileRef, RowKey, RowRef};
 use crate::import::derive::tests::support;
@@ -701,4 +703,100 @@ fn a_typo_and_a_split_need_two_corrections() {
     );
     let kinds: Vec<&str> = offers(&scenario).iter().map(|(kind, _)| *kind).collect();
     assert_eq!(kinds, ["oneItem", "rowIs"]);
+}
+
+/// The least edits that make one name the other: a character changed, added
+/// or removed, or two neighbours swapped. The table is the textbook's, and
+/// what [`near`] answers without one.
+fn edits_apart(a: &[char], b: &[char]) -> usize {
+    let mut cost = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            cost[i][j] = if i == 0 || j == 0 {
+                i.max(j)
+            } else {
+                let changed = usize::from(a[i - 1] != b[j - 1]);
+                let swapped = i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1];
+                let by_swap = if swapped {
+                    cost[i - 2][j - 2] + 1
+                } else {
+                    usize::MAX
+                };
+                (cost[i - 1][j] + 1)
+                    .min(cost[i][j - 1] + 1)
+                    .min(cost[i - 1][j - 1] + changed)
+                    .min(by_swap)
+            };
+        }
+    }
+    cost[a.len()][b.len()]
+}
+
+#[test]
+fn names_are_near_when_one_edit_makes_one_the_other() {
+    let mut names = vec![Vec::new()];
+    let mut longest = names.clone();
+    for _ in 0..4 {
+        longest = longest
+            .iter()
+            .flat_map(|name: &Vec<char>| {
+                ['a', 'b', 'c'].map(|letter| [name.as_slice(), &[letter]].concat())
+            })
+            .collect();
+        names.extend(longest.clone());
+    }
+    assert_eq!(
+        names.len(),
+        1 + 3 + 9 + 27 + 81,
+        "every name of up to 4 letters"
+    );
+    for a in &names {
+        for b in &names {
+            assert_eq!(near(a, b), edits_apart(a, b) <= 1, "{a:?} and {b:?}");
+        }
+    }
+}
+
+#[test]
+fn names_are_near_whatever_their_case_and_script() {
+    let near = |a: &str, b: &str| near(&folded(a), &folded(b));
+    assert!(near("GMT_AF_022.JPG", "gmt_af_022a.jpg"));
+    assert!(near("\u{0915}\u{093f}-12", "\u{0915}\u{093f}-21"));
+    assert!(
+        near("\u{0915}\u{093f}-12", "\u{0915}-12"),
+        "a vowel sign is one character"
+    );
+    assert!(
+        near("e\u{0301}cole", "ecole"),
+        "and so is an accent of its own"
+    );
+    assert!(near("AF_01", "AF_001"));
+    assert!(!near("AF_1", "AF_001"));
+    assert!(!near("AF_12_3", "AF_21_4"));
+}
+
+/// A letter that counts how often it is compared.
+struct Counted<'c>(char, &'c Cell<usize>);
+
+impl PartialEq for Counted<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() + 1);
+        self.0 == other.0
+    }
+}
+
+#[test]
+fn two_names_are_compared_in_one_pass_from_each_end() {
+    let compared = |a: &str, b: &str| {
+        let count = Cell::new(0);
+        let counted = |name: &str| -> Vec<Counted<'_>> {
+            name.chars().map(|letter| Counted(letter, &count)).collect()
+        };
+        near(&counted(a), &counted(b));
+        count.get()
+    };
+    assert_eq!(compared("OBJ_000123.tif", "ITEM-000456.jpg"), 2);
+    let (name, other) = ("OBJ_000123.tif", "ITEM-000123.tif");
+    assert!(compared(name, other) <= name.len() + 2);
+    assert!(compared(name, name) <= name.len());
 }
