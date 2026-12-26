@@ -10,7 +10,7 @@ mod import_writes_db;
 use import_db::on_both;
 use import_writes_db::world;
 use omeka_db::ids::{ItemId, SiteId};
-use omeka_db::repos::{ItemHistoryRepo, ItemRepo, ItemSiteRepo};
+use omeka_db::repos::{ItemHistoryRepo, ItemRepo, ItemSetRepo, ItemSiteRepo, SiteRepo};
 use omeka_db::rows::{FieldChange, HistorySource, HistoryStamp, NewItem};
 
 const EDIT: HistoryStamp = HistoryStamp {
@@ -136,6 +136,40 @@ on_both!(a_change_moves_modified_of_the_items_it_changed, |pool| {
         assert_eq!(modified != "2001-01-01 00:00:00", moved, "{item}");
     }
 });
+
+// It reads the same date of an item set, which changes when a site shows, drops or moves it.
+on_both!(
+    new_item_sets_of_a_site_move_modified_of_those_that_changed,
+    |pool| {
+        let w = world!(pool);
+        let [first, second] = w.sets;
+        let sites = SiteRepo::<Db>::new(pool);
+        let old = "UPDATE resource SET modified = '2001-01-01 00:00:00' WHERE id > ?";
+        for (wanted, moved) in [
+            (vec![first, second], vec![first, second]),
+            (vec![first, second], vec![]),
+            (vec![second, first], vec![first, second]),
+            (vec![second], vec![first]),
+            (vec![first, second, first], vec![first, second]),
+        ] {
+            import_db::exec_id!(pool, old, 0);
+            sites.replace_item_sets(w.sites[0], &wanted).await.unwrap();
+            let mut dated = Vec::new();
+            for set in w.sets {
+                let row = ItemSetRepo::<Db>::new(pool).get(set).await.unwrap();
+                let modified = row.unwrap().resource.modified.unwrap().to_string();
+                if modified != "2001-01-01 00:00:00" {
+                    dated.push(set);
+                }
+            }
+            assert_eq!(dated, moved, "{wanted:?}");
+            let shown = sites.list_item_sets(w.sites[0]).await.unwrap();
+            let shown: Vec<_> = shown.iter().map(|row| row.item_set_id).collect();
+            let last = wanted.len().min(2);
+            assert_eq!(shown, wanted[wanted.len() - last..], "{wanted:?}");
+        }
+    }
+);
 
 /// MySQL and MariaDB answer every plain read of a transaction as of its first one, and end one of
 /// two writes that wait for each other. SQLite has one writer at a time.

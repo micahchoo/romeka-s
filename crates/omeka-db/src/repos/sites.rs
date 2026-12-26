@@ -7,16 +7,20 @@
 //!
 //! Filters mirror `SiteAdapter::buildQuery`: `owner_id`, `slug`, `exclude_id`, `assign_new_items`.
 
+use std::collections::{BTreeSet, HashMap};
+
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::page_versions::{Snapshot, insert_created_version};
+use super::resources::touch_modified;
+use super::run_again::Runs;
 use super::settings::SiteSettingRepo;
 use super::{
     Paging, Statement, bind_id, bind_opt_id, fetch_rows, insert_id, json_text, push_paging,
 };
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{BlockId, ItemId, ItemSetId, PageId, SiteId, UserId};
+use crate::ids::{BlockId, ItemId, ItemSetId, PageId, ResourceId, SiteId, UserId};
 use crate::rows::{
     NewSite, NewSiteBlock, NewSitePage, NewWholeSite, SiteBlockRow, SitePageRow, SiteRow,
 };
@@ -109,6 +113,9 @@ where
         for (user, role) in &new.permissions {
             Self::upsert_permission(&mut tx, site.id, *user, role).await?;
         }
+        // Each set joins the new site, which changes the set, as in `replace_item_sets`.
+        let joined: Vec<ResourceId> = new.item_sets.iter().map(|set| set.as_resource()).collect();
+        touch_modified::<DB>(&mut tx, &joined).await?;
         for (position, item_set) in (1_i64..).zip(&new.item_sets) {
             Self::upsert_item_set(&mut tx, site.id, *item_set, Some(position)).await?;
         }
@@ -475,6 +482,73 @@ where
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
+    }
+
+    /// Give a site these item sets, in this order, and no others. Each set that joined, left or
+    /// moved gets a new `modified` in the same transaction: import undo keeps a set whose `modified`
+    /// moved after the import wrote it.
+    pub async fn replace_item_sets(
+        &self,
+        site_id: SiteId,
+        wanted: &[ItemSetId],
+    ) -> Result<(), DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.replace_item_sets_once(site_id, wanted).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn replace_item_sets_once(
+        &self,
+        site_id: SiteId,
+        wanted: &[ItemSetId],
+    ) -> Result<(), DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let lock = format!("SELECT id FROM site WHERE id = ?{}", DB::for_update());
+        sqlx::query(&lock)
+            .bind(bind_id(site_id))
+            .fetch_optional(&mut *tx)
+            .await?;
+        let mut before = HashMap::new();
+        for row in sqlx::query("SELECT * FROM site_item_set WHERE site_id = ?")
+            .bind(bind_id(site_id))
+            .fetch_all(&mut *tx)
+            .await?
+        {
+            let row = crate::rows::SiteItemSetRow::from_db_row::<DB>(&row)?;
+            before.insert(row.item_set_id, row.position);
+        }
+        // A set named twice has the place of its last mention.
+        let after: HashMap<ItemSetId, Option<i64>> =
+            wanted.iter().copied().zip((1..).map(Some)).collect();
+        let changed: BTreeSet<ItemSetId> = before
+            .keys()
+            .chain(after.keys())
+            .copied()
+            .filter(|set| before.get(set) != after.get(set))
+            .collect();
+        // First, as a save of a set locks its record before its own row.
+        let records: Vec<ResourceId> = changed.iter().map(|set| set.as_resource()).collect();
+        touch_modified::<DB>(&mut tx, &records).await?;
+        for set in &changed {
+            match after.get(set) {
+                Some(position) => {
+                    Self::upsert_item_set(&mut tx, site_id, *set, *position).await?;
+                }
+                None => {
+                    sqlx::query("DELETE FROM site_item_set WHERE site_id = ? AND item_set_id = ?")
+                        .bind(bind_id(site_id))
+                        .bind(bind_id(*set))
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// The site's item sets, ordered as upstream orders them (`@OrderBy({"position" = "ASC"})`).
