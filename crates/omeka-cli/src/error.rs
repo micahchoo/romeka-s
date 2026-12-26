@@ -23,6 +23,10 @@ pub enum CliError {
     /// A malformed input file, reported with the 1-based line it broke on.
     #[error("line {line}: {message}")]
     Parse { line: usize, message: String },
+    /// A restore that refused the archive or the target, and changed neither the
+    /// database nor the store.
+    #[error(transparent)]
+    Untouched(Box<CliError>),
     /// A command-level failure described in plain words.
     #[error("{0}")]
     Message(String),

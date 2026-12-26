@@ -20,7 +20,7 @@ use omeka_db::open_file;
 
 use crate::archive::{
     DATABASE_ENTRY, MANIFEST_ENTRY, Manifest, Staging, StoreFileRef, collect_store_files,
-    count_rows, store_checksum, store_relative, verify_store_references,
+    count_rows, missing_files, store_checksum, store_relative,
 };
 use crate::error::CliError;
 use crate::tar::{TarReader, file_digest};
@@ -54,6 +54,9 @@ pub struct RestoreReport {
     pub counts: BTreeMap<String, i64>,
     /// How many store files were written.
     pub store_files: usize,
+    /// Files the media rows name and the archive does not hold, as storage paths.
+    /// An older `backup` could write such an archive while somebody deleted a record.
+    pub missing: Vec<String>,
     /// `Module::VERSION` of the port that wrote the archive.
     pub version: String,
     /// The commit the archive's binary was built from.
@@ -65,8 +68,25 @@ pub struct RestoreReport {
 /// # Errors
 /// A [`CliError`] when the archive is missing, malformed, fails a checksum, or
 /// holds a path that would escape the target; when the target is occupied and
-/// `force` is false; or when a write fails.
+/// `force` is false; or when a write fails. It is [`CliError::Untouched`] until
+/// the first write to the target.
 pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
+    let (staging, manifest) =
+        checked(options).map_err(|error| CliError::Untouched(Box::new(error)))?;
+    install(staging.directory(), options)?;
+    let (counts, missing) = verify_restored(options).await?;
+    staging.retire();
+    Ok(RestoreReport {
+        counts,
+        store_files: manifest.store.files.len(),
+        missing,
+        version: manifest.version,
+        commit: manifest.commit,
+    })
+}
+
+/// Extract the archive beside the target and check every byte of it.
+fn checked(options: &RestoreOptions) -> Result<(Staging, Manifest), CliError> {
     if !options.input.is_file() {
         return Err(CliError::message(format!(
             "no archive at {}",
@@ -83,15 +103,7 @@ pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
     let staging = staging_beside(&options.store)?;
     let manifest = extract(&options.input, staging.directory())?;
     verify(staging.directory(), &manifest)?;
-    install(staging.directory(), options)?;
-    let counts = verify_restored(options).await?;
-    staging.retire();
-    Ok(RestoreReport {
-        counts,
-        store_files: manifest.store.files.len(),
-        version: manifest.version,
-        commit: manifest.commit,
-    })
+    Ok((staging, manifest))
 }
 
 /// A staging directory beside the store root. The restore target need not exist,
@@ -263,14 +275,17 @@ fn install(staging: &Path, options: &RestoreOptions) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Open the restored database and prove the pair is usable: every media row's
-/// file is in the restored store, and the row counts are what the manifest says.
-async fn verify_restored(options: &RestoreOptions) -> Result<BTreeMap<String, i64>, CliError> {
+/// Open the restored database, count its rows and look for the file of every
+/// media row. A missing file is reported and is no failure: all the archive holds
+/// is in place by now, and the script that called must start the server again.
+async fn verify_restored(
+    options: &RestoreOptions,
+) -> Result<(BTreeMap<String, i64>, Vec<String>), CliError> {
     let pool = open_file(&options.database).await?;
-    verify_store_references(&pool, &options.store).await?;
+    let missing = missing_files(&pool, |path| options.store.join(path).is_file()).await?;
     let counts = count_rows(&pool).await?;
     pool.close().await;
-    Ok(counts)
+    Ok((counts, missing.into_keys().collect()))
 }
 
 fn create_parent(path: &Path) -> Result<(), CliError> {
@@ -440,6 +455,7 @@ mod tests {
             error.to_string().contains("does not match its manifest"),
             "got {error}"
         );
+        assert!(matches!(error, CliError::Untouched(_)));
         assert!(!options.database.exists(), "nothing is installed");
         assert!(!options.store.exists());
     }
