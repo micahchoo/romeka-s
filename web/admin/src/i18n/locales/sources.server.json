@@ -255,5 +255,8 @@
  "server.bulkSetUndoDenied": "The person who asked for the undo may not delete this item set, so the undo left it in the trash.",
  "server.bulkSetIdTaken": "Another record now has this item set's id, so the undo left the item set in the trash.",
  "server.bulkSetLinksLeft": "The item set is back, but links to it from items edited since the delete were left out.",
+ "server.bulkLinksAway": "This is back, but links between it and records that are not here now were left out. They come back after an undo that puts those records back.",
+ "server.bulkLinksEdited": "This is back, but some of its links were left out, because it was edited before the records they lead to came back.",
+ "server.bulkLinksFieldGone": "This is back, but links in a field that was deleted since were left out.",
  "server.bulkPurged": "The trash of this change was emptied, so its items cannot come back."
 }

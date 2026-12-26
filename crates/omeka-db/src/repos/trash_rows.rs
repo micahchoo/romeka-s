@@ -10,7 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use chrono::NaiveDateTime;
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
@@ -21,7 +20,7 @@ use crate::backend::Backend;
 use crate::ids::ResourceId;
 use crate::rows::trash::{
     Cell, ITEM_ITEM_SET, ITEM_SITE, MEDIA, POINTERS, RESOURCE, SITE_ITEM_SET, TABLES, Table, VALUE,
-    VALUE_ANNOTATION, int,
+    VALUE_ANNOTATION, int, named,
 };
 use crate::rows::{Emptied, IncomingLink, TrashImage, TrashKind, TrashRow};
 use crate::time;
@@ -70,12 +69,12 @@ where
             }
         };
         let mut values = self.select(&VALUE, "resource_id", &owners).await?;
-        let named: Vec<ResourceId> = values
+        let annotating: Vec<ResourceId> = values
             .iter()
             .filter_map(|row| int(row, "value_annotation_id").map(ResourceId))
             .collect();
         let by: HashSet<ResourceId> = owners.iter().copied().map(ResourceId).collect();
-        let annotations = own_notes::<DB>(self.conn, &by, &named).await?;
+        let annotations = own_notes::<DB>(self.conn, &by, &annotating).await?;
         let annotations: Vec<u64> = annotations.into_iter().map(|id| id.0).collect();
         values.extend(self.select(&VALUE, "resource_id", &annotations).await?);
         let linkable = owners.clone();
@@ -114,12 +113,30 @@ where
             incoming: Vec::new(),
         };
         image.emptied = self.emptied(&image).await?;
-        for value in self.select(&VALUE, "value_resource_id", &linkable).await? {
-            let Some(resource) = int(&value, "resource_id").filter(|id| !owned.contains(id)) else {
+        let mut linking = self.select(&VALUE, "value_resource_id", &linkable).await?;
+        linking.retain(|value| int(value, "resource_id").is_some_and(|id| !owned.contains(&id)));
+        let on: Vec<u64> = named(&linking, "resource_id").into_iter().collect();
+        let about: BTreeMap<u64, u64> = self
+            .select(&VALUE, "value_annotation_id", &on)
+            .await?
+            .iter()
+            .filter_map(|row| Some((int(row, "value_annotation_id")?, int(row, "resource_id")?)))
+            .collect();
+        let holders = on.into_iter().chain(about.values().copied()).collect();
+        let modified = self.modified(&holders).await?;
+        for value in linking {
+            let Some(resource) = int(&value, "resource_id") else {
                 continue;
             };
-            let modified = self.modified(resource).await?.flatten();
-            image.incoming.push(IncomingLink { value, modified });
+            let annotates = about.get(&resource).copied();
+            image.incoming.push(IncomingLink {
+                value,
+                annotates,
+                modified: modified
+                    .get(&annotates.unwrap_or(resource))
+                    .copied()
+                    .flatten(),
+            });
         }
         Ok(Some(image))
     }
@@ -269,20 +286,6 @@ where
         Ok(false)
     }
 
-    /// A resource's `modified`: `None` when no resource has the id, `Some(None)` when it was
-    /// never modified.
-    pub(super) async fn modified(
-        &mut self,
-        resource: u64,
-    ) -> Result<Option<Option<NaiveDateTime>>, DbError> {
-        let row = sqlx::query("SELECT modified FROM resource WHERE id = ?")
-            .bind(bind_id(resource))
-            .fetch_optional(&mut *self.conn)
-            .await?;
-        row.map(|row| DB::opt_datetime(&row, "modified"))
-            .transpose()
-    }
-
     /// The rows of others whose pointer names a record `image` holds. An item's own row naming
     /// its primary media is the snapshot's, not another's.
     async fn emptied(&mut self, image: &TrashImage) -> Result<Vec<Emptied>, DbError> {
@@ -393,11 +396,6 @@ pub(super) fn null_missing(rows: &mut [TrashRow], column: &str, existing: &BTree
             row.insert(column.to_string(), Value::Null);
         }
     }
-}
-
-/// The ids `column` names across `rows`.
-pub(super) fn named(rows: &[TrashRow], column: &str) -> BTreeSet<u64> {
-    rows.iter().filter_map(|row| int(row, column)).collect()
 }
 
 /// The rows per table, as a map an undo edits before it inserts them.

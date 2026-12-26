@@ -5,13 +5,12 @@
 //! ([`TrashImage`]), deletes the rows, and moves the target to `done` with the snapshot in one
 //! transaction, so the record is either in place or in the trash. An undo inserts the rows again
 //! with their ids. It puts back what still has a place: a column that names a row since deleted
-//! (an owner, a class, an item type, a thumbnail) is emptied, a value whose property or linked
-//! resource is gone stays out, a set membership comes back only if the item and the set both
-//! exist, a site membership only if the site does and is one the caller may assign items to,
-//! and a site's row that showed a set only if the site exists. A value of another resource that
-//! linked to the record comes back only when that resource is still there and was not edited
-//! since the delete; the others are reported. When a row holds one of the ids the record needs,
-//! or a media's item is gone, the record stays in the trash (`kept`, with
+//! (an owner, a class, an item type, a thumbnail) is emptied, a value whose property is gone stays
+//! out, a set membership comes back only if the item and the set both exist, a site membership
+//! only if the site does and is one the caller may assign items to, and a site's row that showed a
+//! set only if the site exists. A link between the record and another one, whichever holds it,
+//! comes back when both are there (`trash_links`). When a row holds one of the ids the record
+//! needs, or a media's item is gone, the record stays in the trash (`kept`, with
 //! [`FailReason::IdTaken`] or [`FailReason::ItemGone`]).
 //!
 //! The files are the caller's: this crate names no store. The purge claims the runs whose trash
@@ -28,13 +27,14 @@ use super::bulk_writes::{fail, lock_target, set_state};
 use super::item_history::{images_before, record_each};
 use super::rewrites::{lock_item_set, lock_resources, misses_a_lock};
 use super::run_again::Runs;
-use super::trash_rows::{TrashRows, by_table, named, null_missing};
+use super::trash_links::{LINKS_PER_TURN, holders, index_records, lock_ends};
+use super::trash_rows::{TrashRows, by_table, null_missing};
 use super::{BulkRepo, ImportWrites, bind_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{BulkId, ItemId, ItemSetId, ResourceId, SiteId};
 use crate::rows::TrashKind;
-use crate::rows::trash::{TABLES, VALUE, int};
+use crate::rows::trash::{TABLES, int, named};
 use crate::rows::{BulkPhase, FailReason, HistoryStamp, TargetState, TrashImage, TrashRow};
 use crate::time;
 
@@ -53,7 +53,8 @@ pub enum Trashed {
 pub enum Untrashed {
     /// The target was neither done nor kept, or the run is no longer undoing.
     Settled,
-    /// Back in place. `links_left` names the resources whose links to it stayed out.
+    /// Back in place. `links_left` names the resources whose links to it stayed out, of those that
+    /// its own transaction looked at.
     Restored {
         image: Box<TrashImage>,
         links_left: Vec<u64>,
@@ -208,7 +209,8 @@ where
     /// Put one done or kept target of a delete back in place. `sites` are the sites an item may
     /// be put back in: those the caller may assign items to. Under `stamp`, a restored item's
     /// history gains one entry from nothing to the item as it came back, and each other item the
-    /// undo changes (a member of a set, an item whose link came back) one entry too.
+    /// undo changes (a member of a set, an item whose link came back) one entry too. When very
+    /// many records link to it, the links after the first ones follow in transactions of their own.
     pub async fn untrash_target(
         &self,
         id: BulkId,
@@ -220,7 +222,14 @@ where
         loop {
             match self.untrash_once(id, item, sites, stamp).await {
                 Err(error) => runs.again(error).await?,
-                done => return done,
+                Ok(back) => {
+                    if let Untrashed::Restored { image, .. } = &back
+                        && image.incoming.len() > LINKS_PER_TURN
+                    {
+                        self.put_links_back(id, (id, item), stamp).await?;
+                    }
+                    return Ok(back);
+                }
             }
         }
     }
@@ -254,16 +263,23 @@ where
             return Ok(Untrashed::Purged);
         };
         let image = TrashImage::from_json(&image)?;
-        lock_resources::<DB>(&mut tx, image.others_touched().iter()).await?;
+        let links = image.links()?;
+        let own = links.iter().take_while(|link| !link.incoming).count();
+        let (now, later) = links.split_at(links.len().min(own + LINKS_PER_TURN));
+        let members = image.members();
+        lock_ends::<DB>(&mut tx, now, &members).await?;
         let mut rows = TrashRows::<DB> { conn: &mut *tx };
         if let Some(reason) = blocked(&mut rows, &image).await? {
             keep(&mut tx, id, item, reason).await?;
             tx.commit().await?;
             return Ok(Untrashed::Kept);
         }
-        let before = images_before::<DB>(&mut *rows.conn, &image.others_touched()).await?;
+        let mut touched = members;
+        touched.extend(holders(&now[own..]));
+        let before = images_before::<DB>(&mut *rows.conn, &touched).await?;
         put_back(&mut rows, &image, sites).await?;
-        let links_left = relink(&mut rows, &image).await?;
+        let weighed = rows.weigh(now).await?;
+        rows.put_links(&weighed.ready).await?;
         if image.kind == TrashKind::Item {
             ImportWrites::<DB> {
                 conn: &mut *rows.conn,
@@ -272,18 +288,30 @@ where
             .await?;
         }
         record_each::<DB>(&mut *rows.conn, &before, stamp).await?;
+        let mut linking = weighed.ready.clone();
+        linking.retain(|link| link.incoming);
+        index_records(&mut ImportWrites::<DB>::new(&mut tx), &holders(&linking)).await?;
         set_state(&mut tx, id, item, TargetState::Restored).await?;
-        if !links_left.is_empty() {
+        let note = if later.is_empty() {
+            weighed.note()
+        } else {
+            // `put_links_back` puts them in turns of their own, and reads this note to find them.
+            Some(FailReason::LinksAway)
+        };
+        if let Some(note) = note {
             sqlx::query(
                 "UPDATE romeka_bulk_target SET error = ? WHERE bulk_id = ? AND item_id = ?",
             )
-            .bind(FailReason::LinksLeft.as_str())
+            .bind(note.as_str())
             .bind(bind_id(id))
             .bind(bind_id(item))
             .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
+        let left = weighed.left.iter().filter(|(link, _)| link.incoming);
+        let links_left: BTreeSet<u64> = left.map(|(link, _)| link.on).collect();
+        let links_left = links_left.into_iter().collect();
         Ok(Untrashed::Restored {
             image: Box::new(image),
             links_left,
@@ -509,9 +537,9 @@ where
     Ok(())
 }
 
-/// The snapshot's rows as an undo inserts them: each reference to a row since deleted emptied,
-/// each row that cannot stand without one left out, and an item's primary media emptied until
-/// its media are in.
+/// The snapshot's rows as an undo inserts them, but for the links to records outside it: each
+/// reference to a row since deleted emptied, each row that cannot stand without one left out, and
+/// an item's primary media emptied until its media are in.
 async fn fitted<DB: Backend>(
     rows: &mut TrashRows<'_, DB>,
     image: &TrashImage,
@@ -556,15 +584,9 @@ where
     let properties = rows
         .existing("property", "id", &named(&values, "property_id"))
         .await?;
-    let outside: BTreeSet<u64> = named(&values, "value_resource_id")
-        .difference(&own)
-        .copied()
-        .collect();
-    let linked = rows.existing("resource", "id", &outside).await?;
     values.retain(|row| {
         int(row, "property_id").is_some_and(|id| properties.contains(&id))
-            && int(row, "value_resource_id")
-                .is_none_or(|id| own.contains(&id) || linked.contains(&id))
+            && int(row, "value_resource_id").is_none_or(|id| own.contains(&id))
     });
     let mut members = rows
         .existing("item", "id", &named(&sets, "item_id"))
@@ -603,58 +625,6 @@ where
     ];
     ready.extend(tables);
     Ok(ready)
-}
-
-/// Insert the values of other resources that linked to the record, where the resource is there
-/// and unedited since the delete. Answers the resources whose links stayed out.
-async fn relink<DB: Backend>(
-    rows: &mut TrashRows<'_, DB>,
-    image: &TrashImage,
-) -> Result<Vec<u64>, DbError>
-where
-    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    DB::Arguments: IntoArguments<DB>,
-    usize: ColumnIndex<DB::Row>,
-    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
-    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
-    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
-    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
-    for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
-    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
-{
-    let mut left = BTreeSet::new();
-    for link in &image.incoming {
-        let Some(resource) = link.resource().map(|id| id.0) else {
-            continue;
-        };
-        let unedited = rows.modified(resource).await? == Some(link.modified);
-        let property = named(std::slice::from_ref(&link.value), "property_id");
-        let id = named(std::slice::from_ref(&link.value), "id");
-        let fits = unedited
-            && !rows.existing("property", "id", &property).await?.is_empty()
-            && rows.existing("value", "id", &id).await?.is_empty();
-        if !fits {
-            left.insert(resource);
-            continue;
-        }
-        let mut value = link.value.clone();
-        if let Some(annotation) = int(&value, "value_annotation_id") {
-            let one = BTreeSet::from([annotation]);
-            let free = !rows
-                .existing("value_annotation", "id", &one)
-                .await?
-                .is_empty()
-                && rows
-                    .existing("value", "value_annotation_id", &one)
-                    .await?
-                    .is_empty();
-            if !free {
-                value.insert("value_annotation_id".to_string(), Value::Null);
-            }
-        }
-        rows.insert(&VALUE, &value).await?;
-    }
-    Ok(left.into_iter().collect())
 }
 
 /// Leave the target in the trash, for `reason`.

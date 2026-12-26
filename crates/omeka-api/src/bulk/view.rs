@@ -102,6 +102,9 @@ fn reason_text(reason: FailReason, kind: TrashKind) -> &'static str {
         (_, FailReason::DeleteDenied) => messages::BULK_ITEM_DELETE_DENIED,
         (_, FailReason::IdTaken) => messages::BULK_ITEM_ID_TAKEN,
         (_, FailReason::LinksLeft) => messages::BULK_ITEM_LINKS_LEFT,
+        (_, FailReason::LinksAway) => messages::BULK_LINKS_AWAY,
+        (_, FailReason::LinksEdited) => messages::BULK_LINKS_EDITED,
+        (_, FailReason::LinksFieldGone) => messages::BULK_LINKS_FIELD_GONE,
     }
 }
 

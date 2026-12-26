@@ -141,6 +141,9 @@ export const FAIL_REASONS = [
   'deleteDenied',
   'idTaken',
   'linksLeft',
+  'linksAway',
+  'linksEdited',
+  'linksFieldGone',
   'itemGone',
 ] as const;
 export type FailReason = (typeof FAIL_REASONS)[number];

@@ -12,11 +12,11 @@
 //! resources that linked to it (the delete removes them).
 //!
 //! The JSON form is `{"kind": "trash", "of": "item", "tables": {table: [row]}, "emptied": [...],
-//! "incoming": [...]}`; a row is an object of column to value. A snapshot written before media
+//! "incoming": [{"value", "modified", "annotates"?}]}`; a row is an object of column to value. A snapshot written before media
 //! and sets could be trashed has no `of` (it is an item's) and lists its emptied page block
 //! attachments as `"attachments": [{"id", "item", "media"}]`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
@@ -297,11 +297,16 @@ pub struct Emptied {
     pub target: u64,
 }
 
-/// A value on another resource that linked to the item or one of its media, and that resource's
-/// `modified` when the delete removed the value: a later `modified` means it was edited since.
+/// A value on another resource that linked to the item or one of its media, and the `modified` of
+/// the resource that holds it when the delete removed the value: a later `modified` means it was
+/// edited since.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncomingLink {
     pub value: TrashRow,
+    /// The resource whose value carries the annotation this value is on; `None` for a value that
+    /// is on no annotation, and in a snapshot written before this was kept. An edit of that
+    /// resource is what changes the annotation, which has no `modified` of its own.
+    pub annotates: Option<u64>,
     pub modified: Option<NaiveDateTime>,
 }
 
@@ -310,6 +315,49 @@ impl IncomingLink {
     #[must_use]
     pub fn resource(&self) -> Option<ResourceId> {
         int(&self.value, "resource_id").map(ResourceId)
+    }
+
+    /// The resource whose edits change the value.
+    fn holder(&self) -> Option<u64> {
+        self.annotates.or(self.resource().map(|id| id.0))
+    }
+}
+
+/// A value that links a record of a snapshot with one outside it, either way.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TrashLink<'i> {
+    pub(crate) value: &'i TrashRow,
+    pub(crate) id: u64,
+    pub(crate) property: u64,
+    /// The resource the value is on, and the one it names.
+    pub(crate) on: u64,
+    pub(crate) to: u64,
+    /// The resource whose edits change the value: `on`, or the record an annotation is about.
+    pub(crate) holder: u64,
+    /// The holder's `modified` at the delete.
+    pub(crate) modified: Option<NaiveDateTime>,
+    /// Whether another record holds it, and not the snapshot's.
+    pub(crate) incoming: bool,
+}
+
+impl<'i> TrashLink<'i> {
+    /// `None` for a row that is no link.
+    fn new(
+        value: &'i TrashRow,
+        holder: u64,
+        modified: Option<NaiveDateTime>,
+        incoming: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            value,
+            id: int(value, "id")?,
+            property: int(value, "property_id")?,
+            on: int(value, "resource_id")?,
+            to: int(value, "value_resource_id")?,
+            holder,
+            modified,
+            incoming,
+        })
     }
 }
 
@@ -338,6 +386,18 @@ pub struct TrashImage {
 /// An integer cell, `None` when it is null or absent.
 pub(crate) fn int(row: &TrashRow, column: &str) -> Option<u64> {
     row.get(column).and_then(Value::as_u64)
+}
+
+/// The ids `column` names across `rows`.
+pub(crate) fn named(rows: &[TrashRow], column: &str) -> BTreeSet<u64> {
+    rows.iter().filter_map(|row| int(row, column)).collect()
+}
+
+/// A time cell, `None` when it is null or absent.
+fn stored_time(cell: Option<&Value>) -> Result<Option<NaiveDateTime>, DbError> {
+    cell.and_then(Value::as_str)
+        .map(|stored| time::parse(stored).map_err(|reason| bad(&reason)))
+        .transpose()
 }
 
 fn text(row: &TrashRow, column: &str) -> Option<String> {
@@ -421,12 +481,54 @@ impl TrashImage {
         let linking = self
             .incoming
             .iter()
-            .filter_map(|link| int(&link.value, "resource_id"));
+            .flat_map(|link| [link.resource().map(|id| id.0), link.annotates])
+            .flatten();
         let touched: BTreeSet<u64> = members
             .chain(linking)
             .filter(|id| !own.contains(id))
             .collect();
         touched.into_iter().map(ResourceId).collect()
+    }
+
+    /// The members of a trashed set: the items outside the snapshot whose memberships it holds.
+    pub(crate) fn members(&self) -> Vec<ResourceId> {
+        let own = self.resources();
+        let members: BTreeSet<u64> = named(self.rows(ITEM_ITEM_SET.name), "item_id");
+        members.difference(&own).copied().map(ResourceId).collect()
+    }
+
+    /// Every link between the snapshot's records and others: first those on its own records, then
+    /// those on the others.
+    pub(crate) fn links(&self) -> Result<Vec<TrashLink<'_>>, DbError> {
+        let own = self.resources();
+        let values = self.rows(VALUE.name);
+        let mut modified = BTreeMap::new();
+        for row in self.rows(RESOURCE.name) {
+            if let Some(id) = int(row, "id") {
+                modified.insert(id, stored_time(row.get("modified"))?);
+            }
+        }
+        let about: BTreeMap<u64, u64> = values
+            .iter()
+            .filter_map(|row| Some((int(row, "value_annotation_id")?, int(row, "resource_id")?)))
+            .collect();
+        let mut links = Vec::new();
+        for value in values {
+            let Some(on) = int(value, "resource_id") else {
+                continue;
+            };
+            let holder = about.get(&on).copied().unwrap_or(on);
+            let at = modified.get(&holder).copied().flatten();
+            links.extend(
+                TrashLink::new(value, holder, at, false).filter(|link| !own.contains(&link.to)),
+            );
+        }
+        links.extend(
+            self.incoming.iter().filter_map(|link| {
+                TrashLink::new(&link.value, link.holder()?, link.modified, true)
+            }),
+        );
+        Ok(links)
     }
 
     /// The item a media snapshot's media belongs to; `None` for the other kinds.
@@ -505,9 +607,15 @@ impl TrashImage {
                 "table": emptied.pointer.table, "column": emptied.pointer.column,
                 "row": emptied.row, "target": emptied.target,
             })).collect::<Vec<_>>(),
-            "incoming": self.incoming.iter().map(|link| json!({
-                "value": link.value, "modified": link.modified.map(time::format),
-            })).collect::<Vec<_>>(),
+            "incoming": self.incoming.iter().map(|link| {
+                let mut stored = json!({
+                    "value": link.value, "modified": link.modified.map(time::format),
+                });
+                if let Some(holder) = link.annotates {
+                    stored["annotates"] = holder.into();
+                }
+                stored
+            }).collect::<Vec<_>>(),
         })
     }
 
@@ -584,11 +692,11 @@ impl TrashImage {
                     .and_then(Value::as_object)
                     .cloned()
                     .ok_or_else(|| bad("an incoming value"))?;
-                let modified = match link.get("modified").and_then(Value::as_str) {
-                    Some(stored) => Some(time::parse(stored).map_err(|reason| bad(&reason))?),
-                    None => None,
-                };
-                Ok(IncomingLink { value, modified })
+                Ok(IncomingLink {
+                    value,
+                    annotates: id(link, "annotates"),
+                    modified: stored_time(link.get("modified"))?,
+                })
             })
             .collect::<Result<_, DbError>>()?;
         Ok(Self {
@@ -642,6 +750,7 @@ mod tests {
             }],
             incoming: vec![IncomingLink {
                 value,
+                annotates: Some(4),
                 modified: Some(time::parse("2026-10-24 10:00:00").unwrap()),
             }],
         };

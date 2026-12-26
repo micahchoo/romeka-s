@@ -62,6 +62,7 @@ stored_names!(
     ///              running -> stopping -> stopped
     /// stopped | failed -> running                       (a new Run click goes on)
     /// done | stopped | failed | partly_undone -> undoing -> undone | partly_undone
+    /// undone -> undoing                                 (a delete: links that still wait)
     ///              undoing -> undo_stopping -> partly_undone
     /// ```
     BulkStatus, "status", {
@@ -87,12 +88,15 @@ impl BulkStatus {
         matches!(self, Self::Previewed | Self::Stopped | Self::Failed)
     }
 
-    /// Whether Undo may start from here: a run that wrote, or an undo that left items changed.
-    pub fn may_undo(self) -> bool {
-        matches!(
-            self,
-            Self::Done | Self::Stopped | Self::Failed | Self::PartlyUndone
-        )
+    /// Whether Undo of a run of `kind` may start from here: a run that wrote, or an undo that left
+    /// items changed. An undone delete too: its records are back, and links of theirs may still
+    /// wait for a record that came back later.
+    pub fn may_undo(self, kind: BulkKind) -> bool {
+        match self {
+            Self::Done | Self::Stopped | Self::Failed | Self::PartlyUndone => true,
+            Self::Undone => kind == BulkKind::Delete,
+            _ => false,
+        }
     }
 
     /// The states a job works in.
@@ -236,6 +240,14 @@ stored_names!(
         /// Put back, but values on other resources edited since the delete did not link to it
         /// again. The target is `restored` and holds this as a note.
         LinksLeft => "linksLeft",
+        /// Put back, but a record it links to, or that links to it, is not there. The one note on a
+        /// `restored` target that an undo reads: it puts those links back once both ends are there.
+        LinksAway => "linksAway",
+        /// Put back without links of its own whose other end was not there, and edited before that
+        /// end came back. A note on a `restored` target.
+        LinksEdited => "linksEdited",
+        /// Put back, but the property of some of its links is gone. A note on a `restored` target.
+        LinksFieldGone => "linksFieldGone",
         /// The item a trashed media belongs to is gone, so the media stays in the trash.
         ItemGone => "itemGone",
     }

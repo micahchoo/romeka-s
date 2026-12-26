@@ -327,5 +327,10 @@ export const esServer: ServerCatalogue = {
     'Otro registro tiene ahora el identificador de este conjunto de elementos, así que deshacer lo dejó en la papelera.',
   'server.bulkSetLinksLeft':
     'El conjunto de elementos ha vuelto, pero no volvieron los enlaces a él desde elementos editados después de eliminarlo.',
+  'server.bulkLinksAway':
+    'Ha vuelto, pero no volvieron los enlaces entre él y registros que ahora no están. Volverán después de un deshacer que recupere esos registros.',
+  'server.bulkLinksEdited':
+    'Ha vuelto, pero sin algunos de sus enlaces, porque se editó antes de que volvieran los registros a los que llevan.',
+  'server.bulkLinksFieldGone': 'Ha vuelto, pero sin los enlaces de un campo que se eliminó después.',
   'server.bulkPurged': 'La papelera de este cambio se vació, así que sus elementos no pueden volver.',
 };

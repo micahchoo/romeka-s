@@ -62,6 +62,7 @@ mod settings;
 mod sites;
 mod templates;
 mod terms;
+mod trash_links;
 mod trash_names;
 mod trash_rows;
 mod user_uploads;

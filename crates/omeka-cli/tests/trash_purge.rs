@@ -459,12 +459,13 @@ async fn a_bucket_moves_the_files_of_a_record_side_by_side_and_brings_them_back(
         [0, 1].map(|n| format!("trash/original/scan{n}.png"))
     );
 
-    let stuck = "original/scan1.png";
+    // An undo starts at the last record.
+    let stuck = "original/scan0.png";
     bucket.refuse(Some(("Copy", stuck)));
     assert_eq!(undo(&site, id, false).await["status"], "partly_undone");
     assert_eq!(
         bucket.keys(),
-        ["original/scan0.png", "trash/original/scan1.png"],
+        ["original/scan1.png", "trash/original/scan0.png"],
         "a file that cannot move stays where it is"
     );
     bucket.refuse(None);

@@ -409,3 +409,99 @@ async fn an_undone_delete_of_a_set_brings_back_the_item_a_save_put_in_it() {
     assert_eq!(members, [item.0 as i64]);
     db.cleanup().await;
 }
+
+/// What the target of `item` says of it.
+async fn note(pool: &MySqlPool, item: ItemId) -> Option<String> {
+    let sql = "SELECT error FROM romeka_bulk_target WHERE item_id = ?";
+    let note = sqlx::query_scalar::<Db, Option<String>>(sql).bind(item.0);
+    note.fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undone_delete_that_waited_for_the_delete_of_a_linked_record_leaves_the_link_out() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let (item, linked) = (new_item(&db.pool).await, new_item(&db.pool).await);
+    let values = ValueRepo::<Db>::new(&db.pool);
+    let link = [link_to(linked, w.title)];
+    let stored = values.replace_all(item.as_resource(), &link).await;
+    stored.unwrap();
+    let (run, stamp) = run_of(&db.pool, BulkKind::Delete, item).await;
+    let bulk = BulkRepo::<Db>::new(&db.pool);
+    let deleted = bulk
+        .trash_target(run, TrashKind::Item, item, &stamp, |_| None)
+        .await;
+    assert!(matches!(deleted.unwrap(), Trashed::Trashed(_)));
+
+    undo(&db.pool, run).await;
+    let mut other = db.pool.begin().await.unwrap();
+    let delete = sqlx::query("DELETE FROM resource WHERE id = ?").bind(linked.0);
+    delete.execute(&mut *other).await.unwrap();
+    let pool = db.pool.clone();
+    let back = tokio::spawn(async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.untrash_target(run, item, &BTreeSet::new(), &stamp)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!back.is_finished(), "the undo did not wait");
+    other.commit().await.unwrap();
+    let back = back.await.unwrap();
+    assert!(matches!(back, Ok(Untrashed::Restored { .. })), "{back:?}");
+    let stored = values.list_for_resource(item.as_resource()).await.unwrap();
+    assert!(stored.is_empty(), "{stored:?}");
+    assert_eq!(note(&db.pool, item).await.as_deref(), Some("linksAway"));
+    db.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_waited_stays_out_when_a_save_of_its_record_ends_first() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let (gone, links) = (new_item(&db.pool).await, new_item(&db.pool).await);
+    let values = ValueRepo::<Db>::new(&db.pool);
+    let link = [link_to(gone, w.title)];
+    let stored = values.replace_all(links.as_resource(), &link).await;
+    stored.unwrap();
+    let bulk = BulkRepo::<Db>::new(&db.pool);
+    let mut runs = Vec::new();
+    for item in [links, gone] {
+        let (run, stamp) = run_of(&db.pool, BulkKind::Delete, item).await;
+        let deleted = bulk
+            .trash_target(run, TrashKind::Item, item, &stamp, |_| None)
+            .await;
+        assert!(matches!(deleted.unwrap(), Trashed::Trashed(_)));
+        undo(&db.pool, run).await;
+        runs.push((run, stamp));
+    }
+    let [(first, _), (second, stamp)] = runs[..] else {
+        unreachable!()
+    };
+    sqlx::query("UPDATE romeka_bulk SET status = 'undoing'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    for (run, item) in [(first, links), (second, gone)] {
+        let back = bulk
+            .untrash_target(run, item, &BTreeSet::new(), &stamp)
+            .await;
+        assert!(matches!(back.unwrap(), Untrashed::Restored { .. }));
+    }
+    assert_eq!(note(&db.pool, links).await.as_deref(), Some("linksAway"));
+
+    let pool = db.pool.clone();
+    let put = after_a_save(&db.pool, links, w.title, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.put_links_back(second, (first, links), &stamp).await
+    });
+    put.await.unwrap();
+    assert_eq!(texts(&db.pool, links).await, ["saved"]);
+    let stored = values.list_for_resource(links.as_resource()).await.unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(note(&db.pool, links).await.as_deref(), Some("linksEdited"));
+    db.cleanup().await;
+}
