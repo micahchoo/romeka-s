@@ -8,10 +8,14 @@
 //! `value.resource_id`), while `item`, `item_set`, `media`, `item_item_set`, `item_site` and
 //! `value.value_resource_id` are deleted by the database's own cascade.
 
+use std::collections::BTreeSet;
+
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::item_history::{images_before, record_each};
 use super::query::push_row_visibility;
+use super::rewrites::{lock_item_set, lock_resources, misses_a_lock};
+use super::run_again::Runs;
 use super::values::insert_value;
 use super::{
     MediaVisibility, Paging, QueryFilter, Statement, bind_id, bind_opt_id, fetch_rows, insert_id,
@@ -606,7 +610,29 @@ where
     /// go with the database cascade. Each item that loses one gains a history entry under
     /// `stamp`, in the same transaction.
     pub async fn delete(&self, id: ItemSetId, stamp: &HistoryStamp) -> Result<bool, DbError> {
+        let mut locked = BTreeSet::from([id.as_resource()]);
+        let mut runs = Runs::default();
+        loop {
+            match self.delete_once(id, &mut locked, stamp).await {
+                Ok(Some(found)) => return Ok(found),
+                Ok(None) => {}
+                Err(error) => runs.again(error).await?,
+            }
+        }
+    }
+
+    /// `None` when the set touches a record that is not in `locked`: nothing is deleted, and
+    /// `locked` now holds it for the next run. Which records to lock is known only after a plain
+    /// read, and the plain reads of the delete must come after the locks.
+    async fn delete_once(
+        &self,
+        id: ItemSetId,
+        locked: &mut BTreeSet<ResourceId>,
+        stamp: &HistoryStamp,
+    ) -> Result<Option<bool>, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        lock_resources::<DB>(&mut tx, locked.iter()).await?;
+        lock_item_set::<DB>(&mut tx, id).await?;
         let touched: Vec<i64> = sqlx::query_scalar(
             "SELECT item_id FROM item_item_set WHERE item_set_id = ?
              UNION SELECT resource_id FROM value WHERE value_resource_id = ?",
@@ -619,6 +645,10 @@ where
             .into_iter()
             .filter_map(|id| u64::try_from(id).ok().map(ResourceId))
             .collect();
+        if misses_a_lock::<DB>(locked, &touched) {
+            tx.rollback().await?;
+            return Ok(None);
+        }
         let before = images_before::<DB>(&mut tx, &touched).await?;
         sqlx::query("DELETE FROM value WHERE resource_id = ?")
             .bind(bind_id(id))
@@ -630,7 +660,7 @@ where
             .await?;
         record_each::<DB>(&mut tx, &before, stamp).await?;
         tx.commit().await?;
-        Ok(DB::rows_affected(&done) > 0)
+        Ok(Some(DB::rows_affected(&done) > 0))
     }
 
     pub async fn list(
