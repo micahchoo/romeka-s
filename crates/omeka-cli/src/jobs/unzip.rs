@@ -8,7 +8,7 @@
 
 use async_trait::async_trait;
 use omeka_api::import::staging::Limits;
-use omeka_api::import::unzip::{UNZIP_JOB, UnzipError, unzip_upload};
+use omeka_api::import::unzip::{Note, UNZIP_JOB, UnzipError, unzip_upload};
 use omeka_api::messages;
 use omeka_db::ids::ImportId;
 use omeka_db::with_db;
@@ -48,12 +48,11 @@ impl Job for ImportUnzip {
         .await)
         {
             Ok(unpacked) => {
-                for note in &unpacked.notes {
-                    context.log(&note.message()).await?;
-                }
-                context
-                    .log(&messages::import_zip_unpacked(unpacked.files))
-                    .await
+                // In one write: each write stores the whole log again, so one per note costs the
+                // square of the notes.
+                let mut lines: Vec<String> = unpacked.notes.iter().map(Note::message).collect();
+                lines.push(messages::import_zip_unpacked(unpacked.files));
+                context.log(&lines.join("\n")).await
             }
             Err(UnzipError::Refused(refusal)) => Err(JobError::Runtime(refusal.message())),
             Err(error) => Err(JobError::Runtime(error.to_string())),

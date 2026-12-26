@@ -36,6 +36,9 @@ semantic versioning.
   `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
 - The question the proxy asks before each stored file (`GET /api/romeka/files/allow`) is logged at `debug` when the
   answer is yes. A refusal, an unknown file and an error stay at `info`.
+- A check of the stored files writes the lines of its log together, at most every five seconds. On a site where many
+  files are missing or have no recorded SHA-256 it ends sooner and writes much less to the disk.
+  The files that an unpacked ZIP leaves out or renames are also written to the log together.
 - The office worker looks each minute for a file the server could not convert, so a Word file or a 16-bit TIFF has its
   copy about a minute after the upload, not up to an hour. `ROMEKA_OFFICE_INTERVAL_SECS` keeps its meaning: the time
   between two full passes, which also retry failed copies. A Portainer stack takes the new `command` of the service.

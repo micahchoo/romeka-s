@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use import_site::{Site, jpeg, site};
 use omeka_api::import::staging::{self, Limits};
+use omeka_api::messages;
 use omeka_db::ids::{ImportId, JobId};
 use omeka_db::repos::{JobRepo, UploadRepo};
 use omeka_db::rows::{ImportStatus, JobRow, NewJob};
@@ -236,4 +237,35 @@ async fn a_zip_bomb_is_refused_by_the_job_and_nothing_stays() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// A write of the log stores all of it again, so a write per note costs the square of the notes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_notes_of_a_zip_reach_the_log_in_one_write() {
+    let site = site().await;
+    let id = staging_draft(&site, r"^(?<identifier>.+)$").await;
+    for sql in [
+        "CREATE TABLE log_write (id INTEGER PRIMARY KEY)",
+        "CREATE TRIGGER count_log_write AFTER UPDATE OF log ON job
+         BEGIN INSERT INTO log_write VALUES (NULL); END",
+    ] {
+        sqlx::query(sql).execute(&site.pool).await.unwrap();
+    }
+    let names: Vec<String> = (0..50).map(|n| format!("../out{n}.txt")).collect();
+    let mut entries: Vec<(&[u8], &[u8])> =
+        names.iter().map(|n| (n.as_bytes(), &b"x"[..])).collect();
+    entries.push((b"in.txt", b"x"));
+
+    let job = upload_zip(&site, id, "batch.zip", &zip_of(&entries)).await;
+
+    assert_eq!(job.status.as_deref(), Some("completed"), "{:?}", job.log);
+    let mut expected: Vec<String> = names.iter().map(messages::import_zip_escapes).collect();
+    expected.push(messages::import_zip_unpacked(1));
+    let log = job.log.unwrap_or_default();
+    assert_eq!(log.lines().collect::<Vec<_>>(), expected);
+    let writes: i64 = sqlx::query_scalar("SELECT count(*) FROM log_write")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap();
+    assert_eq!(writes, 1, "for 51 lines");
 }
