@@ -341,6 +341,69 @@ async fn a_row_the_database_refuses_leaves_no_file() {
     }
 }
 
+/// A step after the media row fails: the row stays, so its file stays with it. The media after it
+/// have no row, and their files go.
+#[tokio::test]
+async fn a_media_row_keeps_its_file_when_a_later_step_fails() {
+    let of_b = "(SELECT source FROM media WHERE id = NEW";
+    for trigger in [
+        format!("value WHEN {of_b}.resource_id) = 'b'"),
+        format!("fulltext_search WHEN NEW.resource = 'media' AND {of_b}.id) = 'b'"),
+    ] {
+        for (route, rows) in [("/api/media", &["b"][..]), ("/api/items", &["a", "b"][..])] {
+            let case = format!("{route}, {trigger}");
+            let dir = tempfile::tempdir().unwrap();
+            let (pool, seed) = seeded_pool().await;
+            sqlx::query(&format!(
+                "CREATE TRIGGER refuse BEFORE INSERT ON {trigger} \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+            let app = router_with_store(pool.clone(), FileStore::new(dir.path(), "/files"));
+            let mut entries = [upload(json!(0)), upload(json!(1)), upload(json!(2))];
+            for entry in &mut entries {
+                entry["dcterms:title"] =
+                    json!([{"property_id": "auto", "type": "literal", "@value": "T"}]);
+            }
+            let data = if route == "/api/media" {
+                entries[1]["o:item"] = json!({"o:id": seed.item.0});
+                entries[1].clone()
+            } else {
+                json!({"o:media": entries})
+            };
+            let parts = [
+                ("file[0]", "a", "a"),
+                ("file[1]", "b", "b"),
+                ("file[2]", "c", "c"),
+            ];
+            let answer = send(app, form(&append_key(route), &data, &parts)).await;
+            assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{case}");
+
+            let media: Vec<(String, String)> = sqlx::query_as(
+                "SELECT source, storage_id || '.' || extension FROM media \
+                 WHERE id > ? AND has_original = 1 ORDER BY source",
+            )
+            .bind(i64::try_from(seed.media.0).unwrap())
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let sources: Vec<&str> = media.iter().map(|(source, _)| source.as_str()).collect();
+            assert_eq!(sources, rows, "{case}: the rows");
+            for (source, name) in &media {
+                let text = std::fs::read_to_string(dir.path().join("original").join(name));
+                assert_eq!(
+                    text.ok().as_ref(),
+                    Some(source),
+                    "{case}: a row without its file"
+                );
+            }
+            assert_eq!(stored(dir.path()), rows, "{case}: files no row names");
+        }
+    }
+}
+
 /// A caller who may not write stores nothing, on either route.
 #[tokio::test]
 async fn a_caller_without_the_right_stores_nothing() {

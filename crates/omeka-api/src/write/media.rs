@@ -149,14 +149,10 @@ pub async fn create(
             .map_err(db_error)?,
         );
     }
-    let stored = prepared.stored.clone();
     let store = api.store().cloned();
     let row = match insert(api, &item, prepared).await {
         Ok(row) => row,
         Err(error) => {
-            if let Some(store) = &store {
-                crate::import::media_in::remove(store.as_ref(), &stored);
-            }
             release_upload(api, claim.as_ref()).await;
             return Err(error);
         }
@@ -428,8 +424,8 @@ fn ingester_name(payload: &Payload) -> Result<String, ApiError> {
     Ok(ingester)
 }
 
-/// Write the prepared media of a new item. When one fails, the files of that one and of those
-/// after it are removed, as [`create`] does for one media.
+/// Write the prepared media of a new item. When one fails, those after it get no row, so their
+/// files are removed. [`insert`] settles the files of the one that failed.
 pub(crate) async fn insert_all(
     api: &Api<'_>,
     item: &ItemRow,
@@ -437,11 +433,7 @@ pub(crate) async fn insert_all(
 ) -> Result<(), ApiError> {
     let mut rest = prepared.into_iter();
     while let Some(media) = rest.next() {
-        let stored = media.stored.clone();
         if let Err(error) = insert(api, item, media).await {
-            if let Some(store) = api.store() {
-                crate::import::media_in::remove(store.as_ref(), &stored);
-            }
             discard(api, rest.as_slice());
             return Err(error);
         }
@@ -450,8 +442,12 @@ pub(crate) async fn insert_all(
 }
 
 /// Write a prepared media under `item`.
+///
+/// Its files are removed only when the database refused the row. Once the row is there, or may be,
+/// it names them: a later step that fails leaves both, and `romeka media sweep` finds a file that
+/// got no row after all.
 async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<MediaRow, ApiError> {
-    let row = with_db!(api.pool(), |db| MediaRepo::new(db)
+    let created = with_db!(api.pool(), |db| MediaRepo::new(db)
         .create(&NewMedia {
             resource: prepared.hydrated.resource,
             item_id: item.id(),
@@ -470,8 +466,18 @@ async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<Med
             lang: prepared.lang,
             alt_text: prepared.alt_text,
         })
-        .await)
-    .map_err(db_error)?;
+        .await);
+    let row = match created {
+        Ok(row) => row,
+        Err(error) => {
+            if error.stored_nothing()
+                && let Some(store) = api.store()
+            {
+                crate::import::media_in::remove(store.as_ref(), &prepared.stored);
+            }
+            return Err(db_error(error));
+        }
+    };
     resource::store_values(
         api,
         row.resource.id,

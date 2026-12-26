@@ -51,9 +51,31 @@ impl DbError {
         matches!(self, Self::Sqlx(sqlx::Error::Database(e)) if e.is_foreign_key_violation())
     }
 
+    /// True where the write is known to have stored nothing: the database answered with a refusal,
+    /// or the statement did not reach it. A connection lost during a commit is not such an answer.
+    pub fn stored_nothing(&self) -> bool {
+        matches!(
+            self,
+            Self::Sqlx(sqlx::Error::Database(_) | sqlx::Error::PoolTimedOut) | Self::Bind { .. }
+        )
+    }
+
     /// True where MySQL or MariaDB ended the transaction because it and another waited for each
     /// other. Nothing of it is stored, so it can run again.
     pub(crate) fn is_deadlock(&self) -> bool {
         matches!(self, Self::Sqlx(sqlx::Error::Database(e)) if e.code().as_deref() == Some("40001"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lost connection may have come after the commit, so its write may be stored.
+    #[test]
+    fn a_lost_connection_does_not_prove_that_nothing_was_stored() {
+        let lost = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(!DbError::from(sqlx::Error::Io(lost)).stored_nothing());
+        assert!(DbError::from(sqlx::Error::PoolTimedOut).stored_nothing());
     }
 }
