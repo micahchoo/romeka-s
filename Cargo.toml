@@ -19,3 +19,9 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+# The dependencies do the heavy work of a test: SQLite, password hashes, picture decoding. They
+# are compiled once and then kept, so a slower first build buys faster tests in each run after it.
+# The debug checks of this profile stay on. A change here needs a new cache key in ci.yml.
+[profile.dev.package."*"]
+opt-level = 2

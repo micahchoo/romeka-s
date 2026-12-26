@@ -1,6 +1,6 @@
-# The product's CI. Five jobs: the Rust workspace, the admin SPA, the browser suite that
-# drives the two together, the generated documentation, and the container image (not
-# on a push to main, where image.yml builds it).
+# The product's CI. Six jobs: the Rust workspace, its storage suite on MySQL and MariaDB,
+# the admin SPA, the browser suite that drives the two together, the generated
+# documentation, and the container image (not on a push to main, where image.yml builds it).
 name: ci
 
 on:
@@ -18,17 +18,18 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug info makes target/ 88 GB, more than the runner's disk; without
+  # it and without symbols it is 13 GB. A panic still names its file and line.
+  # Here and not in one job: the Rust cache that `rust` writes and `e2e` reads
+  # is keyed on these.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: symbols
 
 jobs:
   rust:
     name: rust (fmt, clippy, tests)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      # Full debug info makes target/ 88 GB, more than the runner's disk; without
-      # it and without symbols it is 13 GB. A panic still names its file and line.
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_DEV_STRIP: symbols
     steps:
       - uses: actions/checkout@v4
 
@@ -48,8 +49,13 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # Caches the cargo home and the target directory, keyed on the lockfile.
+      # Caches the cargo home and the compiled dependencies, keyed on the lockfile and the
+      # manifests of the crates. It does not read the root Cargo.toml: after a change to a
+      # profile there, raise the number, or every run compiles the dependencies again and
+      # none saves them. `e2e` names the same key.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-1
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
@@ -57,6 +63,48 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+
+  # `rust` runs the same suite on SQLite alone.
+  storage:
+    name: storage (${{ matrix.server }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: MySQL 8.0
+            image: mysql:8.0
+            ping: mysqladmin
+          - server: MariaDB 11.8
+            image: mariadb:11.8
+            ping: mariadb-admin
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+        ports:
+          - 3306:3306
+        # Data in memory: the suite creates a database for each test. The ping names the
+        # address, because the server that sets up the image answers on its socket alone.
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd "${{ matrix.ping }} ping -h 127.0.0.1"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+      # Without the variable the suite skips; with it, a server that does not answer fails.
+      - name: cargo test
+        run: cargo test -p omeka-db --features mysql
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          ROMEKA_MYSQL_URL: mysql://root:ci-only@127.0.0.1:3306
 
   admin:
     name: admin (typecheck, lint, unit tests, build)
@@ -103,6 +151,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             ffmpeg poppler-utils libvips-tools libreoffice-writer-nogui
+      # The toolchain and the cache of the `rust` job: the same dependencies, compiled the
+      # same way. Only that job saves them, so they are held once.
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-1
+          save-if: false
       # Builds the SPA, installs a temporary database, starts the server and
       # drives the admin and the public site in a browser.
       - run: npm run e2e
@@ -128,5 +183,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: docker build
-        run: docker build -f packaging/Dockerfile -t romeka-s:ci .
+      - uses: docker/setup-buildx-action@v3
+      # Reads the layers that image.yml keeps on main, so ffmpeg is not compiled for each
+      # pull request. It writes none, and with no cache it builds all of them.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/Dockerfile
+          target: runtime
+          push: false
+          cache-from: type=gha,scope=runtime

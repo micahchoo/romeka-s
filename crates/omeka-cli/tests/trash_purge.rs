@@ -1,18 +1,22 @@
 //! The purge of the trash against a store that refuses a file, a store that does not answer, and a
-//! purge that is killed: it empties what it can, and keeps the snapshot of what it cannot.
+//! purge that is killed: it empties what it can, and keeps the snapshot of what it cannot. And the
+//! runs that move files to and from a bucket, whose every answer takes time.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bulk_site;
 mod import_site;
+mod made_s3;
 
 use std::io::Read;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use bulk_site::*;
-use import_site::PNG;
+use import_site::{PNG, site_with};
+use made_s3::MadeS3;
 use omeka_api::bulk::{PurgeScope, Purged, purge};
 use omeka_db::DbPool;
 use omeka_db::ids::ItemId;
@@ -276,5 +280,77 @@ async fn a_failed_purge_leaves_trash_that_is_not_due_and_the_button_says_it_fail
     assert_eq!(
         purged,
         json!({ "runs": 0, "items": 1, "media": 0, "itemSets": 0 })
+    );
+}
+
+/// A site on a bucket in this process, with `count` items in the trash, and their run.
+async fn trashed_on_a_bucket(count: usize) -> (Site, MadeS3, u64) {
+    let bucket = MadeS3::start();
+    let store = bucket.store();
+    let site = site_with(|_| Arc::new(store)).await;
+    let run = trashed(&site, count).await;
+    (site, bucket, run)
+}
+
+async fn start_undo(site: &Site, run: u64) {
+    let undo = format!("/api/romeka/bulk/{run}/undo");
+    let (status, answer) = admin(site, "POST", &undo, Some(json!({}))).await;
+    assert_eq!(status, 200, "{answer}");
+}
+
+async fn heartbeat(site: &Site, run: u64) -> Option<String> {
+    sqlx::query_scalar("SELECT heartbeat FROM romeka_bulk WHERE id = ?")
+        .bind(run as i64)
+        .fetch_one(&site.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_files_move_slowly_goes_on_beating() {
+    let (site, bucket, run) = trashed_on_a_bucket(5).await;
+    bucket.wait(Duration::from_millis(600));
+    start_undo(&site, run).await;
+    let first = heartbeat(&site, run).await;
+    while heartbeat(&site, run).await == first {
+        assert!(left(&site).await.0 > 0, "every record is back with no beat");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(left(&site).await.0 > 0, "the beat came at the end only");
+    bucket.wait(Duration::ZERO);
+    assert_eq!(settled(&site, run).await["status"], "undone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_whose_work_was_closed_puts_no_more_records_back() {
+    let (site, bucket, run) = trashed_on_a_bucket(4).await;
+    bucket.wait(Duration::from_millis(50));
+    start_undo(&site, run).await;
+    let began = Instant::now();
+    while left(&site).await.0 == 4 {
+        assert!(
+            began.elapsed() < Duration::from_secs(30),
+            "no record came back"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00'")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    assert_eq!(settled(&site, run).await["status"], "partly_undone");
+    let workers = std::mem::take(&mut *site.jobs.tasks.lock().unwrap());
+    for worker in workers {
+        worker.await.unwrap();
+    }
+    let still = left(&site).await.0;
+    assert!((1..4).contains(&still), "{still} records are in the trash");
+
+    bucket.wait(Duration::ZERO);
+    assert_eq!(undo(&site, run, false).await["status"], "undone");
+    assert_eq!(left(&site).await, (0, 4));
+    assert_eq!(
+        bucket.keys(),
+        [0, 1, 2, 3].map(|n| format!("original/scan{n}.png"))
     );
 }

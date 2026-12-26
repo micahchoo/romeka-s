@@ -1,6 +1,8 @@
 //! The check itself: hash one stored original, and walk every media with one.
 
+use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use omeka_db::DbPool;
 use omeka_db::ids::JobId;
@@ -9,6 +11,7 @@ use omeka_db::rows::MediaRow;
 use omeka_db::with_db;
 use omeka_media::store::{Store, StorePrefix, storage_path};
 use sha2::{Digest, Sha256};
+use tokio::time::{Instant, timeout_at};
 
 use super::record::{CheckRecord, Outcome};
 use crate::errors::ApiError;
@@ -20,6 +23,9 @@ pub const CHUNK: u64 = 8 * 1024 * 1024;
 
 /// How often the check writes a progress line to the job log.
 const PROGRESS_EVERY: u64 = 500;
+
+/// The longest a log line waits to be written with the lines after it.
+const LOG_EVERY: Duration = Duration::from_secs(5);
 
 /// What reading one original found, and for a file that is not `ok`, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,8 +95,9 @@ pub struct CheckRun {
 /// Check every media that has an original, in id order, as job `job`.
 ///
 /// Each problem file gets a log line, every [`PROGRESS_EVERY`] files a progress line, and the end
-/// a summary line. The record is written into the job's `args` at the end, and also when a stop
-/// request ends the walk early, so a stopped check still states what it read.
+/// a summary line; [`LogLines`] says when they are written. The record is written into the job's
+/// `args` at the end, and also when a stop request ends the walk early, so a stopped check still
+/// states what it read.
 ///
 /// # Errors
 /// An [`ApiError`] when the database cannot be read or written. A file that cannot be read is an
@@ -99,6 +106,21 @@ pub async fn check_all(
     pool: &DbPool,
     store: &Arc<dyn Store>,
     job: JobId,
+) -> Result<CheckRun, ApiError> {
+    let mut lines = LogLines::new(pool, job);
+    let walked = walk(pool, store, job, &mut lines).await;
+    // Also after a failure: the log then still names the files read before it.
+    let written = lines.write().await;
+    let run = walked?;
+    written?;
+    Ok(run)
+}
+
+async fn walk(
+    pool: &DbPool,
+    store: &Arc<dyn Store>,
+    job: JobId,
+    lines: &mut LogLines<'_>,
 ) -> Result<CheckRun, ApiError> {
     let mut media = with_db!(pool, |db| MediaRepo::new(db)
         .list(&MediaFilter::default(), &Paging::default())
@@ -112,33 +134,36 @@ pub async fn check_all(
     for row in media {
         if stop_asked(pool, job).await? {
             run.stopped = true;
-            log(pool, job, "stopped on request.").await?;
+            lines.add("stopped on request.".to_string()).await?;
             break;
         }
         let id = row.id().0;
         let Some(expected) = row.sha256.clone() else {
             run.unrecorded += 1;
-            log(
-                pool,
-                job,
-                &format!("media {id}: no SHA-256 recorded, not checked"),
-            )
-            .await?;
+            lines
+                .add(format!("media {id}: no SHA-256 recorded, not checked"))
+                .await?;
             continue;
         };
-        let checked = check_row(store, &row, expected).await?;
+        let checked = lines.during(check_row(store, &row, expected)).await??;
         if let Some(reason) = &checked.reason {
-            let line = format!("media {id}: {} ({reason})", checked.outcome.as_str());
-            log(pool, job, &line).await?;
+            lines
+                .add(format!(
+                    "media {id}: {} ({reason})",
+                    checked.outcome.as_str()
+                ))
+                .await?;
         }
         run.record.push(id, checked.outcome);
         read += 1;
         if read.is_multiple_of(PROGRESS_EVERY) {
-            log(pool, job, &format!("checked {read} of {total} files")).await?;
+            lines
+                .add(format!("checked {read} of {total} files"))
+                .await?;
         }
     }
     write_record(pool, job, &run.record).await?;
-    log(pool, job, &summary_line(&run)).await?;
+    lines.add(summary_line(&run)).await?;
     Ok(run)
 }
 
@@ -198,7 +223,59 @@ async fn stop_asked(pool: &DbPool, job: JobId) -> Result<bool, ApiError> {
     Ok(status.as_deref() == Some("stopping"))
 }
 
-async fn log(pool: &DbPool, job: JobId, line: &str) -> Result<(), ApiError> {
-    with_db!(pool, |db| JobRepo::new(db).append_log(job, line).await).map_err(db_error)?;
-    Ok(())
+/// The job's log lines, written together at most every [`LOG_EVERY`].
+///
+/// One write stores the whole log again, so a write per line costs the square of the lines: a
+/// site whose media have no recorded SHA-256 has one line per file.
+struct LogLines<'a> {
+    pool: &'a DbPool,
+    job: JobId,
+    waiting: Vec<String>,
+    due: Instant,
+}
+
+impl<'a> LogLines<'a> {
+    /// The first line is due at once.
+    fn new(pool: &'a DbPool, job: JobId) -> Self {
+        Self {
+            pool,
+            job,
+            waiting: Vec::new(),
+            due: Instant::now(),
+        }
+    }
+
+    async fn add(&mut self, line: String) -> Result<(), ApiError> {
+        self.waiting.push(line);
+        if Instant::now() >= self.due {
+            self.write().await?;
+        }
+        Ok(())
+    }
+
+    /// Wait for `work`, and write the lines that fall due before it ends: one large file on a
+    /// slow store can take minutes.
+    async fn during<T>(&mut self, work: impl Future<Output = T>) -> Result<T, ApiError> {
+        let mut work = pin!(work);
+        if !self.waiting.is_empty() {
+            if let Ok(done) = timeout_at(self.due, &mut work).await {
+                return Ok(done);
+            }
+            self.write().await?;
+        }
+        Ok(work.await)
+    }
+
+    async fn write(&mut self) -> Result<(), ApiError> {
+        if self.waiting.is_empty() {
+            return Ok(());
+        }
+        let text = std::mem::take(&mut self.waiting).join("\n");
+        with_db!(self.pool, |db| JobRepo::new(db)
+            .append_log(self.job, &text)
+            .await)
+        .map_err(db_error)?;
+        self.due = Instant::now() + LOG_EVERY;
+        Ok(())
+    }
 }

@@ -33,13 +33,13 @@ use crate::backend::Backend;
 use crate::ids::{BulkId, ItemId, SiteId};
 use crate::rows::TrashKind;
 use crate::rows::trash::{TABLES, VALUE, int};
-use crate::rows::{FailReason, HistoryStamp, TargetState, TrashImage, TrashRow};
+use crate::rows::{BulkPhase, FailReason, HistoryStamp, TargetState, TrashImage, TrashRow};
 use crate::time;
 
 /// What one target's turn in a delete did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trashed {
-    /// The target was not pending: an earlier run dealt with it.
+    /// The target was not pending, so an earlier run dealt with it, or the run no longer works.
     Settled,
     /// In the trash; the caller moves the files the snapshot names.
     Trashed(Box<TrashImage>),
@@ -49,7 +49,7 @@ pub enum Trashed {
 /// What one target's turn in an undo of a delete did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Untrashed {
-    /// The target was neither done nor kept.
+    /// The target was neither done nor kept, or the run is no longer undoing.
     Settled,
     /// Back in place. `links_left` names the resources whose links to it stayed out.
     Restored {
@@ -93,7 +93,7 @@ where
         refuse: impl FnOnce(&TrashImage) -> Option<FailReason>,
     ) -> Result<Trashed, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        if lock_target(&mut tx, id, item).await? != Some(TargetState::Pending) {
+        if lock_target(&mut tx, id, item, BulkPhase::Run).await? != Some(TargetState::Pending) {
             tx.rollback().await?;
             return Ok(Trashed::Settled);
         }
@@ -125,18 +125,21 @@ where
         Ok(Trashed::Trashed(Box::new(image)))
     }
 
-    /// The trash snapshot of a target; `None` when it has none.
+    /// The trash snapshot of a target an undo is about to put back; `None` when it has none, or
+    /// the run is no longer undoing, so that a worker which outlived its run moves no more files.
     pub async fn trash_image(
         &self,
         id: BulkId,
         item: ItemId,
     ) -> Result<Option<TrashImage>, DbError> {
-        let row =
-            sqlx::query("SELECT image FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?")
-                .bind(bind_id(id))
-                .bind(bind_id(item))
-                .fetch_optional(self.pool)
-                .await?;
+        let row = sqlx::query(
+            "SELECT t.image FROM romeka_bulk_target t JOIN romeka_bulk b ON b.id = t.bulk_id
+             WHERE t.bulk_id = ? AND t.item_id = ? AND b.status IN ('undoing', 'undo_stopping')",
+        )
+        .bind(bind_id(id))
+        .bind(bind_id(item))
+        .fetch_optional(self.pool)
+        .await?;
         let image = match row {
             Some(row) => DB::opt_json(&row, "image")?,
             None => None,
@@ -181,7 +184,7 @@ where
     ) -> Result<Untrashed, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         if !matches!(
-            lock_target(&mut tx, id, item).await?,
+            lock_target(&mut tx, id, item, BulkPhase::Undo).await?,
             Some(TargetState::Done | TargetState::Kept)
         ) {
             tx.rollback().await?;

@@ -10,8 +10,9 @@ use import_db::on_both;
 use omeka_db::ids::JobId;
 use omeka_db::repos::{BulkRepo, ItemRepo, JobRepo, MediaDerivativeRepo, MediaRepo};
 use omeka_db::rows::{
-    BulkKind, BulkStatus, DerivativeKind, DerivativeState, NewBulk, NewDerivative, NewItem, NewJob,
-    NewMedia,
+    Applied, BeforeImage, BulkKind, BulkPhase, BulkStatus, DerivativeKind, DerivativeState,
+    Described, HistorySource, HistoryStamp, NewBulk, NewDerivative, NewItem, NewJob, NewMedia,
+    Restore, Reverted, ValueWrites, Verdict, Written,
 };
 use serde_json::json;
 
@@ -129,3 +130,60 @@ on_both!(a_dead_bulk_run_ends_its_job, |pool| {
     assert!(ended.ended.is_some());
     assert!(ended.log.unwrap().contains("The bulk change is stopped."));
 });
+
+on_both!(
+    a_worker_that_outlived_its_run_changes_no_more_items,
+    |pool| {
+        let bulk = BulkRepo::<Db>::new(pool);
+        let new = ItemRepo::<Db>::new(pool).create(&NewItem::default()).await;
+        let item = new.unwrap().id();
+        let new = NewBulk {
+            owner_id: None,
+            kind: BulkKind::Edit,
+            query: json!({}),
+            change: json!({}),
+            items: vec![item],
+        };
+        let run = bulk.create(&new).await.unwrap().id;
+        let stamp = HistoryStamp {
+            user: None,
+            source: HistorySource::Bulk(run),
+        };
+        let grow_old = async || {
+            sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00'")
+                .execute(pool)
+                .await
+                .unwrap();
+            assert_eq!(bulk.settle_dead().await.unwrap(), [run]);
+        };
+        let publish = |image: &BeforeImage| {
+            let mut fields = Described::of_image(image).unwrap();
+            fields.is_public = !fields.is_public;
+            Verdict::Write(Written {
+                fields,
+                values: ValueWrites::default(),
+            })
+        };
+
+        assert!(bulk.start(run, BulkPhase::Run).await.unwrap());
+        grow_old().await;
+        let late = bulk.apply_target(run, item, &stamp, publish).await;
+        assert_eq!(late.unwrap(), Applied::Settled);
+
+        assert!(bulk.start(run, BulkPhase::Run).await.unwrap());
+        let written = bulk.apply_target(run, item, &stamp, publish).await;
+        assert_eq!(written.unwrap(), Applied::Written);
+        let back = |_: &BeforeImage, kept| Restore::Image(kept);
+        let early = bulk.revert_target(run, item, false, &stamp, back).await;
+        assert_eq!(early.unwrap(), Reverted::Settled, "the run is not undoing");
+        grow_old().await;
+
+        assert!(bulk.start(run, BulkPhase::Undo).await.unwrap());
+        grow_old().await;
+        let late = bulk.revert_target(run, item, false, &stamp, back).await;
+        assert_eq!(late.unwrap(), Reverted::Settled);
+        assert!(bulk.start(run, BulkPhase::Undo).await.unwrap());
+        let undone = bulk.revert_target(run, item, false, &stamp, back).await;
+        assert_eq!(undone.unwrap(), Reverted::Restored);
+    }
+);

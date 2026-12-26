@@ -10,7 +10,7 @@ use import_db::on_both;
 use omeka_db::ids::{BulkId, ItemId};
 use omeka_db::repos::{BulkRepo, ItemRepo, MediaRepo};
 use omeka_db::rows::{
-    BulkKind, HistorySource, HistoryStamp, NewBulk, NewItem, NewMedia, TrashKind,
+    BulkKind, BulkPhase, HistorySource, HistoryStamp, NewBulk, NewItem, NewMedia, TrashKind,
 };
 use serde_json::json;
 
@@ -51,6 +51,7 @@ on_both!(
             .await
             .unwrap()
             .id;
+        assert!(bulk.start(run, BulkPhase::Run).await.unwrap());
         let trash = async |run: BulkId, item: ItemId| {
             let stamp = HistoryStamp {
                 user: None,

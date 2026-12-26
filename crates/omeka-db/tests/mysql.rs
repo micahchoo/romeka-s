@@ -1,9 +1,9 @@
 //! The MySQL backend: the behaviour the SQLite suites freeze, against a real server.
 //!
-//! Gated on the `mysql` feature and on a reachable server. `ROMEKA_MYSQL_URL` names a server, not a
-//! database (`mysql://root:secret@127.0.0.1:3306`); each test creates and drops its own database.
-//! With no server the helper prints why and every test returns, so the suite skips loudly instead
-//! of failing. Run it with
+//! Gated on the `mysql` feature and on `ROMEKA_MYSQL_URL`, which names a server, not a database
+//! (`mysql://root:secret@127.0.0.1:3306`); each test creates and drops its own database. With no
+//! variable set the helper prints so and every test returns. A named server that does not answer
+//! fails the suite. Run it with
 //!
 //! ```text
 //! ROMEKA_MYSQL_URL=mysql://root:secret@127.0.0.1:3306 \
