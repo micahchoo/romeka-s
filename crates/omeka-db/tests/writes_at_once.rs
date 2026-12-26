@@ -12,10 +12,12 @@ use std::sync::Arc;
 use import_db::on_both;
 use import_writes_db::world;
 use omeka_db::ids::{PropertyId, ResourceId};
-use omeka_db::repos::{ItemRepo, ItemSave, ItemSetRepo, ItemWrite, Membership, ValueRepo};
+use omeka_db::repos::{
+    ItemRepo, ItemSave, ItemSetRepo, ItemWrite, MediaRepo, Membership, ValueRepo,
+};
 use omeka_db::rows::{
     AnnotationTree, AsRead, HistorySource, HistoryStamp, ImageValue, ItemRow, NewItem, NewItemSet,
-    NewResource, ValueContent, ValueTree,
+    NewMedia, NewResource, ValueContent, ValueTree,
 };
 use tokio::sync::Barrier;
 
@@ -116,12 +118,9 @@ on_both!(sets_made_at_the_same_moment_all_hold_their_values, |pool| {
     let title = w.title;
     for round in 0..ROUNDS {
         let made = at_once!(pool, NewItemSet::default(), |db, person, new| {
-            let set = ItemSetRepo::<Db>::new(&db).create(&new).await?;
-            ValueRepo::<Db>::new(&db)
-                .replace_all(
-                    set.resource.id,
-                    &[plain(title, &format!("{round} {person}"))],
-                )
+            let values = [plain(title, &format!("{round} {person}"))];
+            let set = ItemSetRepo::<Db>::new(&db)
+                .create_whole(&new, &values)
                 .await?;
             Ok::<ResourceId, omeka_db::DbError>(set.resource.id)
         });
@@ -129,6 +128,34 @@ on_both!(sets_made_at_the_same_moment_all_hold_their_values, |pool| {
             assert_eq!(texts!(pool, id.unwrap()), [format!("{round} {person}")]);
         }
     }
+});
+
+on_both!(a_create_whose_value_is_refused_stores_nothing, |pool| {
+    let w = world!(pool);
+    let item = ItemRepo::<Db>::new(pool).create(&NewItem::default()).await;
+    let media = NewMedia {
+        item_id: item.unwrap().id(),
+        ingester: "html".to_string(),
+        renderer: "html".to_string(),
+        ..NewMedia::default()
+    };
+    let count = async || {
+        sqlx::query_scalar::<Db, i64>("SELECT COUNT(*) FROM resource")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let before = count().await;
+    let gone = PropertyId(999_999);
+    let values = [noted(w.title, "kept"), plain(gone, "refused")];
+    let sets = ItemSetRepo::<Db>::new(pool);
+    let refused = sets.create_whole(&NewItemSet::default(), &values).await;
+    assert!(refused.unwrap_err().stored_nothing());
+    let refused = MediaRepo::<Db>::new(pool)
+        .create_whole(&media, &values)
+        .await;
+    assert!(refused.unwrap_err().stored_nothing());
+    assert_eq!(count().await, before);
 });
 
 on_both!(

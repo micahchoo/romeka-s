@@ -33,19 +33,15 @@ const CONTROL: &[&str] = &[
 pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, ApiError> {
     let hydrated = resource::hydrate(api, payload, CONTROL, OWNED, None, false).await?;
     let row = with_db!(api.pool(), |db| ItemSetRepo::new(db)
-        .create(&NewItemSet {
-            resource: hydrated.resource,
-            is_open: payload.bool_member("o:is_open", false),
-        })
+        .create_whole(
+            &NewItemSet {
+                resource: hydrated.resource,
+                is_open: payload.bool_member("o:is_open", false),
+            },
+            &hydrated.values,
+        )
         .await)
     .map_err(db_error)?;
-    resource::store_values(
-        api,
-        row.resource.id,
-        &hydrated.values,
-        hydrated.keep_stored_values,
-    )
-    .await?;
     fulltext::reindex(api, "item_sets", row.resource.id).await?;
     api.read_member("item_sets", &row.resource.id.0.to_string())
         .await

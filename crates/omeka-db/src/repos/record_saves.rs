@@ -1,4 +1,4 @@
-//! One item set or media update from the API, in one transaction: the row and its values.
+//! One item set or media create or update from the API, in one transaction: the row and its values.
 //!
 //! The api layer decides an update from the record as it read it, without a lock. The transaction
 //! locks the record and looks whether it is still that one, so an update never undoes a write it did
@@ -14,10 +14,10 @@ use super::values::replace_values;
 use super::{ItemSetRepo, MediaRepo, bind_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::rows::{AsRead, ItemSetRow, MediaRow, ValueTree};
+use crate::rows::{AsRead, ItemSetRow, MediaRow, NewItemSet, NewMedia, ValueTree};
 
 macro_rules! save_record {
-    ($repo:ident, $row:ident, $select:expr, $what:literal) => {
+    ($repo:ident, $new:ident, $row:ident, $select:expr, $what:literal) => {
         impl<DB: Backend> $repo<'_, DB>
         where
             for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -33,6 +33,33 @@ macro_rules! save_record {
             for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
             for<'x> f64: Decode<'x, DB> + Type<DB>,
         {
+            #[doc = concat!("Create one ", $what, " with its values. A failure stores neither.")]
+            pub async fn create_whole(
+                &self,
+                new: &$new,
+                values: &[ValueTree],
+            ) -> Result<$row, DbError> {
+                let mut runs = Runs::default();
+                loop {
+                    match self.create_once(new, values).await {
+                        Err(error) => runs.again(error).await?,
+                        done => return done,
+                    }
+                }
+            }
+
+            async fn create_once(
+                &self,
+                new: &$new,
+                values: &[ValueTree],
+            ) -> Result<$row, DbError> {
+                let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+                let row = Self::insert(&mut tx, new).await?;
+                replace_values::<DB>(&mut tx, row.resource.id, values).await?;
+                tx.commit().await?;
+                Ok(row)
+            }
+
             #[doc = concat!("Write one ", $what, " and, unless `values` is `None`, its values. False when it is gone.")]
             /// One that changed since the update `read` it is [`DbError::Conflict`], and nothing is
             /// stored.
@@ -94,9 +121,16 @@ macro_rules! save_record {
     };
 }
 
-save_record!(ItemSetRepo, ItemSetRow, ITEM_SET_COLUMNS, "item set");
+save_record!(
+    ItemSetRepo,
+    NewItemSet,
+    ItemSetRow,
+    ITEM_SET_COLUMNS,
+    "item set"
+);
 save_record!(
     MediaRepo,
+    NewMedia,
     MediaRow,
     format_args!("{MEDIA_PROJECTION}{MEDIA_FROM}"),
     "media"

@@ -448,24 +448,27 @@ pub(crate) async fn insert_all(
 /// got no row after all.
 async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<MediaRow, ApiError> {
     let created = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .create(&NewMedia {
-            resource: prepared.hydrated.resource,
-            item_id: item.id(),
-            ingester: prepared.ingester,
-            renderer: prepared.renderer,
-            data: prepared.data,
-            source: prepared.source,
-            media_type: prepared.media_type,
-            storage_id: prepared.storage_id,
-            extension: prepared.extension,
-            sha256: prepared.sha256,
-            size: prepared.size,
-            has_original: prepared.has_original,
-            has_thumbnails: prepared.has_thumbnails,
-            position: prepared.position,
-            lang: prepared.lang,
-            alt_text: prepared.alt_text,
-        })
+        .create_whole(
+            &NewMedia {
+                resource: prepared.hydrated.resource,
+                item_id: item.id(),
+                ingester: prepared.ingester,
+                renderer: prepared.renderer,
+                data: prepared.data,
+                source: prepared.source,
+                media_type: prepared.media_type,
+                storage_id: prepared.storage_id,
+                extension: prepared.extension,
+                sha256: prepared.sha256,
+                size: prepared.size,
+                has_original: prepared.has_original,
+                has_thumbnails: prepared.has_thumbnails,
+                position: prepared.position,
+                lang: prepared.lang,
+                alt_text: prepared.alt_text,
+            },
+            &prepared.hydrated.values
+        )
         .await);
     let row = match created {
         Ok(row) => row,
@@ -478,13 +481,6 @@ async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<Med
             return Err(db_error(error));
         }
     };
-    resource::store_values(
-        api,
-        row.resource.id,
-        &prepared.hydrated.values,
-        prepared.hydrated.keep_stored_values,
-    )
-    .await?;
     fulltext::reindex(api, "media", row.resource.id).await?;
     // A media this build created outside an import gets its derivatives from
     // the worker, not from this request. Its access copy is decided from the

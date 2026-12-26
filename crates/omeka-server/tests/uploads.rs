@@ -654,7 +654,7 @@ async fn a_staged_file_stays_with_its_media_when_a_later_step_fails() {
     let location = tus.create("staged.jpg", bytes.len() as u64).await;
     tus.patch(&location, 0, &bytes).await;
     sqlx::query(
-        "CREATE TRIGGER refuse BEFORE INSERT ON value BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search BEGIN SELECT RAISE(ABORT, 'refused'); END",
     )
     .execute(pool)
     .await

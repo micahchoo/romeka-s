@@ -119,6 +119,8 @@ semantic versioning.
   several people save the same record. The last save still wins for what its author sent.
 - A save, an import, a bulk change, a delete and an undo remove a note only when the stored row is a note, and only of the
   record they change. Marking the thumbnails of a media changes only that mark.
+- Creating a media or an item set stores its row and its values together. When the values cannot be stored, no record
+  without values is left, and the files stored for the new media are removed.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
   set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
   A pool applied before may have put other items on its site: apply it again with "Replace with these".

@@ -309,23 +309,29 @@ async fn a_refused_file_takes_the_others_with_it() {
 }
 
 /// A database that refuses a row leaves no file behind that no row holds: none when the item is
-/// refused, the first media's when the second is.
+/// refused, the first media's when the second is or has a value that is.
 #[tokio::test]
 async fn a_row_the_database_refuses_leaves_no_file() {
     for (trigger, left) in [
         ("BEFORE INSERT ON item", &[][..]),
         ("BEFORE INSERT ON media WHEN NEW.position = 2", &["a"][..]),
+        ("BEFORE INSERT ON value WHEN NEW.value = 'b'", &["a"][..]),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let (pool, _seed) = seeded_pool().await;
+        let (pool, seed) = seeded_pool().await;
         sqlx::query(&format!(
             "CREATE TRIGGER refuse {trigger} BEGIN SELECT RAISE(ABORT, 'refused'); END"
         ))
         .execute(&pool)
         .await
         .unwrap();
-        let app = router_with_store(pool, FileStore::new(dir.path(), "/files"));
-        let data = json!({"o:media": [upload(json!(0)), upload(json!(1)), upload(json!(2))]});
+        let app = router_with_store(pool.clone(), FileStore::new(dir.path(), "/files"));
+        let mut entries = [upload(json!(0)), upload(json!(1)), upload(json!(2))];
+        for (entry, name) in entries.iter_mut().zip(["a", "b", "c"]) {
+            entry["dcterms:title"] =
+                json!([{"property_id": "auto", "type": "literal", "@value": name}]);
+        }
+        let data = json!({"o:media": entries});
         let parts = [
             ("file[0]", "a", "a"),
             ("file[1]", "b", "b"),
@@ -338,6 +344,13 @@ async fn a_row_the_database_refuses_leaves_no_file() {
             "{trigger}"
         );
         assert_eq!(stored(dir.path()), left, "{trigger}");
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT source FROM media WHERE id > ? ORDER BY source")
+                .bind(i64::try_from(seed.media.0).unwrap())
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, left, "{trigger}: the rows");
     }
 }
 
@@ -345,62 +358,58 @@ async fn a_row_the_database_refuses_leaves_no_file() {
 /// have no row, and their files go.
 #[tokio::test]
 async fn a_media_row_keeps_its_file_when_a_later_step_fails() {
-    let of_b = "(SELECT source FROM media WHERE id = NEW";
-    for trigger in [
-        format!("value WHEN {of_b}.resource_id) = 'b'"),
-        format!("fulltext_search WHEN NEW.resource = 'media' AND {of_b}.id) = 'b'"),
-    ] {
-        for (route, rows) in [("/api/media", &["b"][..]), ("/api/items", &["a", "b"][..])] {
-            let case = format!("{route}, {trigger}");
-            let dir = tempfile::tempdir().unwrap();
-            let (pool, seed) = seeded_pool().await;
-            sqlx::query(&format!(
-                "CREATE TRIGGER refuse BEFORE INSERT ON {trigger} \
+    let trigger = "fulltext_search WHEN NEW.resource = 'media' \
+         AND (SELECT source FROM media WHERE id = NEW.id) = 'b'";
+    for (route, rows) in [("/api/media", &["b"][..]), ("/api/items", &["a", "b"][..])] {
+        let case = format!("{route}, {trigger}");
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, seed) = seeded_pool().await;
+        sqlx::query(&format!(
+            "CREATE TRIGGER refuse BEFORE INSERT ON {trigger} \
                  BEGIN SELECT RAISE(ABORT, 'refused'); END"
-            ))
-            .execute(&pool)
-            .await
-            .unwrap();
-            let app = router_with_store(pool.clone(), FileStore::new(dir.path(), "/files"));
-            let mut entries = [upload(json!(0)), upload(json!(1)), upload(json!(2))];
-            for entry in &mut entries {
-                entry["dcterms:title"] =
-                    json!([{"property_id": "auto", "type": "literal", "@value": "T"}]);
-            }
-            let data = if route == "/api/media" {
-                entries[1]["o:item"] = json!({"o:id": seed.item.0});
-                entries[1].clone()
-            } else {
-                json!({"o:media": entries})
-            };
-            let parts = [
-                ("file[0]", "a", "a"),
-                ("file[1]", "b", "b"),
-                ("file[2]", "c", "c"),
-            ];
-            let answer = send(app, form(&append_key(route), &data, &parts)).await;
-            assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{case}");
-
-            let media: Vec<(String, String)> = sqlx::query_as(
-                "SELECT source, storage_id || '.' || extension FROM media \
-                 WHERE id > ? AND has_original = 1 ORDER BY source",
-            )
-            .bind(i64::try_from(seed.media.0).unwrap())
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-            let sources: Vec<&str> = media.iter().map(|(source, _)| source.as_str()).collect();
-            assert_eq!(sources, rows, "{case}: the rows");
-            for (source, name) in &media {
-                let text = std::fs::read_to_string(dir.path().join("original").join(name));
-                assert_eq!(
-                    text.ok().as_ref(),
-                    Some(source),
-                    "{case}: a row without its file"
-                );
-            }
-            assert_eq!(stored(dir.path()), rows, "{case}: files no row names");
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let app = router_with_store(pool.clone(), FileStore::new(dir.path(), "/files"));
+        let mut entries = [upload(json!(0)), upload(json!(1)), upload(json!(2))];
+        for entry in &mut entries {
+            entry["dcterms:title"] =
+                json!([{"property_id": "auto", "type": "literal", "@value": "T"}]);
         }
+        let data = if route == "/api/media" {
+            entries[1]["o:item"] = json!({"o:id": seed.item.0});
+            entries[1].clone()
+        } else {
+            json!({"o:media": entries})
+        };
+        let parts = [
+            ("file[0]", "a", "a"),
+            ("file[1]", "b", "b"),
+            ("file[2]", "c", "c"),
+        ];
+        let answer = send(app, form(&append_key(route), &data, &parts)).await;
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{case}");
+
+        let media: Vec<(String, String)> = sqlx::query_as(
+            "SELECT source, storage_id || '.' || extension FROM media \
+                 WHERE id > ? AND has_original = 1 ORDER BY source",
+        )
+        .bind(i64::try_from(seed.media.0).unwrap())
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let sources: Vec<&str> = media.iter().map(|(source, _)| source.as_str()).collect();
+        assert_eq!(sources, rows, "{case}: the rows");
+        for (source, name) in &media {
+            let text = std::fs::read_to_string(dir.path().join("original").join(name));
+            assert_eq!(
+                text.ok().as_ref(),
+                Some(source),
+                "{case}: a row without its file"
+            );
+        }
+        assert_eq!(stored(dir.path()), rows, "{case}: files no row names");
     }
 }
 
