@@ -1065,9 +1065,17 @@ async fn run_restore(args: &ArgMatches) -> Result<ExitCode, CliError> {
             )));
         }
     };
+    let store = PathBuf::from(value(args, "store")?);
+    for folder in restore::left_behind(&store) {
+        eprintln!(
+            "warning: {} is the unpacked archive of another restore. If no other restore runs now, \
+             it was interrupted: delete the folder to free its space",
+            folder.display()
+        );
+    }
     let report = restore::run(&RestoreOptions {
         database,
-        store: PathBuf::from(value(args, "store")?),
+        store,
         input: PathBuf::from(value(args, "in")?),
         force: args.get_flag("force"),
     })

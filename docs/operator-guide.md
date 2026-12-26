@@ -457,7 +457,10 @@ was deleted during the run; ten minutes after a restore `romeka media sweep` fin
 refuses an occupied target unless `--force`, verifies every checksum against the manifest, removes a stale `-wal` and `-shm`, and reports the counts it
 measured after writing. It unpacks the archive beside the store and moves the files in, so it needs
 free space for the files of the archive once; where the store is a mount of its own it copies them,
-and the disk beside it needs that space too ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
+and the disk beside it needs that space too. When it says `restored`, the disk holds everything. Exit
+code 3 means that nothing was changed, 1 that it stopped part way: run it again. A restore that was
+killed leaves a folder `.romeka-restore-...` beside the store; the next one names it, and you delete
+it when no other restore runs ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
 
 `crates/omeka-cli/scripts/verify-backup.sh` proves the cycle end to end with the built binary and the
 system `tar`, including that a second restore without `--force` is refused.

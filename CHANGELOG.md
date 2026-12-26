@@ -91,12 +91,17 @@ semantic versioning.
 - `romeka restore` moves the checked files into the store. Before, it copied them, so a restore into an empty place needed
   room for the files twice. Where the store is on another file system it still copies. An interrupted restore leaves no
   partly written file when files can be moved, and a write-protected old file no longer stops it half way.
+- `romeka restore` waits until the disk holds what it wrote, before it replaces anything and before it says `restored`. It
+  names the folder that a killed restore left beside the store. `romeka backup` and `deploy/backup.sh` also wait for the
+  name of the archive.
 - `romeka backup` can run while people add and delete records. `romeka restore` warns about a file the archive lacks and
   exits 0, and exits 3 when it refused the archive and changed nothing.
 - The history of an item states the note of a value after it.
 
 ### Fixed
 
+- A disk that is full while `romeka restore` copies the database is now a refusal: exit code 3, nothing changed and nothing
+  left. `deploy/restore.sh` removes its copy of the archive from the database volume also when it stops early.
 - A bulk run whose work was closed no longer moves records, and a run says that it is alive while it moves files, so a
   slow store no longer ends it early.
 - "Put this value back" and Undo restore a value with its type and notes. The undo of a bulk change or an import leaves

@@ -250,7 +250,15 @@ restore replaces the database file and a running server holds it open.
    If a checksum is wrong, nothing is changed: the script starts the service
    again with the data it had, and exits 1. If the restore fails later, when it
    has begun to write, the service stays stopped. Correct the cause and run the
-   script again.
+   script again. A full disk before that point also changes nothing.
+
+   A restore that was killed leaves its unpacked archive in the files volume, and
+   the next restore prints its name. When no other restore runs, delete it with
+   the name it printed:
+
+   ```
+   docker compose run --rm --no-deps --entrypoint rm romeka -r /data/.romeka-restore-...
+   ```
 
 3. Check it is healthy and the accounts are back:
 

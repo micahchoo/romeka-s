@@ -31,4 +31,7 @@ docker compose run --rm --no-deps --entrypoint /bin/sh \
     romeka -c 'exec romeka backup --database "$ROMEKA_DB" --store "$ROMEKA_STORE" --out /out/archive.tar'
 
 mv "$staging/archive.tar" "$archive"
+# `romeka backup` waits until the disk holds the archive. Do the same for its new name, before an
+# upgrade goes on. Some network file systems refuse this for a folder.
+sync "$(dirname "$archive")" 2>/dev/null || true
 echo "backup: wrote $archive ($(du -h "$archive" | cut -f1))"

@@ -411,7 +411,8 @@ never holds a media row without its file. It can hold the files of a record
 deleted during the run, which `media sweep` finds ten minutes after a restore. A
 store that has lost a file is refused with its name, before the long part. The
 archive is written to a staging file beside `--out` and renamed into place, so a
-failed run leaves no archive behind.
+failed run leaves no archive behind. When `backup` ends, the archive is on the
+disk, and so is its name where the file system can confirm a folder.
 
 `manifest.json` holds:
 
@@ -441,8 +442,20 @@ After writing, restore opens the restored database, warns about each file a medi
 row names and the store does not hold, and counts the rows, so the summary line
 reports measured counts rather than the manifest's claim. A warning is no failure:
 all that the archive holds is in place. A restore that refuses the archive or the
-target exits 3 and has changed nothing; one that fails after its first write
-exits 1.
+target exits 3 and has changed nothing. A full disk while the archive is unpacked
+or the database is copied is such a refusal too. A restore that fails when it has
+begun to replace exits 1.
+
+`restore` waits for the disk twice: before it replaces anything, and before it
+reports success. So a power cut in the middle does not empty a file that was
+moved, and one after the report takes nothing back. On Linux it flushes the file
+system with one call, and that also writes what other programs left to write; on
+other Unix systems it flushes each file.
+
+A restore that is killed leaves its staging directory, `.romeka-restore-...`,
+beside the store. The next one names it on stderr and leaves it, because nothing
+proves that it is not in use: every container gives its first process the same
+number.
 
 Measured 2026-10-17: the Gawan Museum Trust sample (949 items, 100 media, a
 386,744,988 byte store) archives to 388,762,112 bytes: the database copy

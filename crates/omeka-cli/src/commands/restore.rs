@@ -23,12 +23,15 @@ use crate::archive::{
     count_rows, missing_files, store_checksum, store_relative,
 };
 use crate::error::CliError;
+use crate::flush::flush;
 use crate::tar::{TarReader, file_digest};
 
 /// The staging name for the extracted database.
 const STAGED_DATABASE: &str = "database.sqlite";
 /// The staging directory for the extracted store.
 const STAGED_STORE: &str = "store";
+/// What the name of every staging directory begins with, after a dot.
+const STAGING_TAG: &str = "romeka-restore";
 /// The suffix a sidecar journal carries beside a database file.
 const WAL_SUFFIX: &str = "-wal";
 /// The suffix the shared-memory sidecar carries beside a database file.
@@ -71,10 +74,22 @@ pub struct RestoreReport {
 /// `force` is false; or when a write fails. It is [`CliError::Untouched`] until
 /// the first write to the target.
 pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
-    let (staging, manifest) =
-        checked(options).map_err(|error| CliError::Untouched(Box::new(error)))?;
-    install(staging.directory(), options)?;
+    let untouched = |error| CliError::Untouched(Box::new(error));
+    let (staging, manifest) = checked(options).map_err(untouched)?;
+    let database = copy_database(staging.directory(), options).map_err(untouched)?;
+    let copied_into = install(&database, staging.directory(), options)?;
     let (counts, missing) = verify_restored(options).await?;
+    for written in [&options.database, &options.store]
+        .into_iter()
+        .chain(&copied_into)
+    {
+        flush(written).map_err(|error| {
+            CliError::message(format!(
+                "everything is in its place, but the disk did not confirm {}: {error}",
+                written.display()
+            ))
+        })?;
+    }
     staging.retire();
     Ok(RestoreReport {
         counts,
@@ -110,12 +125,26 @@ fn checked(options: &RestoreOptions) -> Result<(Staging, Manifest), CliError> {
 /// so its parent is created first: an operator restoring into a new directory
 /// names the directory, not its parents.
 fn staging_beside(store: &Path) -> Result<Staging, CliError> {
-    let parent = store
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    Staging::new_beside(store, "romeka-restore")
+    std::fs::create_dir_all(parent_of(store))?;
+    Staging::new_beside(store, STAGING_TAG)
+}
+
+/// The staging directories beside the store, before this restore makes its own. A restore that was
+/// killed leaves one, and it can be as large as the archive. They are not removed here, because one
+/// can belong to a restore that still runs: the process number in the name is 1 in every container.
+#[must_use]
+pub fn left_behind(store: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(parent_of(store)) else {
+        return Vec::new();
+    };
+    let start = format!(".{STAGING_TAG}-");
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    found
 }
 
 /// A reason the target cannot be written, or `None` when it is empty.
@@ -252,26 +281,47 @@ fn check_digest(path: &Path, size: u64, sha256: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Write the staged database and store into the target.
-fn install(staging: &Path, options: &RestoreOptions) -> Result<(), CliError> {
-    create_parent(&options.database)?;
-    let staged_database = staging.join(STAGED_DATABASE);
+/// Copy the staged database beside the old one, and wait until the disk holds the copy and the
+/// staged files. This is the last step that replaces nothing: a full disk here changes nothing.
+fn copy_database(staging: &Path, options: &RestoreOptions) -> Result<PathBuf, CliError> {
+    std::fs::create_dir_all(parent_of(&options.database))?;
     let temporary = unique_sibling(&options.database, "restore");
-    std::fs::copy(&staged_database, &temporary)?;
-    for suffix in [WAL_SUFFIX, SHM_SUFFIX] {
-        let sidecar = sidecar(&options.database, suffix);
-        if sidecar.exists() {
-            std::fs::remove_file(&sidecar)?;
-        }
+    let copied = std::fs::copy(staging.join(STAGED_DATABASE), &temporary)
+        .and_then(|_| flush(&temporary))
+        .and_then(|()| flush(staging));
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.into());
     }
-    std::fs::rename(&temporary, &options.database)?;
+    Ok(temporary)
+}
 
-    create_parent(&options.store)?;
+/// Write the copied database and the staged store into the target. Returns the folders that
+/// [`move_tree`] copied into.
+fn install(
+    database: &Path,
+    staging: &Path,
+    options: &RestoreOptions,
+) -> Result<BTreeSet<PathBuf>, CliError> {
+    if let Err(error) = replace_database(database, &options.database) {
+        let _ = std::fs::remove_file(database);
+        return Err(error);
+    }
     std::fs::create_dir_all(&options.store)?;
     if options.force {
         remove_extra_files(&options.store, &staging.join(STAGED_STORE))?;
     }
-    move_tree(&staging.join(STAGED_STORE), &options.store)?;
+    move_tree(&staging.join(STAGED_STORE), &options.store)
+}
+
+fn replace_database(new: &Path, target: &Path) -> Result<(), CliError> {
+    for suffix in [WAL_SUFFIX, SHM_SUFFIX] {
+        let sidecar = sidecar(target, suffix);
+        if sidecar.exists() {
+            std::fs::remove_file(&sidecar)?;
+        }
+    }
+    std::fs::rename(new, target)?;
     Ok(())
 }
 
@@ -288,13 +338,10 @@ async fn verify_restored(
     Ok((counts, missing.into_keys().collect()))
 }
 
-fn create_parent(path: &Path) -> Result<(), CliError> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    Ok(())
+fn parent_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 /// Remove every file under `target` that `source` does not hold, then every
@@ -313,19 +360,22 @@ fn remove_extra_files(target: &Path, source: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-fn move_tree(source: &Path, target: &Path) -> Result<(), CliError> {
+/// Move every file of `source` into `target`. Returns the folders on another file system, where the
+/// files had to be copied.
+fn move_tree(source: &Path, target: &Path) -> Result<BTreeSet<PathBuf>, CliError> {
+    let mut copied_into = BTreeSet::new();
     for StoreFileRef { relative, path } in collect_store_files(source)? {
         let destination = target.join(&relative);
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        let folder = parent_of(&destination);
+        std::fs::create_dir_all(folder)?;
         // The staging directory stands beside the store, so the checked file moves into place whole
         // and takes no more space. A store that is a mount of its own refuses the move: copy there.
         if std::fs::rename(&path, &destination).is_err() {
             std::fs::copy(&path, &destination)?;
+            copied_into.insert(folder.to_path_buf());
         }
     }
-    Ok(())
+    Ok(copied_into)
 }
 
 /// Remove empty directories under `root`, deepest first. Returns whether `root`
