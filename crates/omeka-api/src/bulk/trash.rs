@@ -22,6 +22,7 @@
 //! could delete it, so an author restores her own.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use chrono::{TimeDelta, Utc};
 use omeka_core::permissions::Action;
@@ -249,7 +250,7 @@ pub(super) async fn run(
         user: row.owner_id,
         source: HistorySource::Bulk(row.id),
     };
-    chunks(pool, row, job, BulkPhase::Run, |targets| async move {
+    chunks(ground, row, job, BulkPhase::Run, |targets| async move {
         let api = permitted(ground, row.owner_id, right).await?;
         for target in targets {
             let outcome = with_db!(pool, |db| BulkRepo::new(db)
@@ -258,7 +259,7 @@ pub(super) async fn run(
                 })
                 .await)?;
             if let Trashed::Trashed(image) = outcome {
-                move_files(ground.store.as_ref(), &image, Toward::Trash)?;
+                move_files(ground, &image, Toward::Trash).await?;
                 // An item's full text holds its media's.
                 if let Some(item) = image.item_of_media() {
                     fulltext::reindex(&api, "items", item.as_resource()).await?;
@@ -278,8 +279,7 @@ pub(super) async fn undo(
     asker: Option<UserId>,
     right: Action,
 ) -> Result<Step, BulkError> {
-    let pool = ground.pool;
-    chunks(pool, row, job, BulkPhase::Undo, |items| async move {
+    chunks(ground, row, job, BulkPhase::Undo, |items| async move {
         let api = permitted(ground, asker, right).await?;
         let sites = assignable(&api).await?;
         for item in items {
@@ -307,8 +307,7 @@ async fn put_back(
             .await)?;
         return Ok(());
     }
-    let store = ground.store.as_ref();
-    move_files(store, &image, Toward::Place)?;
+    move_files(ground, &image, Toward::Place).await?;
     let stamp = HistoryStamp {
         user: api.actor().user(),
         source: HistorySource::BulkUndo(bulk),
@@ -327,7 +326,7 @@ async fn put_back(
             };
             fulltext::reindex(api, indexed.0, indexed.1).await?;
         }
-        Untrashed::Kept => move_files(store, &image, Toward::Trash)?,
+        Untrashed::Kept => move_files(ground, &image, Toward::Trash).await?,
         Untrashed::Settled | Untrashed::Purged => {}
     }
     Ok(())
@@ -340,28 +339,42 @@ enum Toward {
     Place,
 }
 
-/// Move every file the snapshot's media own, each one converging when retried.
-fn move_files(store: &dyn Store, image: &TrashImage, toward: Toward) -> Result<(), BulkError> {
+/// Move every file the snapshot's media own, each one converging when retried. On a thread that
+/// may wait: a slow store must not hold the one that writes the heartbeat.
+async fn move_files(
+    ground: &Ground<'_>,
+    image: &TrashImage,
+    toward: Toward,
+) -> Result<(), BulkError> {
     for media in image.media_files() {
-        // The trash keeps no tiles: they are made again after an undo. First, so
-        // that a file that cannot move does not keep them.
-        if toward == Toward::Trash {
-            drop_tiles(store, &media.storage_id);
-        }
-        let paths = media_paths(
-            Some(&media.storage_id),
-            media.extension.as_deref(),
-            media.has_original,
-            media.has_thumbnails,
-        );
-        for path in paths {
-            let trash = trash_path(&path);
-            let (from, to) = match toward {
-                Toward::Trash => (path.as_str(), trash.as_str()),
-                Toward::Place => (trash.as_str(), path.as_str()),
-            };
-            settle_move(store, from, to).map_err(ApiError::internal)?;
-        }
+        let (store, steps) = (Arc::clone(ground.store), ground.steps.clone());
+        let moved = tokio::task::spawn_blocking(move || {
+            // The trash keeps no tiles: they are made again after an undo. First, so
+            // that a file that cannot move does not keep them.
+            if toward == Toward::Trash {
+                drop_tiles(store.as_ref(), &media.storage_id);
+            }
+            let paths = media_paths(
+                Some(&media.storage_id),
+                media.extension.as_deref(),
+                media.has_original,
+                media.has_thumbnails,
+            );
+            for path in paths {
+                let trash = trash_path(&path);
+                let (from, to) = match toward {
+                    Toward::Trash => (path.as_str(), trash.as_str()),
+                    Toward::Place => (trash.as_str(), path.as_str()),
+                };
+                settle_move(store.as_ref(), from, to)?;
+                steps.took();
+            }
+            Ok::<_, StoreError>(())
+        });
+        moved
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
     }
     Ok(())
 }

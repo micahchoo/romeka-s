@@ -252,6 +252,27 @@ where
         Ok(self.get(id).await?.map(|row| row.status))
     }
 
+    /// Write the heartbeat alone, for a worker in the middle of a chunk: the counts are written
+    /// after the chunk ([`Self::pulse`]). False when the run no longer works under this job.
+    pub async fn beat(&self, id: BulkId, job: JobId, phase: BulkPhase) -> Result<bool, DbError> {
+        let mut statement = Statement::<DB>::new("UPDATE romeka_bulk SET heartbeat = ");
+        statement.bind(time::format(time::now()))?;
+        statement.push(" WHERE id = ");
+        statement.bind(bind_id(id))?;
+        statement.push(" AND job_id = ");
+        statement.bind(bind_id(job))?;
+        push_names(
+            &mut statement,
+            " AND status IN (",
+            phase.live().map(BulkStatus::as_str),
+        )?;
+        let (sql, arguments) = statement.into_parts();
+        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+            .execute(self.pool)
+            .await?;
+        Ok(DB::rows_affected(&done) > 0)
+    }
+
     /// End the run as `ending` says. False when the run no longer works under this job.
     pub async fn finish(
         &self,
