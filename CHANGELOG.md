@@ -27,6 +27,8 @@ semantic versioning.
   record.
 - The preview of an import's undo, and the undo, no longer read the whole item list of the import again for each file.
   For an import of 1,700 items with 4,900 files the preview takes under 1 s.
+- Import, Structure step: a list where many rows and many files do not match is read much faster. For 2,000 files the
+  proposal takes 0.14 s instead of 4.4 s. The proposals are the same.
 - With files in an S3 store, emptying the trash works on 8 files at once, no longer holds up other pages, and goes on when
   the request ends. After 10 seconds `POST /api/romeka/bulk/trash/purge` answers 202 with `{"stillEmptying": true}`, and
   the admin says that it goes on by itself. A bulk delete and its undo move the files of a record at the same time.

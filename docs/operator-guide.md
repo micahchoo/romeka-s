@@ -107,9 +107,10 @@ asset/<storage_id>.<extension>        an uploaded asset, such as a site logo
 ## MySQL and MariaDB
 
 The same binary serves a MySQL 8.0 or MariaDB 11 database. Every command that takes `-d` takes the
-address of a database server instead; only `backup` and `restore` refuse one. CI tests SQLite only.
-The tests for a database server are run by hand: the storage and import suites, part of the server's
-route tests, and a script that installs, serves, uploads, searches, imports and undoes
+address of a database server instead; only `backup` and `restore` refuse one. CI runs the storage
+suite on MySQL 8.0, MariaDB 11.8 and SQLite, and every other suite on SQLite only. The other tests
+for a database server are run by hand: the import suites, part of the server's route tests, and a
+script that installs, serves, uploads, searches, imports and undoes
 ([`../crates/omeka-cli/scripts/mysql-smoke.py`](../crates/omeka-cli/scripts/mysql-smoke.py)).
 Create the database first, with upstream's character set; `romeka install` creates the tables in
 it, not the database itself:

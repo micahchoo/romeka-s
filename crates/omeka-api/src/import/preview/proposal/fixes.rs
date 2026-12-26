@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::Serialize;
 
 use super::folders::FolderSeries;
-use super::thresholds::{MAX_EDITS_APART, MIN_SUGGESTION_SHARE};
+use super::thresholds::MIN_SUGGESTION_SHARE;
 use super::{ItemCut, Share};
 use crate::import::decisions::{EntryRef, FileRef, RowRef};
 use crate::import::derive::{Index, Sheets};
@@ -331,8 +331,7 @@ pub enum Because {
     KeyExtends,
     /// A row that pairs no file starts the keys of these items.
     RowNamesBoth,
-    /// The row's name and the file's differ by at most
-    /// [`MAX_EDITS_APART`] edits.
+    /// The row's name and the file's are at most one edit apart.
     Near,
     /// The row's places are the item's key.
     NamesItem,
@@ -441,43 +440,31 @@ fn cell_names(cell: &str) -> Vec<&str> {
     names
 }
 
-/// Whether two names are at most [`MAX_EDITS_APART`] edits apart, letters
-/// case-folded. An edit is one character changed, added or removed, or two
-/// neighbours swapped.
-fn near(a: &str, b: &str) -> bool {
-    let a: Vec<char> = a.to_lowercase().chars().collect();
-    let b: Vec<char> = b.to_lowercase().chars().collect();
-    edits_apart(&a, &b) <= MAX_EDITS_APART
+/// A name's letters, case-folded: what [`near`] compares.
+pub(super) fn folded(name: &str) -> Vec<char> {
+    name.to_lowercase().chars().collect()
 }
 
-/// The optimal string alignment distance: edits with neighbour swaps.
-fn edits_apart(a: &[char], b: &[char]) -> usize {
-    let width = b.len() + 1;
-    let mut cost = vec![0; (a.len() + 1) * width];
-    for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            cost[i * width + j] = if i == 0 {
-                j
-            } else if j == 0 {
-                i
-            } else {
-                let (before_i, before_j) = (i - 1, j - 1);
-                let changed = usize::from(a[before_i] != b[before_j]);
-                let mut best = (cost[before_i * width + j] + 1)
-                    .min(cost[i * width + before_j] + 1)
-                    .min(cost[before_i * width + before_j] + changed);
-                let swapped = before_i > 0
-                    && before_j > 0
-                    && a[before_i] == b[before_j - 1]
-                    && a[before_i - 1] == b[before_j];
-                if swapped {
-                    best = best.min(cost[(before_i - 1) * width + before_j - 1] + 1);
-                }
-                best
-            };
-        }
+/// Whether two [`folded`] names are at most one edit apart. An edit is one
+/// character changed, added or removed, or two neighbours swapped. One is the
+/// least that tells two names apart, and it covers a typo, a dropped character
+/// and a transposed digit. The targets are only files with no row, and each
+/// side must be unique. BHC006 `BHC006_GMT_AF_022.jpg` points at
+/// `BHC006_GMT_AF_022a.jpg` this way.
+///
+/// Every row with no file is held against every file with no row, so this
+/// builds no table of edits. It passes the start and the end that the names
+/// share, and what is left between them gives the answer.
+pub(super) fn near<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+    let start = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    let ends = a.iter().rev().zip(b.iter().rev());
+    let end = ends.take_while(|(a, b)| a == b).count();
+    match (&a[..a.len() - end], &b[..b.len() - end]) {
+        ([] | [_], [] | [_]) => true,
+        ([a, next_a], [b, next_b]) => a == next_b && next_a == b,
+        _ => false,
     }
-    cost[a.len() * width + b.len()]
 }
 
 /// Whether `extra` places after `key` are fewer than the key's: the
@@ -632,6 +619,42 @@ struct Target<'i> {
     item: &'i Item,
     /// The file, when the rows describe files.
     file: Option<&'i FileRef>,
+    /// The names of its files, with their endings and without, [`folded`].
+    folded: Vec<Vec<char>>,
+}
+
+impl<'i> Target<'i> {
+    fn new(item: &'i Item, file: Option<&'i FileRef>) -> Self {
+        let files = file.map_or(item.files.as_slice(), std::slice::from_ref);
+        let folded = files
+            .iter()
+            .flat_map(|file| {
+                let path = file.path.as_str();
+                let whole = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .unwrap_or(path);
+                [folded(whole), folded(stem(path))]
+            })
+            .collect();
+        Self { item, file, folded }
+    }
+}
+
+/// The [`cell_names`] of a row, read once for every target.
+struct CellNames {
+    folded: Vec<Vec<char>>,
+    places: Vec<Vec<String>>,
+}
+
+impl CellNames {
+    fn new(cell: &str) -> Self {
+        let names = cell_names(cell);
+        Self {
+            folded: names.iter().map(|name| folded(name)).collect(),
+            places: names.iter().map(|name| place_texts(name)).collect(),
+        }
+    }
 }
 
 fn targets<'i>(items: &'i [Item], read: &ListRead<'_>) -> Vec<Target<'i>> {
@@ -643,35 +666,21 @@ fn targets<'i>(items: &'i [Item], read: &ListRead<'_>) -> Vec<Target<'i>> {
                 .iter()
                 .filter(|file| !read.files_with_row.contains(*file))
             {
-                found.push(Target {
-                    item,
-                    file: Some(file),
-                });
+                found.push(Target::new(item, Some(file)));
             }
         } else if !read.rows_on.contains_key(&item.id) {
-            found.push(Target { item, file: None });
+            found.push(Target::new(item, None));
         }
     }
     found
 }
 
 /// The relation by which a row's cell points at a target, if one holds.
-fn points_at(cell: &str, target: &Target<'_>, of_files: bool) -> Option<Because> {
-    let names = cell_names(cell);
-    let files: Vec<&FileRef> = match target.file {
-        Some(file) => vec![file],
-        None => target.item.files.iter().collect(),
-    };
-    let is_near = names.iter().any(|name| {
-        files.iter().any(|file| {
-            let path = file.path.as_str();
-            let whole = std::path::Path::new(path)
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .unwrap_or(path);
-            near(name, whole) || near(name, stem(path))
-        })
-    });
+fn points_at(cell: &CellNames, target: &Target<'_>, of_files: bool) -> Option<Because> {
+    let is_near = cell
+        .folded
+        .iter()
+        .any(|name| target.folded.iter().any(|file| near(name, file)));
     if is_near {
         return Some(Because::Near);
     }
@@ -679,12 +688,11 @@ fn points_at(cell: &str, target: &Target<'_>, of_files: bool) -> Option<Because>
     if key.is_empty() {
         return None;
     }
-    let row_places: Vec<Vec<String>> = names.iter().map(|name| place_texts(name)).collect();
     let one_file = target.item.files.len() == 1;
-    if row_places.iter().any(|places| places == key) && (!of_files || one_file) {
+    if cell.places.iter().any(|places| places == key) && (!of_files || one_file) {
         return Some(Because::NamesItem);
     }
-    let names_part = row_places.iter().any(|places| {
+    let names_part = cell.places.iter().any(|places| {
         if !short_extension(key, places) {
             return false;
         }
@@ -717,11 +725,12 @@ fn row_is(items: &[Item], read: &ListRead<'_>) -> Option<Fix> {
         .filter(|row| !matches!(row.landed, Landed::Paired(_)) || wrong_item(row))
         .map(|row| {
             let only_near = matches!(row.landed, Landed::Paired(_));
+            let cell = CellNames::new(row.cell);
             let hits = targets
                 .iter()
                 .enumerate()
                 .filter_map(|(at, target)| {
-                    let because = points_at(row.cell, target, read.of_files)?;
+                    let because = points_at(&cell, target, read.of_files)?;
                     (!only_near || because == Because::Near).then_some((at, because))
                 })
                 .collect();
@@ -798,9 +807,10 @@ fn describes_nothing(items: &[Item], read: &ListRead<'_>) -> Option<Fix> {
         .iter()
         .filter(|row| matches!(row.landed, Landed::Alone(_)))
         .filter(|row| {
+            let cell = CellNames::new(row.cell);
             targets
                 .iter()
-                .all(|target| points_at(row.cell, target, read.of_files).is_none())
+                .all(|target| points_at(&cell, target, read.of_files).is_none())
         })
         .map(|row| RowOffer {
             row: RowCell {
@@ -882,13 +892,15 @@ fn one_item(items: &[Item], read: Option<&ListRead<'_>>, here: &Here<'_>) -> Opt
             .iter()
             .filter(|row| matches!(row.landed, Landed::Alone(_)))
         {
+            let names = cell_names(row.cell);
+            let places: Vec<Vec<String>> = names.iter().map(|name| place_texts(name)).collect();
             let named: Vec<&&Item> = keyed
                 .iter()
                 .filter(|item| !read.rows_on.contains_key(&item.id) && !joined.contains(&item.id))
                 .filter(|item| {
-                    cell_names(row.cell)
+                    places
                         .iter()
-                        .any(|name| short_extension(&place_texts(name), &item.key))
+                        .any(|places| short_extension(places, &item.key))
                 })
                 .collect();
             if let [first, rest @ ..] = named.as_slice()

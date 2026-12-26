@@ -7,6 +7,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JobsPage } from '../src/pages/jobs/page';
 import { JOB_POLL_MS } from '../src/pages/jobs/use-job-poll';
+import { soon } from './clock';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, requestsFor, route } from './stub';
 
@@ -35,7 +36,7 @@ const tick = async (ms: number): Promise<void> => {
 };
 
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
 });
 
 afterEach(() => {
@@ -62,7 +63,7 @@ describe('Job detail log', () => {
     );
     render(<JobsPage param="5" />);
 
-    expect(await screen.findByText('row 1 imported')).toBeInTheDocument();
+    expect(await soon(() => screen.queryByText('row 1 imported'))).toBeInTheDocument();
     expect(screen.getByText('Archive import')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open the import' })).toHaveAttribute('href', '#/import/7');
     expect(screen.getByText('This page refreshes every 2 seconds while the job runs.')).toBeInTheDocument();
@@ -70,9 +71,9 @@ describe('Job detail log', () => {
     await tick(JOB_POLL_MS - 100);
     expect(requestsFor(fetchMock, LOG)).toHaveLength(1);
     await tick(100);
-    expect(await screen.findByText(/row 2 imported$/)).toBeInTheDocument();
+    expect(await soon(() => screen.queryByText(/row 2 imported$/))).toBeInTheDocument();
     await tick(JOB_POLL_MS);
-    expect(await screen.findByText(/done$/)).toBeInTheDocument();
+    expect(await soon(() => screen.queryByText(/done$/))).toBeInTheDocument();
     expect(screen.queryByText('This page refreshes every 2 seconds while the job runs.')).toBeNull();
 
     await tick(JOB_POLL_MS * 3);
@@ -91,7 +92,7 @@ describe('Job detail log', () => {
       }),
     );
     render(<JobsPage param="5" />);
-    expect(await screen.findByText(name)).toBeInTheDocument();
+    expect(await soon(() => screen.queryByText(name))).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open the import' })).toHaveAttribute('href', '#/import/7');
   });
 
@@ -103,7 +104,7 @@ describe('Job detail log', () => {
       }),
     );
     const view = render(<JobsPage param="5" />);
-    expect(await screen.findByText('The job has written no log yet.')).toBeInTheDocument();
+    expect(await soon(() => screen.queryByText('The job has written no log yet.'))).toBeInTheDocument();
     view.unmount();
     await tick(JOB_POLL_MS * 3);
     expect(requestsFor(fetchMock, LOG)).toHaveLength(1);

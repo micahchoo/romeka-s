@@ -8,6 +8,7 @@ import { brandId } from '../src/api/parse';
 import { setSession } from '../src/api/session';
 import type { User } from '../src/api/types';
 import { ItemsList } from '../src/pages/items/list';
+import { soon } from './clock';
 import { loadFixture } from './loadFixture';
 
 const OPTION_FIXTURES: Readonly<Record<string, string>> = {
@@ -273,7 +274,6 @@ describe('watching a bulk change', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setSession(editor);
-    vi.useFakeTimers({ shouldAdvanceTime: true });
   });
 
   afterEach(() => {
@@ -291,7 +291,10 @@ describe('watching a bulk change', () => {
   };
   const runReads = (sent: readonly Sent[]): number => sent.filter((entry) => entry.path === '/api/romeka/bulk/1').length;
 
-  /** Makes every item private, up to the first look at the run, which `reads` answers. */
+  /**
+   * Makes every item private, up to the first look at the run, which `reads` answers. The clock is
+   * held from Apply on, so the next look waits for `pass`.
+   */
   const start = async (reads: readonly unknown[]): Promise<{ readonly panel: HTMLElement; readonly sent: Sent[] }> => {
     const sent = installServer(reads);
     await openList();
@@ -301,8 +304,9 @@ describe('watching a bulk change', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Preview' }));
     const apply = await within(panel).findByRole('button', { name: 'Apply' });
     apply.focus();
+    vi.useFakeTimers();
     fireEvent.click(apply);
-    await within(panel).findByRole('button', { name: 'Stop' });
+    await soon(() => within(panel).queryByRole('button', { name: 'Stop' }));
     return { panel, sent };
   };
 
@@ -328,7 +332,7 @@ describe('watching a bulk change', () => {
     const read = runReads(sent);
     reads.push(...Array.from({ length: read - 1 }, () => running), { ...running, status: 'stopping' }, { ...done, status: 'stopped' });
     fireEvent.click(within(panel).getByRole('button', { name: 'Stop' }));
-    expect(await within(panel).findByText('Stopping…')).toBeInTheDocument();
+    expect(await soon(() => within(panel).queryByText('Stopping…'))).toBeInTheDocument();
     await pass(100);
     expect(within(panel).getByRole('button', { name: 'Go on' })).toBeInTheDocument();
   });
