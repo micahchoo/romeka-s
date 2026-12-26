@@ -1,0 +1,197 @@
+//! Creates and saves that several people make at the same moment, on both engines: each is stored
+//! whole and none is refused. The MySQL half also runs on MariaDB.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+mod import_db;
+mod import_writes_db;
+
+use std::sync::Arc;
+
+use import_db::on_both;
+use import_writes_db::world;
+use omeka_db::ids::{PropertyId, ResourceId};
+use omeka_db::repos::{ItemRepo, ItemSave, ItemSetRepo, ItemWrite, Membership, ValueRepo};
+use omeka_db::rows::{
+    AnnotationTree, HistorySource, HistoryStamp, NewItem, NewItemSet, NewResource, ValueContent,
+    ValueTree,
+};
+use tokio::sync::Barrier;
+
+const PEOPLE: usize = 4;
+const ROUNDS: usize = 15;
+const EDIT: HistoryStamp = HistoryStamp {
+    user: None,
+    source: HistorySource::Edit,
+};
+
+fn plain(property: PropertyId, text: &str) -> ValueTree {
+    ValueTree {
+        content: ValueContent::literal(property, text),
+        annotation: None,
+    }
+}
+
+fn noted(property: PropertyId, text: &str) -> ValueTree {
+    ValueTree {
+        annotation: Some(AnnotationTree {
+            resource: NewResource::default(),
+            values: vec![plain(property, &format!("note on {text}"))],
+        }),
+        ..plain(property, text)
+    }
+}
+
+fn save<'a>(write: ItemWrite<'a>, values: &'a [ValueTree]) -> ItemSave<'a> {
+    ItemSave {
+        write,
+        values: Some(values),
+        item_sets: Membership::default(),
+        sites: Membership::default(),
+        stamp: EDIT,
+    }
+}
+
+/// Run `$body` for `$person` in `0..PEOPLE`, each on its own task with its own `$given`, and all from
+/// the same moment. Answers what each one answered, in order.
+macro_rules! at_once {
+    ($pool:expr, $given:expr, |$db:ident, $person:ident, $own:ident| $body:expr) => {{
+        let start = Arc::new(Barrier::new(PEOPLE));
+        let mut tasks = Vec::new();
+        for $person in 0..PEOPLE {
+            let ($db, start, $own) = ($pool.clone(), Arc::clone(&start), $given);
+            tasks.push(tokio::spawn(async move {
+                start.wait().await;
+                $body
+            }));
+        }
+        let mut done = Vec::new();
+        for task in tasks {
+            done.push(task.await.unwrap());
+        }
+        done
+    }};
+}
+
+/// The texts of a resource in stored order.
+macro_rules! texts {
+    ($pool:expr, $id:expr) => {
+        ValueRepo::<Db>::new($pool)
+            .list_for_resource($id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.value.unwrap())
+            .collect::<Vec<_>>()
+    };
+}
+
+on_both!(
+    items_made_at_the_same_moment_all_hold_their_values,
+    |pool| {
+        let w = world!(pool);
+        let title = w.title;
+        for round in 0..ROUNDS {
+            let made = at_once!(pool, NewItem::default(), |db, person, new| {
+                let values = [plain(title, &format!("{round} {person}"))];
+                ItemRepo::<Db>::new(&db)
+                    .save(&save(ItemWrite::Create(&new), &values))
+                    .await
+            });
+            for (person, row) in made.into_iter().enumerate() {
+                let row = row.unwrap().unwrap();
+                assert_eq!(texts!(pool, row.resource.id), [format!("{round} {person}")]);
+            }
+        }
+    }
+);
+
+on_both!(sets_made_at_the_same_moment_all_hold_their_values, |pool| {
+    let w = world!(pool);
+    let title = w.title;
+    for round in 0..ROUNDS {
+        let made = at_once!(pool, NewItemSet::default(), |db, person, new| {
+            let set = ItemSetRepo::<Db>::new(&db).create(&new).await?;
+            ValueRepo::<Db>::new(&db)
+                .replace_all(
+                    set.resource.id,
+                    &[plain(title, &format!("{round} {person}"))],
+                )
+                .await?;
+            Ok::<ResourceId, omeka_db::DbError>(set.resource.id)
+        });
+        for (person, id) in made.into_iter().enumerate() {
+            assert_eq!(texts!(pool, id.unwrap()), [format!("{round} {person}")]);
+        }
+    }
+});
+
+on_both!(
+    values_with_notes_are_saved_on_several_items_at_once,
+    |pool| {
+        let w = world!(pool);
+        let title = w.title;
+        let mut items = Vec::new();
+        for _ in 0..PEOPLE {
+            items.push(
+                ItemRepo::<Db>::new(pool)
+                    .create(&NewItem::default())
+                    .await
+                    .unwrap(),
+            );
+        }
+        for round in 0..ROUNDS {
+            let done = at_once!(pool, items[person].clone(), |db, person, row| {
+                let values = [noted(title, &format!("{round} {person}"))];
+                ItemRepo::<Db>::new(&db)
+                    .save(&save(ItemWrite::Update(&row), &values))
+                    .await
+            });
+            for (person, row) in done.into_iter().enumerate() {
+                let row = row.unwrap().unwrap();
+                assert_eq!(texts!(pool, row.resource.id), [format!("{round} {person}")]);
+            }
+        }
+        let notes: i64 = sqlx::query_scalar::<Db, i64>("SELECT COUNT(*) FROM value_annotation")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(notes, PEOPLE as i64, "each save took the old note with it");
+    }
+);
+
+on_both!(
+    one_item_saved_by_several_people_keeps_one_whole_set,
+    |pool| {
+        let w = world!(pool);
+        let title = w.title;
+        let item = ItemRepo::<Db>::new(pool)
+            .create(&NewItem::default())
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            let done = at_once!(pool, item.resource.id, |db, person, id| {
+                // More values than one delete statement names.
+                let mut values = vec![noted(title, &format!("{person}"))];
+                values.extend((0..600 + person).map(|_| plain(title, &format!("{person}"))));
+                ValueRepo::<Db>::new(&db).replace_all(id, &values).await
+            });
+            done.into_iter().for_each(Result::unwrap);
+            let stored = texts!(pool, item.resource.id);
+            let person: usize = stored[0].parse().unwrap();
+            assert_eq!(stored, vec![person.to_string(); 601 + person]);
+        }
+        ValueRepo::<Db>::new(pool)
+            .replace_all(item.resource.id, &[])
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar::<Db, i64>(
+            "SELECT (SELECT COUNT(*) FROM value) + (SELECT COUNT(*) FROM value_annotation)",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
+    }
+);
