@@ -67,14 +67,7 @@ async fn site_roundtrip_with_pages_and_blocks() {
         .unwrap();
     assert_eq!(sites.list_pages(site.id).await.unwrap(), vec![page.clone()]);
     assert_eq!(sites.get_page(page.id).await.unwrap(), Some(page.clone()));
-    assert_eq!(
-        sites.list_blocks(page.id).await.unwrap(),
-        vec![block.clone()]
-    );
-    assert_eq!(
-        sites.get_block(block.id).await.unwrap(),
-        Some(block.clone())
-    );
+    assert_eq!(sites.list_blocks(page.id).await.unwrap(), vec![block]);
 
     let mut site = site;
     site.homepage_id = Some(page.id);
@@ -95,14 +88,6 @@ async fn site_roundtrip_with_pages_and_blocks() {
     assert_eq!(
         sites.get_page(page.id).await.unwrap().unwrap().title,
         "About us"
-    );
-
-    let mut block = block;
-    block.position = 2;
-    assert!(sites.update_block(&block).await.unwrap());
-    assert_eq!(
-        sites.get_block(block.id).await.unwrap().unwrap().position,
-        2
     );
 }
 

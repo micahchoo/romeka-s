@@ -1,9 +1,10 @@
 //! What an undo does with each ledger row, decided by reads alone, so the
 //! undo and its preview answer the same.
 //!
-//! The judge keeps what earlier rows decided: an item it keeps keeps its media
-//! and the sets that hold it, and a media it keeps keeps its item. Rows must
-//! come in undo order ([`super::order`]).
+//! An item the import made is judged once with its files ([`Judge::judge_item`]):
+//! they go together or stay together. The judge keeps what earlier rows
+//! decided, because an item it keeps keeps the sets that hold it. Rows must
+//! come in undo order ([`super::units`]).
 //!
 //! A template or field is in use only by what the undo leaves behind: the
 //! judge remembers every row it acts on, so the preview, which deletes
@@ -12,8 +13,8 @@
 use std::collections::{HashMap, HashSet};
 
 use omeka_db::Backend;
-use omeka_db::ids::{ImportId, ItemId, ResourceId, TemplateId};
-use omeka_db::repos::{ImportTouchRepo, MediaRepo, Presence, Seen};
+use omeka_db::ids::{ImportId, ItemId, MediaId, ResourceId, TemplateId};
+use omeka_db::repos::{ImportTouchRepo, MediaRepo, Presence};
 use omeka_db::rows::{
     BeforeImage, ImageMemberships, ImportChange, ImportResourceRow, ImportTarget,
 };
@@ -40,24 +41,24 @@ pub(super) enum Verdict {
     },
 }
 
+/// What the undo does with an item the import made, and with its files.
+pub(super) struct Whole {
+    pub item: Verdict,
+    /// The files that are in the item, as [`Verdict::Keep`] or [`Verdict::Act`]. When the item goes
+    /// they all go.
+    pub files: Vec<(ImportResourceRow, Verdict)>,
+    /// The files that are gone, or that somebody moved to another item: judge each by itself.
+    pub away: Vec<ImportResourceRow>,
+}
+
 pub(super) struct Judge<'u, DB: Backend> {
     pub pool: &'u Pool<DB>,
     pub import: ImportId,
     pub force: Force,
     pub own: Own,
     pub images: HashMap<ImportTarget, BeforeImage>,
-    /// The ledger rows of the items the import made. Only an undo writes them once the run
-    /// ended, so the rows it began with serve each of an item's media.
-    made_items: HashMap<ItemId, ImportResourceRow>,
-    /// What touched each item the import made, and the item as it was when that was read: its
-    /// media ask before the item's own turn. An item nothing touched is read again once it is
-    /// not as seen, because somebody can change it while the undo removes its files. A touched one
-    /// stays touched: its media stayed for it.
-    verdicts: HashMap<ItemId, (Seen, Vec<Touch>)>,
     /// Items the undo keeps, whose media it keeps too.
     kept_items: HashSet<ItemId>,
-    /// What touched the media the undo keeps, by their item, which would take them along.
-    kept_media: HashMap<ItemId, Vec<Touch>>,
     /// Resources the undo restores or deletes before it reaches a template or field.
     leaving_resources: HashSet<ResourceId>,
     /// Templates the undo deletes before it reaches a field.
@@ -94,17 +95,7 @@ where
             force,
             own: Own::from_rows(rows),
             images,
-            made_items: rows
-                .iter()
-                .filter(|row| row.change == ImportChange::Created)
-                .filter_map(|row| match row.target {
-                    ImportTarget::Item(item) => Some((item, row.clone())),
-                    _ => None,
-                })
-                .collect(),
-            verdicts: HashMap::new(),
             kept_items: HashSet::new(),
-            kept_media: HashMap::new(),
             leaving_resources: HashSet::new(),
             leaving_templates: HashSet::new(),
             shown: Shown::default(),
@@ -139,25 +130,12 @@ where
                             .any(|user| !self.leaving_templates.contains(user)),
                 )
             }
-            ImportTarget::Item(item) if row.change == ImportChange::Created => {
-                let mut touches = self.verdict(row, item).await?;
-                for touch in self.kept_media.get(&item).into_iter().flatten() {
-                    if !touches.contains(touch) {
-                        touches.push(*touch);
-                    }
-                }
-                touches
-            }
             ImportTarget::Media(media) if row.change == ImportChange::Created => {
                 let Some(media) = MediaRepo::<DB>::new(self.pool).get(media).await? else {
                     return Ok(Verdict::Gone);
                 };
                 let mut touches = self.read_touched(row, modified).await?;
-                if !touches.is_empty() && !self.force.covers(target) {
-                    let kept = self.kept_media.entry(media.item_id).or_default();
-                    kept.extend(&touches);
-                }
-                if self.item_is_kept(media.item_id).await? {
+                if self.kept_items.contains(&media.item_id) {
                     touches.push(Touch::ItemKept);
                 }
                 touches
@@ -176,22 +154,80 @@ where
             }
             _ => self.read_touched(row, modified).await?,
         };
-        if touches.is_empty() {
-            self.leaves(target);
-            return Ok(Verdict::Act {
-                forced: false,
-                modified,
-            });
+        Ok(self.decide(target, modified, touches))
+    }
+
+    fn decide(
+        &mut self,
+        target: ImportTarget,
+        modified: Option<chrono::NaiveDateTime>,
+        touches: Vec<Touch>,
+    ) -> Verdict {
+        let forced = !touches.is_empty();
+        if forced && !self.force.covers(target) {
+            self.stays(target);
+            return Verdict::Keep(touches);
         }
-        if self.force.covers(target) {
-            self.leaves(target);
-            return Ok(Verdict::Act {
-                forced: true,
-                modified,
+        self.leaves(target);
+        Verdict::Act { forced, modified }
+    }
+
+    /// Judge an item the import made with `files`, the media the import made in it. What touched one
+    /// of them keeps the item, and so all of them. `force` on the item covers its files; on one file
+    /// it takes that file out of the question.
+    pub async fn judge_item(
+        &mut self,
+        row: &ImportResourceRow,
+        files: &[ImportResourceRow],
+    ) -> Result<Whole, UndoError> {
+        let reads = ImportTouchRepo::<DB>::new(self.pool);
+        let (ImportTarget::Item(item), Presence::Here { modified }) =
+            (row.target, reads.presence(row.target).await?)
+        else {
+            return Ok(Whole {
+                item: Verdict::Gone,
+                files: Vec::new(),
+                away: files.to_vec(),
             });
+        };
+        let mut others: HashSet<MediaId> = reads.media_of(item).await?.into_iter().collect();
+        let mut touches = self.read_touched(row, modified).await?;
+        let mut here = Vec::new();
+        let mut away = Vec::new();
+        for file in files {
+            let inside = matches!(file.target, ImportTarget::Media(id) if others.remove(&id));
+            match reads.presence(file.target).await? {
+                Presence::Here { modified } if inside => {
+                    let own = self.read_touched(file, modified).await?;
+                    if !self.force.covers(file.target) {
+                        add(&mut touches, &own);
+                    }
+                    here.push((file.clone(), modified, own));
+                }
+                _ => away.push(file.clone()),
+            }
         }
-        self.stays(target);
-        Ok(Verdict::Keep(touches))
+        // The import made these too, in another item: somebody moved them here.
+        if !others.is_empty() {
+            add(&mut touches, &[Touch::MediaAdded]);
+        }
+        let item = self.decide(row.target, modified, touches);
+        let stays = matches!(item, Verdict::Keep(_));
+        let files = here
+            .into_iter()
+            .map(|(file, modified, mut own)| {
+                let verdict = if stays {
+                    own.push(Touch::ItemKept);
+                    self.decide(file.target, modified, own)
+                } else {
+                    self.leaves(file.target);
+                    let forced = !own.is_empty();
+                    Verdict::Act { forced, modified }
+                };
+                (file, verdict)
+            })
+            .collect();
+        Ok(Whole { item, files, away })
     }
 
     /// The undo leaves `target` in place, whatever it was judged before.
@@ -235,39 +271,12 @@ where
         }
         Ok(touches)
     }
+}
 
-    async fn verdict(
-        &mut self,
-        row: &ImportResourceRow,
-        item: ItemId,
-    ) -> Result<Vec<Touch>, UndoError> {
-        let reads = ImportTouchRepo::<DB>::new(self.pool);
-        let seen = reads.seen(row.target).await?;
-        if let Some((then, touches)) = self.verdicts.get(&item)
-            && (!touches.is_empty() || *then == seen)
-        {
-            return Ok(touches.clone());
+fn add(touches: &mut Vec<Touch>, more: &[Touch]) {
+    for touch in more {
+        if !touches.contains(touch) {
+            touches.push(*touch);
         }
-        let Presence::Here { modified } = reads.presence(row.target).await? else {
-            return Ok(Vec::new());
-        };
-        let touches = self.read_touched(row, modified).await?;
-        self.verdicts.insert(item, (seen, touches.clone()));
-        Ok(touches)
-    }
-
-    /// Whether the undo keeps the media's item: a changed item kept in the
-    /// first pass, or an item this import made that is touched and not forced.
-    async fn item_is_kept(&mut self, item: ItemId) -> Result<bool, UndoError> {
-        if self.kept_items.contains(&item) {
-            return Ok(true);
-        }
-        if self.force.covers(ImportTarget::Item(item)) {
-            return Ok(false);
-        }
-        let Some(row) = self.made_items.get(&item).cloned() else {
-            return Ok(false);
-        };
-        Ok(!self.verdict(&row, item).await?.is_empty())
     }
 }

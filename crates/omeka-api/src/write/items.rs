@@ -30,10 +30,12 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::{ItemId, ItemSetId, MediaId, SiteId, UserId};
 use omeka_db::repos::{
-    ItemRepo, ItemSave, ItemSetRepo, ItemWrite, MediaRepo, Membership, SiteRepo,
+    Deletion, ImportTouchRepo, ItemRepo, ItemSave, ItemSetRepo, ItemWrite, MediaRepo, Membership,
+    Seen, SiteRepo,
 };
 use omeka_db::rows::{
-    AsRead, HistorySource, HistoryStamp, ItemRow, ItemSetRow, MediaRow, NewItem, SiteRow,
+    AsRead, HistorySource, HistoryStamp, ImportTarget, ItemRow, ItemSetRow, MediaRow, NewItem,
+    SiteRow,
 };
 use omeka_db::with_db;
 use omeka_media::ingest::UploadedFiles;
@@ -222,6 +224,33 @@ pub(crate) async fn deletable(api: &Api<'_>, raw_id: &str) -> Result<ItemRow, Ap
     };
     access::resource_entity(api.actor(), ITEM_CLASS, row.resource.owner_id)?;
     Ok(row)
+}
+
+/// Delete an item that still is as `seen`, with its media: all the rows, then the stored bytes. Bytes
+/// the store refuses to delete are an error, and `romeka media sweep` finds them.
+pub(crate) async fn delete_as_seen(
+    api: &Api<'_>,
+    id: ItemId,
+    seen: &Seen,
+) -> Result<Deletion, ApiError> {
+    deletable(api, &id.0.to_string()).await?;
+    // Read after `seen`, so when the item still is as seen these are its media.
+    let files = media_rows(api, id).await?;
+    let stamp = edit_stamp(api);
+    let done = with_db!(api.pool(), |db| ImportTouchRepo::new(db)
+        .delete_as_seen(ImportTarget::Item(id), seen, &stamp)
+        .await)
+    .map_err(db_error)?;
+    if done == Deletion::Deleted {
+        // No row names these bytes any more, so one refusal does not keep the others.
+        let mut dropped = Ok(());
+        for file in &files {
+            dropped = dropped.and(media::drop_files(api, file));
+            tokio::task::yield_now().await;
+        }
+        dropped?;
+    }
+    Ok(done)
 }
 
 /// The files of an item one by one, each with its rows, then the rows of the item.

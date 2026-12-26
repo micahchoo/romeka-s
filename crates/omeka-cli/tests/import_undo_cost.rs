@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use import_site::{Site, jpeg, site};
-use omeka_db::rows::ImportStatus;
+use omeka_db::rows::{ImportRow, ImportStatus};
 use serde_json::{Value, json};
 
 static ROWS: AtomicUsize = AtomicUsize::new(0);
@@ -44,21 +44,21 @@ impl log::Log for Counter {
     fn flush(&self) {}
 }
 
-/// An import of `items` items with two files each, and the counter on.
-async fn imported(items: usize) -> (Site, u64) {
+/// An import of `items` items with `files` files each, and the counter on.
+async fn imported(items: usize, files: usize) -> (Site, u64) {
     let _ = log::set_logger(&COUNTER);
     log::set_max_level(log::LevelFilter::Debug);
     let site = site().await;
     let jpeg = jpeg();
     for n in 1..=items {
-        for side in ["front", "back"] {
-            site.write_object(&format!("Things/AF_{n:03}_{side}.jpg"), &jpeg);
+        for file in 1..=files {
+            site.write_object(&format!("Things/AF_{n:03}_{file:03}.jpg"), &jpeg);
         }
     }
     let id = site
         .draft(|plan| {
             plan["grouping"]["pattern"] =
-                json!(r"^(?:[^/]+/)*(?<identifier>AF_\d{3})_(?<part>[a-z]+)\.jpg$");
+                json!(r"^(?:[^/]+/)*(?<identifier>AF_\d{3})_(?<part>\d+)\.jpg$");
         })
         .await;
     assert_eq!(site.run(id).await.status, ImportStatus::Done);
@@ -67,8 +67,8 @@ async fn imported(items: usize) -> (Site, u64) {
 }
 
 /// The rows the preview reads for each row of the import's ledger.
-async fn read_for_each(items: usize) -> usize {
-    let (site, id) = imported(items).await;
+async fn read_for_each(items: usize, files: usize) -> usize {
+    let (site, id) = imported(items, files).await;
     ROWS.store(0, Ordering::Relaxed);
     let reply = site
         .send(
@@ -81,15 +81,15 @@ async fn read_for_each(items: usize) -> usize {
     assert_eq!(reply.status, 200, "{}", reply.body);
     let preview = reply.json();
     assert_eq!(preview["remove"]["items"], items, "{preview}");
-    assert_eq!(preview["remove"]["media"], 2 * items, "{preview}");
-    rows / (3 * items)
+    assert_eq!(preview["remove"]["media"], files * items, "{preview}");
+    rows / ((1 + files) * items)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_preview_reads_no_more_for_each_file_of_a_larger_import() {
     let _gate = GATE.lock().await;
-    let small = read_for_each(5).await;
-    let large = read_for_each(40).await;
+    let small = read_for_each(5, 2).await;
+    let large = read_for_each(40, 2).await;
     // Not the same number: the reads of the server beside the preview count too.
     assert!(
         large < 2 * small,
@@ -97,10 +97,48 @@ async fn a_preview_reads_no_more_for_each_file_of_a_larger_import() {
     );
 }
 
+/// The rows the undo of one item with `files` files reads for each file.
+async fn undone_for_each(files: usize) -> usize {
+    let (site, id) = imported(1, files).await;
+    ROWS.store(0, Ordering::Relaxed);
+    let row = undone(&site, id).await;
+    assert_eq!(row.status, ImportStatus::Undone);
+    assert!(site.media().await.is_empty());
+    ROWS.load(Ordering::Relaxed) / files
+}
+
+/// Undo the import and wait for the end.
+async fn undone(site: &Site, id: u64) -> ImportRow {
+    let began = Instant::now();
+    let started = site
+        .send("POST", &format!("/api/romeka/imports/{id}/undo"), None)
+        .await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    loop {
+        let row = site.row(id).await;
+        if row.status != ImportStatus::Undoing {
+            return row;
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "stayed undoing");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_with_more_files_is_not_read_more_often_for_each_file() {
+    let _gate = GATE.lock().await;
+    let small = read_for_each(1, 10).await;
+    let large = read_for_each(1, 80).await;
+    assert!(large < 2 * small, "preview: {small} rows, then {large}");
+    let small = undone_for_each(10).await;
+    let large = undone_for_each(80).await;
+    assert!(large < 2 * small, "undo: {small} rows, then {large}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_undo_that_keeps_much_does_not_store_its_report_for_each_resource() {
     let _gate = GATE.lock().await;
-    let (site, id) = imported(40).await;
+    let (site, id) = imported(40, 2).await;
     // Times are whole seconds: an edit in the second of the write is not seen.
     tokio::time::sleep(Duration::from_millis(1100)).await;
     sqlx::query("UPDATE resource SET modified = '2099-01-01 00:00:00'")
@@ -109,18 +147,7 @@ async fn an_undo_that_keeps_much_does_not_store_its_report_for_each_resource() {
         .unwrap();
     STORES.store(0, Ordering::Relaxed);
     let began = Instant::now();
-    let started = site
-        .send("POST", &format!("/api/romeka/imports/{id}/undo"), None)
-        .await;
-    assert_eq!(started.status, 200, "{}", started.body);
-    let row = loop {
-        let row = site.row(id).await;
-        if row.status != ImportStatus::Undoing {
-            break row;
-        }
-        assert!(began.elapsed() < Duration::from_secs(60), "stayed undoing");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let row = undone(&site, id).await;
     let stores = STORES.load(Ordering::Relaxed);
     let seconds = usize::try_from(began.elapsed().as_secs()).unwrap();
 
