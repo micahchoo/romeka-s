@@ -22,6 +22,8 @@ semantic versioning.
 
 ### Changed
 
+- The undo of an import stores a report that lists more than 50 records once a second and at the end, not after each
+  record.
 - The preview of an import's undo, and the undo, no longer read the whole item list of the import again for each file.
   For an import of 1,700 items with 4,900 files the preview takes under 1 s.
 - With files in an S3 store, emptying the trash works on 8 files at once, no longer holds up other pages, and goes on when

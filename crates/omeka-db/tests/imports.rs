@@ -601,6 +601,7 @@ on_both!(
         let watched = imports.watch(id).await.unwrap();
         assert_eq!(watched.account, standing("site_admin", true));
         assert!(!watched.stop_requested);
+        assert_eq!(watched.worker, Some(owned.id));
 
         let change = UserChange {
             role: Some("editor".into()),
@@ -615,6 +616,13 @@ on_both!(
 
         users.delete(person).await.unwrap();
         assert_eq!(imports.watch(id).await.unwrap().account, None);
+
+        imports.finish(id, ImportEnding::RunFailed).await.unwrap();
+        assert_eq!(
+            imports.watch(id).await.unwrap().worker,
+            None,
+            "an ended import has no worker"
+        );
         assert_eq!(
             imports.watch(ImportId(999)).await.unwrap(),
             Watch::default()
