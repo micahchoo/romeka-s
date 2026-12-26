@@ -160,11 +160,16 @@ impl Part {
             else {
                 continue;
             };
-            for parameter in value.split(';') {
+            for parameter in parameters(value) {
                 let Some((key, value)) = parameter.split_once('=') else {
                     continue;
                 };
-                let value = value.trim().trim_matches('"').to_string();
+                let value = value.trim();
+                let value = value
+                    .strip_prefix('"')
+                    .and_then(|inner| inner.strip_suffix('"'))
+                    .unwrap_or(value)
+                    .replace("\\\"", "\"");
                 match key.trim() {
                     "name" => name = Some(value),
                     "filename" => filename = Some(value),
@@ -178,6 +183,20 @@ impl Part {
             body,
         })
     }
+}
+
+/// A header value split at each `;` outside quotes. A quote after a backslash is part of the text,
+/// as PHP reads it.
+fn parameters(value: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut previous = ' ';
+    value.split(move |c| {
+        if c == '"' && previous != '\\' {
+            quoted = !quoted;
+        }
+        previous = c;
+        c == ';' && !quoted
+    })
 }
 
 /// The first index of `needle` in `haystack`.

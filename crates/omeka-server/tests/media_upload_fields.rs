@@ -175,6 +175,25 @@ async fn a_media_takes_the_file_its_index_names() {
     }
 }
 
+/// A quoted file name is one value: a semicolon in it, or a quote a client escaped, does not end it.
+#[tokio::test]
+async fn a_file_name_keeps_its_semicolon() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _seed) = router_in(dir.path()).await;
+    for (sent, wanted) in [
+        ("one;two.txt", "one;two.txt"),
+        ("a; name=b.txt", "a; name=b.txt"),
+        (r#"say \"one;two\".txt"#, r#"say "one;two".txt"#),
+    ] {
+        let data = json!({"o:media": [upload(json!(0))]});
+        let parts = [("file[0]", sent, "a")];
+        let answer = send(app.clone(), form(&append_key("/api/items"), &data, &parts)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{sent}: {}", answer.body);
+        let media = held(&app, dir.path(), &answer.json()["o:media"][0]["o:id"]).await;
+        assert_eq!(media.1, wanted);
+    }
+}
+
 /// The refusals of `Ingester/Upload.php`, and the names that are no index: 422 through both
 /// routes, and nothing in the store.
 #[tokio::test]
