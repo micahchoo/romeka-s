@@ -17,8 +17,8 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{BulkId, ItemId, JobId, UserId};
 use crate::rows::{
-    BeforeImage, BulkEnding, BulkPhase, BulkRow, BulkStatus, BulkTargetRow, Described, ItemMembers,
-    NewBulk, TargetCounts, TargetState,
+    BeforeImage, BulkEnding, BulkKind, BulkPhase, BulkRow, BulkStatus, BulkTargetRow, Described,
+    ItemMembers, NewBulk, TargetCounts, TargetState,
 };
 use crate::time;
 use crate::yielding::execute_or_skip;
@@ -170,10 +170,13 @@ where
     /// Move the run into `phase` when its state allows it, with a fresh heartbeat and no job
     /// yet. False when another start won, or the state does not allow it.
     pub async fn start(&self, id: BulkId, phase: BulkPhase) -> Result<bool, DbError> {
-        let from = BulkStatus::ALL.iter().filter(|status| match phase {
-            BulkPhase::Run => status.may_run(),
-            BulkPhase::Undo => status.may_undo(),
-        });
+        let from = |kind: BulkKind| {
+            let from = BulkStatus::ALL.iter().filter(move |status| match phase {
+                BulkPhase::Run => status.may_run(),
+                BulkPhase::Undo => status.may_undo(kind),
+            });
+            from.map(|status| status.as_str())
+        };
         let now = time::format(time::now());
         let mut statement = Statement::<DB>::new("UPDATE romeka_bulk SET status = ");
         statement.bind(phase.working().as_str())?;
@@ -184,11 +187,13 @@ where
         statement
             .push("), ended = NULL, error = NULL, job_id = NULL WHERE purged IS NULL AND id = ");
         statement.bind(bind_id(id))?;
-        push_names(
-            &mut statement,
-            " AND status IN (",
-            from.map(|status| status.as_str()),
-        )?;
+        for (kind, open) in [
+            (BulkKind::Edit, " AND ((kind = 'edit' AND status IN ("),
+            (BulkKind::Delete, ") OR (kind = 'delete' AND status IN ("),
+        ] {
+            push_names(&mut statement, open, from(kind))?;
+        }
+        statement.push("))");
         let (sql, arguments) = statement.into_parts();
         let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
@@ -425,6 +430,30 @@ where
         let raw: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
             .fetch_all(self.pool)
             .await?;
+        raw.into_iter()
+            .map(|raw| Ok(ItemId(new_id(raw)?)))
+            .collect()
+    }
+
+    /// The next `limit` records before `before` that the undo of a delete still has work on, the
+    /// highest id first. The delete took them in id order, so the last one that went comes back
+    /// first and finds what it was linked to, as each one did when it went.
+    pub async fn open_trash(
+        &self,
+        id: BulkId,
+        before: Option<ItemId>,
+        limit: i64,
+    ) -> Result<Vec<ItemId>, DbError> {
+        let raw = sqlx::query_scalar::<DB, i64>(
+            "SELECT item_id FROM romeka_bulk_target
+             WHERE bulk_id = ? AND item_id < ? AND state IN ('done', 'kept')
+             ORDER BY item_id DESC LIMIT ?",
+        )
+        .bind(bind_id(id))
+        .bind(before.map_or(i64::MAX, bind_id))
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await?;
         raw.into_iter()
             .map(|raw| Ok(ItemId(new_id(raw)?)))
             .collect()

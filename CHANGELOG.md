@@ -118,6 +118,8 @@ semantic versioning.
 
 ### Fixed
 
+- The undo of a move to the trash puts back the links between the records it restores. When a link stays out, the run
+  says why.
 - The bundled SQLite is now 3.51.3. It has the fix for a rare bug in the write-ahead log that SQLite describes at
   <https://www.sqlite.org/wal.html#walresetbug>. SQLite calls it very unlikely. Building from source now needs Rust 1.94.
 - A title or a description inside a photo that has a stray "&" is read whole. Before, it was left out. The library that

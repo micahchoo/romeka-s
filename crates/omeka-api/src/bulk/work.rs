@@ -3,8 +3,9 @@
 //! Each target is its own transaction (`BulkRepo::apply_target`, `revert_target`), which settles
 //! it whatever happens to the next one. After each chunk the job counts the targets, proves it is
 //! alive, and reads the state a stop request may have left. While a chunk works, [`super::beat`]
-//! says that the job is alive. The chunks follow the item ids upwards, so a target an undo keeps is
-//! passed once, not read again forever.
+//! says that the job is alive. The chunks follow the item ids upwards, or downwards in the undo of
+//! a delete (`BulkRepo::open_trash`), so a target an undo keeps is passed once, not read again
+//! forever.
 //!
 //! A run acts as its owner and an undo as the person who asked for it, with the account as it
 //! stands before each chunk: the batch right, and for a run the change's own checks, are read
@@ -22,7 +23,7 @@ use omeka_db::DbPool;
 use omeka_db::ids::{BulkId, ItemId, JobId, PropertyId, SiteId, TemplateId, UserId};
 use omeka_db::repos::{BulkRepo, JobRepo, Paging, SiteFilter, SiteRepo, TemplateRepo, UserRepo};
 use omeka_db::rows::{
-    BeforeImage, BulkEnding, BulkPhase, BulkRow, Described, FailReason, HistorySource,
+    BeforeImage, BulkEnding, BulkKind, BulkPhase, BulkRow, Described, FailReason, HistorySource,
     HistoryStamp, ImageMemberships, ItemMembers, Restore, ValueContent, Verdict, Written,
 };
 use omeka_db::with_db;
@@ -217,8 +218,8 @@ async fn undo(
     .await
 }
 
-/// Visit the open targets of `phase` in id order, a chunk at a time, pulsing after each. `each`
-/// checks the rights the chunk needs before it deals with the chunk's targets.
+/// Visit the open targets of `phase`, a chunk at a time, pulsing after each. `each` checks the
+/// rights the chunk needs before it deals with the chunk's targets.
 pub(super) async fn chunks<F, Fut>(
     ground: &Ground<'_>,
     row: &BulkRow,
@@ -234,30 +235,78 @@ where
     let _beating = Beating::start(pool, row.id, job, phase, &ground.steps);
     let mut after = None;
     loop {
-        let items = with_db!(pool, |db| BulkRepo::new(db)
-            .open_targets(row.id, phase, after, CHUNK)
-            .await)?;
+        let items = if row.kind == BulkKind::Delete && phase == BulkPhase::Undo {
+            with_db!(pool, |db| BulkRepo::new(db)
+                .open_trash(row.id, after, CHUNK)
+                .await)?
+        } else {
+            with_db!(pool, |db| BulkRepo::new(db)
+                .open_targets(row.id, phase, after, CHUNK)
+                .await)?
+        };
         let Some(last) = items.last().copied() else {
             return Ok(Step::Finished);
         };
         let began = Instant::now();
         each(items).await?;
-        ground.steps.took();
         after = Some(last);
-        let counts = with_db!(pool, |db| BulkRepo::new(db).counts(row.id).await)?;
-        match with_db!(pool, |db| BulkRepo::new(db)
-            .pulse(row.id, job, phase, &counts)
-            .await)?
-        {
-            None => return Ok(Step::Lost),
-            Some(status) if status.is_stopping() => return Ok(Step::Stopped),
-            Some(_) => {}
+        if let Some(end) = pulse(ground, row, job, phase, began).await? {
+            return Ok(end);
         }
-        // SQLite has one writer, and a writer that waits sleeps between its tries: a job that
-        // starts its next transaction at once starves every other write, a stop request
-        // included, until it ends. Resting as long as the chunk worked lets them in.
-        tokio::time::sleep(began.elapsed().min(MAX_REST)).await;
     }
+}
+
+/// End a chunk that `began` then: write the counts and the heartbeat, and rest. Answers how the
+/// job ends when it may not go on.
+async fn pulse(
+    ground: &Ground<'_>,
+    row: &BulkRow,
+    job: JobId,
+    phase: BulkPhase,
+    began: Instant,
+) -> Result<Option<Step>, BulkError> {
+    let pool = ground.pool;
+    ground.steps.took();
+    let counts = with_db!(pool, |db| BulkRepo::new(db).counts(row.id).await)?;
+    match with_db!(pool, |db| BulkRepo::new(db)
+        .pulse(row.id, job, phase, &counts)
+        .await)?
+    {
+        None => return Ok(Some(Step::Lost)),
+        Some(status) if status.is_stopping() => return Ok(Some(Step::Stopped)),
+        Some(_) => {}
+    }
+    // SQLite has one writer, and a writer that waits sleeps between its tries: a job that
+    // starts its next transaction at once starves every other write, a stop request
+    // included, until it ends. Resting as long as the chunk worked lets them in.
+    tokio::time::sleep(began.elapsed().min(MAX_REST)).await;
+    Ok(None)
+}
+
+/// Put back the links of `records`, each a restored record of a delete run, whose two ends are
+/// there now, as the undo of `row`. A chunk at a time, as [`chunks`] does.
+pub(super) async fn links_back(
+    ground: &Ground<'_>,
+    row: &BulkRow,
+    job: JobId,
+    records: &[(BulkId, ItemId)],
+    stamp: &HistoryStamp,
+) -> Result<Step, BulkError> {
+    let pool = ground.pool;
+    let _beating = Beating::start(pool, row.id, job, BulkPhase::Undo, &ground.steps);
+    for chunk in records.chunks(CHUNK as usize) {
+        let began = Instant::now();
+        for record in chunk {
+            with_db!(pool, |db| BulkRepo::new(db)
+                .put_links_back(row.id, *record, stamp)
+                .await)?;
+            ground.steps.took();
+        }
+        if let Some(end) = pulse(ground, row, job, BulkPhase::Undo, began).await? {
+            return Ok(end);
+        }
+    }
+    Ok(Step::Finished)
 }
 
 /// The read surface of `user` as their account stands now, once they hold the batch right the

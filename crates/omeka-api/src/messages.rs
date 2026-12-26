@@ -647,6 +647,10 @@ messages! {
     const BULK_SET_UNDO_DENIED = "The person who asked for the undo may not delete this item set, so the undo left it in the trash.";
     const BULK_SET_ID_TAKEN = "Another record now has this item set's id, so the undo left the item set in the trash.";
     const BULK_SET_LINKS_LEFT = "The item set is back, but links to it from items edited since the delete were left out.";
+    /// The three notes on a record of any kind that an undo put back without some of its links.
+    const BULK_LINKS_AWAY = "This is back, but links between it and records that are not here now were left out. They come back after an undo that puts those records back.";
+    const BULK_LINKS_EDITED = "This is back, but some of its links were left out, because it was edited before the records they lead to came back.";
+    const BULK_LINKS_FIELD_GONE = "This is back, but links in a field that was deleted since were left out.";
     const BULK_PURGED = "The trash of this change was emptied, so its items cannot come back.";
 }
 

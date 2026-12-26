@@ -10,7 +10,8 @@
 //! target already there removes the leftover source. A crash between the rows and the files
 //! leaves the files at their own paths, which the undo and the purge both accept.
 //!
-//! An undo moves the files back first and then the rows (`BulkRepo::untrash_target`); if the
+//! An undo takes the records in the opposite order, so each one finds what it was linked to. It
+//! moves the files back first and then the rows (`BulkRepo::untrash_target`); if the
 //! rows stay in the trash (an id another row took), the files move back to the trash. The purge
 //! claims a run before it touches a file, so an undo cannot start on a half-purged run.
 //!
@@ -42,7 +43,7 @@ use tokio::task::JoinHandle;
 
 use super::BulkError;
 use super::scope::{Scope, select};
-use super::work::{Ground, Step, assignable, chunks, permitted};
+use super::work::{Ground, Step, assignable, chunks, links_back, permitted};
 use crate::annotation::kept_folder;
 use crate::errors::ApiError;
 use crate::messages;
@@ -273,7 +274,10 @@ pub(super) async fn run(
     .await
 }
 
-/// The undo of a delete: each record in the trash back in place, as the person who asked.
+/// The undo of a delete: each record in the trash back in place, as the person who asked. Then the
+/// links that waited for a record that is back now: those of any delete run whose target says so,
+/// and those of the records that this run put back before this job, which an earlier version left
+/// without a word.
 pub(super) async fn undo(
     ground: &Ground<'_>,
     row: &BulkRow,
@@ -281,7 +285,9 @@ pub(super) async fn undo(
     asker: Option<UserId>,
     right: Action,
 ) -> Result<Step, BulkError> {
-    chunks(ground, row, job, BulkPhase::Undo, |items| async move {
+    let pool = ground.pool;
+    let earlier = with_db!(pool, |db| BulkRepo::new(db).restored(row.id).await)?;
+    let step = chunks(ground, row, job, BulkPhase::Undo, |items| async move {
         let api = permitted(ground, asker, right).await?;
         let sites = assignable(&api).await?;
         for item in items {
@@ -289,7 +295,21 @@ pub(super) async fn undo(
         }
         Ok(())
     })
-    .await
+    .await?;
+    if !matches!(step, Step::Finished) {
+        return Ok(step);
+    }
+    let waiting = with_db!(pool, |db| BulkRepo::new(db).waiting_for_links().await)?;
+    let records: BTreeSet<_> = earlier.into_iter().chain(waiting).collect();
+    if records.is_empty() {
+        return Ok(step);
+    }
+    permitted(ground, asker, right).await?;
+    let stamp = HistoryStamp {
+        user: asker,
+        source: HistorySource::BulkUndo(row.id),
+    };
+    links_back(ground, row, job, &Vec::from_iter(records), &stamp).await
 }
 
 async fn put_back(

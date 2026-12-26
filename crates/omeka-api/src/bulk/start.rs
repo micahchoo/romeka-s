@@ -56,14 +56,15 @@ pub async fn run(api: &Api<'_>, raw: &str) -> Result<JobId, BulkError> {
 ///
 /// # Errors
 /// 404 for a run the caller may not read, 403 for a batch right lost since; 409 `cannotUndo`
-/// while it runs or once it is undone.
+/// while it runs or once it is undone; an undone delete may be undone again, for the links that
+/// waited for records that are back by now.
 pub async fn undo(api: &Api<'_>, raw: &str, force: bool) -> Result<JobId, BulkError> {
     let row = load(api, raw, false).await?;
     let cannot = || BulkError::conflict("cannotUndo", messages::BULK_CANNOT_UNDO, row.status);
     if row.purged.is_some() {
         return Err(purged(row.status));
     }
-    if !row.status.may_undo() {
+    if !row.status.may_undo(row.kind) {
         return Err(cannot());
     }
     let right = Scope::of(&row.query)?.right(row.kind);
