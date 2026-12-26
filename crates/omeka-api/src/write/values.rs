@@ -63,6 +63,17 @@ const JSONLD_KEYWORDS: &[&str] = &[
     "convert_data_types",
 ];
 
+/// Members a read answers and no write takes: what the API works out about a record. A client that
+/// reads a record, changes it and sends it back sends them too, so a write ignores them.
+const READ_ONLY_MEMBERS: &[&str] = &[
+    "@reverse",
+    "thumbnail_display_urls",
+    "o-cnt:characterEncoding",
+    "o-cnt:chars",
+    "o-module-romeka:access",
+    "o-module-romeka:preview",
+];
+
 /// One valid value object of a body.
 #[derive(Debug)]
 pub(crate) struct Sent {
@@ -187,12 +198,14 @@ pub(crate) async fn parse(
 ///
 /// The `o:` namespace is the API's own: the hydrators read the members they
 /// name and ignore every other `o:` member, and no vocabulary is registered
-/// under the prefix `o`, so an `o:` member states no property value. A member
-/// the catalog does know as a term is never skipped this way.
+/// under the prefix `o`, so an `o:` member states no property value. The
+/// read-only members are ignored by name. A member the catalog does know as a
+/// term is never skipped either way.
 fn is_control(api: &Api<'_>, key: &str, control: &[&str]) -> bool {
     control.contains(&key)
         || JSONLD_KEYWORDS.contains(&key)
-        || (key.starts_with("o:") && !api.catalog().knows_term(key))
+        || ((key.starts_with("o:") || READ_ONLY_MEMBERS.contains(&key))
+            && !api.catalog().knows_term(key))
 }
 
 /// `DataType\Resource\AbstractResource::hydrate`: the named value resource must

@@ -39,6 +39,10 @@ image builds with these versions (`packaging/Dockerfile`).
    FOAF), the `Base Resource` template and the administrator. Every step is idempotent. Run the same
    command after an upgrade to bring the schema up to date.
 
+   Run `cargo` inside the repository: a build started from another folder, or with your own
+   `LIBSQLITE3_FLAGS`, does not take the SQLite flags in `.cargo/config.toml`, and people who read
+   at the same time then wait for each other.
+
 2. Start the server. The base URL is the admin's address in the next step, because the server
    refuses a signed-in write that comes from another origin:
 

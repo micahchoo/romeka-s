@@ -51,6 +51,8 @@ semantic versioning.
   site's item list now takes about 15 ms. This covers the site's lists, search results and page blocks, the
   Items and Media pages, the page of an item that many records link to, IIIF manifests and collections, and
   the counts on the Item types, Classes, item picker and file check screens.
+- SQLite connections no longer wait for each other while they read, so pages are faster when several people read at the
+  same time. If you build the binary yourself, run `cargo` inside the repository (README, "Run it on your machine").
 - Searches are faster. With 20,000 items, most searches on one property now take less than 0.1 seconds on SQLite, and
   ten conditions about 0.5 seconds on MySQL. A full-text search reads only the rows it found.
 - Writes are faster on a large SQLite archive, and other people can save while they run. With 17,000 items, an import of
@@ -80,6 +82,8 @@ semantic versioning.
   body holds the values in a new order or without some of them.
 - A value whose data type comes from a module Romeka S does not have, and which holds a link address, reads as `uri` with
   its address, as in Omeka S. It read as text without the address.
+- An item, item set or media read from the API can be changed and sent back with `PUT` or `PATCH`. The API refused members
+  it had written itself, such as the thumbnail addresses. A misspelt term is still refused.
 - A file sent to the API with a semicolon in its name keeps the whole name: `one;two.txt` was stored as `one`.
 - `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
   annotations from the search index. It now writes the rows a save writes.

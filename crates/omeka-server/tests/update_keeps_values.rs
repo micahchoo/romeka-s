@@ -278,13 +278,10 @@ impl World {
     }
 }
 
-/// A document without the members only a read writes.
+/// A document without the time of the last write.
 fn document(mut document: Value) -> Value {
-    document.as_object_mut().unwrap().retain(|name, _| {
-        !name.starts_with("o-module")
-            && !name.starts_with("o-cnt")
-            && !["@reverse", "thumbnail_display_urls", "o:modified"].contains(&name.as_str())
-    });
+    let members = document.as_object_mut().unwrap();
+    members.retain(|name, _| name != "o:modified");
     document
 }
 
@@ -905,7 +902,7 @@ async fn a_round_trip_keeps_links_and_notes_on_every_engine() {
         "o:created",
         "dcterms:title",
     ] {
-        assert_eq!(after[0][name], note[0][name], "{name}");
+        assert_eq!(after[1][name], note[1][name], "{name}");
     }
-    assert_eq!(after.as_array().unwrap().len(), 1);
+    assert_eq!(after.as_array().unwrap().len(), 2);
 }
