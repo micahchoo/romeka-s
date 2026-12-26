@@ -308,6 +308,39 @@ async fn a_refused_file_takes_the_others_with_it() {
     }
 }
 
+/// A database that refuses a row leaves no file behind that no row holds: none when the item is
+/// refused, the first media's when the second is.
+#[tokio::test]
+async fn a_row_the_database_refuses_leaves_no_file() {
+    for (trigger, left) in [
+        ("BEFORE INSERT ON item", &[][..]),
+        ("BEFORE INSERT ON media WHEN NEW.position = 2", &["a"][..]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (pool, _seed) = seeded_pool().await;
+        sqlx::query(&format!(
+            "CREATE TRIGGER refuse {trigger} BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let app = router_with_store(pool, FileStore::new(dir.path(), "/files"));
+        let data = json!({"o:media": [upload(json!(0)), upload(json!(1)), upload(json!(2))]});
+        let parts = [
+            ("file[0]", "a", "a"),
+            ("file[1]", "b", "b"),
+            ("file[2]", "c", "c"),
+        ];
+        let answer = send(app, form(&append_key("/api/items"), &data, &parts)).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{trigger}"
+        );
+        assert_eq!(stored(dir.path()), left, "{trigger}");
+    }
+}
+
 /// A caller who may not write stores nothing, on either route.
 #[tokio::test]
 async fn a_caller_without_the_right_stores_nothing() {

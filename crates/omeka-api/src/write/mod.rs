@@ -49,8 +49,9 @@ use crate::routes::Operation;
 /// `uploads` carries the files of a multipart `POST`. `assets` reads the plain
 /// one for the asset's own bytes; `items` and `media` hand the numbered ones to
 /// the ingester a media row names, so an inline `o:media` entry can ingest its
-/// file. Every other create ignores them. `jobs` still has no arm: a job's required `class` comes from the
-/// dispatcher, not a body, so it stays a 501; see [`jobs`].
+/// file. Every other create ignores them. `jobs` still has no arm: a job's
+/// required `class` comes from the dispatcher, not a body, so it stays a 501;
+/// see [`jobs`].
 pub async fn create(
     api: &Api<'_>,
     resource: &str,
