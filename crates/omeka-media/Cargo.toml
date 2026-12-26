@@ -64,7 +64,7 @@ tiff = "0.11"
 encoding_rs = "0.8"
 # The XMP packet of an image, read by namespace. MIT; the version oxrdfio
 # already brings into the tree.
-quick-xml = "0.37"
+quick-xml = "0.42"
 # The real HTTP client behind `HttpFetch`. Blocking, because the trait is.
 # `rustls` is the TLS provider; `gzip` is off, matching upstream's
 # `Accept-Encoding: identity` (`File/Downloader.php:57`).

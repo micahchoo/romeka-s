@@ -13,7 +13,7 @@ chrono.workspace = true
 flate2 = "1"
 futures-util = "0.3"
 http-body-util = "0.1"
-lettre = { version = "0.11.23", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
 omeka-api = { path = "../omeka-api" }
 omeka-core = { path = "../omeka-core" }
 omeka-db = { path = "../omeka-db" }

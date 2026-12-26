@@ -120,6 +120,10 @@ semantic versioning.
 
 - The bundled SQLite is now 3.51.3. It has the fix for a rare bug in the write-ahead log that SQLite describes at
   <https://www.sqlite.org/wal.html#walresetbug>. SQLite calls it very unlikely. Building from source now needs Rust 1.94.
+- A title or a description inside a photo that has a stray "&" is read whole. Before, it was left out. The library that
+  reads this text is newer and has the fixes of published security notices.
+- Newer versions of the libraries that clean HTML, send mail, read spreadsheets and read JSON and addresses. They have the
+  fixes of published security notices.
 - The lock of a background worker is free as soon as the worker lets it go. A program started at the same moment could hold
   it a little longer, and then the row of a dead job stayed "in progress" until the next look.
 - The undo of an import keeps an item it added whole: when somebody worked on one file, linked to it or shows it on a
