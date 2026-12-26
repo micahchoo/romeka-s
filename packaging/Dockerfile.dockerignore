@@ -2,7 +2,7 @@
 # after the Dockerfile, so the filter stays next to the Dockerfile it belongs to
 # and the repository root needs no second one.
 #
-# The stages read Cargo.toml, Cargo.lock, crates/, web/admin/ and deploy/Caddyfile.
+# The stages read Cargo.toml, Cargo.lock, .cargo/, crates/, web/admin/ and deploy/Caddyfile.
 # Everything else is dropped to keep the context small.
 
 .git
