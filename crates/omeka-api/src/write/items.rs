@@ -33,7 +33,7 @@ use omeka_db::repos::{
     ItemRepo, ItemSave, ItemSetRepo, ItemWrite, MediaRepo, Membership, SiteRepo,
 };
 use omeka_db::rows::{
-    HistorySource, HistoryStamp, ItemRow, ItemSetRow, MediaRow, NewItem, SiteRow,
+    AsRead, HistorySource, HistoryStamp, ItemRow, ItemSetRow, MediaRow, NewItem, SiteRow,
 };
 use omeka_db::with_db;
 use omeka_media::ingest::UploadedFiles;
@@ -123,7 +123,16 @@ pub async fn update(
     raw_id: &str,
     payload: &Payload,
     partial: bool,
-) -> Result<crate::read::ApiResponse, ApiError> {
+) -> Result<ApiResponse, ApiError> {
+    resource::decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     validate_request(payload)?;
     let id = parse_id(ITEM_CLASS, raw_id)?;
     let Some(mut row) =
@@ -147,6 +156,10 @@ pub async fn update(
     let sites = sites(api, payload, false, partial, &existing_sites).await?;
     let hydrated =
         resource::hydrate(api, payload, CONTROL, OWNED, Some(&row.resource), partial).await?;
+    let read = AsRead {
+        row: row.clone(),
+        values: hydrated.read,
+    };
     resource::apply(&mut row.resource, &hydrated.resource);
     // `shouldHydrate($request, 'o:primary_media')`: a partial update that does
     // not name the member keeps the stored primary media.
@@ -158,20 +171,24 @@ pub async fn update(
         None => Membership::default(),
     };
     let save = ItemSave {
-        write: ItemWrite::Update(&row),
+        write: ItemWrite::Update {
+            read: &read,
+            row: &row,
+        },
         values: (!hydrated.keep_stored_values).then_some(&hydrated.values),
         item_sets,
         sites: site_membership(sites),
         stamp: edit_stamp(api),
     };
-    if with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await)
-        .map_err(db_error)?
-        .is_none()
-    {
+    let saved = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await);
+    let Some(saved) = resource::unless_changed(saved)? else {
+        return Ok(None);
+    };
+    if saved.is_none() {
         return Err(not_found(ITEM_CLASS, raw_id));
     }
     fulltext::reindex(api, "items", row.resource.id).await?;
-    api.read_member("items", raw_id).await
+    api.read_member("items", raw_id).await.map(Some)
 }
 
 /// Delete an item, its media and their stored files, and the rows that cascade

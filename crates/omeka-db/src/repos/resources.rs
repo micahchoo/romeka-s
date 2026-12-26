@@ -581,15 +581,24 @@ where
 
     pub async fn update(&self, row: &ItemSetRow) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
-        if !update_resource_columns(&mut tx, &row.resource).await? {
+        let found = Self::write(&mut tx, row).await?;
+        tx.commit().await?;
+        Ok(found)
+    }
+
+    /// Write every column of an item set on the caller's connection. False when it is gone.
+    pub(super) async fn write(
+        conn: &mut DB::Connection,
+        row: &ItemSetRow,
+    ) -> Result<bool, DbError> {
+        if !update_resource_columns(&mut *conn, &row.resource).await? {
             return Ok(false);
         }
         sqlx::query("UPDATE item_set SET is_open = ? WHERE id = ?")
             .bind(row.is_open)
             .bind(bind_id(row.resource.id))
-            .execute(&mut *tx)
+            .execute(conn)
             .await?;
-        tx.commit().await?;
         Ok(true)
     }
 

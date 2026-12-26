@@ -9,22 +9,27 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::resources::{touch_modified, update_resource_columns};
-use super::run_again::Runs;
+use super::run_again::{CHANGED, Runs};
 use super::values::replace_values;
 use super::{ItemRepo, bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, SiteId};
 use crate::rows::{
-    BeforeImage, HistoryStamp, ImageValue, ImportResource, ItemRow, NewItem, ValueTree,
+    AsRead, BeforeImage, HistoryStamp, ImageMemberships, ImageValue, ImportResource, ItemRow,
+    NewItem, ResourceRow, ValueTree,
 };
 
 /// The row half of a save.
 #[derive(Debug, Clone, Copy)]
 pub enum ItemWrite<'a> {
     Create(&'a NewItem),
-    /// The stored row with the body's columns applied.
-    Update(&'a ItemRow),
+    Update {
+        /// What the update was decided from.
+        read: &'a AsRead<ItemRow>,
+        /// That row with the body's columns applied.
+        row: &'a ItemRow,
+    },
 }
 
 /// The links one save adds and drops. Adding a link the item has, or dropping one it lacks, is a
@@ -55,6 +60,19 @@ pub struct ItemSave<'a> {
     pub stamp: HistoryStamp,
 }
 
+/// Whether an item is still what an update read.
+fn is_as_read(read: &AsRead<ItemRow>, now: &ResourceRow, before: &BeforeImage) -> bool {
+    let ImageMemberships::Item { primary_media, .. } = &before.memberships else {
+        return false;
+    };
+    *now == read.row.resource
+        && *primary_media == read.row.primary_media_id
+        && read
+            .values
+            .as_ref()
+            .is_none_or(|values| *values == before.values)
+}
+
 impl<DB: Backend> ItemRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -71,7 +89,8 @@ where
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
     /// Write one item and record its history entry. Answers the row as written, or `None` when
-    /// the item to update is gone.
+    /// the item to update is gone. An item that changed since the update read it is
+    /// [`DbError::Conflict`], and nothing is stored.
     pub async fn save(&self, save: &ItemSave<'_>) -> Result<Option<ItemRow>, DbError> {
         let mut runs = Runs::default();
         loop {
@@ -86,19 +105,19 @@ where
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let (row, before) = match save.write {
             ItemWrite::Create(new) => (Self::insert_item(&mut tx, new).await?, None),
-            ItemWrite::Update(row) => {
-                let lock = format!("SELECT id FROM resource WHERE id = ?{}", DB::for_update());
-                sqlx::query(&lock)
-                    .bind(bind_id(row.id()))
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                let Some(before) = ImportWrites::<DB>::new(&mut tx)
-                    .before_image(ImportResource::Item(row.id()))
-                    .await?
-                else {
+            ItemWrite::Update { read, row } => {
+                let mut stored = ImportWrites::<DB>::new(&mut tx);
+                // The first statement takes the lock.
+                let now = stored.resource_row(row.resource.id).await?;
+                let before = stored.before_image(ImportResource::Item(row.id())).await?;
+                let (Some(now), Some(before)) = (now, before) else {
                     tx.rollback().await?;
                     return Ok(None);
                 };
+                if !is_as_read(read, &now, &before) {
+                    tx.rollback().await?;
+                    return Err(CHANGED);
+                }
                 update_resource_columns(&mut tx, &row.resource).await?;
                 sqlx::query("UPDATE item SET primary_media_id = ? WHERE id = ?")
                     .bind(bind_opt_id(row.primary_media_id))
@@ -155,7 +174,22 @@ where
         &self,
         item: ItemId,
         stamp: &HistoryStamp,
-        decide: impl FnOnce(&BeforeImage) -> Vec<ImageValue>,
+        decide: impl Fn(&BeforeImage) -> Vec<ImageValue>,
+    ) -> Result<bool, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.save_values_once(item, stamp, &decide).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn save_values_once(
+        &self,
+        item: ItemId,
+        stamp: &HistoryStamp,
+        decide: impl Fn(&BeforeImage) -> Vec<ImageValue>,
     ) -> Result<bool, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let target = ImportResource::Item(item);

@@ -49,6 +49,8 @@ export const esServer: ServerCatalogue = {
   'server.jobHeldByImport':
     'Esta tarea pertenece a una importación de archivo que se está ejecutando o deshaciendo. Elimínala cuando la importación haya terminado.',
   'server.pageSavedSinceOpened': 'Otra persona guardó esta página después de que la abriera.',
+  'server.recordKeepsChanging':
+    'Otras personas están guardando este registro en este momento. No se guardó nada. Inténtelo de nuevo.',
   'server.noFileUploaded': 'No se ha subido ningún archivo',
   'server.assetMediaType': 'Error validando "{file}". No se pueden almacenar archivos con el formato "{media}".',
   'server.assetExtension': 'Error validando "{file}". No se pueden almacenar archivos con la extensión "{extension}".',
