@@ -7,7 +7,7 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::ItemSetId;
 use omeka_db::repos::ItemSetRepo;
-use omeka_db::rows::{AsRead, NewItemSet};
+use omeka_db::rows::{AsRead, ItemSetRow, NewItemSet};
 use omeka_db::with_db;
 
 use crate::errors::ApiError;
@@ -100,15 +100,7 @@ async fn update_once(
 /// memberships, it does not cascade remove to them); the values go first, as
 /// `Entity/Resource.php:85` cascades remove to them.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
-    let id = parse_id(ITEM_SET_CLASS, raw_id)?;
-    let Some(row) = with_db!(api.pool(), |db| ItemSetRepo::new(db)
-        .get(ItemSetId(id))
-        .await)
-    .map_err(db_error)?
-    else {
-        return Err(not_found(ITEM_SET_CLASS, raw_id));
-    };
-    access::resource_entity(api.actor(), ITEM_SET_CLASS, row.resource.owner_id)?;
+    let row = deletable(api, raw_id).await?;
     let answer = crate::read::item_set_document(api, &row).await?;
     values::clear(api, row.resource.id).await?;
     let stamp = super::items::edit_stamp(api);
@@ -118,4 +110,18 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     .map_err(db_error)?;
     fulltext::remove(api, "item_sets", row.resource.id).await?;
     Ok(answer)
+}
+
+/// The item set a delete names, once the actor may delete it.
+pub(crate) async fn deletable(api: &Api<'_>, raw_id: &str) -> Result<ItemSetRow, ApiError> {
+    let id = parse_id(ITEM_SET_CLASS, raw_id)?;
+    let Some(row) = with_db!(api.pool(), |db| ItemSetRepo::new(db)
+        .get(ItemSetId(id))
+        .await)
+    .map_err(db_error)?
+    else {
+        return Err(not_found(ITEM_SET_CLASS, raw_id));
+    };
+    access::resource_entity(api.actor(), ITEM_SET_CLASS, row.resource.owner_id)?;
+    Ok(row)
 }

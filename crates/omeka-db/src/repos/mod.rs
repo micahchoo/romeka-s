@@ -26,6 +26,7 @@ mod custom_vocabs;
 mod database;
 mod fulltext;
 mod identifiers;
+mod import_delete;
 mod import_evidence;
 mod import_index;
 mod import_ledger;
@@ -80,6 +81,7 @@ pub use custom_vocabs::CustomVocabRepo;
 pub use database::DatabaseRepo;
 pub use fulltext::{FulltextMatch, FulltextRepo, has_word, match_expression};
 pub use identifiers::IdentifierRepo;
+pub use import_delete::{Deletion, Seen};
 pub use import_evidence::{EntryRepo, UploadAdvance, UploadRepo};
 pub use import_ledger::{BeforeImageRepo, ImportResourceRepo};
 pub use import_lifecycle::{

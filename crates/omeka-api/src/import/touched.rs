@@ -4,10 +4,11 @@
 //!
 //! A resource is touched when its `modified` is later than the row's written
 //! time, when a later import wrote it, or, for what the import made, when
-//! something outside the import now depends on it: a link, a media added to
-//! the item, an item put in the set. A changed resource is restored, not
-//! deleted, so a link to it counts only when the linking resource changed
-//! after the write, and media the item held before the import never count.
+//! something outside the import now depends on it: a link, a media added to the
+//! item, a note written on the media, an item put in the set. A changed
+//! resource is restored, not deleted, so a link to it counts only when the
+//! linking resource changed after the write, and media the item held before the
+//! import never count.
 //!
 //! Times are whole seconds, as upstream stores them: a change in the second
 //! the import wrote is not seen.
@@ -151,7 +152,12 @@ where
     let after = |pointer: &Pointer| pointer.modified.is_some_and(|at| at > row.written);
     let outside = |pointer: &Pointer| !own.resources.contains(&pointer.resource);
     let mut touches = Vec::new();
-    if modified.is_some_and(|at| at > row.written) {
+    // A note does not move the `modified` of its media.
+    let noted = match row.target {
+        ImportTarget::Media(media) if created => reads.has_notes(media).await?,
+        _ => false,
+    };
+    if noted || modified.is_some_and(|at| at > row.written) {
         touches.push(Touch::Edited);
     }
     if let Some(id) = resource(row.target) {

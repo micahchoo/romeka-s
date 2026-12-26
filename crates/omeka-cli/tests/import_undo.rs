@@ -18,7 +18,7 @@ use omeka_api::import::undo::{
     ApiRemoval, Force, Removal, Removed, UNDO_JOB, UndoEnd, undo_import,
 };
 use omeka_db::ids::ImportId;
-use omeka_db::repos::{ImportRepo, JobRepo, StartOutcome};
+use omeka_db::repos::{ImportRepo, JobRepo, Seen, StartOutcome};
 use omeka_db::rows::{ImportRow, ImportStatus, ImportTarget, NewJob};
 use serde_json::{Value, json};
 
@@ -415,12 +415,13 @@ impl Removal for FailingRemoval<'_> {
     fn remove<'a>(
         &'a self,
         target: ImportTarget,
+        seen: Option<&'a Seen>,
     ) -> Pin<Box<dyn Future<Output = Result<Removed, String>> + Send + 'a>> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         if call == self.fail_at {
             return Box::pin(async { Err("the worker died".to_string()) });
         }
-        self.inner.remove(target)
+        self.inner.remove(target, seen)
     }
 }
 

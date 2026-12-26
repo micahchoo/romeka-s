@@ -526,6 +526,18 @@ async fn delete_member(
     member: Member,
     raw_id: &str,
 ) -> Result<ApiResponse, ApiError> {
+    let row = deletable_member(api, member, raw_id).await?;
+    let answer = api.read_member(resource_name(member), raw_id).await?;
+    vocab_member::delete(api, member, row.id).await?;
+    Ok(answer)
+}
+
+/// The class or property a delete names, once no published promise stands against it.
+async fn deletable_member(
+    api: &Api<'_>,
+    member: Member,
+    raw_id: &str,
+) -> Result<MemberRow, ApiError> {
     let id = parse_id(member.php_class(), raw_id)?;
     let Some(row) = vocab_member::get(api, member, id).await? else {
         return Err(not_found(member.php_class(), raw_id));
@@ -539,9 +551,14 @@ async fn delete_member(
         },
     )
     .await?;
-    let answer = api.read_member(resource_name(member), raw_id).await?;
-    vocab_member::delete(api, member, row.id).await?;
-    Ok(answer)
+    Ok(row)
+}
+
+/// Refuse the delete of a property as [`delete_property`] would.
+pub(crate) async fn deletable_property(api: &Api<'_>, raw_id: &str) -> Result<(), ApiError> {
+    deletable_member(api, Member::Property, raw_id)
+        .await
+        .map(drop)
 }
 
 /// The resource name a member's documents are read back through.

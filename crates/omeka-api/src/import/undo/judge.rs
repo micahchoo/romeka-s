@@ -1,9 +1,9 @@
 //! What an undo does with each ledger row, decided by reads alone, so the
 //! undo and its preview answer the same.
 //!
-//! The judge keeps what earlier rows decided: an item it keeps keeps its
-//! media and the sets that hold it. Rows must come in undo order
-//! ([`super::order`]).
+//! The judge keeps what earlier rows decided: an item it keeps keeps its media
+//! and the sets that hold it, and a media it keeps keeps its item. Rows must
+//! come in undo order ([`super::order`]).
 //!
 //! A template or field is in use only by what the undo leaves behind: the
 //! judge remembers every row it acts on, so the preview, which deletes
@@ -12,8 +12,8 @@
 use std::collections::{HashMap, HashSet};
 
 use omeka_db::Backend;
-use omeka_db::ids::{ImportId, ItemId, MediaId, ResourceId, TemplateId};
-use omeka_db::repos::{ImportResourceRepo, ImportTouchRepo, MediaRepo, Presence};
+use omeka_db::ids::{ImportId, ItemId, ResourceId, TemplateId};
+use omeka_db::repos::{ImportResourceRepo, ImportTouchRepo, MediaRepo, Presence, Seen};
 use omeka_db::rows::{
     BeforeImage, ImageMemberships, ImportChange, ImportKind, ImportResourceRow, ImportTarget,
 };
@@ -45,11 +45,15 @@ pub(super) struct Judge<'u, DB: Backend> {
     pub force: Force,
     pub own: Own,
     pub images: HashMap<ImportTarget, BeforeImage>,
-    /// What touched each item the import made, read once: its media ask
-    /// before the item's own turn.
-    verdicts: HashMap<ItemId, Vec<Touch>>,
+    /// What touched each item the import made, and the item as it was when that was read: its
+    /// media ask before the item's own turn. An item nothing touched is read again once it is
+    /// not as seen, because somebody can change it while the undo removes its files. A touched one
+    /// stays touched: its media stayed for it.
+    verdicts: HashMap<ItemId, (Seen, Vec<Touch>)>,
     /// Items the undo keeps, whose media it keeps too.
     kept_items: HashSet<ItemId>,
+    /// What touched the media the undo keeps, by their item, which would take them along.
+    kept_media: HashMap<ItemId, Vec<Touch>>,
     /// Resources the undo restores or deletes before it reaches a template or field.
     leaving_resources: HashSet<ResourceId>,
     /// Templates the undo deletes before it reaches a field.
@@ -87,6 +91,7 @@ where
             images,
             verdicts: HashMap::new(),
             kept_items: HashSet::new(),
+            kept_media: HashMap::new(),
             leaving_resources: HashSet::new(),
             leaving_templates: HashSet::new(),
         }
@@ -121,11 +126,24 @@ where
                 )
             }
             ImportTarget::Item(item) if row.change == ImportChange::Created => {
-                self.verdict(row, item, modified).await?
+                let mut touches = self.verdict(row, item).await?;
+                for touch in self.kept_media.get(&item).into_iter().flatten() {
+                    if !touches.contains(touch) {
+                        touches.push(*touch);
+                    }
+                }
+                touches
             }
             ImportTarget::Media(media) if row.change == ImportChange::Created => {
+                let Some(media) = MediaRepo::<DB>::new(self.pool).get(media).await? else {
+                    return Ok(Verdict::Gone);
+                };
                 let mut touches = self.read_touched(row, modified).await?;
-                if self.item_is_kept(media).await? {
+                if !touches.is_empty() && !self.force.covers(target) {
+                    let kept = self.kept_media.entry(media.item_id).or_default();
+                    kept.extend(&touches);
+                }
+                if self.item_is_kept(media.item_id).await? {
                     touches.push(Touch::ItemKept);
                 }
                 touches
@@ -158,10 +176,21 @@ where
                 modified,
             });
         }
+        self.stays(target);
+        Ok(Verdict::Keep(touches))
+    }
+
+    /// The undo leaves `target` in place, whatever it was judged before.
+    pub fn stays(&mut self, target: ImportTarget) {
         if let ImportTarget::Item(item) = target {
             self.kept_items.insert(item);
         }
-        Ok(Verdict::Keep(touches))
+        if let Some(id) = resource(target) {
+            self.leaving_resources.remove(&id);
+        }
+        if let ImportTarget::ResourceTemplate(id) = target {
+            self.leaving_templates.remove(&id);
+        }
     }
 
     fn in_use(&self, used: bool) -> Vec<Touch> {
@@ -193,23 +222,25 @@ where
         &mut self,
         row: &ImportResourceRow,
         item: ItemId,
-        modified: Option<chrono::NaiveDateTime>,
     ) -> Result<Vec<Touch>, UndoError> {
-        if let Some(touches) = self.verdicts.get(&item) {
+        let reads = ImportTouchRepo::<DB>::new(self.pool);
+        let seen = reads.seen(row.target).await?;
+        if let Some((then, touches)) = self.verdicts.get(&item)
+            && (!touches.is_empty() || *then == seen)
+        {
             return Ok(touches.clone());
         }
+        let Presence::Here { modified } = reads.presence(row.target).await? else {
+            return Ok(Vec::new());
+        };
         let touches = self.read_touched(row, modified).await?;
-        self.verdicts.insert(item, touches.clone());
+        self.verdicts.insert(item, (seen, touches.clone()));
         Ok(touches)
     }
 
     /// Whether the undo keeps the media's item: a changed item kept in the
     /// first pass, or an item this import made that is touched and not forced.
-    async fn item_is_kept(&mut self, media: MediaId) -> Result<bool, UndoError> {
-        let Some(row) = MediaRepo::<DB>::new(self.pool).get(media).await? else {
-            return Ok(false);
-        };
-        let item = row.item_id;
+    async fn item_is_kept(&mut self, item: ItemId) -> Result<bool, UndoError> {
         if self.kept_items.contains(&item) {
             return Ok(true);
         }
@@ -226,12 +257,6 @@ where
         else {
             return Ok(false);
         };
-        let Presence::Here { modified } = ImportTouchRepo::<DB>::new(self.pool)
-            .presence(target)
-            .await?
-        else {
-            return Ok(false);
-        };
-        Ok(!self.verdict(item_row, item, modified).await?.is_empty())
+        Ok(!self.verdict(item_row, item).await?.is_empty())
     }
 }

@@ -200,13 +200,7 @@ async fn update_once(
 /// cascade; a site block attachment and another resource's value keep their row
 /// and lose the reference.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
-    let id = parse_id(ITEM_CLASS, raw_id)?;
-    let Some(row) =
-        with_db!(api.pool(), |db| ItemRepo::new(db).get(ItemId(id)).await).map_err(db_error)?
-    else {
-        return Err(not_found(ITEM_CLASS, raw_id));
-    };
-    access::resource_entity(api.actor(), ITEM_CLASS, row.resource.owner_id)?;
+    let row = deletable(api, raw_id).await?;
     let answer = crate::read::item_document(api, &row).await?;
     if let Err(error) = remove_rows(api, &row).await {
         // The item is still there with the files that are left, so its index row must not
@@ -216,6 +210,18 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     }
     fulltext::remove(api, "items", row.resource.id).await?;
     Ok(answer)
+}
+
+/// The item a delete names, once the actor may delete it.
+pub(crate) async fn deletable(api: &Api<'_>, raw_id: &str) -> Result<ItemRow, ApiError> {
+    let id = parse_id(ITEM_CLASS, raw_id)?;
+    let Some(row) =
+        with_db!(api.pool(), |db| ItemRepo::new(db).get(ItemId(id)).await).map_err(db_error)?
+    else {
+        return Err(not_found(ITEM_CLASS, raw_id));
+    };
+    access::resource_entity(api.actor(), ITEM_CLASS, row.resource.owner_id)?;
+    Ok(row)
 }
 
 /// The files of an item one by one, each with its rows, then the rows of the item.
