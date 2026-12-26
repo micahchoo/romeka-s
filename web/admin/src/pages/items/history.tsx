@@ -12,8 +12,8 @@ import { useState } from 'react';
 import { api } from '../../api/client';
 import { loadItemHistory } from '../../api/item-history';
 import type { HistoryChange, HistoryEntry, HistorySet, HistorySource, HistoryValue } from '../../api/item-history';
-import type { Item, ItemId, ItemWrite } from '../../api/types';
-import { resourceDraftFrom, toValueWrites } from '../../app/draft';
+import type { Item, ItemId, ItemWrite, ValueWrite } from '../../api/types';
+import { notesOf, resourceDraftFrom, toValueWrites } from '../../app/draft';
 import { ErrorNotice } from '../../app/errors';
 import { formatDateTime } from '../../app/format';
 import { toError, useAsync } from '../../app/useAsync';
@@ -28,6 +28,32 @@ import { common } from '../../i18n/namespaces/common';
 const ENTRIES_PER_PAGE = 20;
 
 type Translate = (key: keyof typeof en, params?: MessageParams) => string;
+
+const contentOf = (value: ValueWrite): string => {
+  switch (value.kind) {
+    case 'literal':
+      return JSON.stringify([value.text, value.lang]);
+    case 'uri':
+      return JSON.stringify([value.uri, value.label, value.lang]);
+    case 'resource':
+      return JSON.stringify([value.resourceId]);
+  }
+};
+
+/**
+ * The values to put back, with the notes the field's values have now: the history records none.
+ * A value goes on with its own notes, and one value left on each side is that value, edited.
+ */
+const withNotes = (back: readonly ValueWrite[], now: readonly ValueWrite[]): readonly ValueWrite[] => {
+  const left = now.map((value) => ({ value, content: contentOf(value) }));
+  const same = back.map((value) => {
+    const content = contentOf(value);
+    const at = left.findIndex((other) => other.content === content);
+    return at === -1 ? undefined : left.splice(at, 1)[0]?.value;
+  });
+  const edited = left.length === 1 && same.filter((value) => value === undefined).length === 1 ? left[0]?.value : undefined;
+  return back.map((value, index) => ({ ...value, ...notesOf(same[index] ?? edited ?? {}) }));
+};
 
 /** The item as an edit would write it now, with one field set back to its `before`. */
 export const putBackWrite = (item: Item, change: HistoryChange): ItemWrite => {
@@ -47,7 +73,10 @@ export const putBackWrite = (item: Item, change: HistoryChange): ItemWrite => {
     case 'values': {
       const at = write.values.findIndex((value) => value.propertyId === change.propertyId);
       const others = write.values.filter((value) => value.propertyId !== change.propertyId);
-      const back = change.before.map((value) => value.write);
+      const back = withNotes(
+        change.before.map((value) => value.write),
+        write.values.filter((value) => value.propertyId === change.propertyId),
+      );
       const place = at === -1 ? others.length : at;
       return { ...write, values: [...others.slice(0, place), ...back, ...others.slice(place)] };
     }
