@@ -40,6 +40,8 @@ export const ne: BulkDeleteMessages = {
   'bulkDelete.empty.setsOne': '1 वस्तु समूह स्थायी रूपमा मेटाइयो।',
   'bulkDelete.empty.setsMany': '{count} वस्तु समूहहरू स्थायी रूपमा मेटिए।',
   'bulkDelete.empty.nothing': 'फोहोर पहिले नै खाली थियो।',
+  'bulkDelete.empty.going':
+    'फोहोर अझै खाली गरिँदै छ। यो आफैँ जारी रहन्छ, त्यसैले तपाईं यो पृष्ठ छोड्न सक्नुहुन्छ।',
   'bulkDelete.item.checking': 'यो वस्तुसँग के-के जान्छन् जाँच गर्दै…',
   'bulkDelete.item.cannotCheck':
     'यस वस्तुसँग के-के जान्छन् जाँच गर्न सकिएन, त्यसैले अहिले यसलाई फोहोरमा सार्न सकिँदैन।',

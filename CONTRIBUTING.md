@@ -31,9 +31,6 @@ npm run perf:check
 browser through the admin and the public site. It is the only check that covers the two together, so
 run it before you send a change that touches the wire, the router or a page.
 
-CI also runs the storage suite on MySQL and MariaDB. Run it before you send a change to
-`crates/omeka-db`; [its README](crates/omeka-db/README.md#running-the-tests) has the commands.
-
 Use a separate `CARGO_TARGET_DIR` if you build in more than one checkout at a time. Two builds
 sharing one target directory serialise against each other.
 

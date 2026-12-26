@@ -22,6 +22,8 @@ struct Inside {
     asked: Vec<Asked>,
     /// Refuse this request with a 503 `SlowDown`, as a busy bucket does.
     refuses: Option<Asked>,
+    /// Answer this request only once it is let go.
+    holds: Option<Asked>,
     wait: Duration,
     now: usize,
     most: usize,
@@ -70,6 +72,11 @@ impl MadeS3 {
 
     pub fn refuse(&self, asked: Option<(&'static str, &str)>) {
         self.inside.lock().unwrap().refuses = asked.map(|(what, key)| (what, key.to_string()));
+    }
+
+    /// Hold this request back, until a call with `None`.
+    pub fn hold(&self, asked: Option<(&'static str, &str)>) {
+        self.inside.lock().unwrap().holds = asked.map(|(what, key)| (what, key.to_string()));
     }
 
     pub fn keys(&self) -> Vec<String> {
@@ -149,6 +156,9 @@ impl MadeS3 {
             inside.wait
         };
         std::thread::sleep(wait);
+        while self.inside.lock().unwrap().holds.as_ref() == Some(&(what, key.clone())) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let (status, answer) = {
             let mut inside = self.inside.lock().unwrap();
             inside.now -= 1;

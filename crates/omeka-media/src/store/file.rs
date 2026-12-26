@@ -142,6 +142,18 @@ impl Store for FileStore {
     }
 
     /// A rename within the root, so the file is at one path or the other.
+    fn copy(&self, from: &str, to: &str) -> Result<bool, StoreError> {
+        let source = self.local_path(from)?;
+        match std::fs::File::open(&source) {
+            Ok(mut file) => self.put_stream(&mut file, None, to, None).map(|_| true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(StoreError::Io {
+                path: source,
+                source: error,
+            }),
+        }
+    }
+
     fn rename(&self, from: &str, to: &str) -> Result<bool, StoreError> {
         let source = self.local_path(from)?;
         let target = self.local_path(to)?;

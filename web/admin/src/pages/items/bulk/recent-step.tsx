@@ -33,7 +33,7 @@ type Emptying =
   | { readonly step: 'failed'; readonly error: Error };
 
 /** "Empty the trash…" and its question. */
-const EmptyTrash = ({ onEmptied }: { readonly onEmptied: (emptied: Emptied) => void }): ReactElement => {
+const EmptyTrash = ({ onEmptied }: { readonly onEmptied: (emptied: Emptied | null) => void }): ReactElement => {
   const { t } = useTranslator(bulkDelete);
   const [state, setState] = useState<Emptying>({ step: 'idle' });
   switch (state.step) {
@@ -94,9 +94,12 @@ const EmptyTrash = ({ onEmptied }: { readonly onEmptied: (emptied: Emptied) => v
   }
 };
 
-/** What emptying the trash deleted for good, one sentence per kind of record. */
-const EmptiedNote = ({ emptied }: { readonly emptied: Emptied }): ReactElement => {
+/** What emptying the trash deleted for good, one sentence per kind of record; `null` while it goes on. */
+const EmptiedNote = ({ emptied }: { readonly emptied: Emptied | null }): ReactElement => {
   const { t, number } = useTranslator(bulkDelete);
+  if (emptied === null) {
+    return <p role="status">{t('bulkDelete.empty.going')}</p>;
+  }
   const counted = [
     [emptied.items, 'bulkDelete.empty.itemsOne', 'bulkDelete.empty.itemsMany'],
     [emptied.media, 'bulkDelete.empty.mediaOne', 'bulkDelete.empty.mediaMany'],
@@ -141,8 +144,8 @@ export const RecentStep = ({
   readonly onEmptied: () => void;
 }): ReactElement => {
   const admin = ADMINS.has(useSession()?.role ?? '');
-  const [emptied, setEmptied] = useState<Emptied | null>(null);
-  const note = emptied === null ? null : <EmptiedNote emptied={emptied} />;
+  const [emptied, setEmptied] = useState<Emptied | null | undefined>(undefined);
+  const note = emptied === undefined ? null : <EmptiedNote emptied={emptied} />;
   const translator = useTranslator(bulk);
   const { t, number, locale } = translator;
   const classNames = useClassNamesOf(options.classes);

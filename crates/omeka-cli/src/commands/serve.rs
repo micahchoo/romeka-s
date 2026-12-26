@@ -120,7 +120,7 @@ async fn tend_bulk_runs_every(pool: DbPool, store: Arc<dyn Store>, period: Durat
     loop {
         ticks.tick().await;
         settle_bulk_runs(&pool).await;
-        purge_due_trash(&pool, store.as_ref()).await;
+        purge_due_trash(&pool, &store).await;
     }
 }
 

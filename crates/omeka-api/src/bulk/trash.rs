@@ -31,12 +31,14 @@ use omeka_db::ids::{BulkId, ItemId, ItemSetId, JobId, MediaId, ResourceId, UserI
 use omeka_db::repos::{BulkRepo, ItemSetRepo, MediaRepo, Trashed, Untrashed};
 use omeka_db::rows::{
     BulkKind, BulkPhase, BulkRow, FailReason, HistorySource, HistoryStamp, NewBulk, TrashImage,
-    TrashKind,
+    TrashKind, TrashedMedia,
 };
 use omeka_db::with_db;
-use omeka_media::store::{Store, StoreError};
+use omeka_media::store::{Spare, Store, StoreError};
 use serde::Serialize;
 use serde_json::Value;
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 use super::BulkError;
 use super::scope::{Scope, select};
@@ -259,7 +261,7 @@ pub(super) async fn run(
                 })
                 .await)?;
             if let Trashed::Trashed(image) = outcome {
-                move_files(ground, &image, Toward::Trash).await?;
+                move_to_trash(ground, &image.media_files(), row.id, job, BulkPhase::Run).await?;
                 // An item's full text holds its media's.
                 if let Some(item) = image.item_of_media() {
                     fulltext::reindex(&api, "items", item.as_resource()).await?;
@@ -283,7 +285,7 @@ pub(super) async fn undo(
         let api = permitted(ground, asker, right).await?;
         let sites = assignable(&api).await?;
         for item in items {
-            put_back(ground, &api, row.id, item, &sites).await?;
+            put_back(ground, &api, (row.id, job), item, &sites).await?;
         }
         Ok(())
     })
@@ -293,7 +295,7 @@ pub(super) async fn undo(
 async fn put_back(
     ground: &Ground<'_>,
     api: &Api<'_>,
-    bulk: BulkId,
+    (bulk, job): (BulkId, JobId),
     item: ItemId,
     sites: &BTreeSet<omeka_db::ids::SiteId>,
 ) -> Result<(), BulkError> {
@@ -307,7 +309,7 @@ async fn put_back(
             .await)?;
         return Ok(());
     }
-    move_files(ground, &image, Toward::Place).await?;
+    move_files(ground, &image.media_files(), Toward::Place).await?;
     let stamp = HistoryStamp {
         user: api.actor().user(),
         source: HistorySource::BulkUndo(bulk),
@@ -326,7 +328,19 @@ async fn put_back(
             };
             fulltext::reindex(api, indexed.0, indexed.1).await?;
         }
-        Untrashed::Kept => move_files(ground, &image, Toward::Trash).await?,
+        Untrashed::Kept => {
+            let mut files = Vec::new();
+            for media in image.media_files() {
+                // A media that holds the storage id now owns the file in place.
+                if !with_db!(pool, |db| BulkRepo::new(db)
+                    .storage_in_use(&media.storage_id)
+                    .await)?
+                {
+                    files.push(media);
+                }
+            }
+            move_to_trash(ground, &files, bulk, job, BulkPhase::Undo).await?;
+        }
         Untrashed::Settled | Untrashed::Purged => {}
     }
     Ok(())
@@ -339,54 +353,82 @@ enum Toward {
     Place,
 }
 
-/// Move every file the snapshot's media own, each one converging when retried. On a thread that
-/// may wait: a slow store must not hold the one that writes the heartbeat.
+/// Move a record's files to the trash, as job `job` of run `bulk`. When the run was closed
+/// meanwhile, copy them back: whoever works on it now may already count on them in place, and a
+/// record in the trash whose files are in place too is one its undo and its purge both deal with.
+/// Nothing is deleted then, since another worker may move the same files.
+async fn move_to_trash(
+    ground: &Ground<'_>,
+    files: &[TrashedMedia],
+    bulk: BulkId,
+    job: JobId,
+    phase: BulkPhase,
+) -> Result<(), BulkError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let moved = move_files(ground, files, Toward::Trash).await;
+    let pool = ground.pool;
+    if !with_db!(pool, |db| BulkRepo::new(db).works(bulk, job, phase).await)? {
+        let paths: Vec<_> = files.iter().flat_map(paths_of).collect();
+        blocking(ground.store, move |store| {
+            for path in &paths {
+                if !store.exists(path)? {
+                    store.copy(&trash_path(path), path)?;
+                }
+            }
+            Ok::<_, StoreError>(())
+        })
+        .await
+        .map_err(ApiError::internal)?;
+    }
+    moved
+}
+
+fn paths_of(media: &TrashedMedia) -> Vec<String> {
+    media_paths(
+        Some(&media.storage_id),
+        media.extension.as_deref(),
+        media.has_original,
+        media.has_thumbnails,
+    )
+}
+
+/// Move every file of `files`, each one converging when retried. On a thread that may wait: a slow
+/// store must not hold the one that writes the heartbeat.
 async fn move_files(
     ground: &Ground<'_>,
-    image: &TrashImage,
+    files: &[TrashedMedia],
     toward: Toward,
 ) -> Result<(), BulkError> {
-    for media in image.media_files() {
-        let (store, steps) = (Arc::clone(ground.store), ground.steps.clone());
-        let moved = tokio::task::spawn_blocking(move || {
+    for media in files {
+        let moves: Vec<_> = paths_of(media)
+            .into_iter()
+            .map(|path| {
+                let trash = trash_path(&path);
+                match toward {
+                    Toward::Trash => (path, trash),
+                    Toward::Place => (trash, path),
+                }
+            })
+            .collect();
+        let spare = match toward {
+            Toward::Trash => Spare::Drop,
+            Toward::Place => Spare::Keep,
+        };
+        let storage_id = media.storage_id.clone();
+        blocking(ground.store, move |store| {
             // The trash keeps no tiles: they are made again after an undo. First, so
             // that a file that cannot move does not keep them.
             if toward == Toward::Trash {
-                drop_tiles(store.as_ref(), &media.storage_id);
+                drop_tiles(store, &storage_id);
             }
-            let paths = media_paths(
-                Some(&media.storage_id),
-                media.extension.as_deref(),
-                media.has_original,
-                media.has_thumbnails,
-            );
-            for path in paths {
-                let trash = trash_path(&path);
-                let (from, to) = match toward {
-                    Toward::Trash => (path.as_str(), trash.as_str()),
-                    Toward::Place => (trash.as_str(), path.as_str()),
-                };
-                settle_move(store.as_ref(), from, to)?;
-                steps.took();
-            }
-            Ok::<_, StoreError>(())
-        });
-        moved
-            .await
-            .map_err(ApiError::internal)?
-            .map_err(ApiError::internal)?;
+            store.move_all(&moves, spare)
+        })
+        .await
+        .map_err(ApiError::internal)?;
+        ground.steps.took();
     }
-    Ok(())
-}
-
-/// Move `from` to `to` unless `to` already holds the file: storage ids are unique, so a file at
-/// `to` is this one, left by a move cut short between its copy and its delete.
-fn settle_move(store: &dyn Store, from: &str, to: &str) -> Result<(), StoreError> {
-    if store.exists(to)? {
-        store.delete(from)?;
-        return Ok(());
-    }
-    store.rename(from, to)?;
     Ok(())
 }
 
@@ -428,7 +470,7 @@ pub struct Purged {
 /// A storage failure, or a store that does not answer at all; what was emptied stays emptied.
 pub async fn purge(
     pool: &DbPool,
-    store: &dyn Store,
+    store: &Arc<dyn Store>,
     scope: PurgeScope,
 ) -> Result<Purged, BulkError> {
     let before = match scope {
@@ -486,39 +528,40 @@ pub async fn purge(
 /// A storage failure. A store that does not answer: every other record would wait for it too.
 async fn empty_files(
     pool: &DbPool,
-    store: &dyn Store,
+    store: &Arc<dyn Store>,
     image: &TrashImage,
 ) -> Result<Result<(), String>, BulkError> {
     for media in image.media_files() {
         let in_use = with_db!(pool, |db| BulkRepo::new(db)
             .storage_in_use(&media.storage_id)
             .await)?;
-        if !in_use {
-            drop_tiles(store, &media.storage_id);
-        }
-        let paths = media_paths(
-            Some(&media.storage_id),
-            media.extension.as_deref(),
-            media.has_original,
-            media.has_thumbnails,
-        );
-        for path in paths {
-            let mut deleted = store.delete(&trash_path(&path));
-            if !in_use && deleted.is_ok() {
-                deleted = store.delete(&path);
+        let paths = paths_of(&media)
+            .into_iter()
+            .flat_map(|path| [Some(trash_path(&path)), (!in_use).then_some(path)])
+            .flatten()
+            .collect::<Vec<_>>();
+        let emptied = blocking(store, move |store| {
+            if !in_use {
+                drop_tiles(store, &media.storage_id);
             }
-            if let Err(refused) = deleted {
-                store
+            match store.delete_all(&paths) {
+                Ok(()) => Ok(Ok(())),
+                Err(refused) => store
                     .exists(&trash_path("original"))
-                    .map_err(ApiError::internal)?;
-                return Ok(Err(refused.to_string()));
+                    .map(|_| Err(refused.to_string())),
             }
+        })
+        .await
+        .map_err(ApiError::internal)?;
+        if emptied.is_err() {
+            return Ok(emptied);
         }
     }
     for id in image.media_ids().into_iter().map(MediaId) {
         let row = with_db!(pool, |db| MediaRepo::new(db).get(id).await)?;
         if row.is_none()
-            && let Err(refused) = store.delete_folder(&kept_folder(id))
+            && let Err(refused) =
+                blocking(store, move |store| store.delete_folder(&kept_folder(id))).await
         {
             return Ok(Err(refused.to_string()));
         }
@@ -526,11 +569,36 @@ async fn empty_files(
     Ok(Ok(()))
 }
 
-/// `POST /api/romeka/bulk/trash/purge`: an administrator empties every trash at rest now.
+/// Ask the store on a thread that may wait: a bucket answers over the network, and the threads
+/// that run this future serve every page.
+async fn blocking<T: Send + 'static>(
+    store: &Arc<dyn Store>,
+    ask: impl FnOnce(&dyn Store) -> T + Send + 'static,
+) -> T {
+    let store = Arc::clone(store);
+    match tokio::task::spawn_blocking(move || ask(store.as_ref())).await {
+        Ok(answer) => answer,
+        Err(failed) => match failed.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // The runtime ends, and this future with it.
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
+/// `POST /api/romeka/bulk/trash/purge`: an administrator empties every trash at rest now. It is
+/// a task of its own, which goes on to its end whoever waits for it: the runs are claimed, so
+/// there is no way back to offer. It begins when it has its `turn`, so two do not ask the store
+/// for the same files.
+///
+/// The task fails on a storage failure, and on records it had to leave, after it emptied the rest.
 ///
 /// # Errors
-/// 403 for any other caller; a storage failure; records it had to leave, after it emptied the rest.
-pub async fn empty_trash(api: &Api<'_>) -> Result<Purged, BulkError> {
+/// 403 for any other caller.
+pub fn empty_trash(
+    api: &Api<'_>,
+    turn: Arc<Mutex<()>>,
+) -> Result<JoinHandle<Result<Purged, BulkError>>, BulkError> {
     if !api.actor().is_admin() {
         return Err(BulkError::Api(ApiError::PermissionDenied {
             message: messages::permission_denied("purge", "Romeka\\Entity\\Bulk"),
@@ -539,13 +607,17 @@ pub async fn empty_trash(api: &Api<'_>) -> Result<Purged, BulkError> {
     let store = api
         .store()
         .ok_or_else(|| ApiError::internal("the trash cannot be emptied without a file store"))?;
-    let purged = purge(api.pool(), store.as_ref(), PurgeScope::All).await?;
-    match &purged.first_failure {
-        Some(reason) => Err(ApiError::internal(format!(
-            "records the purge had to leave in the trash: {}. The first reason: {reason}",
-            purged.failed
-        ))
-        .into()),
-        None => Ok(purged),
-    }
+    let (pool, store) = (api.pool().clone(), Arc::clone(store));
+    Ok(tokio::spawn(async move {
+        let _turn = turn.lock().await;
+        let purged = purge(&pool, &store, PurgeScope::All).await?;
+        match &purged.first_failure {
+            Some(reason) => Err(ApiError::internal(format!(
+                "records the purge had to leave in the trash: {}. The first reason: {reason}",
+                purged.failed
+            ))
+            .into()),
+            None => Ok(purged),
+        }
+    }))
 }

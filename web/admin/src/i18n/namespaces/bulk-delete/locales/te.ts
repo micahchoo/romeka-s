@@ -39,6 +39,8 @@ export const te: BulkDeleteMessages = {
   'bulkDelete.empty.setsOne': '1 అంశాల సమితి శాశ్వతంగా తొలగయింది.',
   'bulkDelete.empty.setsMany': '{count} అంశాల సమితులు శాశ్వతంగా తొలగించబడ్డాయి.',
   'bulkDelete.empty.nothing': 'ట్రాష్ ఇప్పటికే ఖాళీగా ఉంది.',
+  'bulkDelete.empty.going':
+    'ట్రాష్ ఇంకా ఖాళీ చేయబడుతోంది. ఇది దానంతట అదే కొనసాగుతుంది, కాబట్టి మీరు ఈ పేజీని వదిలి వెళ్లవచ్చు.',
   'bulkDelete.item.checking': 'ఈ అంశంతో ఏమి వెళ్తుందో తనిఖీ చేస్తున్నాము…',
   'bulkDelete.item.cannotCheck':
     'ఈ అంశంతో ఏమి వెళ్తుందో తనిఖీ చేయలేము, కాబట్టి ఇది ఇప్పుడు ట్రాష్‌కు తరలించబడదు.',

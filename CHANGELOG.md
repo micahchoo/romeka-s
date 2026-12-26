@@ -22,6 +22,9 @@ semantic versioning.
 
 ### Changed
 
+- With files in an S3 store, emptying the trash works on 8 files at once, no longer holds up other pages, and goes on when
+  the request ends. After 10 seconds `POST /api/romeka/bulk/trash/purge` answers 202 with `{"stillEmptying": true}`, and
+  the admin says that it goes on by itself. A bulk delete and its undo move the files of a record at the same time.
 - A search takes at most 40 property conditions. A request with more answers 400 with a message that says so: `/api/items`,
   `/api/item_sets`, `/api/media`, the items CSV, and a site's browse pages. Rows with no type or no text do not count.
   A query stored in a page block or an item pool runs whatever its length.

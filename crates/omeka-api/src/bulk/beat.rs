@@ -15,8 +15,8 @@ use omeka_db::repos::{BulkRepo, HEARTBEAT_EVERY};
 use omeka_db::rows::BulkPhase;
 use omeka_db::with_db;
 
-/// The longest one step may take before the job counts as hung. A step is a file moved or a chunk
-/// done; the longest in good order is the copy of a file of some gigabytes inside a bucket, which
+/// The longest one step may take before the job counts as hung. A step is the files of one media
+/// moved or a chunk done; the longest in good order is the copy of a file of some gigabytes inside a bucket, which
 /// has five minutes to answer.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 
