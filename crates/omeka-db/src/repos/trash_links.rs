@@ -34,6 +34,9 @@ use crate::rows::{
 /// entry and a search row under the write lock.
 pub(super) const LINKS_PER_TURN: usize = 25;
 
+/// How many ids one statement names.
+const IDS_PER_STATEMENT: usize = 500;
+
 /// The notes a restored target can hold, the first that holds is the one it keeps. The first is
 /// the only one that a later undo can change.
 const NOTES: [FailReason; 4] = [
@@ -199,7 +202,6 @@ where
         &mut self,
         resources: &BTreeSet<u64>,
     ) -> Result<BTreeMap<u64, Option<NaiveDateTime>>, DbError> {
-        const IDS_PER_STATEMENT: usize = 500;
         let ids: Vec<ResourceId> = resources.iter().copied().map(ResourceId).collect();
         let mut found = BTreeMap::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
@@ -219,10 +221,11 @@ where
     }
 }
 
-/// Write the search rows of `records` again: a row holds the titles of the linked records.
+/// Write the search rows of `records` again, and of the items of the media among them, each once:
+/// an item's row holds the text of all its media, and every row the titles of the linked records.
 pub(super) async fn index_records<DB: Backend>(
     writes: &mut ImportWrites<'_, DB>,
-    records: &[ResourceId],
+    records: &BTreeSet<ResourceId>,
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -238,26 +241,33 @@ where
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
-    if records.is_empty() {
-        return Ok(());
+    let records: Vec<ResourceId> = records.iter().copied().collect();
+    let mut items = BTreeSet::new();
+    for chunk in records.chunks(IDS_PER_STATEMENT) {
+        let mut statement =
+            Statement::<DB>::new("SELECT id, resource_type FROM resource WHERE id IN (");
+        push_ids(&mut statement, chunk)?;
+        statement.push(") ORDER BY id");
+        let (sql, arguments) = statement.into_parts();
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
+            .fetch_all(&mut *writes.conn)
+            .await?;
+        for row in &rows {
+            let id: u64 = DB::id(row, "id")?;
+            let target = match DB::text(row, "resource_type")?.as_str() {
+                resource_type::ITEM => {
+                    items.insert(ItemId(id));
+                    continue;
+                }
+                resource_type::ITEM_SET => ImportResource::ItemSet(ItemSetId(id)),
+                resource_type::MEDIA => ImportResource::Media(MediaId(id)),
+                _ => continue,
+            };
+            items.extend(writes.index_row(target).await?);
+        }
     }
-    let mut statement =
-        Statement::<DB>::new("SELECT id, resource_type FROM resource WHERE id IN (");
-    push_ids(&mut statement, records)?;
-    statement.push(") ORDER BY id");
-    let (sql, arguments) = statement.into_parts();
-    let rows = sqlx::query_with::<DB, _>(sql, arguments)
-        .fetch_all(&mut *writes.conn)
-        .await?;
-    for row in &rows {
-        let id: u64 = DB::id(row, "id")?;
-        let target = match DB::text(row, "resource_type")?.as_str() {
-            resource_type::ITEM => ImportResource::Item(ItemId(id)),
-            resource_type::ITEM_SET => ImportResource::ItemSet(ItemSetId(id)),
-            resource_type::MEDIA => ImportResource::Media(MediaId(id)),
-            _ => continue,
-        };
-        writes.reindex(target).await?;
+    for item in items {
+        writes.index_item(item).await?;
     }
     Ok(())
 }
@@ -419,7 +429,8 @@ where
         let before = images_before::<DB>(&mut *rows.conn, &holders).await?;
         rows.put_links(&ready).await?;
         record_each::<DB>(&mut *rows.conn, &before, stamp).await?;
-        index_records(&mut ImportWrites::<DB>::new(&mut tx), &holders).await?;
+        let indexed = holders.into_iter().collect();
+        index_records(&mut ImportWrites::<DB>::new(&mut tx), &indexed).await?;
         tx.commit().await?;
         Ok(Turn::Put)
     }

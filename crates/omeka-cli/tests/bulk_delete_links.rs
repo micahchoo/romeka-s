@@ -476,13 +476,8 @@ async fn an_undo_killed_at_any_record_goes_on_and_brings_back_every_link() {
             link(&site, *on, *to).await;
         }
     }
-    // The search rows are the job's work, which these undos do not reach.
-    let records = async || {
-        let mut lines = stored(&site).await;
-        lines.retain(|line| !line.starts_with("search"));
-        lines
-    };
-    let before = records().await;
+    index(&site, &items, &[], &[]).await;
+    let before = stored(&site).await;
     // In any order, and with all records back but not yet their links.
     let [a, b, c, d] = items[..] else {
         unreachable!()
@@ -500,7 +495,7 @@ async fn an_undo_killed_at_any_record_goes_on_and_brings_back_every_link() {
         killed_undo(&site, run, back).await;
         let undone = undo(&site, run, false).await;
         assert_eq!(undone["status"], "undone", "{undone}");
-        assert_eq!(records().await, before, "{back:?} came back first");
+        assert_eq!(stored(&site).await, before, "{back:?} came back first");
         assert_eq!(notes(&undone), [], "{back:?}");
     }
 }

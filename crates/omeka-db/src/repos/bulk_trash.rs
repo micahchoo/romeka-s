@@ -134,7 +134,13 @@ where
             return Ok(Some(Trashed::Failed(FailReason::Gone)));
         };
         let others = image.others_touched();
-        if misses_a_lock::<DB>(locked, &others) {
+        let holder = image.item_of_media();
+        let touched: Vec<_> = others
+            .iter()
+            .copied()
+            .chain(holder.map(ItemId::as_resource))
+            .collect();
+        if misses_a_lock::<DB>(locked, &touched) {
             tx.rollback().await?;
             return Ok(None);
         }
@@ -146,6 +152,11 @@ where
         let before = images_before::<DB>(&mut *rows.conn, &others).await?;
         rows.remove(&image).await?;
         record_each::<DB>(&mut *rows.conn, &before, stamp).await?;
+        // An item's search row holds the text of its media.
+        if let Some(item) = holder {
+            let mut writes = ImportWrites::<DB>::new(&mut tx);
+            writes.index_item(item).await?;
+        }
         sqlx::query(
             "UPDATE romeka_bulk_target SET state = 'done', image = ?, written = ?, error = NULL
              WHERE bulk_id = ? AND item_id = ?",
@@ -267,7 +278,10 @@ where
         let own = links.iter().take_while(|link| !link.incoming).count();
         let (now, later) = links.split_at(links.len().min(own + LINKS_PER_TURN));
         let members = image.members();
-        lock_ends::<DB>(&mut tx, now, &members).await?;
+        // The item of a restored media gets a new search row, which holds the text of its media.
+        let mut locked = members.clone();
+        locked.extend(image.item_of_media().map(ItemId::as_resource));
+        lock_ends::<DB>(&mut tx, now, &locked).await?;
         let mut rows = TrashRows::<DB> { conn: &mut *tx };
         if let Some(reason) = blocked(&mut rows, &image).await? {
             keep(&mut tx, id, item, reason).await?;
@@ -288,9 +302,14 @@ where
             .await?;
         }
         record_each::<DB>(&mut *rows.conn, &before, stamp).await?;
-        let mut linking = weighed.ready.clone();
-        linking.retain(|link| link.incoming);
-        index_records(&mut ImportWrites::<DB>::new(&mut tx), &holders(&linking)).await?;
+        // In this transaction, because a later run passes a restored target: a job that ends
+        // between the two would leave the record out of every search.
+        let linking = weighed.ready.iter().filter(|link| link.incoming);
+        let mut indexed: BTreeSet<ResourceId> =
+            linking.map(|link| ResourceId(link.holder)).collect();
+        indexed.insert(item.as_resource());
+        indexed.extend(image.media_ids().into_iter().map(ResourceId));
+        index_records(&mut ImportWrites::<DB>::new(&mut tx), &indexed).await?;
         set_state(&mut tx, id, item, TargetState::Restored).await?;
         let note = if later.is_empty() {
             weighed.note()

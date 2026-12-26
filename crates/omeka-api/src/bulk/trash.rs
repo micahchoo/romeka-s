@@ -28,7 +28,7 @@ use std::sync::Arc;
 use chrono::{TimeDelta, Utc};
 use omeka_core::permissions::Action;
 use omeka_db::DbPool;
-use omeka_db::ids::{BulkId, ItemId, ItemSetId, JobId, MediaId, ResourceId, UserId};
+use omeka_db::ids::{BulkId, ItemId, ItemSetId, JobId, MediaId, UserId};
 use omeka_db::repos::{BulkRepo, ItemSetRepo, MediaRepo, Trashed, Untrashed};
 use omeka_db::rows::{
     BulkKind, BulkPhase, BulkRow, FailReason, HistorySource, HistoryStamp, NewBulk, TrashImage,
@@ -51,7 +51,6 @@ use crate::read::Api;
 use crate::read::query::media_visibility;
 use crate::write::access::resource_entity;
 use crate::write::files::{drop_tiles, media_paths};
-use crate::write::fulltext;
 
 /// The entity class whose delete right a record of `kind` needs.
 const fn class(kind: TrashKind) -> &'static str {
@@ -263,10 +262,6 @@ pub(super) async fn run(
                 .await)?;
             if let Trashed::Trashed(image) = outcome {
                 move_to_trash(ground, &image.media_files(), row.id, job, BulkPhase::Run).await?;
-                // An item's full text holds its media's.
-                if let Some(item) = image.item_of_media() {
-                    fulltext::reindex(&api, "items", item.as_resource()).await?;
-                }
             }
         }
         Ok(())
@@ -338,16 +333,6 @@ async fn put_back(
         .untrash_target(bulk, item, sites, &stamp)
         .await)?
     {
-        Untrashed::Restored { image, .. } => {
-            for media in image.media_ids() {
-                fulltext::reindex(api, "media", ResourceId(media)).await?;
-            }
-            let indexed = match image.item_of_media() {
-                Some(owner) => ("items", owner.as_resource()),
-                None => (image.kind.resource_name(), item.as_resource()),
-            };
-            fulltext::reindex(api, indexed.0, indexed.1).await?;
-        }
         Untrashed::Kept => {
             let mut files = Vec::new();
             for media in image.media_files() {
@@ -361,7 +346,7 @@ async fn put_back(
             }
             move_to_trash(ground, &files, bulk, job, BulkPhase::Undo).await?;
         }
-        Untrashed::Settled | Untrashed::Purged => {}
+        Untrashed::Restored { .. } | Untrashed::Settled | Untrashed::Purged => {}
     }
     Ok(())
 }
