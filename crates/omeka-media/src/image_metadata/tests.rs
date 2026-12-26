@@ -545,3 +545,40 @@ fn a_large_jpeg_with_iptc_and_xmp_is_read_only_as_far_as_its_scan() {
     assert_eq!(tags["XMP dc:title"], "The harbour");
     assert!(read < BOUND, "read {read} of {size} bytes");
 }
+
+/// The title and the subjects of an XMP packet with these texts.
+fn xmp_of(title: &str, subjects: &str) -> (Vec<String>, Vec<String>) {
+    let packet = format!(
+        r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{title}</rdf:li></rdf:Alt></dc:title>
+<dc:subject><rdf:Bag>{subjects}</rdf:Bag></dc:subject>
+</rdf:Description></rdf:RDF>"#
+    );
+    let mut tags = Metadata::default();
+    super::xmp::read(packet.as_bytes(), &mut tags);
+    let values = |key: &str| tags.get(key).map(|entry| entry.values.clone());
+    (
+        values("XMP dc:title").unwrap_or_default(),
+        values("XMP dc:subject").unwrap_or_default(),
+    )
+}
+
+#[test]
+fn xmp_text_keeps_every_character_written_as_a_reference() {
+    let (title, subjects) = xmp_of(
+        "&quot;Ships&quot; &amp; boats &#8212; caf&#xE9; &lt;1950&gt;",
+        "<rdf:li>R&amp;D</rdf:li><rdf:li>&#x092C;&#x0902;&#x0926;&#x0930;</rdf:li>",
+    );
+    assert_eq!(title, ["\"Ships\" & boats \u{2014} caf\u{e9} <1950>"]);
+    assert_eq!(subjects, ["R&D", "\u{92c}\u{902}\u{926}\u{930}"]);
+}
+
+#[test]
+fn a_fault_in_one_xmp_text_does_not_cost_the_next_property() {
+    for title in ["Ships & boats", "Ships &unknown; boats", "Ships &amp boats"] {
+        let (kept, subjects) = xmp_of(title, "<rdf:li>harbour</rdf:li>");
+        assert_eq!(kept, [title]);
+        assert_eq!(subjects, ["harbour"], "{title}");
+    }
+}

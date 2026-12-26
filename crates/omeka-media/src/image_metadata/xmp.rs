@@ -6,16 +6,18 @@
 //! sequence gives every item; a language alternative gives one value, the
 //! `x-default` item, else the first.
 
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::XmlVersion;
+use quick_xml::escape::resolve_predefined_entity;
+use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
 
 use super::{Metadata, decode_text};
 
-const DC: &[u8] = b"http://purl.org/dc/elements/1.1/";
-const PHOTOSHOP: &[u8] = b"http://ns.adobe.com/photoshop/1.0/";
-const LIGHTROOM: &[u8] = b"http://ns.adobe.com/lightroom/1.0/";
-const RDF: &[u8] = b"http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const DC: &str = "http://purl.org/dc/elements/1.1/";
+const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+const LIGHTROOM: &str = "http://ns.adobe.com/lightroom/1.0/";
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
@@ -27,21 +29,21 @@ enum Shape {
     Simple,
 }
 
-const PROPERTIES: [(&[u8], &[u8], &str, Shape); 7] = [
-    (DC, b"title", "XMP dc:title", Shape::Alt),
-    (DC, b"description", "XMP dc:description", Shape::Alt),
-    (DC, b"creator", "XMP dc:creator", Shape::List),
-    (DC, b"subject", "XMP dc:subject", Shape::List),
-    (DC, b"rights", "XMP dc:rights", Shape::Alt),
+const PROPERTIES: [(&str, &str, &str, Shape); 7] = [
+    (DC, "title", "XMP dc:title", Shape::Alt),
+    (DC, "description", "XMP dc:description", Shape::Alt),
+    (DC, "creator", "XMP dc:creator", Shape::List),
+    (DC, "subject", "XMP dc:subject", Shape::List),
+    (DC, "rights", "XMP dc:rights", Shape::Alt),
     (
         PHOTOSHOP,
-        b"DateCreated",
+        "DateCreated",
         "XMP photoshop:DateCreated",
         Shape::Simple,
     ),
     (
         LIGHTROOM,
-        b"hierarchicalSubject",
+        "hierarchicalSubject",
         "XMP lr:hierarchicalSubject",
         Shape::List,
     ),
@@ -56,7 +58,7 @@ enum Kind {
     Other,
 }
 
-fn property(namespace: &ResolveResult<'_>, local: &[u8]) -> Option<usize> {
+fn property(namespace: &ResolveResult<'_>, local: &str) -> Option<usize> {
     let ResolveResult::Bound(Namespace(namespace)) = namespace else {
         return None;
     };
@@ -73,8 +75,8 @@ fn kind(namespace: &ResolveResult<'_>, event: &Event<'_>) -> Kind {
     };
     let rdf = matches!(namespace, ResolveResult::Bound(Namespace(ns)) if *ns == RDF);
     match local.as_ref() {
-        b"Description" if rdf => Kind::Description,
-        b"li" if rdf => Kind::Item,
+        "Description" if rdf => Kind::Description,
+        "li" if rdf => Kind::Item,
         local => property(namespace, local).map_or(Kind::Other, Kind::Property),
     }
 }
@@ -89,6 +91,24 @@ struct Open {
     text: String,
 }
 
+impl Open {
+    fn push(&mut self, text: &str) {
+        match self.item.as_mut() {
+            Some((_, item)) => item.push_str(text),
+            None => self.text.push_str(text),
+        }
+    }
+}
+
+/// The character of `&amp;` or `&#8212;`, or the reference as it stands when it names none.
+fn referenced(reference: &BytesRef<'_>) -> String {
+    if let Ok(Some(character)) = reference.resolve_char_ref() {
+        return character.to_string();
+    }
+    let name: &str = reference;
+    resolve_predefined_entity(name).map_or_else(|| format!("&{name};"), str::to_string)
+}
+
 /// The properties of an XMP packet into `tags`. A packet that is not
 /// UTF-8 is read as Windows-1252 and its values marked so; a packet that
 /// is not XML gives what was read before the fault.
@@ -96,7 +116,9 @@ pub(super) fn read(packet: &[u8], tags: &mut Metadata) {
     let Some((packet, windows_1252)) = decode_text(packet) else {
         return;
     };
-    let mut reader = NsReader::from_reader(packet.as_bytes());
+    let mut reader = NsReader::from_str(&packet);
+    // An ampersand that starts no reference is text, not the end of the packet.
+    reader.config_mut().allow_dangling_amp = true;
     let mut found: Vec<(usize, Vec<String>)> = Vec::new();
     let mut open: Option<Open> = None;
     let mut depth = 0_usize;
@@ -133,11 +155,13 @@ pub(super) fn read(packet: &[u8], tags: &mut Metadata) {
                 depth += 1;
             }
             Event::Text(text) => {
-                if let (Some(open), Ok(text)) = (open.as_mut(), text.unescape()) {
-                    match open.item.as_mut() {
-                        Some((_, item)) => item.push_str(&text),
-                        None => open.text.push_str(&text),
-                    }
+                if let Some(open) = open.as_mut() {
+                    open.push(&text.xml10_content());
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if let Some(open) = open.as_mut() {
+                    open.push(&referenced(&reference));
                 }
             }
             Event::End(_) => {
@@ -183,10 +207,10 @@ fn attributes(
     found: &mut Vec<(usize, Vec<String>)>,
 ) {
     for attribute in start.attributes().flatten() {
-        let (namespace, local) = reader.resolve_attribute(attribute.key);
+        let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
         if let (Some(property), Ok(value)) = (
             property(&namespace, local.as_ref()),
-            attribute.unescape_value(),
+            attribute.normalized_value(XmlVersion::Implicit1_0),
         ) {
             found.push((property, vec![value.into_owned()]));
         }
@@ -195,7 +219,12 @@ fn attributes(
 
 fn language(start: &BytesStart<'_>) -> Option<String> {
     let attribute = start.try_get_attribute("xml:lang").ok()??;
-    Some(attribute.unescape_value().ok()?.into_owned())
+    Some(
+        attribute
+            .normalized_value(XmlVersion::Implicit1_0)
+            .ok()?
+            .into_owned(),
+    )
 }
 
 fn finish(open: Open) -> (usize, Vec<String>) {

@@ -118,6 +118,8 @@ semantic versioning.
 
 ### Fixed
 
+- A title or a description inside a photo that has a stray "&" is read whole. Before, it was left out. The library that
+  reads this text is newer and has the fixes of published security notices.
 - Newer versions of the libraries that clean HTML, send mail, read spreadsheets and read JSON and addresses. They have the
   fixes of published security notices.
 - The lock of a background worker is free as soon as the worker lets it go. A program started at the same moment could hold
