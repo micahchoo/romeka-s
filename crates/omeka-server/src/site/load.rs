@@ -1647,11 +1647,17 @@ impl<'a> Loader<'a> {
         limit: usize,
     ) -> Result<(Vec<LoadedRow>, usize), SiteError> {
         let mut effective = query.to_vec();
+        // A browse page always searches its own site, so the scope sets `site_id` and `in_sites`, as
+        // upstream's browse actions do. A form sends its empty selects too, and an empty sort is no
+        // sort; upstream's script takes it out of the form before it is sent.
+        effective.retain(|(key, value)| match key.as_str() {
+            "site_id" | "in_sites" => false,
+            "sort_by" | "sort_order" => !value.trim().is_empty(),
+            _ => true,
+        });
         match scope {
             BrowseScope::Site => {
-                if !effective.iter().any(|(key, _)| key == "site_id") {
-                    effective.push(("site_id".to_string(), self.site.id.get().to_string()));
-                }
+                effective.push(("site_id".to_string(), self.site.id.get().to_string()));
                 // `Site\ItemController::browseAction`: the browse is narrowed to
                 // items attached to a block when `browse_attached_items` is on.
                 if self.settings.browse_attached_items()
@@ -1663,9 +1669,7 @@ impl<'a> Loader<'a> {
                 }
             }
             BrowseScope::AnySite => {
-                if !effective.iter().any(|(key, _)| key == "in_sites") {
-                    effective.push(("in_sites".to_string(), "1".to_string()));
-                }
+                effective.push(("in_sites".to_string(), "1".to_string()));
             }
         }
         let params = Params::from_decoded(effective.clone());

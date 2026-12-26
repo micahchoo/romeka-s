@@ -410,8 +410,8 @@ List parameters (`GET /api/item_sets`).
 | `page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
 | `per_page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
 | `property` | table rows | `SearchQuery::parse (query.rs)`, `search_item_sets (resources.rs)` |
-| `resource_class_id` | table id | `item_set_filter (query.rs)` |
-| `resource_template_id` | table id | `item_set_filter (query.rs)` |
+| `resource_class_id` | list | `item_set_filter (query.rs)` |
+| `resource_template_id` | list | `item_set_filter (query.rs)` |
 | `search` | string | `SearchQuery::parse (query.rs)` |
 | `site_attachments_only` | boolean | `SearchQuery::parse (query.rs)` |
 | `site_id` | table id | `SearchQuery::parse (query.rs)` |
@@ -486,8 +486,8 @@ List parameters (`GET /api/items`).
 | `page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
 | `per_page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
 | `property` | table rows | `SearchQuery::parse (query.rs)`, `item_search (resources.rs)` |
-| `resource_class_id` | table id | `item_filter (query.rs)` |
-| `resource_template_id` | table id | `item_filter (query.rs)` |
+| `resource_class_id` | list | `item_filter (query.rs)` |
+| `resource_template_id` | list | `item_filter (query.rs)` |
 | `romeka_changed_by_others_since` | string | `work_filters (query.rs)` |
 | `romeka_has_resource_class` | boolean | `work_filters (query.rs)` |
 | `romeka_no_item_set` | boolean | `work_filters (query.rs)` |
@@ -625,8 +625,8 @@ List parameters (`GET /api/media`).
 | `per_page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
 | `property` | table rows | `SearchQuery::parse (query.rs)`, `media_search (resources.rs)` |
 | `renderer` | string | `media_filter (query.rs)` |
-| `resource_class_id` | table id | `media_filter (query.rs)` |
-| `resource_template_id` | table id | `media_filter (query.rs)` |
+| `resource_class_id` | list | `media_filter (query.rs)` |
+| `resource_template_id` | list | `media_filter (query.rs)` |
 | `romeka_fixity` | string | `matching_media (resources.rs)`, `search_media (resources.rs)` |
 | `romeka_fixity_job` | string | `matching_media (resources.rs)` |
 | `romeka_item_is_public` | boolean | `media_filter (query.rs)` |
@@ -975,8 +975,8 @@ List parameters (`GET /api/resources`).
 | `owner_id` | table id | `owner_matches (resources_generic.rs)` |
 | `page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
 | `per_page` | integer, string | `Limit::from_params (paging.rs)`, `Window::from_params (paging.rs)` |
-| `resource_class_id` | table id | `class_matches (resources_generic.rs)` |
-| `resource_template_id` | table id | `template_matches (resources_generic.rs)` |
+| `resource_class_id` | list | `class_matches (resources_generic.rs)` |
+| `resource_template_id` | list | `template_matches (resources_generic.rs)` |
 | `search` | string | `search_resources (resources_generic.rs)` |
 | `sort_by` | string | `Sort::from_params (params.rs)`, `link_pairs (php.rs)` |
 | `sort_order` | string | `Sort::from_params (params.rs)`, `link_pairs (php.rs)` |

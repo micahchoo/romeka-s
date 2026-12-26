@@ -296,16 +296,15 @@ fn owner_matches(owner: Option<omeka_db::ids::UserId>, params: &Params) -> bool 
 
 /// `AbstractResourceEntityAdapter::buildQuery`'s `resource_class_id`.
 fn class_matches(class: Option<omeka_db::ids::ClassId>, params: &Params) -> bool {
-    params
-        .id("resource_class_id")
-        .is_none_or(|want: omeka_db::ids::ClassId| class == Some(want))
+    let wanted: Vec<omeka_db::ids::ClassId> = super::query::ids(&params.array("resource_class_id"));
+    wanted.is_empty() || class.is_some_and(|class| wanted.contains(&class))
 }
 
 /// `AbstractResourceEntityAdapter::buildQuery`'s `resource_template_id`.
 fn template_matches(template: Option<omeka_db::ids::TemplateId>, params: &Params) -> bool {
-    params
-        .id("resource_template_id")
-        .is_none_or(|want: omeka_db::ids::TemplateId| template == Some(want))
+    let wanted: Vec<omeka_db::ids::TemplateId> =
+        super::query::ids(&params.array("resource_template_id"));
+    wanted.is_empty() || template.is_some_and(|template| wanted.contains(&template))
 }
 
 /// The rows a title search kept whose stored title came from a value the caller

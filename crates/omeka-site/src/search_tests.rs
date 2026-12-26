@@ -146,6 +146,22 @@ fn list_parameters_read_the_scalar_and_bracket_forms() {
     assert!(!sets[0].not_in);
     assert_eq!(sets[1].id, "6");
     assert!(sets[1].not_in);
+
+    // A select left alone sends an empty value, which is no choice.
+    let blank = AdvancedSearchForm::new(
+        SearchResource::Items,
+        "/s/main/item",
+        query(&[
+            ("resource_class_id[]", ""),
+            ("item_set_id[]", ""),
+            ("not_item_set_id[]", "6"),
+        ]),
+    );
+    assert!(blank.class_ids().is_empty());
+    let sets = blank.item_set_rows();
+    assert_eq!(sets.len(), 2);
+    assert_eq!((sets[0].id.as_str(), sets[0].not_in), ("", false));
+    assert_eq!((sets[1].id.as_str(), sets[1].not_in), ("6", true));
 }
 
 /// `ids.phtml` joins a repeated `id` with commas.

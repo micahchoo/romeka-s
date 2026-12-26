@@ -29,8 +29,10 @@ pub struct MediaFilter {
     /// (`MediaKind::name`). `None` adds no filter; an empty list matches no row.
     pub kinds: Option<super::query::MediaKindFilter>,
     pub owner_id: Option<UserId>,
-    pub resource_class_id: Option<ClassId>,
-    pub resource_template_id: Option<TemplateId>,
+    /// Media of any of these classes. Empty adds no filter.
+    pub resource_class_ids: Vec<ClassId>,
+    /// Media of any of these templates. Empty adds no filter.
+    pub resource_template_ids: Vec<TemplateId>,
     pub is_public: Option<bool>,
     /// `romeka_item_is_public`: media whose item has this visibility.
     pub item_is_public: Option<bool>,
@@ -470,14 +472,12 @@ where
         statement.push(" AND resource.owner_id = ");
         statement.bind(bind_id(owner_id))?;
     }
-    if let Some(class_id) = filter.resource_class_id {
-        statement.push(" AND resource.resource_class_id = ");
-        statement.bind(bind_id(class_id))?;
-    }
-    if let Some(template_id) = filter.resource_template_id {
-        statement.push(" AND resource.resource_template_id = ");
-        statement.bind(bind_id(template_id))?;
-    }
+    super::resources::push_any(statement, "resource_class_id", &filter.resource_class_ids)?;
+    super::resources::push_any(
+        statement,
+        "resource_template_id",
+        &filter.resource_template_ids,
+    )?;
     if let Some(is_public) = filter.is_public {
         statement.push(" AND resource.is_public = ");
         statement.bind(is_public)?;

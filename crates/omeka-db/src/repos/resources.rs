@@ -32,8 +32,10 @@ use crate::time;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ItemFilter {
     pub owner_id: Option<UserId>,
-    pub resource_class_id: Option<ClassId>,
-    pub resource_template_id: Option<TemplateId>,
+    /// Resources of any of these classes. Empty adds no filter.
+    pub resource_class_ids: Vec<ClassId>,
+    /// Resources of any of these templates. Empty adds no filter.
+    pub resource_template_ids: Vec<TemplateId>,
     /// Items attached to this item set.
     pub item_set_id: Option<ItemSetId>,
     pub is_public: Option<bool>,
@@ -43,8 +45,10 @@ pub struct ItemFilter {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ItemSetFilter {
     pub owner_id: Option<UserId>,
-    pub resource_class_id: Option<ClassId>,
-    pub resource_template_id: Option<TemplateId>,
+    /// Resources of any of these classes. Empty adds no filter.
+    pub resource_class_ids: Vec<ClassId>,
+    /// Resources of any of these templates. Empty adds no filter.
+    pub resource_template_ids: Vec<TemplateId>,
     pub is_public: Option<bool>,
     /// `is_open` as a plain filter. Upstream also narrows this filter by ACL; the API layer owns
     /// that narrowing.
@@ -642,14 +646,16 @@ where
             statement.push(" AND resource.owner_id = ");
             statement.bind(bind_id(owner_id))?;
         }
-        if let Some(class_id) = filter.resource_class_id {
-            statement.push(" AND resource.resource_class_id = ");
-            statement.bind(bind_id(class_id))?;
-        }
-        if let Some(template_id) = filter.resource_template_id {
-            statement.push(" AND resource.resource_template_id = ");
-            statement.bind(bind_id(template_id))?;
-        }
+        push_any(
+            &mut statement,
+            "resource_class_id",
+            &filter.resource_class_ids,
+        )?;
+        push_any(
+            &mut statement,
+            "resource_template_id",
+            &filter.resource_template_ids,
+        )?;
         if let Some(is_public) = filter.is_public {
             statement.push(" AND resource.is_public = ");
             statement.bind(is_public)?;
@@ -689,6 +695,31 @@ where
     Ok(())
 }
 
+/// One id column of `resource` a list narrows by: any of `ids`, as
+/// `AbstractResourceEntityAdapter::buildQuery` reads `resource_class_id` and
+/// `resource_template_id`. No id adds nothing.
+pub(super) fn push_any<'q, DB: Backend, T: Copy + Into<u64>>(
+    statement: &mut Statement<'q, DB>,
+    column: &str,
+    ids: &[T],
+) -> Result<(), DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    if ids.is_empty() {
+        return Ok(());
+    }
+    statement.push(" AND resource.").push(column).push(" IN (");
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            statement.push(", ");
+        }
+        statement.bind(bind_id(*id))?;
+    }
+    statement.push(")");
+    Ok(())
+}
+
 /// The `WHERE` of an item query: the [`ItemFilter`] columns, then the [`QueryFilter`].
 pub(super) fn push_item_filter<'q, DB: Backend>(
     statement: &mut Statement<'q, DB>,
@@ -705,14 +736,12 @@ where
         statement.push(" AND resource.owner_id = ");
         statement.bind(bind_id(owner_id))?;
     }
-    if let Some(class_id) = filter.resource_class_id {
-        statement.push(" AND resource.resource_class_id = ");
-        statement.bind(bind_id(class_id))?;
-    }
-    if let Some(template_id) = filter.resource_template_id {
-        statement.push(" AND resource.resource_template_id = ");
-        statement.bind(bind_id(template_id))?;
-    }
+    push_any(statement, "resource_class_id", &filter.resource_class_ids)?;
+    push_any(
+        statement,
+        "resource_template_id",
+        &filter.resource_template_ids,
+    )?;
     if let Some(item_set_id) = filter.item_set_id {
         statement.push(
             " AND EXISTS (SELECT 1 FROM item_item_set

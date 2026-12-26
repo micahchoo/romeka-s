@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::BulkError;
 use super::access::{denied, holds};
 use super::change::{Assign, BulkChange, BulkEdit};
-use super::scope::{Scope, select};
+use super::scope::{Scope, check_members, select};
 use super::values::{Planned, ValueEdits};
 use super::view::Fields;
 use crate::errors::ApiError;
@@ -150,7 +150,8 @@ pub enum Previewed {
 ///
 /// # Errors
 /// 400 for a body that does not parse, 403 without the batch privilege the query needs or the
-/// right to assign items to a named site, 404 for a named row that does not exist.
+/// right to assign items to a named site, 404 for a named row that does not exist, 422 for a
+/// query member the items list does not read.
 pub async fn preview(api: &Api<'_>, body: &[u8]) -> Result<Previewed, BulkError> {
     let body: Body =
         serde_json::from_slice(body).map_err(|error| unreadable(&error.to_string()))?;
@@ -160,6 +161,7 @@ pub async fn preview(api: &Api<'_>, body: &[u8]) -> Result<Previewed, BulkError>
     if !holds(api.actor(), right) {
         return Err(denied(right));
     }
+    check_members(&body.query)?;
     match &change {
         BulkChange::Edit(edit) => edit_preview(api, &body.query, &change, edit)
             .await

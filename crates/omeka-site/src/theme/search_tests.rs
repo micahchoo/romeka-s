@@ -265,6 +265,7 @@ fn advanced_form_posts_the_api_parameter_names() {
         "name=\"property[0][text]\"",
         "name=\"resource_class_id[]\"",
         "name=\"item_set_id[]\"",
+        "name=\"not_item_set_id[]\"",
         "name=\"has_media\"",
         "name=\"id\"",
     ] {
@@ -294,6 +295,14 @@ fn advanced_form_posts_the_api_parameter_names() {
         document.contains("<body class=\"items search\">"),
         "{document}"
     );
+
+    // A select a visitor leaves alone must not name a set, and the form needs no script.
+    assert!(
+        document.contains("<option value=\"\" selected=\"selected\">Select item set…</option>"),
+        "{document}"
+    );
+    assert!(document.contains("Select class…"), "{document}");
+    assert!(!document.contains("$("), "{document}");
 
     // `item-sets.phtml` returns early for a site with no item sets.
     let no_item_sets = AdvancedSearchForm {

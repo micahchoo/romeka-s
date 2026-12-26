@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use chrono::{NaiveDate, NaiveDateTime};
 use indexmap::IndexMap;
-use omeka_db::ids::{ItemSetId, PropertyId, SiteId};
+use omeka_db::ids::{PropertyId, SiteId};
 use omeka_db::repos::{
     FulltextRepo, ItemFilter, ItemSetFilter, Joiner, MatchKind, MediaFilter, MediaVisibility,
     OthersChanges, QueryFilter, ValueQuery, WorkFilters,
@@ -221,8 +221,8 @@ pub fn id_filter(params: &Params) -> Option<Vec<i64>> {
 pub fn item_filter(params: &Params) -> ItemFilter {
     ItemFilter {
         owner_id: params.id("owner_id"),
-        resource_class_id: params.id("resource_class_id"),
-        resource_template_id: params.id("resource_template_id"),
+        resource_class_ids: ids(&params.array("resource_class_id")),
+        resource_template_ids: ids(&params.array("resource_template_id")),
         is_public: params.bool("is_public"),
         ..ItemFilter::default()
     }
@@ -232,8 +232,8 @@ pub fn item_filter(params: &Params) -> ItemFilter {
 pub fn item_set_filter(params: &Params) -> ItemSetFilter {
     ItemSetFilter {
         owner_id: params.id("owner_id"),
-        resource_class_id: params.id("resource_class_id"),
-        resource_template_id: params.id("resource_template_id"),
+        resource_class_ids: ids(&params.array("resource_class_id")),
+        resource_template_ids: ids(&params.array("resource_template_id")),
         is_public: params.bool("is_public"),
         is_open: params.bool("is_open"),
     }
@@ -248,8 +248,8 @@ pub fn media_filter(params: &Params) -> MediaFilter {
         media_type: params.get("media_type").map(str::to_string),
         kinds: kind_names(params.list("romeka_kind")),
         owner_id: params.id("owner_id"),
-        resource_class_id: params.id("resource_class_id"),
-        resource_template_id: params.id("resource_template_id"),
+        resource_class_ids: ids(&params.array("resource_class_id")),
+        resource_template_ids: ids(&params.array("resource_template_id")),
         is_public: params.bool("is_public"),
         item_is_public: params.bool("romeka_item_is_public"),
     }
@@ -265,11 +265,11 @@ pub fn id_matches(ids: &Option<Vec<i64>>, id: u64) -> bool {
 
 /// The numeric ids of a repeated id parameter, dropping the rest the way
 /// `array_filter($ids, 'is_numeric')` does.
-fn ids(values: &[String]) -> Vec<ItemSetId> {
+pub(super) fn ids<T: From<u64>>(values: &[String]) -> Vec<T> {
     values
         .iter()
         .filter_map(|value| value.trim().parse::<u64>().ok())
-        .map(ItemSetId)
+        .map(T::from)
         .collect()
 }
 
@@ -448,6 +448,8 @@ pub fn relevance_page<T>(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use omeka_db::ids::{ClassId, ItemSetId, TemplateId};
+
     use super::*;
 
     fn catalog() -> Catalog {
@@ -561,6 +563,41 @@ mod tests {
         );
         assert_eq!(query.filter.item_set_ids, vec![ItemSetId(3)]);
         assert_eq!(query.filter.not_item_set_ids, vec![ItemSetId(4)]);
+    }
+
+    /// `buildQuery` takes one class or several and drops what is not a number, so the empty choice
+    /// of a form adds no filter. A class list that is read as nothing would select everything, for a
+    /// bulk change too.
+    #[test]
+    fn a_class_or_template_may_be_one_or_a_list_and_a_blank_is_neither() {
+        for (raw, wanted) in [
+            ("resource_class_id=3", vec![3]),
+            ("resource_class_id[]=3", vec![3]),
+            ("resource_class_id[0]=3&resource_class_id[1]=4", vec![3, 4]),
+            ("resource_class_id[]=&resource_class_id[]=4", vec![4]),
+            ("resource_class_id[]=", vec![]),
+            ("resource_class_id=any", vec![]),
+            // As PHP reads them: the block editor appends the one name to a stored list.
+            ("resource_class_id[]=3&resource_class_id=4", vec![4]),
+            ("resource_class_id=3&resource_class_id[]=4", vec![4]),
+        ] {
+            let classes: Vec<ClassId> = wanted.iter().copied().map(ClassId).collect();
+            let params = Params::parse(raw);
+            assert_eq!(item_filter(&params).resource_class_ids, classes, "{raw}");
+            assert_eq!(
+                item_set_filter(&params).resource_class_ids,
+                classes,
+                "{raw}"
+            );
+            assert_eq!(media_filter(&params).resource_class_ids, classes, "{raw}");
+            let templates: Vec<TemplateId> = wanted.iter().copied().map(TemplateId).collect();
+            let params = Params::parse(&raw.replace("class", "template"));
+            assert_eq!(
+                item_filter(&params).resource_template_ids,
+                templates,
+                "{raw}"
+            );
+        }
     }
 
     #[test]
