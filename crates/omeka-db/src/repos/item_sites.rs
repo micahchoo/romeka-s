@@ -6,9 +6,13 @@
 //! ids at 1000 per statement, and [`ItemSiteRepo::attach`] and [`ItemSiteRepo::detach`] do the
 //! same inside one transaction, so a change to 50 000 items is 50 statements and one commit.
 
+use std::collections::{BTreeSet, HashMap};
+
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
-use super::item_history::{images_before, record_each};
+use super::import_writes::ImportWrites;
+use super::rewrites::lock_resources;
+use super::run_again::Runs;
 use super::{Statement, bind_id, new_id};
 use crate::DbError;
 use crate::backend::Backend;
@@ -102,19 +106,76 @@ where
         detach: &[ItemId],
         stamp: &HistoryStamp,
     ) -> Result<(), DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.change_once(site, attach, detach, stamp).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn change_once(
+        &self,
+        site: SiteId,
+        attach: &[ItemId],
+        detach: &[ItemId],
+        stamp: &HistoryStamp,
+    ) -> Result<(), DbError> {
+        let touched: Vec<ItemId> = detach.iter().chain(attach).copied().collect();
+        // By id, so two changes take their row locks in one order.
+        let records: BTreeSet<ResourceId> = touched.iter().map(|item| item.as_resource()).collect();
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        let touched: Vec<ResourceId> = detach
-            .iter()
-            .chain(attach)
-            .map(|item| item.as_resource())
-            .collect();
-        let before = images_before::<DB>(&mut tx, &touched).await?;
+        lock_resources::<DB>(&mut tx, records.iter()).await?;
+        // The history needs only the sites. Whole items would be read while every other save waits.
+        let mut before = sites_of::<DB>(&mut tx, &touched).await?;
         detach_rows::<DB>(&mut tx, site, detach).await?;
         attach_rows::<DB>(&mut tx, site, attach).await?;
-        record_each::<DB>(&mut tx, &before, stamp).await?;
+        let mut after = sites_of::<DB>(&mut tx, &touched).await?;
+        let mut writes = ImportWrites::<DB>::new(&mut tx);
+        for item in touched {
+            let old = before.remove(&item).unwrap_or_default();
+            let new = after.remove(&item).unwrap_or_default();
+            writes.record_sites(item, old, new, stamp).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// The sites of each item that is on one, ascending.
+async fn sites_of<DB: Backend>(
+    conn: &mut DB::Connection,
+    items: &[ItemId],
+) -> Result<HashMap<ItemId, Vec<SiteId>>, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+{
+    let mut sites: HashMap<ItemId, Vec<SiteId>> = HashMap::new();
+    for chunk in items.chunks(CHUNK) {
+        let mut statement =
+            Statement::<DB>::new("SELECT item_id, site_id FROM item_site WHERE item_id IN (");
+        for (at, item) in chunk.iter().enumerate() {
+            if at > 0 {
+                statement.push(", ");
+            }
+            statement.bind(bind_id(*item))?;
+        }
+        statement.push(") ORDER BY item_id, site_id");
+        let (sql, arguments) = statement.into_parts();
+        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            .fetch_all(&mut *conn)
+            .await?;
+        for row in &rows {
+            let row = ItemSiteRow::from_db_row::<DB>(row)?;
+            sites.entry(row.item_id).or_default().push(row.site_id);
+        }
+    }
+    Ok(sites)
 }
 
 async fn attach_rows<DB: Backend>(
