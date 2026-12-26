@@ -27,7 +27,8 @@
 //! the API ([`delete`]), and nothing it does is undoable.
 //!
 //! A record whose key the ledger holds is skipped, so a retry converges.
-//! After each record the job proves it is alive and reads the stop request;
+//! After each record the job proves it is alive and reads the stop request
+//! (it stores a summary of many failures once a second, [`super::pace`]);
 //! a stop ends the run `run_failed` after the record in hand. A TERM to the
 //! worker ends it the same way, marked `interrupted`, so the server resumes
 //! it when it boots again. The run stops too, and is not resumed, when the
@@ -59,6 +60,7 @@ use super::archive::{ArchiveRoots, SourceDir};
 use super::catalog_load::Owners;
 use super::ledger::{Failure, Summary, Written};
 use super::model::{Fate, Model, Parent, RecordId};
+use super::pace::Pace;
 use super::person::{Behind, Lapsed};
 use super::plan::{Action, ImportPlan, Owner, PlanError, RecordKind, SourceId};
 use super::preview::{Caches, Derived, PreviewError, derive_import};
@@ -243,6 +245,7 @@ where
         set_ids: HashMap::new(),
         lookup: Lookup::default(),
         summary: Summary::default(),
+        pace: Pace::default(),
     };
     // A retry starts where the last attempt stopped: each record the ledger
     // already holds is done, and the record loop counts only the others.
@@ -282,6 +285,8 @@ struct Run<'r, DB: Backend> {
     set_ids: HashMap<RecordId, omeka_db::ids::ItemSetId>,
     lookup: Lookup,
     summary: Summary,
+    /// When the summary, which lists every failure, is stored.
+    pace: Pace,
 }
 
 /// Whether the run goes on after a record.
@@ -369,15 +374,16 @@ where
         self.end().await
     }
 
-    /// Prove the worker is alive, store the summary, and read the stop
-    /// request, the TERM and the person's rights. What ends the run is
-    /// recorded in the summary.
+    /// Read whether the import is still this job's, the stop request, the TERM
+    /// and the person's rights. Then store the summary when it is due, which
+    /// proves the worker is alive. What ends the run is recorded in the
+    /// summary, and [`Self::end`] stores it.
     async fn pulse(&mut self) -> Result<Next, RunError> {
         let imports = ImportRepo::<DB>::new(self.pool);
-        if !imports.heartbeat(self.import, self.job).await? {
+        let watched = imports.watch(self.import).await?;
+        if watched.worker != Some(self.job) {
             return Ok(Next::Lost);
         }
-        let watched = imports.watch(self.import).await?;
         let standing = self.behind.judge(watched.account);
         let next = if self.env.interrupt.load(Ordering::SeqCst) {
             self.summary.interrupted = Some(omeka_db::repos::stamp_now());
@@ -390,9 +396,11 @@ where
         } else {
             Next::Go
         };
-        imports
-            .set_summary(self.import, &self.summary.to_json())
-            .await?;
+        if self.pace.due(self.summary.failures.len()) {
+            imports
+                .set_summary(self.import, &self.summary.to_json())
+                .await?;
+        }
         Ok(next)
     }
 

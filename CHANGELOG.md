@@ -22,6 +22,7 @@ semantic versioning.
 
 ### Changed
 
+- An import that lists more than 50 failed records stores that list once a second and at the end, not after each record.
 - The undo of an import stores a report that lists more than 50 records once a second and at the end, not after each
   record.
 - The preview of an import's undo, and the undo, no longer read the whole item list of the import again for each file.
