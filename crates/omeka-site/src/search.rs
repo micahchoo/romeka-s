@@ -457,33 +457,37 @@ impl AdvancedSearchForm {
         rows
     }
 
-    /// The `resource_class_id[]` values.
+    /// The `resource_class_id[]` values a visitor chose.
     #[must_use]
     pub fn class_ids(&self) -> Vec<String> {
-        list_values(&self.query, "resource_class_id")
+        chosen_values(&self.query, "resource_class_id")
     }
 
     /// The item-set rows: every `item_set_id[]` then every `not_item_set_id[]`,
-    /// as `item-sets.phtml` builds them. No id leaves one unset row.
+    /// as `item-sets.phtml` builds them. A condition with no id has one unset
+    /// row, because each condition is its own select.
     #[must_use]
     pub fn item_set_rows(&self) -> Vec<ItemSetRow> {
-        let mut rows: Vec<ItemSetRow> = list_values(&self.query, "item_set_id")
-            .into_iter()
-            .map(|id| ItemSetRow { id, not_in: false })
-            .chain(
-                list_values(&self.query, "not_item_set_id")
-                    .into_iter()
-                    .map(|id| ItemSetRow { id, not_in: true }),
-            )
-            .collect();
-        if rows.is_empty() {
-            rows.push(ItemSetRow {
-                id: String::new(),
-                not_in: false,
-            });
-        }
-        rows
+        let rows = |name: &str, not_in: bool| -> Vec<ItemSetRow> {
+            let mut ids = chosen_values(&self.query, name);
+            if ids.is_empty() {
+                ids.push(String::new());
+            }
+            ids.into_iter()
+                .map(|id| ItemSetRow { id, not_in })
+                .collect()
+        };
+        let mut all = rows("item_set_id", false);
+        all.extend(rows("not_item_set_id", true));
+        all
     }
+}
+
+/// [`list_values`] without the empty ones, which a select left alone sends (`array_filter($ids)`).
+fn chosen_values(query: &[(String, String)], name: &str) -> Vec<String> {
+    let mut values = list_values(query, name);
+    values.retain(|value| !value.trim().is_empty());
+    values
 }
 
 /// `array_filter` over a row's `text`: a row is kept when it carries no text

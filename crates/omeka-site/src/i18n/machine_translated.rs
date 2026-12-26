@@ -122,7 +122,8 @@ flat_catalogue! {
     search: [
         search, query, submit, sort, select_sort_by, select_sort_order, ascending, descending,
         search_full_text, search_by_value, query_text, property, query_type, joiner, and, or,
-        any_property, search_by_class, search_by_item_set, in_set, not_in_set,
+        any_property, search_by_class, select_class, search_by_item_set, select_item_set, in_set,
+        not_in_set,
         search_by_media_presence, select_media_presence, has_media, has_no_media, search_by_id,
         search_results, no_result_found, view_all_results, item_results, item_set_results,
         site_page_results, advanced_item_search, advanced_item_set_search,

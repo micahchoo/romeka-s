@@ -14,8 +14,7 @@
 //! - The advanced form drops the `dataType()->getSelect` input (the site layer
 //!   has no data-type registry), the `resource-template-restrict` hidden inputs
 //!   (`search_restrict_templates` needs a template list) and the add/remove
-//!   value buttons (`advanced-search.js` is not ported). `Omeka.prepareSearchForm`
-//!   is still called, because upstream's `global.js` is what the frame loads.
+//!   value buttons (`advanced-search.js` is not ported). The form runs no script.
 //! - The property select lists the properties the server supplies, not the
 //!   whole vocabulary or the site's used members; `vocabulary_scope` needs a
 //!   catalog the form does not receive.
@@ -322,7 +321,6 @@ pub(crate) fn advanced_search_view(form: &AdvancedSearchForm, ctx: &RenderContex
         escape_html(labels.search)
     ));
     out.push_str("</form>");
-    out.push_str("<script>Omeka.prepareSearchForm($('#advanced-search'));</script>");
     out
 }
 
@@ -454,7 +452,7 @@ fn class_field(form: &AdvancedSearchForm, labels: &SearchLabels) -> String {
                 "resource_class_id[]",
                 "",
                 labels.search_by_class,
-                "",
+                labels.select_class,
                 &form.classes,
                 id
             )
@@ -465,7 +463,8 @@ fn class_field(form: &AdvancedSearchForm, labels: &SearchLabels) -> String {
 }
 
 /// `advanced-search/item-sets.phtml`. A site with no item sets hides the field,
-/// which is what the upstream partial returns early for.
+/// which is what the upstream partial returns early for. Upstream has one row whose condition select
+/// renames the set select by script; the port has a row for each condition, so the form needs none.
 fn item_set_field(form: &AdvancedSearchForm, labels: &SearchLabels) -> String {
     if form.item_sets.is_empty() {
         return String::new();
@@ -480,48 +479,28 @@ fn item_set_field(form: &AdvancedSearchForm, labels: &SearchLabels) -> String {
         out.push_str(&item_set_row(&row, form, labels));
     }
     out.push_str("</div></div>");
-    out.push_str(ITEM_SET_SCRIPT);
     out
 }
 
 fn item_set_row(row: &ItemSetRow, form: &AdvancedSearchForm, labels: &SearchLabels) -> String {
-    let name = if row.not_in {
-        "not_item_set_id[]"
+    let (name, condition) = if row.not_in {
+        ("not_item_set_id[]", labels.not_in_set)
     } else {
-        "item_set_id[]"
+        ("item_set_id[]", labels.in_set)
     };
-    let condition = select(
-        "",
-        "item-set-select-type",
-        labels.search_by_item_set,
-        "",
-        &owned_options(&[("in", labels.in_set), ("not_in", labels.not_in_set)]),
-        if row.not_in { "not_in" } else { "in" },
-    );
     let chosen = select(
         name,
         "item-set-select",
-        labels.search_by_item_set,
-        "",
+        &format!("{}: {condition}", labels.search_by_item_set),
+        labels.select_item_set,
         &form.item_sets,
         &row.id,
     );
-    format!("<div class=\"value\">{condition}{chosen}</div>")
+    format!(
+        "<div class=\"value\"><span class=\"item-set-condition\">{}</span>{chosen}</div>",
+        escape_html(condition)
+    )
 }
-
-/// The inline script `item-sets.phtml` ships: the condition select renames the
-/// item-set select it sits beside.
-const ITEM_SET_SCRIPT: &str = "<script>\n\
-$('#content').on('change', '.item-set-select-type', function() {\n\
-    const typeSelect = $(this);\n\
-    const itemSetSelect = typeSelect.closest('.value').find('.item-set-select');\n\
-    if ('not_in' === typeSelect.val()) {\n\
-        itemSetSelect.attr('name', 'not_item_set_id[]');\n\
-    } else {\n\
-        itemSetSelect.attr('name', 'item_set_id[]');\n\
-    }\n\
-});\n\
-</script>";
 
 /// `advanced-search/has-media.phtml`.
 fn has_media_field(form: &AdvancedSearchForm, labels: &SearchLabels) -> String {

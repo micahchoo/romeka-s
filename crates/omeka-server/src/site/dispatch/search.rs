@@ -7,6 +7,8 @@
 //! `Site\ItemSetController` (which exist only to render the advanced form).
 //! [`super::dispatch`] reads the route; the functions here read rows and render.
 
+use omeka_api::read::params::Params;
+use omeka_api::read::query::within_condition_limit;
 use omeka_core::resource::ResourceKind;
 use omeka_db::ids as db;
 use omeka_site::search::{
@@ -17,7 +19,7 @@ use omeka_site::slug::{resource_action_url, resource_browse_url};
 use omeka_site::view::{NoResources, View};
 
 use super::super::pages;
-use super::{BrowseScope, Common, Outcome, SiteError, query_usize};
+use super::{BrowseScope, Common, Outcome, SiteError, query_usize, refused_search_page};
 
 /// `IndexController::searchAction` and `CrossSiteSearchController::resultsAction`
 /// search every section with `limit` 10.
@@ -107,6 +109,10 @@ pub(super) async fn cross_site_search(
     common: &Common<'_>,
     action: Option<&str>,
 ) -> Result<Outcome, SiteError> {
+    // The request's own query, as the site's browse pages ask.
+    if !within_condition_limit(&Params::from_decoded(common.query.clone())) {
+        return Ok(Outcome::Refused(refused_search_page(common)));
+    }
     let needle = needle(common);
     let body = match action {
         None | Some("index") => CrossSiteBody::Form,
@@ -172,7 +178,8 @@ fn needle_query(needle: &str) -> Vec<(String, String)> {
     vec![("fulltext_search".to_string(), needle.to_string())]
 }
 
-/// `itemsAction`, `itemSetsAction` and `sitePagesAction`: one paginated list.
+/// `itemsAction`, `itemSetsAction` and `sitePagesAction`: one paginated list of what the request's
+/// whole query selects, because the advanced form sends more than words.
 async fn cross_site_list(
     common: &Common<'_>,
     resource: SearchResource,
@@ -185,7 +192,7 @@ async fn cross_site_list(
                 .loader
                 .search_hits(
                     kind,
-                    &needle_query(&needle),
+                    &common.query,
                     offset(page, per_page),
                     per_page,
                     BrowseScope::AnySite,
