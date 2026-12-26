@@ -16,7 +16,16 @@ use crate::{DbError, DbPool};
 /// Held until dropped, or until the process ends.
 #[derive(Debug)]
 pub struct WorkerLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for WorkerLock {
+    /// To close the file is not enough: a program that this process starts at the same moment holds
+    /// a copy of it until its own code runs, and the lock would last as long as the copy.
+    fn drop(&mut self) {
+        // If this fails, the lock goes when the last copy closes.
+        let _ = self.file.unlock();
+    }
 }
 
 /// What one try for a lock found.
@@ -57,7 +66,7 @@ fn try_lock(database: &Path, name: &str) -> io::Result<LockAttempt> {
     };
     let file = open(&database, name)?;
     match file.try_lock() {
-        Ok(()) => Ok(LockAttempt::Taken(WorkerLock { _file: file })),
+        Ok(()) => Ok(LockAttempt::Taken(WorkerLock { file })),
         Err(TryLockError::WouldBlock) => Ok(LockAttempt::Held),
         // A file system without locks.
         Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
@@ -98,5 +107,30 @@ fn share(file: &File, database: &Path) {
     {
         use std::os::unix::fs::{MetadataExt as _, fchown};
         let _ = fchown(file, Some(like.uid()), Some(like.gid()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_dropped_lock_is_free_while_a_started_program_holds_a_copy_of_its_file() {
+        let path = std::env::temp_dir().join(format!("romeka-lock-copy-{}", std::process::id()));
+        let file = File::create(&path).unwrap();
+        file.try_lock().unwrap();
+        let lock = WorkerLock { file };
+        let copy = lock.file.try_clone().unwrap();
+        let other = File::open(&path).unwrap();
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+
+        drop(lock);
+
+        let free = other.try_lock();
+        drop(copy);
+        std::fs::remove_file(&path).unwrap();
+        assert!(free.is_ok(), "{free:?}");
     }
 }
