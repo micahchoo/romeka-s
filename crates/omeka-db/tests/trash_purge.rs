@@ -171,7 +171,7 @@ on_both!(a_claim_waits_for_the_record_whose_turn_it_is, |pool| {
     let mut claiming = None;
     let trashed = bulk
         .trash_target(run, TrashKind::Item, items[0], &stamp(run), |_| {
-            let pool = pool.clone();
+            let (pool, claimed) = (pool.clone(), claimed.clone());
             claiming = Some(tokio::spawn(async move {
                 let bulk = BulkRepo::<Db>::new(&pool);
                 assert_eq!(bulk.settle_dead().await.unwrap(), [run]);

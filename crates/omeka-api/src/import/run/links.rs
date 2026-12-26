@@ -14,7 +14,7 @@
 use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::ResourceId;
-use omeka_db::repos::{ImportResourceRepo, ImportWrites};
+use omeka_db::repos::{ImportResourceRepo, ImportWrites, Runs};
 use omeka_db::rows::{
     ImportAction, ImportFields, ImportResource, ImportTarget, ItemSlots, Slot, ValueContent,
 };
@@ -129,6 +129,21 @@ where
         replace: Vec<ValueContent>,
         append: Vec<ValueContent>,
     ) -> Result<(), DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.write_links_once(target, &replace, &append).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn write_links_once(
+        &self,
+        target: ImportTarget,
+        replace: &[ValueContent],
+        append: &[ValueContent],
+    ) -> Result<(), DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let mut writes = ImportWrites::<DB>::new(&mut tx);
         let before = match target {
@@ -144,7 +159,7 @@ where
                 continue;
             }
             let fields = ImportFields {
-                values,
+                values: values.to_vec(),
                 ..ImportFields::default()
             };
             match target {
