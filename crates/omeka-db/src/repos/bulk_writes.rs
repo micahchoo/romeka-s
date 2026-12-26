@@ -7,7 +7,8 @@
 //! the run left, which means someone edited it since; then the target is `kept` unless forced.
 //! The caller then reads the item as it is and the image, and says what to restore, that the
 //! item stays (`kept`, for a change `modified` does not show), or refuses; a refused target keeps
-//! its state, with the reason, so a later undo may restore it.
+//! its state, with the reason, so a later undo may restore it. A turn that the database ended
+//! because of another write runs again from its first read.
 //!
 //! A run's value writes touch only the rows they name: a value updated in place keeps its id and
 //! its annotation, as upstream's batch visibility edits the value entity it has.
@@ -19,6 +20,7 @@
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Type};
 
+use super::run_again::Runs;
 use super::values::{insert_value, insert_value_at};
 use super::{BulkRepo, ImportWrites, bind_id, bind_opt_id, json_text};
 use crate::DbError;
@@ -52,7 +54,23 @@ where
         id: BulkId,
         item: ItemId,
         stamp: &HistoryStamp,
-        decide: impl FnOnce(&BeforeImage) -> Verdict,
+        decide: impl Fn(&BeforeImage) -> Verdict,
+    ) -> Result<Applied, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.apply_once(id, item, stamp, &decide).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn apply_once(
+        &self,
+        id: BulkId,
+        item: ItemId,
+        stamp: &HistoryStamp,
+        decide: impl Fn(&BeforeImage) -> Verdict,
     ) -> Result<Applied, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         if lock_target(&mut tx, id, item, BulkPhase::Run).await? != Some(TargetState::Pending) {
@@ -107,7 +125,24 @@ where
         item: ItemId,
         force: bool,
         stamp: &HistoryStamp,
-        decide: impl FnOnce(&BeforeImage, BeforeImage) -> Restore,
+        decide: impl Fn(&BeforeImage, BeforeImage) -> Restore,
+    ) -> Result<Reverted, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.revert_once(id, item, force, stamp, &decide).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn revert_once(
+        &self,
+        id: BulkId,
+        item: ItemId,
+        force: bool,
+        stamp: &HistoryStamp,
+        decide: impl Fn(&BeforeImage, BeforeImage) -> Restore,
     ) -> Result<Reverted, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         if !matches!(

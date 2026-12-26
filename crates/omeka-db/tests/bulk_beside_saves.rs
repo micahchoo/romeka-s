@@ -1,0 +1,202 @@
+//! A bulk change's turn on a record while another write holds what it needs.
+//!
+//! MySQL and MariaDB end one of two writes that wait for each other. Each test makes the turn the
+//! one that ends, and the turn must still do its work. SQLite has one writer at a time, so nothing
+//! like it happens there. Gated as `tests/mysql.rs` is.
+
+#![cfg(feature = "mysql")]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+mod import_writes_db;
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use import_writes_db::world;
+use omeka_db::ids::{BulkId, ItemId, ResourceId};
+use omeka_db::repos::{BulkRepo, ItemRepo, Trashed, Untrashed, ValueRepo};
+use omeka_db::rows::{
+    Applied, BeforeImage, BulkKind, BulkPhase, Described, HistorySource, HistoryStamp, NewBulk,
+    NewItem, Restore, Reverted, TrashKind, ValueContent, ValueTree, ValueWrites, Verdict, Written,
+};
+use serde_json::json;
+use sqlx::MySqlPool;
+
+type Db = sqlx::MySql;
+
+const SEARCH_ROW: &str =
+    "SELECT id FROM fulltext_search WHERE id = ? AND resource = 'items' FOR UPDATE";
+const RECORD: &str = "SELECT id FROM resource WHERE id = ? FOR UPDATE";
+
+/// Run `turn` while another write holds the row `holds` names, and asks for the record `wants`
+/// as soon as the turn has locked it.
+async fn beaten<T: Send + 'static>(
+    pool: &MySqlPool,
+    holds: (&str, ItemId),
+    wants: ItemId,
+    turn: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let mut other = pool.begin().await.unwrap();
+    // The server ends the write that has changed the fewest rows.
+    for row in 0..300 {
+        sqlx::query("INSERT INTO session (id, modified, data) VALUES (?, 0, '')")
+            .bind(format!("{} {row}", holds.0.len()))
+            .execute(&mut *other)
+            .await
+            .unwrap();
+    }
+    let held = sqlx::query(holds.0).bind(holds.1.0).fetch_all(&mut *other);
+    assert_eq!(held.await.unwrap().len(), 1);
+    let turn = tokio::spawn(turn);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let free = format!("{RECORD} NOWAIT");
+    while sqlx::query(&free)
+        .bind(wants.0)
+        .fetch_all(pool)
+        .await
+        .is_ok()
+    {
+        assert!(!turn.is_finished(), "the turn did not wait");
+        assert!(Instant::now() < deadline, "the turn never took the record");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    sqlx::query(RECORD)
+        .bind(wants.0)
+        .execute(&mut *other)
+        .await
+        .expect("the turn is the one that ends");
+    other.rollback().await.unwrap();
+    turn.await.unwrap()
+}
+
+/// A started run over one item that has a search row.
+async fn run_of(pool: &MySqlPool, kind: BulkKind, item: ItemId) -> (BulkId, HistoryStamp) {
+    sqlx::query(
+        "INSERT INTO fulltext_search (id, resource, is_public, title, text)
+         VALUES (?, 'items', 1, 'Letter', 'Letter')",
+    )
+    .bind(item.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    let bulk = BulkRepo::<Db>::new(pool);
+    let new = NewBulk {
+        owner_id: None,
+        kind,
+        query: json!({}),
+        change: json!({ "kind": "delete" }),
+        items: vec![item],
+    };
+    let run = bulk.create(&new).await.unwrap().id;
+    assert!(bulk.start(run, BulkPhase::Run).await.unwrap());
+    let source = HistorySource::Bulk(run);
+    (run, HistoryStamp { user: None, source })
+}
+
+async fn undo(pool: &MySqlPool, run: BulkId) {
+    sqlx::query("UPDATE romeka_bulk SET status = 'done'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let bulk = BulkRepo::<Db>::new(pool);
+    assert!(bulk.start(run, BulkPhase::Undo).await.unwrap());
+}
+
+async fn new_item(pool: &MySqlPool) -> ItemId {
+    let items = ItemRepo::<Db>::new(pool);
+    items.create(&NewItem::default()).await.unwrap().id()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_and_its_undo_are_written() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let item = new_item(&db.pool).await;
+    let public = async || {
+        let row = ItemRepo::<Db>::new(&db.pool).get(item).await.unwrap();
+        row.unwrap().resource.is_public
+    };
+    let was = public().await;
+    let (run, stamp) = run_of(&db.pool, BulkKind::Edit, item).await;
+
+    let pool = db.pool.clone();
+    let changed = beaten(&db.pool, (SEARCH_ROW, item), item, async move {
+        let turn_over = |image: &BeforeImage| {
+            let mut fields = Described::of_image(image).unwrap();
+            fields.is_public = !fields.is_public;
+            let values = ValueWrites::default();
+            Verdict::Write(Written { fields, values })
+        };
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.apply_target(run, item, &stamp, turn_over).await
+    });
+    assert_eq!(changed.await.unwrap(), Applied::Written);
+    assert_eq!(public().await, !was);
+
+    undo(&db.pool, run).await;
+    let pool = db.pool.clone();
+    let back = beaten(&db.pool, (SEARCH_ROW, item), item, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        let image = |_: &BeforeImage, kept| Restore::Image(kept);
+        bulk.revert_target(run, item, true, &stamp, image).await
+    });
+    assert_eq!(back.await.unwrap(), Reverted::Restored);
+    assert_eq!(public().await, was);
+    db.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_and_its_undo_are_written() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let gone = new_item(&db.pool).await;
+    let links = [new_item(&db.pool).await, new_item(&db.pool).await];
+    let link = ValueTree {
+        content: ValueContent {
+            r#type: "resource:item".to_string(),
+            value_resource_id: Some(ResourceId(gone.0)),
+            value: None,
+            ..ValueContent::literal(w.title, "")
+        },
+        annotation: None,
+    };
+    let values = ValueRepo::<Db>::new(&db.pool);
+    for item in links {
+        let link = std::slice::from_ref(&link);
+        values.replace_all(item.as_resource(), link).await.unwrap();
+    }
+    let linked = async || {
+        let sql = "SELECT COUNT(*) FROM value WHERE value_resource_id = ?";
+        let count = sqlx::query_scalar::<Db, i64>(sql).bind(gone.0);
+        count.fetch_one(&db.pool).await.unwrap()
+    };
+    let (run, stamp) = run_of(&db.pool, BulkKind::Delete, gone).await;
+
+    let pool = db.pool.clone();
+    let deleted = beaten(&db.pool, (SEARCH_ROW, gone), gone, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.trash_target(run, TrashKind::Item, gone, &stamp, |_| None)
+            .await
+    });
+    assert!(matches!(deleted.await.unwrap(), Trashed::Trashed(_)));
+    assert_eq!(linked().await, 0);
+
+    undo(&db.pool, run).await;
+    let pool = db.pool.clone();
+    let back = beaten(&db.pool, (RECORD, links[1]), links[0], async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.untrash_target(run, gone, &BTreeSet::new(), &stamp)
+            .await
+    });
+    let back = back.await.unwrap();
+    assert!(
+        matches!(&back, Untrashed::Restored { links_left, .. } if links_left.is_empty()),
+        "{back:?}"
+    );
+    assert_eq!(linked().await, 2);
+    db.cleanup().await;
+}

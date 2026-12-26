@@ -26,14 +26,14 @@ const ATTEMPTS: u32 = 10;
 /// }
 /// ```
 #[derive(Default)]
-pub(crate) struct Runs {
+pub struct Runs {
     failed: u32,
 }
 
 impl Runs {
     /// Wait a moment and answer `Ok` when the write that failed with `error` may run again. Answers
     /// `error` itself when another run would not help, or the last one is used up.
-    pub(crate) async fn again(&mut self, error: DbError) -> Result<(), DbError> {
+    pub async fn again(&mut self, error: DbError) -> Result<(), DbError> {
         self.failed += 1;
         if !error.lost_to_another_write() || self.failed >= ATTEMPTS {
             return Err(error);

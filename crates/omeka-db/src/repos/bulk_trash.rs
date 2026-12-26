@@ -26,6 +26,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Ty
 
 use super::bulk_writes::{fail, lock_target, set_state};
 use super::item_history::{images_before, record_each};
+use super::run_again::Runs;
 use super::trash_rows::{TrashRows, by_table, named, null_missing};
 use super::{BulkRepo, ImportWrites, bind_id, json_text};
 use crate::DbError;
@@ -85,6 +86,23 @@ where
     /// delete changes (a member of a set, an item whose value linked to the record) gains a
     /// history entry under `stamp`.
     pub async fn trash_target(
+        &self,
+        id: BulkId,
+        kind: TrashKind,
+        item: ItemId,
+        stamp: &HistoryStamp,
+        mut refuse: impl FnMut(&TrashImage) -> Option<FailReason>,
+    ) -> Result<Trashed, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.trash_once(id, kind, item, stamp, &mut refuse).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn trash_once(
         &self,
         id: BulkId,
         kind: TrashKind,
@@ -176,6 +194,22 @@ where
     /// history gains one entry from nothing to the item as it came back, and each other item the
     /// undo changes (a member of a set, an item whose link came back) one entry too.
     pub async fn untrash_target(
+        &self,
+        id: BulkId,
+        item: ItemId,
+        sites: &BTreeSet<SiteId>,
+        stamp: &HistoryStamp,
+    ) -> Result<Untrashed, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.untrash_once(id, item, sites, stamp).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn untrash_once(
         &self,
         id: BulkId,
         item: ItemId,
