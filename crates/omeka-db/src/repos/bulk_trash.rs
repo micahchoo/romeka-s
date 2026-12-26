@@ -26,6 +26,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Ty
 
 use super::bulk_writes::{fail, lock_target, set_state};
 use super::item_history::{images_before, record_each};
+use super::rewrites::lock_resources;
 use super::run_again::Runs;
 use super::trash_rows::{TrashRows, by_table, named, null_missing};
 use super::{BulkRepo, ImportWrites, bind_id, json_text};
@@ -115,6 +116,7 @@ where
             tx.rollback().await?;
             return Ok(Trashed::Settled);
         }
+        lock_resources::<DB>(&mut tx, [item.as_resource()].iter()).await?;
         let mut rows = TrashRows::<DB> { conn: &mut *tx };
         let Some(image) = rows.snapshot(kind, item.0).await? else {
             fail(&mut tx, id, item, FailReason::Gone).await?;
@@ -224,17 +226,21 @@ where
             tx.rollback().await?;
             return Ok(Untrashed::Settled);
         }
-        let stored =
-            sqlx::query("SELECT image FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?")
-                .bind(bind_id(id))
-                .bind(bind_id(item))
-                .fetch_one(&mut *tx)
-                .await?;
+        // A locking read: the first plain one comes after the locks below.
+        let stored = sqlx::query(&format!(
+            "SELECT image FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?{}",
+            DB::for_update()
+        ))
+        .bind(bind_id(id))
+        .bind(bind_id(item))
+        .fetch_one(&mut *tx)
+        .await?;
         let Some(image) = DB::opt_json(&stored, "image")? else {
             tx.rollback().await?;
             return Ok(Untrashed::Purged);
         };
         let image = TrashImage::from_json(&image)?;
+        lock_resources::<DB>(&mut tx, image.others_touched().iter()).await?;
         let mut rows = TrashRows::<DB> { conn: &mut *tx };
         if let Some(reason) = blocked(&mut rows, &image).await? {
             keep(&mut tx, id, item, reason).await?;

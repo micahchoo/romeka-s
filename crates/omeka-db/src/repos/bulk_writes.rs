@@ -152,9 +152,12 @@ where
             tx.rollback().await?;
             return Ok(Reverted::Settled);
         }
-        let row = sqlx::query(
-            "SELECT image, written FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?",
-        )
+        // A locking read, because a plain one before the item is locked would hide a save that
+        // this turn waits for.
+        let row = sqlx::query(&format!(
+            "SELECT image, written FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?{}",
+            DB::for_update()
+        ))
         .bind(bind_id(id))
         .bind(bind_id(item))
         .fetch_one(&mut *tx)

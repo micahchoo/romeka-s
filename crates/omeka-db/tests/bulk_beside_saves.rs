@@ -1,7 +1,8 @@
 //! A bulk change's turn on a record while another write holds what it needs.
 //!
-//! MySQL and MariaDB end one of two writes that wait for each other. Each test makes the turn the
-//! one that ends, and the turn must still do its work. SQLite has one writer at a time, so nothing
+//! MySQL and MariaDB end one of two writes that wait for each other: the turn that ends must still
+//! do its work. They also answer every plain read of a transaction as of its first one: a turn that
+//! waited for a save must see what the save wrote. SQLite has one writer at a time, so nothing
 //! like it happens there. Gated as `tests/mysql.rs` is.
 
 #![cfg(feature = "mysql")]
@@ -14,11 +15,12 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use import_writes_db::world;
-use omeka_db::ids::{BulkId, ItemId, ResourceId};
+use omeka_db::ids::{BulkId, ItemId, PropertyId, ResourceId};
 use omeka_db::repos::{BulkRepo, ItemRepo, Trashed, Untrashed, ValueRepo};
 use omeka_db::rows::{
     Applied, BeforeImage, BulkKind, BulkPhase, Described, HistorySource, HistoryStamp, NewBulk,
-    NewItem, Restore, Reverted, TrashKind, ValueContent, ValueTree, ValueWrites, Verdict, Written,
+    NewItem, Restore, Reverted, TrashImage, TrashKind, ValueContent, ValueTree, ValueWrites,
+    Verdict, Written,
 };
 use serde_json::json;
 use sqlx::MySqlPool;
@@ -108,6 +110,18 @@ async fn new_item(pool: &MySqlPool) -> ItemId {
     items.create(&NewItem::default()).await.unwrap().id()
 }
 
+fn link_to(item: ItemId, property: PropertyId) -> ValueTree {
+    ValueTree {
+        content: ValueContent {
+            r#type: "resource:item".to_string(),
+            value_resource_id: Some(ResourceId(item.0)),
+            value: None,
+            ..ValueContent::literal(property, "")
+        },
+        annotation: None,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_and_its_undo_are_written() {
     let Some(db) = common::mysql().await else {
@@ -155,15 +169,7 @@ async fn a_delete_and_its_undo_are_written() {
     let w = world!(&db.pool);
     let gone = new_item(&db.pool).await;
     let links = [new_item(&db.pool).await, new_item(&db.pool).await];
-    let link = ValueTree {
-        content: ValueContent {
-            r#type: "resource:item".to_string(),
-            value_resource_id: Some(ResourceId(gone.0)),
-            value: None,
-            ..ValueContent::literal(w.title, "")
-        },
-        annotation: None,
-    };
+    let link = link_to(gone, w.title);
     let values = ValueRepo::<Db>::new(&db.pool);
     for item in links {
         let link = std::slice::from_ref(&link);
@@ -198,5 +204,134 @@ async fn a_delete_and_its_undo_are_written() {
         "{back:?}"
     );
     assert_eq!(linked().await, 2);
+    db.cleanup().await;
+}
+
+/// Run `turn` while a save holds `record`; the save gives it a value and ends when the turn waits.
+async fn after_a_save<T: Send + 'static>(
+    pool: &MySqlPool,
+    record: ItemId,
+    property: PropertyId,
+    turn: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let mut save = pool.begin().await.unwrap();
+    sqlx::query("UPDATE resource SET modified = '2001-01-01 00:00:00' WHERE id = ?")
+        .bind(record.0)
+        .execute(&mut *save)
+        .await
+        .unwrap();
+    let turn = tokio::spawn(turn);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!turn.is_finished(), "the turn did not wait");
+    sqlx::query(
+        "INSERT INTO `value` (resource_id, property_id, type, value, is_public)
+         VALUES (?, ?, 'literal', 'saved', 1)",
+    )
+    .bind(record.0)
+    .bind(property.0)
+    .execute(&mut *save)
+    .await
+    .unwrap();
+    save.commit().await.unwrap();
+    turn.await.unwrap()
+}
+
+async fn texts(pool: &MySqlPool, item: ItemId) -> Vec<String> {
+    let values = ValueRepo::<Db>::new(pool);
+    let values = values.list_for_resource(item.as_resource()).await.unwrap();
+    values.into_iter().filter_map(|row| row.value).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_that_waited_for_a_save_replaces_what_it_saved() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let item = new_item(&db.pool).await;
+    let (run, stamp) = run_of(&db.pool, BulkKind::Edit, item).await;
+    let bulk = BulkRepo::<Db>::new(&db.pool);
+    let same = |image: &BeforeImage| {
+        Verdict::Write(Written {
+            fields: Described::of_image(image).unwrap(),
+            values: ValueWrites::default(),
+        })
+    };
+    let changed = bulk.apply_target(run, item, &stamp, same).await;
+    assert_eq!(changed.unwrap(), Applied::Written);
+
+    undo(&db.pool, run).await;
+    let pool = db.pool.clone();
+    let back = after_a_save(&db.pool, item, w.title, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        let image = |_: &BeforeImage, kept| Restore::Image(kept);
+        bulk.revert_target(run, item, true, &stamp, image).await
+    });
+    assert_eq!(back.await.unwrap(), Reverted::Restored);
+    assert_eq!(texts(&db.pool, item).await, [""; 0]);
+    db.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_that_waited_for_a_save_keeps_what_it_saved() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let item = new_item(&db.pool).await;
+    let (run, stamp) = run_of(&db.pool, BulkKind::Delete, item).await;
+    let pool = db.pool.clone();
+    let deleted = after_a_save(&db.pool, item, w.title, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        let no = |_: &TrashImage| None;
+        bulk.trash_target(run, TrashKind::Item, item, &stamp, no)
+            .await
+    });
+    assert!(matches!(deleted.await.unwrap(), Trashed::Trashed(_)));
+
+    undo(&db.pool, run).await;
+    let bulk = BulkRepo::<Db>::new(&db.pool);
+    let back = bulk
+        .untrash_target(run, item, &BTreeSet::new(), &stamp)
+        .await;
+    assert!(matches!(back.unwrap(), Untrashed::Restored { .. }));
+    assert_eq!(texts(&db.pool, item).await, ["saved"]);
+    db.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undone_delete_that_waited_for_a_save_leaves_the_saved_record_alone() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let (gone, links) = (new_item(&db.pool).await, new_item(&db.pool).await);
+    let values = ValueRepo::<Db>::new(&db.pool);
+    let link = [link_to(gone, w.title)];
+    values
+        .replace_all(links.as_resource(), &link)
+        .await
+        .unwrap();
+    let (run, stamp) = run_of(&db.pool, BulkKind::Delete, gone).await;
+    let bulk = BulkRepo::<Db>::new(&db.pool);
+    let deleted = bulk
+        .trash_target(run, TrashKind::Item, gone, &stamp, |_| None)
+        .await;
+    assert!(matches!(deleted.unwrap(), Trashed::Trashed(_)));
+
+    undo(&db.pool, run).await;
+    let pool = db.pool.clone();
+    let back = after_a_save(&db.pool, links, w.title, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.untrash_target(run, gone, &BTreeSet::new(), &stamp)
+            .await
+    });
+    let back = back.await.unwrap();
+    assert!(
+        matches!(&back, Untrashed::Restored { links_left, .. } if links_left == &[links.0]),
+        "{back:?}"
+    );
+    let stored = values.list_for_resource(links.as_resource()).await.unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
     db.cleanup().await;
 }
