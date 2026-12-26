@@ -12,11 +12,13 @@ use import_db::on_both;
 use import_writes_db::{World, link, literal, uri, world};
 use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::{
-    FulltextRepo, ImportWrites, ItemRepo, MediaFilter, MediaRepo, Paging, ResourceRepo, ValueRepo,
+    AssetRepo, FulltextRepo, ImportWrites, ItemHistoryRepo, ItemRepo, MediaFilter, MediaRepo,
+    Paging, ResourceRepo, ValueRepo,
 };
 use omeka_db::rows::{
-    BeforeImage, ImportAction, ImportFields, ImportResource, ItemSlots, NewImportItem,
-    NewImportMedia, NewResource, NewValue, Slot, StoredFile, ValueContent,
+    BeforeImage, HistorySource, HistoryStamp, ImportAction, ImportFields, ImportResource,
+    ItemSlots, NewAsset, NewImportItem, NewImportMedia, NewResource, NewValue, Slot, StoredFile,
+    ValueContent,
 };
 
 const ACTIONS: [ImportAction; 4] = [
@@ -208,7 +210,7 @@ on_both!(
         let original: BeforeImage = image_of!(pool, target);
         let original_title = items.get(id).await.unwrap().unwrap().resource.title;
         assert_eq!(original.values.len(), 7);
-        assert_eq!(original.values[6].annotation.len(), 1);
+        assert_eq!(original.values[6].note_values().len(), 1);
         assert_eq!(
             BeforeImage::from_json(&original.to_json()).unwrap(),
             original
@@ -273,6 +275,127 @@ on_both!(
         assert_eq!(gone, []);
     }
 );
+
+// A note keeps its owner, class, item type, thumbnail, visibility and date. An image of an older
+// version holds none of them: a note that is still there keeps its own, and one made again is
+// private and has no owner.
+on_both!(a_restore_gives_a_note_back_with_its_details, |pool| {
+    let w = world!(pool);
+    let id = rich_item!(pool, w);
+    let target = ImportResource::Item(id);
+    let thumbnail = AssetRepo::<Db>::new(pool)
+        .create(&NewAsset {
+            owner_id: None,
+            name: "a".to_string(),
+            media_type: "image/png".to_string(),
+            storage_id: "a".to_string(),
+            extension: None,
+            alt_text: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let details = NewResource {
+        owner_id: Some(w.users[1]),
+        resource_class_id: Some(w.class),
+        resource_template_id: Some(w.template),
+        thumbnail_id: Some(thumbnail),
+        title: None,
+        is_public: false,
+        created: Some("2020-01-02T03:04:05".parse().unwrap()),
+    };
+    let note = ResourceRepo::<Db>::new(pool)
+        .create_annotation(&details)
+        .await
+        .unwrap()
+        .resource
+        .id;
+    let values = ValueRepo::<Db>::new(pool);
+    for new in [
+        NewValue {
+            value_annotation_id: Some(note.0.into()),
+            ..literal(w.subject, "noted", None).on(id.as_resource())
+        },
+        literal(w.alternative, "said", None).on(note),
+    ] {
+        values.create(&new).await.unwrap();
+    }
+    let original = image_of!(pool, target);
+    let stored = async || {
+        let rows = values.list_for_resource(id.as_resource()).await.unwrap();
+        let row = rows
+            .into_iter()
+            .find(|row| row.value.as_deref() == Some("noted"));
+        let note = row.unwrap().value_annotation_id.unwrap().as_resource();
+        ResourceRepo::<Db>::new(pool)
+            .get(note)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+
+    let mut older = original.to_json();
+    for value in older["values"].as_array_mut().unwrap() {
+        value.as_object_mut().unwrap().remove("note");
+    }
+    let older = BeforeImage::from_json(&older).unwrap();
+    assert_ne!(older, original);
+    for image in [&original, &older] {
+        let mut tx = pool.begin().await.unwrap();
+        let mut writes = ImportWrites::<Db>::new(&mut tx);
+        assert!(writes.restore(target, image).await.unwrap());
+        tx.commit().await.unwrap();
+        assert_eq!(stored().await.id, note, "the row it was");
+        assert_eq!(image_of!(pool, target), original);
+    }
+
+    let clear = ImportFields {
+        mapped_terms: vec![w.subject],
+        ..ImportFields::default()
+    };
+    for (image, whole) in [(&original, true), (&older, false)] {
+        let mut tx = pool.begin().await.unwrap();
+        let mut writes = ImportWrites::<Db>::new(&mut tx);
+        writes
+            .apply_item(id, ImportAction::Update, &clear, &ItemSlots::default())
+            .await
+            .unwrap();
+        assert!(writes.restore(target, image).await.unwrap());
+        tx.commit().await.unwrap();
+        let made = stored().await;
+        assert_eq!(made.owner_id, details.owner_id.filter(|_| whole));
+        assert_eq!(
+            made.resource_class_id,
+            details.resource_class_id.filter(|_| whole)
+        );
+        assert_eq!(made.thumbnail_id, details.thumbnail_id.filter(|_| whole));
+        assert!(!made.is_public);
+        if whole {
+            assert_eq!(made.title.as_deref(), Some("said"));
+            assert_eq!(image_of!(pool, target), original);
+        }
+    }
+
+    // A save of the values alone, as "Put this value back" makes it.
+    let stamp = HistoryStamp {
+        user: Some(w.users[0]),
+        source: HistorySource::Edit,
+    };
+    let items = ItemRepo::<Db>::new(pool);
+    let saved = items
+        .save_values(id, &stamp, |_| original.values.clone())
+        .await;
+    assert!(saved.unwrap());
+    assert_eq!(image_of!(pool, target).values, original.values);
+    let saved = items.save_values(id, &stamp, |_| Vec::new()).await;
+    assert!(saved.unwrap());
+    let history = ItemHistoryRepo::<Db>::new(pool);
+    let entries = history.list(id).await.unwrap();
+    assert_eq!(entries.len(), 1, "the first changed no value");
+    let entry = history.get(id, entries[0].id).await.unwrap();
+    assert_eq!(entry.as_ref(), Some(&entries[0]));
+    assert_eq!(history.get(w.other, entries[0].id).await.unwrap(), None);
+});
 
 on_both!(no_import_write_deletes_a_media_row, |pool| {
     let w = world!(pool);

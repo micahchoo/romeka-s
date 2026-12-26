@@ -30,6 +30,7 @@ export const kn: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (ಟ್ರಾಶ್‌ನಲ್ಲಿ)',
   'itemHistory.deletedSet': 'ಅಳಿಸಲಾದ ಐಟಂ ಸೆಟ್ {id}',
   'itemHistory.privateValue': '{value} (ಖಾಸಗಿ)',
+  'itemHistory.notedValue': '{value} (ಟಿಪ್ಪಣಿ: {note})',
   'itemHistory.putBack': 'ಈ ಮೌಲ್ಯವನ್ನು ಹಿಂತಿರುಗಿಸಿ',
   'itemHistory.puttingBack': 'ಮೌಲ್ಯವನ್ನು ಹಿಂತಿರುಗಿಸಲಾಗುತ್ತಿದೆ…',
   'itemHistory.putBackDone': 'ಮೌಲ್ಯವು ಮತ್ತೆ ಬಂದಿದೆ. ಮೇಲಿನ ಹೊಸ ಬದಲಾವಣೆಯು ಇದನ್ನು ತಿಳಿಸುತ್ತದೆ.',

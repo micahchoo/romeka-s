@@ -9,7 +9,8 @@ use serde_json::{Map, Value, json};
 
 use crate::DbError;
 use crate::ids::{
-    ClassId, ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId, UserId,
+    AssetId, ClassId, ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId,
+    UserId,
 };
 use crate::rows::{ImportTarget, ValueContent};
 use crate::time;
@@ -206,12 +207,77 @@ pub struct ItemSlots {
     pub sites: Slot<Vec<SiteId>>,
 }
 
-/// One value as a before-image keeps it: the stored columns without the value id, plus the
-/// values of its annotation, which a restore writes again.
+/// One value as a before-image keeps it: the stored columns without the value id, plus its note
+/// (its annotation), which a restore writes again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageValue {
     pub content: ValueContent,
-    pub annotation: Vec<ImageValue>,
+    pub note: Option<ImageNote>,
+}
+
+/// A value's annotation as a before-image keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageNote {
+    /// `None` in an image stored before images kept them.
+    pub details: Option<NoteDetails>,
+    pub values: Vec<ImageValue>,
+}
+
+/// The columns of a note's own resource. Its title follows from its values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteDetails {
+    pub owner: Option<UserId>,
+    pub class: Option<ClassId>,
+    pub template: Option<TemplateId>,
+    pub thumbnail: Option<AssetId>,
+    pub is_public: bool,
+    pub created: NaiveDateTime,
+}
+
+impl ImageValue {
+    /// The values of the note; none without one.
+    pub fn note_values(&self) -> &[ImageValue] {
+        self.note.as_ref().map_or(&[], |note| &note.values)
+    }
+
+    /// Whether both notes hold the same values, whatever their details. No note and a note with
+    /// no value say the same.
+    pub fn same_note(&self, other: &Self) -> bool {
+        same_values(self.note_values(), other.note_values())
+    }
+
+    /// Whether `stored` is this value already: the same content, and the note
+    /// [`Self::note_stands_in`].
+    pub(crate) fn stands_in(&self, stored: &Self) -> bool {
+        self.content == stored.content && self.note_stands_in(stored)
+    }
+
+    /// Whether the note of `stored` is this one already, in each detail this image holds.
+    pub(crate) fn note_stands_in(&self, stored: &Self) -> bool {
+        match (&self.note, &stored.note) {
+            (Some(note), Some(stored)) => {
+                (note.details.is_none() || note.details == stored.details)
+                    && note.values.len() == stored.values.len()
+                    && note
+                        .values
+                        .iter()
+                        .zip(&stored.values)
+                        .all(|(value, stored)| value.stands_in(stored))
+            }
+            (Some(_), None) => false,
+            // An older version did not record a note with no value.
+            (None, _) => stored.note_values().is_empty(),
+        }
+    }
+}
+
+/// Whether two lists hold the same values with the same notes, whatever the details of the notes.
+pub(crate) fn same_values(one: &[ImageValue], other: &[ImageValue]) -> bool {
+    one.len() == other.len()
+        && one
+            .iter()
+            .zip(other)
+            .all(|(one, other)| one.content == other.content && one.same_note(other))
 }
 
 /// The memberships a before-image keeps, which depend on the kind.
@@ -337,7 +403,7 @@ impl BeforeImage {
 
 pub(crate) fn value_json(value: &ImageValue) -> Value {
     let content = &value.content;
-    json!({
+    let mut stored = json!({
         "property": content.property_id.0,
         "type": content.r#type,
         "value": content.value,
@@ -345,13 +411,29 @@ pub(crate) fn value_json(value: &ImageValue) -> Value {
         "resource": content.value_resource_id.map(|id| id.0),
         "lang": content.lang,
         "isPublic": content.is_public,
-        "annotation": value.annotation.iter().map(value_json).collect::<Vec<_>>(),
-    })
+        "annotation": value.note_values().iter().map(value_json).collect::<Vec<_>>(),
+    });
+    if let Some(details) = value.note.as_ref().and_then(|note| note.details.as_ref()) {
+        stored["note"] = json!({
+            "owner": details.owner.map(|id| id.0),
+            "class": details.class.map(|id| id.0),
+            "template": details.template.map(|id| id.0),
+            "thumbnail": details.thumbnail.map(|id| id.0),
+            "isPublic": details.is_public,
+            "created": time::format(details.created),
+        });
+    }
+    stored
 }
 
 pub(crate) fn value_from(value: &Value) -> Result<ImageValue, DbError> {
     let object = value.as_object().ok_or_else(|| bad("value"))?;
     let property: PropertyId = opt_id(object, "property")?.ok_or_else(|| bad("property"))?;
+    let values = array(object, "annotation")?
+        .iter()
+        .map(value_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    let details = object.get("note").map(details_from).transpose()?;
     Ok(ImageValue {
         content: ValueContent {
             property_id: property,
@@ -366,10 +448,22 @@ pub(crate) fn value_from(value: &Value) -> Result<ImageValue, DbError> {
                 .and_then(Value::as_bool)
                 .ok_or_else(|| bad("value isPublic"))?,
         },
-        annotation: array(object, "annotation")?
-            .iter()
-            .map(value_from)
-            .collect::<Result<Vec<_>, _>>()?,
+        note: (details.is_some() || !values.is_empty()).then_some(ImageNote { details, values }),
+    })
+}
+
+fn details_from(note: &Value) -> Result<NoteDetails, DbError> {
+    let object = note.as_object().ok_or_else(|| bad("note"))?;
+    Ok(NoteDetails {
+        owner: opt_id(object, "owner")?,
+        class: opt_id(object, "class")?,
+        template: opt_id(object, "template")?,
+        thumbnail: opt_id(object, "thumbnail")?,
+        is_public: object
+            .get("isPublic")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| bad("note isPublic"))?,
+        created: time::parse(text(object, "created")?).map_err(|error| bad(&error))?,
     })
 }
 
@@ -458,10 +552,20 @@ mod tests {
                     lang: Some("fr".to_string()),
                     ..ValueContent::literal(PropertyId(1), "Lettre")
                 },
-                annotation: vec![ImageValue {
-                    content: ValueContent::literal(PropertyId(2), "note"),
-                    annotation: Vec::new(),
-                }],
+                note: Some(ImageNote {
+                    details: Some(NoteDetails {
+                        owner: Some(UserId(7)),
+                        class: Some(ClassId(8)),
+                        template: None,
+                        thumbnail: Some(AssetId(9)),
+                        is_public: false,
+                        created: crate::time::parse("2001-02-03 04:05:06").unwrap(),
+                    }),
+                    values: vec![ImageValue {
+                        content: ValueContent::literal(PropertyId(2), "note"),
+                        note: None,
+                    }],
+                }),
             }],
             template: Some(TemplateId(3)),
             class: None,
@@ -474,5 +578,13 @@ mod tests {
         };
         assert_eq!(BeforeImage::from_json(&image.to_json()).unwrap(), image);
         assert!(BeforeImage::from_json(&json!({ "values": [] })).is_err());
+
+        // An image an older version stored has no details.
+        let mut older = image.to_json();
+        older["values"][0].as_object_mut().unwrap().remove("note");
+        let older = BeforeImage::from_json(&older).unwrap();
+        assert_eq!(older.values[0].note.as_ref().unwrap().details, None);
+        assert!(older.values[0].stands_in(&image.values[0]));
+        assert!(!image.values[0].stands_in(&older.values[0]));
     }
 }

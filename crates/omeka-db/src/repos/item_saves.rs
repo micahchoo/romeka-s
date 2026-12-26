@@ -8,13 +8,15 @@
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
-use super::resources::update_resource_columns;
+use super::resources::{touch_modified, update_resource_columns};
 use super::values::replace_values;
 use super::{ItemRepo, bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{ItemSetId, SiteId};
-use crate::rows::{HistoryStamp, ImportResource, ItemRow, NewItem, ValueTree};
+use crate::ids::{ItemId, ItemSetId, SiteId};
+use crate::rows::{
+    BeforeImage, HistoryStamp, ImageValue, ImportResource, ItemRow, NewItem, ValueTree,
+};
 
 /// The row half of a save.
 #[derive(Debug, Clone, Copy)]
@@ -133,5 +135,30 @@ where
             .await?;
         tx.commit().await?;
         Ok(Some(row))
+    }
+
+    /// Give one item the values `decide` answers from its image now, and record the history
+    /// entry. A value and a note that stay as they are keep their rows. False when the item is
+    /// gone.
+    pub async fn save_values(
+        &self,
+        item: ItemId,
+        stamp: &HistoryStamp,
+        decide: impl FnOnce(&BeforeImage) -> Vec<ImageValue>,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let target = ImportResource::Item(item);
+        let mut writes = ImportWrites::<DB>::new(&mut tx);
+        let Some(before) = writes.before_image(target).await? else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let values = decide(&before);
+        writes.restore_values(target.id(), &values).await?;
+        touch_modified::<DB>(writes.conn, &[target.id()]).await?;
+        writes.settle(target).await?;
+        writes.record_history(item, Some(&before), stamp).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 }

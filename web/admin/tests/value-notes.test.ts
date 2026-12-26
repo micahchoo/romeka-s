@@ -5,8 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseMedia } from '../src/api/media';
-import { asRecord, brandId, parseItem, parseItemSet } from '../src/api/parse';
-import type { ValueWrite } from '../src/api/types';
+import { asRecord, parseItem, parseItemSet } from '../src/api/parse';
 import { encodeItem, encodeItemSet, encodeMedia } from '../src/api/write';
 import {
   patchValue,
@@ -17,11 +16,9 @@ import {
 } from '../src/app/draft';
 import { pickTerm, setValueType, withTemplate } from '../src/app/value-fields';
 import { mediaWriteOf } from '../src/pages/items/add-media/store';
-import { putBackWrite } from '../src/pages/items/history';
 import { loadFixture } from './loadFixture';
 
 const TERM = 'dcterms:subject';
-const SUBJECT = brandId<'PropertyId'>(3);
 
 const note = (text: string) => ({
   'dcterms:source': [
@@ -126,51 +123,5 @@ describe('the notes of a value', () => {
   it('are left out of the body for a value read without them', () => {
     const [value] = [sent(draftOf(plain))].flat();
     expect(value).not.toHaveProperty('@annotation');
-  });
-});
-
-describe('a value put back from the history', () => {
-  const literal = (text: string, lang: string | null = null): ValueWrite => ({
-    term: TERM,
-    propertyId: SUBJECT,
-    kind: 'literal',
-    type: 'literal',
-    text,
-    lang,
-    isPublic: true,
-  });
-  const putBack = (now: readonly object[], before: readonly ValueWrite[]): unknown =>
-    encodeItem(
-      putBackWrite(itemOf(...now), {
-        field: 'values',
-        propertyId: SUBJECT,
-        term: TERM,
-        label: 'Subject',
-        before: before.map((write) => ({ display: '', write })),
-        after: [],
-      }),
-      'update',
-    )[TERM];
-
-  it('leaves the notes of the values that did not change', () => {
-    expect(putBack([maps, plans], [literal('Letters'), literal('Plans'), literal('Maps', 'en')])).toEqual([
-      plain,
-      plans,
-      maps,
-    ]);
-  });
-
-  it('keeps the note of the one value that was edited', () => {
-    expect(putBack([maps, plans], [literal('Charts'), literal('Plans')])).toEqual([
-      { ...common, type: 'literal', '@value': 'Charts', ...noteOf('on maps') },
-      plans,
-    ]);
-  });
-
-  it('gives no note to a value when several were edited', () => {
-    expect(putBack([maps, plans], [literal('Charts'), literal('Letters')])).toEqual([
-      { ...common, type: 'literal', '@value': 'Charts' },
-      plain,
-    ]);
   });
 });

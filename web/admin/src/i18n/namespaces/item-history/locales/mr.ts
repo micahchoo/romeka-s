@@ -30,6 +30,7 @@ export const mr: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (ट्रॅशमध्ये)',
   'itemHistory.deletedSet': 'हटवलेला वस्तू संच {id}',
   'itemHistory.privateValue': '{value} (खाजगी)',
+  'itemHistory.notedValue': '{value} (नोंद: {note})',
   'itemHistory.putBack': 'हे मूल्य पुन्हा ठेवा',
   'itemHistory.puttingBack': 'मूल्य पुन्हा ठेवले जात आहे…',
   'itemHistory.putBackDone': 'मूल्य परत आले आहे. सर्वात वरचा नवीन बदल तेच सांगतो.',

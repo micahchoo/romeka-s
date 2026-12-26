@@ -13,8 +13,8 @@
 //! its annotation, as upstream's batch visibility edits the value entity it has.
 //!
 //! The before-image and the restore are the import's own (`ImportWrites`), so a bulk edit and an
-//! import read and put back an item the same way. The restore writes every value again, so value
-//! ids change on undo.
+//! import read and put back an item the same way. The restore writes the values from the first
+//! difference on again, so their ids change on undo.
 
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Type};

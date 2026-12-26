@@ -30,6 +30,7 @@ export const hi: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (ट्रैश में)',
   'itemHistory.deletedSet': 'हटाया गया आइटम सेट {id}',
   'itemHistory.privateValue': '{value} (निजी)',
+  'itemHistory.notedValue': '{value} (नोट: {note})',
   'itemHistory.putBack': 'इस मान को वापस रखें',
   'itemHistory.puttingBack': 'मान को वापस रख रहे हैं…',
   'itemHistory.putBackDone': 'मान वापस आ गया है। सबसे ऊपर का नया बदलाव यही बताता है।',

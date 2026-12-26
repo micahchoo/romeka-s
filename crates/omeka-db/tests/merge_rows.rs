@@ -260,7 +260,7 @@ on_both!(
                     [before, after].map(|list| {
                         let text = |value: &ImageValue| value.content.value.clone().unwrap();
                         let shown = |value: &ImageValue| {
-                            let notes = value.annotation.iter().map(text);
+                            let notes = value.note_values().iter().map(text);
                             let words: Vec<_> = [text(value)].into_iter().chain(notes).collect();
                             words.join(": ")
                         };

@@ -420,7 +420,7 @@ mod tests {
 
     use super::*;
     use crate::repos::bulk_reads::values_statement;
-    use crate::repos::import_state::TITLE_TEXT;
+    use crate::repos::import_state::{DELETE_VALUES_FROM, TITLE_TEXT};
     use crate::repos::import_writes::delete_values_statement;
     use crate::repos::rewrites::retitle_statement;
     use crate::{migrate, open_memory};
@@ -436,6 +436,7 @@ mod tests {
         for (name, sql) in [
             ("list_for_property", VALUES_OF_PROPERTY.to_string()),
             ("write_title", TITLE_TEXT.to_string()),
+            ("restore_values", DELETE_VALUES_FROM.to_string()),
             ("retitle", retitle_statement::<Sqlite>()),
             (
                 "delete_values",
@@ -470,7 +471,7 @@ mod tests {
                 .collect();
             assert!(
                 plan.iter()
-                    .any(|step| step.contains("USING INDEX ix_value_resource_id (resource_id=?)")),
+                    .any(|step| step.contains("INDEX ix_value_resource_id (resource_id=?)")),
                 "{name}: {plan:#?}"
             );
             assert!(

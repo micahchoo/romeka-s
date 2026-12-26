@@ -82,6 +82,44 @@ test('History states a change and puts the old value back as an edit of its own'
   await expectClean(diagnostics, 'item history');
 });
 
+test('Put this value back restores a removed value with its note', async ({ page, diagnostics, baseURL }) => {
+  const request = page.request;
+  const [title, date, source] = await Promise.all(
+    ['dcterms:title', 'dcterms:date', 'dcterms:source'].map((term) => propertyId(request, term)),
+  );
+  if (title === undefined || date === undefined || source === undefined) {
+    throw new Error('three properties');
+  }
+  const name = literal(title, 'History e2e noted letter');
+  const noted = [
+    { type: 'literal', property_id: date, '@value': '1950', '@annotation': { 'dcterms:source': literal(source, 'From the stamp') } },
+  ];
+  const made = await request.post('/api/items', {
+    data: { 'dcterms:title': name, 'dcterms:date': noted, 'o:is_public': true },
+  });
+  expect(made.status(), await made.text()).toBe(200);
+  const id = numberField(record(await made.json(), 'item'), 'o:id', 'item');
+  const dates = async (): Promise<unknown> =>
+    record(await (await request.get(`/api/items/${String(id)}`)).json(), 'item')['dcterms:date'];
+  const before = await dates();
+  const removed = await request.patch(`/api/items/${String(id)}`, { data: { 'dcterms:title': name } });
+  expect(removed.status(), await removed.text()).toBe(200);
+  expect(await dates()).toBeUndefined();
+  await signIn(page, baseURL);
+
+  await page.goto(`/#/items/${String(id)}`);
+  await page.locator('summary', { hasText: 'History' }).click();
+  const history = page.locator('.item-history');
+  const newest = history.locator('.item-history-entries > li').first();
+  await expect(newest.getByText('Date: 1950 (note: From the stamp) → (none)')).toBeVisible();
+  await newest.getByRole('button', { name: 'Put this value back' }).click();
+  await expect(history.getByRole('status')).toHaveText('The value is back. The newest change at the top says so.');
+  await expect(newest.getByText('Date: (none) → 1950 (note: From the stamp)')).toBeVisible();
+  expect(await dates()).toEqual(before);
+  await diagnostics.idle();
+  await expectClean(diagnostics, 'item history note');
+});
+
 /** Run a bulk delete of one set into the trash and wait until it is done. */
 const trashSet = async (request: APIRequestContext, set: number): Promise<void> => {
   const made = await request.post('/api/romeka/bulk', {
