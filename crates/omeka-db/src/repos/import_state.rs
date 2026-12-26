@@ -9,7 +9,7 @@
 //! A value and a note that already are what the image says stay the rows they are. So a note no
 //! change touched keeps every detail, also under an image of an older version, which holds none.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
@@ -234,13 +234,12 @@ where
         rows: Vec<ValueRow>,
     ) -> Result<Vec<ImageValue>, DbError> {
         let mut notes = Notes::default();
+        // A record is not its own note.
+        notes.known.extend(rows.first().map(|row| row.resource_id));
         let mut next = notes.of(&rows);
         while !next.is_empty() {
             for row in self.resource_rows(&next).await? {
                 notes.rows.insert(row.id, row);
-            }
-            for id in &next {
-                notes.values.insert(*id, Vec::new());
             }
             let values = self.values_where("resource_id", &next).await?;
             next = notes.of(&values);
@@ -475,17 +474,18 @@ where
 /// The notes [`ImportWrites::images_of`] has read, and their values.
 #[derive(Default)]
 struct Notes {
+    known: HashSet<ResourceId>,
     rows: HashMap<ResourceId, ResourceRow>,
     values: HashMap<ResourceId, Vec<ValueRow>>,
 }
 
 impl Notes {
-    /// The notes of `rows` not read yet.
-    fn of(&self, rows: &[ValueRow]) -> Vec<ResourceId> {
+    /// The notes of `rows` not known yet, each once.
+    fn of(&mut self, rows: &[ValueRow]) -> Vec<ResourceId> {
         rows.iter()
             .filter_map(|row| row.value_annotation_id)
             .map(|id| id.as_resource())
-            .filter(|id| !self.values.contains_key(id))
+            .filter(|id| self.known.insert(*id))
             .collect()
     }
 

@@ -35,6 +35,38 @@ pub const KEY_IDENTITY: &str = "0123456789abcdef0123456789abcdef";
 /// The credential that verifies against the seeded bcrypt hash.
 pub const KEY_CREDENTIAL: &str = "fedcba9876543210fedcba9876543210";
 
+/// The query that signs a request in as [`author`].
+pub const AUTHOR_KEY: &str =
+    "key_identity=authoraaaaaaaaaaaaaaaaaaaaaaaaaa&key_credential=author-credential";
+
+/// Add a user who sees only what is public or their own.
+pub async fn author(pool: &DbPool) -> UserId {
+    let author = with_db!(pool, |db| UserRepo::new(db)
+        .create(&NewUser {
+            email: "author@example.com".into(),
+            name: "Author".into(),
+            password_hash: None,
+            role: "author".into(),
+            is_active: true,
+            created: None,
+        })
+        .await)
+    .unwrap();
+    with_db!(pool, |db| ApiKeyRepo::new(db)
+        .create(&NewApiKey {
+            id: "authoraaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            owner_id: author.id,
+            label: "key".into(),
+            credential_hash: bcrypt::hash("author-credential", 4).unwrap(),
+            last_ip: None,
+            last_accessed: None,
+            created: None,
+        })
+        .await)
+    .unwrap();
+    author.id
+}
+
 /// Ids the seeded rows carry, for test assertions.
 pub struct Seed {
     pub user: UserId,

@@ -12,16 +12,13 @@ mod common;
 use std::time::Duration;
 
 use axum::Router;
-use common::{engine, get, json_request, router, send};
-use omeka_db::repos::{ApiKeyRepo, UserRepo};
-use omeka_db::rows::{NewApiKey, NewUser};
-use omeka_db::{DbPool, with_db};
+use common::{AUTHOR_KEY as KEY, engine, get, json_request, router, send};
+use omeka_db::DbPool;
 use serde_json::{Value, json};
 use sqlx::{MySql, Sqlite, Transaction};
 
 /// Long enough for an update to read its record and reach the lock.
 const READ: Duration = Duration::from_millis(700);
-const KEY: &str = "key_identity=authoraaaaaaaaaaaaaaaaaaaaaaaaaa&key_credential=author-credential";
 /// The note the other write stores.
 const NEW_NOTE: i64 = 900_001;
 
@@ -74,29 +71,7 @@ impl World {
             pool.into()
         };
         let seed = common::seed(&pool).await;
-        let author = with_db!(&pool, |db| UserRepo::new(db)
-            .create(&NewUser {
-                email: "author@example.com".into(),
-                name: "Author".into(),
-                password_hash: None,
-                role: "author".into(),
-                is_active: true,
-                created: None,
-            })
-            .await)
-        .unwrap();
-        with_db!(&pool, |db| ApiKeyRepo::new(db)
-            .create(&NewApiKey {
-                id: "authoraaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
-                owner_id: author.id,
-                label: "key".into(),
-                credential_hash: bcrypt::hash("author-credential", 4).unwrap(),
-                last_ip: None,
-                last_accessed: None,
-                created: None,
-            })
-            .await)
-        .unwrap();
+        let author = common::author(&pool).await;
         let record = match kind {
             "items" => seed.item.0,
             "item_sets" => seed.item_set.0,
@@ -128,7 +103,7 @@ impl World {
             format!("INSERT INTO item (id) VALUES ({})", world.closed),
             format!(
                 "UPDATE resource SET owner_id = {}, resource_class_id = NULL, resource_template_id = NULL WHERE id = {record}",
-                author.id.0
+                author.0
             ),
         ] {
             tx.run(&sql).await;
