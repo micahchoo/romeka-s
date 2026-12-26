@@ -15,7 +15,7 @@ use omeka_db::repos::{
     PropertyRepo, VocabularyRepo,
 };
 use omeka_db::rows::{
-    FieldChange, HistorySource, HistoryStamp, ImportResource, ItemRow, NewItem, NewItemSet,
+    AsRead, FieldChange, HistorySource, HistoryStamp, ImportResource, ItemRow, NewItem, NewItemSet,
     NewProperty, NewResource, NewVocabulary, ValueContent, ValueTree,
 };
 use sqlx::SqlitePool;
@@ -88,9 +88,14 @@ async fn update(
     row: &ItemRow,
     values: &[ValueTree],
 ) -> Result<(), omeka_db::DbError> {
-    ItemRepo::new(pool)
+    let items = ItemRepo::new(pool);
+    let read = &AsRead {
+        row: items.get(row.id()).await?.unwrap(),
+        values: None,
+    };
+    items
         .save(&ItemSave {
-            write: ItemWrite::Update(row),
+            write: ItemWrite::Update { read, row },
             values: Some(values),
             item_sets: Membership::default(),
             sites: Membership::default(),

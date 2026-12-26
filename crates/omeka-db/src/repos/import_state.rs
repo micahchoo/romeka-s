@@ -24,8 +24,8 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{AnnotationId, ItemId, ItemSetId, MediaId, ResourceId};
 use crate::rows::{
-    BeforeImage, ImageMemberships, ImageNote, ImageValue, ImportResource, NewResource, NoteDetails,
-    ResourceRow, ValueContent, ValueRow, resource_type,
+    BeforeImage, ImageMemberships, ImageNote, ImageValue, ImportResource, NewResource, ResourceRow,
+    ValueRow, resource_type,
 };
 use crate::time;
 
@@ -220,7 +220,10 @@ where
     }
 
     /// A resource's values as an image keeps them, each with its note.
-    async fn image_values(&mut self, id: ResourceId) -> Result<Vec<ImageValue>, DbError> {
+    pub(super) async fn image_values(
+        &mut self,
+        id: ResourceId,
+    ) -> Result<Vec<ImageValue>, DbError> {
         let rows = self.values_of(id).await?;
         self.images_of(rows).await
     }
@@ -489,38 +492,19 @@ impl Notes {
     /// `rows` with their notes. Each note is taken once, so a loop of notes ends.
     fn images(&mut self, rows: Vec<ValueRow>) -> Vec<ImageValue> {
         rows.into_iter()
-            .map(|row| ImageValue {
-                note: row
+            .map(|row| {
+                let note = row
                     .value_annotation_id
                     .and_then(|id| self.rows.remove(&id.as_resource()))
-                    .map(|note| self.image(note)),
-                content: ValueContent {
-                    property_id: row.property_id,
-                    value_resource_id: row.value_resource_id,
-                    value_annotation_id: None,
-                    r#type: row.r#type,
-                    lang: row.lang,
-                    value: row.value,
-                    uri: row.uri,
-                    is_public: row.is_public,
-                },
+                    .map(|note| self.image(note));
+                ImageValue::new(row, note)
             })
             .collect()
     }
 
     fn image(&mut self, note: ResourceRow) -> ImageNote {
         let values = self.values.remove(&note.id).unwrap_or_default();
-        ImageNote {
-            details: Some(NoteDetails {
-                owner: note.owner_id,
-                class: note.resource_class_id,
-                template: note.resource_template_id,
-                thumbnail: note.thumbnail_id,
-                is_public: note.is_public,
-                created: note.created,
-            }),
-            values: self.images(values),
-        }
+        ImageNote::new(&note, self.images(values))
     }
 }
 

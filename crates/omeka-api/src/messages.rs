@@ -171,6 +171,11 @@ messages! {
     /// The 409 for a site page save whose `o:modified` is older than the stored page's.
     const PAGE_SAVED_SINCE_OPENED = "Someone saved this page after you opened it.";
 
+    // Resources.
+
+    /// The 409 for an update of a record that others saved each time it was about to be written.
+    const RECORD_KEEPS_CHANGING = "Other people are saving this record now. Nothing was saved. Try again.";
+
     // Assets.
 
     /// `AssetAdapter` for a create without a file.

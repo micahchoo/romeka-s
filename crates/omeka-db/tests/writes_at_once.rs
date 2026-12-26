@@ -14,8 +14,8 @@ use import_writes_db::world;
 use omeka_db::ids::{PropertyId, ResourceId};
 use omeka_db::repos::{ItemRepo, ItemSave, ItemSetRepo, ItemWrite, Membership, ValueRepo};
 use omeka_db::rows::{
-    AnnotationTree, HistorySource, HistoryStamp, NewItem, NewItemSet, NewResource, ValueContent,
-    ValueTree,
+    AnnotationTree, AsRead, HistorySource, HistoryStamp, ImageValue, ItemRow, NewItem, NewItemSet,
+    NewResource, ValueContent, ValueTree,
 };
 use tokio::sync::Barrier;
 
@@ -51,6 +51,10 @@ fn save<'a>(write: ItemWrite<'a>, values: &'a [ValueTree]) -> ItemSave<'a> {
         sites: Membership::default(),
         stamp: EDIT,
     }
+}
+
+fn as_read(row: ItemRow) -> AsRead<ItemRow> {
+    AsRead { row, values: None }
 }
 
 /// Run `$body` for `$person` in `0..PEOPLE`, each on its own task with its own `$given`, and all from
@@ -144,8 +148,11 @@ on_both!(
         for round in 0..ROUNDS {
             let done = at_once!(pool, items[person].clone(), |db, person, row| {
                 let values = [noted(title, &format!("{round} {person}"))];
-                ItemRepo::<Db>::new(&db)
-                    .save(&save(ItemWrite::Update(&row), &values))
+                let items = ItemRepo::<Db>::new(&db);
+                let read = as_read(items.get(row.id()).await?.unwrap());
+                let (read, row) = (&read, &row);
+                items
+                    .save(&save(ItemWrite::Update { read, row }, &values))
                     .await
             });
             for (person, row) in done.into_iter().enumerate() {
@@ -221,8 +228,11 @@ on_both!(records_that_name_each_other_are_saved_at_once, |pool| {
                 link.content.r#type = "resource:item".to_string();
                 link.content.value = None;
                 link.content.value_resource_id = Some(next);
-                ItemRepo::<Db>::new(&db)
-                    .save(&save(ItemWrite::Update(&row), &[link]))
+                let items = ItemRepo::<Db>::new(&db);
+                let read = as_read(items.get(row.id()).await?.unwrap());
+                let (read, row) = (&read, &row);
+                items
+                    .save(&save(ItemWrite::Update { read, row }, &[link]))
                     .await
             }
         );
@@ -240,3 +250,35 @@ on_both!(records_that_name_each_other_are_saved_at_once, |pool| {
         }
     }
 });
+
+on_both!(
+    a_save_over_an_older_state_is_refused_and_stores_nothing,
+    |pool| {
+        let w = world!(pool);
+        let title = w.title;
+        let items = ItemRepo::<Db>::new(pool);
+        let values = [noted(title, "first")];
+        let new = NewItem::default();
+        let row = items
+            .save(&save(ItemWrite::Create(&new), &values))
+            .await
+            .unwrap()
+            .unwrap();
+        // The value reads the same and its note does not.
+        let other = AsRead {
+            row: items.get(row.id()).await.unwrap().unwrap(),
+            values: Some(vec![ImageValue {
+                content: ValueContent::literal(title, "first"),
+                note: None,
+            }]),
+        };
+        let mut moved = as_read(other.row.clone());
+        moved.row.resource.is_public = !moved.row.resource.is_public;
+        for read in [&other, &moved] {
+            let write = ItemWrite::Update { read, row: &row };
+            let refused = items.save(&save(write, &[plain(title, "mine")])).await;
+            assert!(refused.unwrap_err().is_conflict());
+            assert_eq!(texts!(pool, row.resource.id), ["first"]);
+        }
+    }
+);
