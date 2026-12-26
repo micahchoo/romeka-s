@@ -420,6 +420,13 @@ title drops every other value, as upstream does:
 A top-level key that is not one of these and not a known property term is a
 422 validation error keyed by that member.
 
+A document read from the API can be changed and sent back. A write ignores the
+`o:` members it does not read, and the members only a read writes
+(`READ_ONLY_MEMBERS` in `src/write/values.rs`): `@reverse`,
+`thumbnail_display_urls`, `o-cnt:chars`, `o-cnt:characterEncoding`,
+`o-module-romeka:preview` and `o-module-romeka:access`. A change to one of them
+is not stored.
+
 A value object's `@annotation` is a `value_annotations` resource, hydrated the
 way any resource is (`ValueHydrator` lines 134-153 run the subrequest through
 `AbstractResourceEntityAdapter`). A non-empty object on create or update makes
