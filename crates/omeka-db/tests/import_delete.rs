@@ -15,11 +15,11 @@ use import_writes_db::{World, world};
 use omeka_db::Backend;
 use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::{
-    Deletion, ImportTouchRepo, ItemHistoryRepo, ItemRepo, MediaRepo, Presence, ValueRepo,
+    Deletion, ImportTouchRepo, ItemHistoryRepo, ItemRepo, MediaRepo, Presence, SiteRepo, ValueRepo,
 };
 use omeka_db::rows::{
-    FieldChange, HistorySource, HistoryStamp, ImportTarget, NewItem, NewMedia, ValueContent,
-    ValueTree,
+    FieldChange, HistorySource, HistoryStamp, ImportTarget, NewItem, NewMedia, NewSitePage,
+    ValueContent, ValueTree,
 };
 
 const EDIT: HistoryStamp = HistoryStamp {
@@ -46,6 +46,16 @@ fn writes(w: &World, item: ItemId, file: MediaId) -> Vec<(ImportTarget, String)>
     let join = |item: u64, set: u64| {
         format!("INSERT INTO item_item_set (item_id, item_set_id) VALUES ({item}, {set})")
     };
+    // What a gallery shows is in the settings of its block.
+    let block = "INSERT INTO site_page_block (page_id, layout, data, layout_data, position)
+                 VALUES (1, 'html', '{}', '{}', 1)"
+        .to_string();
+    let attach = |item: u64, file: &str| {
+        format!(
+            "INSERT INTO site_block_attachment (block_id, item_id, media_id, caption, position)
+             SELECT MAX(id), {item}, {file}, '', 1 FROM site_page_block"
+        )
+    };
     let on_item = ImportTarget::Item(item);
     let on_file = ImportTarget::Media(file);
     let set = w.sets[0];
@@ -66,6 +76,11 @@ fn writes(w: &World, item: ItemId, file: MediaId) -> Vec<(ImportTarget, String)>
         // The file stays with its item, so what changes the item counts for the file.
         (on_file, edit(item.0)),
         (on_file, link(item.0)),
+        (on_item, block.clone()),
+        (on_file, block),
+        (on_item, attach(item.0, "NULL")),
+        (on_file, attach(item.0, &file.0.to_string())),
+        (on_file, attach(item.0, "NULL")),
         (ImportTarget::ItemSet(set), edit(set.0)),
         (ImportTarget::ItemSet(set), link(set.0)),
         (ImportTarget::ItemSet(set), join(other, set.0)),
@@ -103,6 +118,16 @@ macro_rules! each_write {
             .await
             .unwrap()
             .id();
+        let page = SiteRepo::<Db>::new($pool)
+            .add_page(&NewSitePage {
+                site_id: w.sites[0],
+                slug: "page".into(),
+                title: "Page".into(),
+                ..NewSitePage::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.id.0, 1);
         for (target, $sql) in writes(&w, item, file) {
             let seen = ImportTouchRepo::<Db>::new($pool)
                 .seen(target)

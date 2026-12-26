@@ -238,6 +238,7 @@ export const hiServer: ServerCatalogue = {
     'यह आइटम जोड़ा गया, लेकिन यह अपनी साइटों में शामिल नहीं हो सका: {reason}',
   'server.importUndoEdited': 'आयात द्वारा इसे लिखे जाने के बाद इसे संपादित किया गया।',
   'server.importUndoLinked': 'इस आयात के बाहर का कोई आइटम, मीडिया या आइटम सेट इससे जुड़ा है।',
+  'server.importUndoOnPage': 'साइट का कोई पृष्ठ इसे दिखाता है।',
   'server.importUndoMediaAdded': 'इस आयात के बाहर से इस आइटम में मीडिया जोड़ा गया।',
   'server.importUndoMembersAdded': 'इस आयात के बाहर के आइटम इस आइटम सेट में रखे गए।',
   'server.importUndoLaterImport': 'इस आयात के बाद आयात {import} ने इसे बदल दिया।',

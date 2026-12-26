@@ -142,7 +142,8 @@ impl World {
         let end = undo_import(&self.site.pool, &person, import, job.id, force)
             .await
             .unwrap();
-        assert!(person.worked.load(Ordering::SeqCst), "{at:?} was never due");
+        let due = person.worked.load(Ordering::SeqCst);
+        assert!(due, "{at:?} was never due: {end:?}");
         match end {
             UndoEnd::Undone(report) | UndoEnd::PartlyUndone(report) => report,
             other => panic!("{other:?}"),
@@ -175,6 +176,69 @@ async fn send(site: &Site, method: &str, path: &str, body: Value) -> Value {
     reply.json()
 }
 
+/// A block that shows the first item, or its last file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Block {
+    AttachItem,
+    AttachFile,
+    GalleryOfItem,
+    GalleryOfFile,
+    HeroOfFile,
+}
+
+impl Block {
+    const ALL: [Self; 5] = [
+        Self::AttachItem,
+        Self::AttachFile,
+        Self::GalleryOfItem,
+        Self::GalleryOfFile,
+        Self::HeroOfFile,
+    ];
+
+    fn shows_file(self) -> bool {
+        matches!(
+            self,
+            Self::AttachFile | Self::GalleryOfFile | Self::HeroOfFile
+        )
+    }
+
+    fn json(self, item: u64, file: u64) -> Value {
+        let romeka = |block: &str, settings: Value| {
+            json!({ "o:layout": "html", "o:data": {}, "o:layout_data": {
+                "romeka": { "block": block, "v": 2, "settings": settings }
+            } })
+        };
+        let attach = |attachment: Value| json!({ "o:layout": "media", "o:data": {}, "o:attachment": [attachment] });
+        match self {
+            Self::AttachItem => attach(json!({ "o:item": { "o:id": item } })),
+            Self::AttachFile => {
+                attach(json!({ "o:item": { "o:id": item }, "o:media": { "o:id": file } }))
+            }
+            Self::GalleryOfItem => romeka("gallery", json!({ "media": [{ "item": item }] })),
+            Self::GalleryOfFile => romeka(
+                "gallery",
+                json!({ "media": [{ "item": item, "media": file }] }),
+            ),
+            Self::HeroOfFile => romeka(
+                "hero",
+                json!({ "heading": "H", "background_source": "media", "background_media": file }),
+            ),
+        }
+    }
+}
+
+/// A page of a new site with one block. Answers the path of the page.
+async fn page_with(world: &World, block: Block) -> String {
+    let site = json!({ "o:slug": "shown", "o:title": "Shown", "o:theme": "default" });
+    let site = send(&world.site, "POST", "/api/sites", site).await["o:id"].clone();
+    let page = json!({
+        "o:site": { "o:id": site }, "o:title": "Page", "o:slug": "page",
+        "o:block": [block.json(world.item, world.files[1])],
+    });
+    let page = send(&world.site, "POST", "/api/site_pages", page).await;
+    format!("/api/site_pages/{}", page["o:id"])
+}
+
 /// What a person does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Work {
@@ -185,8 +249,10 @@ enum Work {
     EditFile(u64),
     NoteOnFile(u64),
     JoinSet,
+    Show(Block),
     UseType,
     UseField,
+    Nothing,
 }
 
 impl Work {
@@ -235,10 +301,14 @@ impl Work {
                 let sets = json!({ "o:item_set": [{ "o:id": world.set }] });
                 send(site, "PATCH", &by_hand, sets).await;
             }
+            Self::Show(block) => {
+                page_with(world, block).await;
+            }
             Self::UseType => {
                 let kind = json!({ "o:resource_template": { "o:id": world.template } });
                 send(site, "PATCH", &by_hand, kind).await;
             }
+            Self::Nothing => {}
             Self::UseField => {
                 let mark = json!({ "local:shelfMark": [
                     { "type": "literal", "property_id": world.field, "@value": "B7" }
@@ -280,6 +350,10 @@ fn kept(report: &UndoReport, kind: &str) -> Vec<u64> {
 
 fn item(world: &World) -> ImportTarget {
     ImportTarget::Item(omeka_db::ids::ItemId(world.item))
+}
+
+fn set(world: &World) -> ImportTarget {
+    ImportTarget::ItemSet(omeka_db::ids::ItemSetId(world.set))
 }
 
 fn file(world: &World, at: usize) -> ImportTarget {
@@ -404,12 +478,105 @@ async fn the_preview_keeps_the_item_of_a_file_that_was_worked_on() {
     );
 }
 
+fn reasons(kept: &Value, kind: &str, id: u64) -> Vec<String> {
+    let of = |entry: &&Value| entry["kind"] == kind && entry["id"] == id;
+    let entry = kept.as_array().unwrap().iter().find(of);
+    let reasons = entry.map(|entry| entry["reasons"].as_array().unwrap().clone());
+    let name = |reason: &Value| reason["reason"].as_str().unwrap().to_string();
+    reasons.unwrap_or_default().iter().map(name).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_page_shows_stays() {
+    for block in Block::ALL {
+        let case = format!("{block:?}");
+        let world = World::new().await;
+        page_with(&world, block).await;
+        let path = format!("/api/romeka/imports/{}/undo/preview", world.import);
+        let preview = world.site.send("GET", &path, None).await.json();
+        assert_eq!(preview["remove"]["items"], 1, "{case}: {preview}");
+        let item = reasons(&preview["kept"], "item", world.item);
+        assert_eq!(item, ["onPage"], "{case}");
+        let file = reasons(&preview["kept"], "media", world.files[1]);
+        assert_eq!(
+            file.contains(&"onPage".to_string()),
+            block.shows_file(),
+            "{case}: {file:?}"
+        );
+
+        // The other item goes.
+        let other = world
+            .site
+            .media()
+            .await
+            .into_iter()
+            .find(|media| media.item_id.0 != world.item);
+        let other = ImportTarget::Media(other.unwrap().id());
+        let report = world.undo(other, Work::Nothing, Force::Nothing).await;
+        assert_item_stays(&world, &report, &case).await;
+        assert!(world.files_left().await.contains(&world.files[1]), "{case}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_page_starts_to_show_while_the_undo_runs_stays() {
+    for block in Block::ALL {
+        let case = format!("{block:?}");
+        let world = World::new().await;
+        let report = world
+            .undo(file(&world, 1), Work::Show(block), Force::Nothing)
+            .await;
+        assert_item_stays(&world, &report, &case).await;
+        assert_eq!(world.files_left().await, [world.files[1]], "{case}");
+        if block.shows_file() {
+            continue;
+        }
+        let world = World::new().await;
+        let report = world
+            .undo(item(&world), Work::Show(block), Force::Nothing)
+            .await;
+        assert_item_stays(&world, &report, &case).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_page_no_longer_shows_goes() {
+    for block in [Block::AttachFile, Block::GalleryOfFile] {
+        let world = World::new().await;
+        let page = page_with(&world, block).await;
+        let left = send(
+            &world.site,
+            "PUT",
+            &page,
+            json!({ "o:title": "Page", "o:slug": "page", "o:block": [] }),
+        )
+        .await;
+        assert_eq!(left["o:block"], json!([]));
+        let versions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM romeka_site_page_version")
+            .fetch_one(&world.site.pool)
+            .await
+            .unwrap();
+        assert!(versions >= 2, "the page that showed it is in the history");
+        let report = world.undo(set(&world), Work::Nothing, Force::Nothing).await;
+        assert_eq!(report.removed.items, 2, "{block:?}: {report:?}");
+        assert!(report.kept.is_empty(), "{block:?}: {report:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forced_undo_deletes_what_a_page_shows() {
+    let world = World::new().await;
+    page_with(&world, Block::GalleryOfFile).await;
+    let report = world.undo(set(&world), Work::Nothing, Force::All).await;
+    assert_eq!(report.removed.items, 2, "{report:?}");
+    assert!(world.site.media().await.is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_set_a_type_and_a_field_somebody_starts_to_use_stay() {
     let world = World::new().await;
     let by_hand = format!("/api/items/{}", world.by_hand);
-    let set = ImportTarget::ItemSet(omeka_db::ids::ItemSetId(world.set));
-    let report = world.undo(set, Work::JoinSet, Force::Nothing).await;
+    let report = world.undo(set(&world), Work::JoinSet, Force::Nothing).await;
     assert_eq!(kept(&report, "itemSet"), [world.set]);
     let shown = world.site.send("GET", &by_hand, None).await.json();
     assert_eq!(shown["o:item_set"][0]["o:id"], world.set, "{shown}");

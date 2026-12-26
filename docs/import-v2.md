@@ -578,6 +578,9 @@ the folders left out, and the lists no folder uses. The mode switch keeps the se
 - Touched reasons: `edited` (for a media also a note on it), `linked`, `mediaAdded`, `membersAdded`, `laterImport{import}`,
   `inUse` (a template or field used outside the import), `itemKept` (the media's item is kept),
   `memberKept` (the set holds a kept item). An item with a kept media is kept for the same reasons.
+- `onPage`: a page block shows the created item or media, as an attachment or in the settings of a block
+  of this product. An import never makes such a use. Old versions of a page and the results of a
+  stored search do not count.
 - A delete looks again at what the undo judged by, in its own transaction, with the record locked.
   When something changed, nothing is deleted and the record is judged again. The stored files of a
   media go after that transaction; a stop between the two leaves bytes that `romeka media sweep`

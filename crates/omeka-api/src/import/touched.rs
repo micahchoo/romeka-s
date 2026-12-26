@@ -33,6 +33,8 @@ pub enum Touch {
     Edited,
     /// A resource outside the import links to it.
     Linked,
+    /// A site page shows it.
+    OnPage,
     /// Media outside the import were added to the item.
     MediaAdded,
     /// Items outside the import were put in the set.
@@ -53,6 +55,7 @@ impl Touch {
         match self {
             Self::Edited => "IMPORT_UNDO_EDITED",
             Self::Linked => "IMPORT_UNDO_LINKED",
+            Self::OnPage => "IMPORT_UNDO_ON_PAGE",
             Self::MediaAdded => "IMPORT_UNDO_MEDIA_ADDED",
             Self::MembersAdded => "IMPORT_UNDO_MEMBERS_ADDED",
             Self::LaterImport { .. } => "import_undo_later_import",
@@ -78,6 +81,7 @@ impl Touch {
         match self {
             Self::Edited => messages::IMPORT_UNDO_EDITED.to_string(),
             Self::Linked => messages::IMPORT_UNDO_LINKED.to_string(),
+            Self::OnPage => messages::IMPORT_UNDO_ON_PAGE.to_string(),
             Self::MediaAdded => messages::IMPORT_UNDO_MEDIA_ADDED.to_string(),
             Self::MembersAdded => messages::IMPORT_UNDO_MEMBERS_ADDED.to_string(),
             Self::LaterImport { import } => messages::import_undo_later_import(import),
@@ -203,6 +207,7 @@ mod tests {
         let all = [
             Touch::Edited,
             Touch::Linked,
+            Touch::OnPage,
             Touch::MediaAdded,
             Touch::MembersAdded,
             Touch::LaterImport { import: 7 },

@@ -244,6 +244,7 @@ export const knServer: ServerCatalogue = {
     'ಈ ಐಟಂ ಅನ್ನು ಸೇರಿಸಲಾಗಿದೆ, ಆದರೆ ಅದನ್ನು ಅದರ ಸೈಟ್‌ಗಳಿಗೆ ಸೇರಿಸಲಾಗಿಲ್ಲ: {reason}',
   'server.importUndoEdited': 'ಆಮದು ಇದನ್ನು ಬರೆದ ನಂತರ ಇದನ್ನು ಸಂಪಾದಿಸಲಾಗಿದೆ.',
   'server.importUndoLinked': 'ಈ ಆಮದಿನ ಹೊರಗಿನ ಒಂದು ಐಟಂ, ಮೀಡಿಯಾ ಅಥವಾ ಐಟಂ ಸೆಟ್ ಇದಕ್ಕೆ ಲಿಂಕ್ ಆಗಿದೆ.',
+  'server.importUndoOnPage': 'ಸೈಟ್‌ನ ಒಂದು ಪುಟವು ಇದನ್ನು ತೋರಿಸುತ್ತದೆ.',
   'server.importUndoMediaAdded': 'ಈ ಆಮದಿನ ಹೊರಗಿನಿಂದ ಈ ಐಟಂಗೆ ಮೀಡಿಯಾವನ್ನು ಸೇರಿಸಲಾಗಿದೆ.',
   'server.importUndoMembersAdded': 'ಈ ಆಮದಿನ ಹೊರಗಿನ ಐಟಂಗಳನ್ನು ಈ ಐಟಂ ಸೆಟ್‌ಗೆ ಸೇರಿಸಲಾಗಿದೆ.',
   'server.importUndoLaterImport': 'ಈ ಆಮದಿನ ನಂತರ ಆಮದು {import} ಇದನ್ನು ಬದಲಾಯಿಸಿದೆ.',

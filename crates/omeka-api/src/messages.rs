@@ -518,6 +518,8 @@ messages! {
     const IMPORT_UNDO_EDITED = "This was edited after the import wrote it.";
     /// Undo kept a resource: something outside the import links to it.
     const IMPORT_UNDO_LINKED = "An item, media or item set outside this import links to this.";
+    /// Undo kept an item or a media: a page of a site shows it.
+    const IMPORT_UNDO_ON_PAGE = "A site page shows this.";
     /// Undo kept an item: media were added to it outside the import.
     const IMPORT_UNDO_MEDIA_ADDED = "Media were added to this item outside this import.";
     /// Undo kept an item set: items outside the import were put in it.

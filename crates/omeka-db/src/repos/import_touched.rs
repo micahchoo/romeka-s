@@ -157,6 +157,48 @@ where
         Ok(found.is_some())
     }
 
+    /// Whether a page block shows the item or the media as an attachment. The version history of a
+    /// page is elsewhere and does not count.
+    pub async fn is_attached(&self, target: ImportTarget) -> Result<bool, DbError> {
+        let sql = match target {
+            ImportTarget::Item(_) => {
+                "SELECT id FROM site_block_attachment WHERE item_id = ? LIMIT 1"
+            }
+            ImportTarget::Media(_) => {
+                "SELECT id FROM site_block_attachment WHERE media_id = ? LIMIT 1"
+            }
+            _ => return Ok(false),
+        };
+        let found = sqlx::query(sql)
+            .bind(target.raw_id())
+            .fetch_optional(self.pool)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// The newest page block and the number of them: another answer once a page was saved, because a
+    /// save writes the blocks anew.
+    pub async fn blocks_now(&self) -> Result<(i64, i64), DbError> {
+        let row = sqlx::query(
+            "SELECT COALESCE(MAX(id), 0) AS newest, COUNT(*) AS number FROM site_page_block",
+        )
+        .fetch_one(self.pool)
+        .await?;
+        Ok((DB::int(&row, "newest")?, DB::int(&row, "number")?))
+    }
+
+    /// The layout and the `layout_data` of each page block with settings of this product.
+    pub async fn blocks_with_settings(&self) -> Result<Vec<(String, String)>, DbError> {
+        let rows = sqlx::query(
+            "SELECT layout, layout_data FROM site_page_block WHERE layout_data LIKE '%\"romeka\"%'",
+        )
+        .fetch_all(self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| Ok((DB::text(row, "layout")?, DB::text(row, "layout_data")?)))
+            .collect()
+    }
+
     /// The other imports whose ledger holds `target` with a written time after `after`.
     pub async fn later_imports(
         &self,

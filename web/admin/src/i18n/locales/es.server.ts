@@ -235,6 +235,7 @@ export const esServer: ServerCatalogue = {
   'server.importUndoEdited': 'Esto se editó después de que la importación lo escribiera.',
   'server.importUndoLinked':
     'Un elemento, un medio o un conjunto de elementos ajeno a esta importación enlaza con esto.',
+  'server.importUndoOnPage': 'Una página de un sitio muestra esto.',
   'server.importUndoMediaAdded':
     'Se añadieron medios a este elemento fuera de esta importación.',
   'server.importUndoMembersAdded':

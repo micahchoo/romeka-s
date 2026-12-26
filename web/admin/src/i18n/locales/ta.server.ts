@@ -258,6 +258,7 @@ export const taServer: ServerCatalogue = {
   'server.importUndoEdited': 'இறக்குமதி இதை எழுதிய பிறகு இது திருத்தப்பட்டது.',
   'server.importUndoLinked':
     'இந்த இறக்குமதிக்கு வெளியே உள்ள ஒரு உருப்படி, ஊடகம் அல்லது உருப்படித் தொகுப்பு இதனுடன் இணைக்கப்பட்டுள்ளது.',
+  'server.importUndoOnPage': 'தளத்தின் ஒரு பக்கம் இதைக் காட்டுகிறது.',
   'server.importUndoMediaAdded':
     'இந்த இறக்குமதிக்கு வெளியே இந்த உருப்படியில் ஊடகங்கள் சேர்க்கப்பட்டன.',
   'server.importUndoMembersAdded':

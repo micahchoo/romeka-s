@@ -332,13 +332,14 @@ is not in Omeka any more.
 
 Some things are kept: an item someone edited since the import, an item that another item links to,
 an item with files added later, a file someone edited, linked to or wrote a note on, with its item,
-an item set that others added items to, and an item type or field that something else uses. Each row
-says why it is kept. You can work while an undo runs: what someone changes before the undo reaches
-it is kept too. An import that kept something ends **Partly undone: some items were kept**. Then you
-can choose **Undo it anyway** for one row, or **Undo all N anyway**. That also undoes what was done
-to those items after the import, and an item type undone this way takes its values from items
-outside the import. **Undo the rest** finishes a partly undone import. **Stop the undo after the one
-in hand** stops an undo.
+an item or a file that a page of a site shows, an item set that others added items to, and an item
+type or field that something else uses. Each row says why it is kept. You can work while an undo
+runs: what someone changes before the undo reaches it is kept too. A block that shows what a search
+finds keeps nothing. An import that kept something ends **Partly undone: some items were kept**.
+Then you can choose **Undo it anyway** for one row, or **Undo all N anyway**. That also undoes what
+was done to those items after the import, and an item type undone this way takes its values from
+items outside the import. **Undo the rest** finishes a partly undone import. **Stop the undo after
+the one in hand** stops an undo.
 
 ### Copy an import
 

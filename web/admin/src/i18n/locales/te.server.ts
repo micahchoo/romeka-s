@@ -243,6 +243,7 @@ export const teServer: ServerCatalogue = {
   'server.importUndoEdited': 'దిగుమతి దీన్ని రాసిన తర్వాత ఇది సవరించబడింది.',
   'server.importUndoLinked':
     'ఈ దిగుమతికి వెలుపల ఉన్న ఒక ఐటమ్, మీడియా లేదా ఐటమ్ సెట్ దీనికి లింక్ అయి ఉంది.',
+  'server.importUndoOnPage': 'సైట్‌లోని ఒక పేజీ దీన్ని చూపిస్తుంది.',
   'server.importUndoMediaAdded': 'ఈ దిగుమతికి వెలుపల ఈ ఐటమ్‌కు మీడియా జోడించబడింది.',
   'server.importUndoMembersAdded': 'ఈ ఇంపోర్ట్ వెలుపల ఉన్న ఐటమ్‌లు ఈ ఐటమ్ సెట్‌లో చేర్చబడ్డాయి.',
   'server.importUndoLaterImport': 'ఈ దిగుమతి తర్వాత దిగుమతి {import} దీన్ని మార్చింది.',

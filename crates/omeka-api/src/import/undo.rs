@@ -36,6 +36,7 @@ mod judge;
 mod preview;
 mod remove;
 mod report;
+mod shown;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
