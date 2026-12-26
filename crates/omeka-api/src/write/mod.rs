@@ -29,6 +29,7 @@ pub mod media;
 pub mod multipart;
 pub mod navigation;
 mod pairing;
+pub mod put_back;
 pub mod resource;
 pub mod site_defaults;
 pub mod site_pages;

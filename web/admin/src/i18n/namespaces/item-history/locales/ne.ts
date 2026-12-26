@@ -30,6 +30,7 @@ export const ne: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (फोहोर टोकरीमा)',
   'itemHistory.deletedSet': 'मेटिएको वस्तु सेट {id}',
   'itemHistory.privateValue': '{value} (निजी)',
+  'itemHistory.notedValue': '{value} (नोट: {note})',
   'itemHistory.putBack': 'यो मान फिर्ता राख्नुहोस्',
   'itemHistory.puttingBack': 'मान फिर्ता राख्दै…',
   'itemHistory.putBackDone': 'मान फिर्ता भयो। सबैभन्दा नयाँ परिवर्तनले त्यही भन्छ।',

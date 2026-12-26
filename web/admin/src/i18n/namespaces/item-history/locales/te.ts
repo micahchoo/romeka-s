@@ -30,6 +30,7 @@ export const te: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (ట్రాష్‌లో)',
   'itemHistory.deletedSet': 'తొలగించబడిన అంశం సెట్ {id}',
   'itemHistory.privateValue': '{value} (ప్రైవేటు)',
+  'itemHistory.notedValue': '{value} (గమనిక: {note})',
   'itemHistory.putBack': 'ఈ విలువను తిరిగి ఉంచండి',
   'itemHistory.puttingBack': 'ఈ విలువను తిరిగి ఉంచడం…',
   'itemHistory.putBackDone': 'విలువ తిరిగి వచ్చింది. పైన ఉన్న కొత్త మార్పు అదే చెబుతోంది.',

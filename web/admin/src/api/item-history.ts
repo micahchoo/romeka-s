@@ -4,13 +4,13 @@
  * and every changed field before and after. The server answers only a caller who may edit the
  * item, and leaves out what that caller may not see.
  *
- * A value arrives in the members the item write reads, so "Put this value back" sends it
- * through the ordinary item write as a {@link ValueWrite}.
+ * "Put this value back" names an entry and a change; the server puts back what it stored, with
+ * the data type and the notes, which this answer does not hold whole.
  */
 import { api } from './client';
 import { list, member, nullable, oneOf, strict } from './import-read';
-import { ParseError, asBoolean, asIdNumber, asRecord, asString, brandId } from './parse';
-import type { ClassId, Id, ItemId, ItemSetId, Parser, Path, PropertyId, ResourceId, SiteId, TemplateId, UserId, ValueWrite } from './types';
+import { asBoolean, asIdNumber, asRecord, asString, brandId, parseItem } from './parse';
+import type { ClassId, Id, Item, ItemId, ItemSetId, Parser, Path, PropertyId, SiteId, TemplateId, UserId } from './types';
 
 export const RUN_KINDS = ['bulk', 'import', 'bulk_undo', 'import_undo'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
@@ -18,10 +18,11 @@ export type RunKind = (typeof RUN_KINDS)[number];
 /** What made a write: an edit, or the bulk run or import (or the undo of one) it names. */
 export type HistorySource = { readonly kind: 'edit' } | { readonly kind: RunKind; readonly id: number };
 
-/** One value as the caller may see it: its words, and the write that puts it back. */
+/** One value as the caller may see it: its words, and the words of its note. */
 export interface HistoryValue {
   readonly display: string;
-  readonly write: ValueWrite;
+  readonly isPublic: boolean;
+  readonly notes: readonly HistoryValue[];
 }
 
 export interface Labelled<IdT extends number> {
@@ -88,47 +89,16 @@ const parseSource = (raw: unknown, path: Path): HistorySource => {
   return { kind, id: member(object, 'id', path, asIdNumber) };
 };
 
-const optionalText = (object: Record<string, unknown>, key: string, path: Path): string | null => {
-  const value = object[key];
-  return value === undefined ? null : asString(value, [...path, key]);
-};
-
-/** A value in the item write's members, read for the property it belongs to. */
-const parseValue =
-  (term: string) =>
-  (raw: unknown, path: Path): HistoryValue => {
-    const object = asRecord(raw, path);
-    const common = {
-      term,
-      propertyId: brandId<'PropertyId'>(member(object, 'property_id', path, asIdNumber)),
-      type: member(object, 'type', path, asString),
-      isPublic: member(object, 'is_public', path, asBoolean),
-    };
-    const display = member(object, 'display', path, asString);
-    if ('value_resource_id' in object) {
-      const resourceId = brandId<'ResourceId'>(member(object, 'value_resource_id', path, asIdNumber)) satisfies ResourceId;
-      return { display, write: { ...common, kind: 'resource', resourceId } };
-    }
-    if ('@id' in object) {
-      return {
-        display,
-        write: {
-          ...common,
-          kind: 'uri',
-          uri: member(object, '@id', path, asString),
-          label: optionalText(object, 'o:label', path),
-          lang: optionalText(object, 'o:lang', path),
-        },
-      };
-    }
-    if ('@value' in object) {
-      return {
-        display,
-        write: { ...common, kind: 'literal', text: member(object, '@value', path, asString), lang: optionalText(object, '@language', path) },
-      };
-    }
-    throw new ParseError(path, 'a value with @value, @id or value_resource_id');
+const parseValue = (raw: unknown, path: Path): HistoryValue => {
+  const object = asRecord(raw, path);
+  const at = [...path, '@annotation'];
+  const terms = '@annotation' in object ? asRecord(object['@annotation'], at) : {};
+  return {
+    display: member(object, 'display', path, asString),
+    isPublic: member(object, 'is_public', path, asBoolean),
+    notes: Object.keys(terms).flatMap((term) => member(terms, term, at, list(parseValue))),
   };
+};
 
 const parseLabelled =
   <B extends string>() =>
@@ -165,17 +135,15 @@ const parseChange = (raw: unknown, path: Path): HistoryChange => {
   const object = asRecord(raw, path);
   const field = member(object, 'field', path, oneOf(FIELDS));
   switch (field) {
-    case 'values': {
-      const term = member(object, 'term', path, asString);
+    case 'values':
       return {
         field,
         propertyId: brandId<'PropertyId'>(member(object, 'property_id', path, asIdNumber)),
-        term,
+        term: member(object, 'term', path, asString),
         label: member(object, 'label', path, asString),
-        before: member(object, 'before', path, list(parseValue(term))),
-        after: member(object, 'after', path, list(parseValue(term))),
+        before: member(object, 'before', path, list(parseValue)),
+        after: member(object, 'after', path, list(parseValue)),
       };
-    }
     case 'visibility':
       return {
         field,
@@ -230,3 +198,12 @@ export const parseItemHistory: Parser<readonly HistoryEntry[]> = (raw, path = []
 
 export const loadItemHistory = async (item: ItemId): Promise<readonly HistoryEntry[]> =>
   parseItemHistory(await api.requestJson(`/api/romeka/items/${String(item)}/history`));
+
+/** Give one field of the item the state it had before `change`; answers the item as saved. */
+export const putBack = async (item: ItemId, entry: number, change: HistoryChange): Promise<Item> =>
+  parseItem(
+    await api.writeJson('POST', `/api/romeka/items/${String(item)}/history/${String(entry)}/put-back`, {
+      field: change.field,
+      ...(change.field === 'values' ? { property_id: change.propertyId } : {}),
+    }),
+  );

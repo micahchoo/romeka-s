@@ -3,14 +3,15 @@
 //!
 //! An entry is the difference between two [`BeforeImage`]s of one item, the state before a write
 //! and the state after it, cut to the fields that changed. A write that changes nothing makes no
-//! entry. The item's owner, thumbnail, media and primary media are not fields of an entry.
+//! entry. The item's owner, thumbnail, media and primary media are not fields of an entry, and a
+//! change of a note's details alone (its owner, class or visibility) is not a change of its value.
 
 use std::collections::BTreeMap;
 
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 
-use super::import_writes::{value_from, value_json};
+use super::import_writes::{same_values, value_from, value_json};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{
@@ -135,7 +136,7 @@ impl FieldChange {
     /// Whether the field ends where it started.
     fn is_noop(&self) -> bool {
         match self {
-            Self::Values { before, after, .. } => before == after,
+            Self::Values { before, after, .. } => same_values(before, after),
             Self::Visibility { before, after } => *before == Some(*after),
             Self::Class { before, after } => before == after,
             Self::Template { before, after } => before == after,

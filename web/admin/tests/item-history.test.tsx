@@ -1,9 +1,8 @@
 /**
  * The item page's History: each entry says when, who and what made it, then each field before
- * and after. "Put this value back" is an ordinary `PUT` of the item with that one field as it
- * was and every other field as it is now.
+ * and after. "Put this value back" names the entry and the field; the server puts it back.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Suspense } from 'react';
 import { describe, expect, it } from 'vitest';
 import { brandId } from '../src/api/parse';
@@ -59,32 +58,56 @@ describe('item history', () => {
     expect(screen.getAllByRole('button', { name: 'Put this value back' })).toHaveLength(3);
   });
 
-  it('puts one field back through the item write, keeping every other field as it is now', async () => {
-    let entries = [entry(2, [dateChange])];
-    const fetchMock = installFetch(
+  it('states the note of a value after it, and a private part as private', async () => {
+    const said = (text: string, isPublic: boolean) => ({
+      type: 'literal',
+      property_id: 11,
+      is_public: isPublic,
+      '@value': text,
+      display: text,
+    });
+    const noted = {
+      ...first(dateChange.before),
+      '@annotation': { 'dcterms:source': [said('from the stamp', true), said('ask Anna', false)] },
+    };
+    installFetch(
       route({
-        '/api/romeka/items/1/history': () => jsonResponse({ entries }),
-        '/api/items/1': (_url, init) => {
-          if (init?.method === 'PUT') {
-            entries = [entry(3, [{ ...dateChange, before: dateChange.after, after: dateChange.before }]), ...entries];
-          }
-          return jsonResponse(loadFixture('item-1.json'));
-        },
+        '/api/romeka/items/1/history': () =>
+          jsonResponse({ entries: [entry(2, [{ ...dateChange, before: [noted], after: [] }])] }),
       }),
     );
     renderHistory();
+    expect(
+      await screen.findByText('Date: 1950 (note: from the stamp, ask Anna (private)) → (none)'),
+    ).toBeInTheDocument();
+  });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Put this value back' }));
+  it('asks the server to put one change back, by its entry and its field', async () => {
+    let entries = [entry(2, [dateChange, { field: 'visibility', before: true, after: false }])];
+    const saved: number[] = [];
+    const fetchMock = installFetch(
+      route({
+        '/api/romeka/items/1/history/2/put-back': () => {
+          entries = [entry(3, [{ ...dateChange, before: dateChange.after, after: dateChange.before }]), ...entries];
+          return jsonResponse(loadFixture('item-1.json'));
+        },
+        '/api/romeka/items/1/history': () => jsonResponse({ entries }),
+      }),
+    );
+    renderHistory(() => saved.push(1));
 
+    fireEvent.click(first(await screen.findAllByRole('button', { name: 'Put this value back' })));
     expect(await screen.findByText('The value is back. The newest change at the top says so.')).toBeInTheDocument();
-    const put = first(requestsFor(fetchMock, '/api/items/1').filter((request) => request.init?.method === 'PUT'));
-    const body = requestBody(put);
-    expect(body['dcterms:date']).toEqual([{ property_id: 7, type: 'literal', '@value': '1950', is_public: true }]);
-    expect(body['dcterms:title']).toEqual([
-      { property_id: 1, type: 'literal', '@value': 'Fixture Item One', '@language': 'en', is_public: true },
-    ]);
-    expect(body['o:item_set']).toEqual([{ 'o:id': 4 }]);
-    expect(body['o:is_public']).toBe(false);
+    expect(saved).toHaveLength(1);
+    fireEvent.click(await screen.findByText('Visibility: Public → Private').then((words) => {
+      const button = words.parentElement?.querySelector('button');
+      return button ?? document.body;
+    }));
+    await waitFor(() => {
+      expect(saved).toHaveLength(2);
+    });
+    const asked = requestsFor(fetchMock, '/api/romeka/items/1/history/2/put-back');
+    expect(asked.map(requestBody)).toEqual([{ field: 'values', property_id: 7 }, { field: 'visibility' }]);
   });
 
   it('says so when the item already has the value, and offers no put-back for a field that had none', async () => {
@@ -93,7 +116,7 @@ describe('item history', () => {
       route({
         '/api/romeka/items/1/history': () =>
           jsonResponse({ entries: [entry(2, [dateChange]), entry(1, [added])] }),
-        '/api/items/1': () => jsonResponse(loadFixture('item-1.json')),
+        '/api/romeka/items/1/history/2/put-back': () => jsonResponse(loadFixture('item-1.json')),
       }),
     );
     renderHistory();

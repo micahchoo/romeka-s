@@ -248,6 +248,18 @@ where
         Self { pool }
     }
 
+    /// One entry of the item.
+    pub async fn get(&self, item: ItemId, entry: u64) -> Result<Option<HistoryEntryRow>, DbError> {
+        let row = sqlx::query("SELECT * FROM romeka_item_history WHERE id = ? AND item_id = ?")
+            .bind(bind_id(entry))
+            .bind(bind_id(item))
+            .fetch_optional(self.pool)
+            .await?;
+        row.as_ref()
+            .map(HistoryEntryRow::from_db_row::<DB>)
+            .transpose()
+    }
+
     /// The item's entries, newest first.
     pub async fn list(&self, item: ItemId) -> Result<Vec<HistoryEntryRow>, DbError> {
         let rows =

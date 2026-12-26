@@ -28,6 +28,7 @@ export const es: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (en la papelera)',
   'itemHistory.deletedSet': 'Conjunto de elementos eliminado {id}',
   'itemHistory.privateValue': '{value} (privado)',
+  'itemHistory.notedValue': '{value} (nota: {note})',
   'itemHistory.putBack': 'Restaurar este valor',
   'itemHistory.puttingBack': 'Restaurando el valor…',
   'itemHistory.putBackDone': 'El valor ha vuelto. El cambio más reciente, arriba, lo indica.',

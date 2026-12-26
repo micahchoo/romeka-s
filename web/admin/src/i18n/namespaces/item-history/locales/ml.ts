@@ -30,6 +30,7 @@ export const ml: ItemHistoryMessages = {
   'itemHistory.inTrash': '{name} (ട്രാഷിൽ)',
   'itemHistory.deletedSet': 'ഡിലീറ്റ് ചെയ്ത ഇനം സെറ്റ് {id}',
   'itemHistory.privateValue': '{value} (പ്രൈവറ്റ്)',
+  'itemHistory.notedValue': '{value} (കുറിപ്പ്: {note})',
   'itemHistory.putBack': 'ഈ മൂല്യം തിരികെ നൽകുക',
   'itemHistory.puttingBack': 'മൂല്യം തിരികെ വെക്കുന്നു…',
   'itemHistory.putBackDone':

@@ -199,6 +199,68 @@ async fn s9_undo_of_a_revise_restores_every_item_exactly() {
     assert_eq!(originals(&site), 15, "a revise added no file to remove");
 }
 
+/// The title of each item with the owner, class, visibility and text of its note.
+async fn noted(site: &Site) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT v.value || ' ' || a.owner_id || ' ' || a.resource_class_id || ' ' || a.is_public || ' ' || n.value
+         FROM value v JOIN resource a ON a.id = v.value_annotation_id
+         JOIN value n ON n.resource_id = a.id ORDER BY v.value",
+    )
+    .fetch_all(&site.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_puts_back_the_note_of_a_value_the_import_replaced() {
+    let site = site().await;
+    bhc_006(&site);
+    let first = site.draft(bhc_plan).await;
+    assert_eq!(site.run(first).await.status, ImportStatus::Done);
+    let run = async |sql: &str| {
+        sqlx::query(sql)
+            .execute(&site.pool)
+            .await
+            .unwrap()
+            .last_insert_rowid()
+    };
+    // One title the revise replaces and one it leaves.
+    let titles: Vec<i64> = sqlx::query_scalar(
+        "SELECT MIN(id) FROM value WHERE value LIKE 'BHC_006_AF_001%' OR value LIKE 'BHC_006_PH_101%' GROUP BY value",
+    )
+    .fetch_all(&site.pool)
+    .await
+    .unwrap();
+    for title in &titles {
+        let note = run(
+            "INSERT INTO resource (owner_id, resource_class_id, is_public, created, resource_type) \
+             VALUES (1, (SELECT MIN(id) FROM resource_class), 0, '2020-01-02 03:04:05', 'Omeka\\Entity\\ValueAnnotation')",
+        )
+        .await;
+        run(&format!(
+            "INSERT INTO value_annotation (id) VALUES ({note})"
+        ))
+        .await;
+        run(&format!(
+            "INSERT INTO value (resource_id, property_id, type, value, is_public) VALUES ({note}, 1, 'literal', 'a note', 0)"
+        ))
+        .await;
+        run(&format!(
+            "UPDATE value SET value_annotation_id = {note} WHERE id = {title}"
+        ))
+        .await;
+    }
+    let before = noted(&site).await;
+    assert_eq!(before.len(), titles.len());
+    assert!(before.len() >= 2, "{before:?}");
+
+    let second = revise(&site).await;
+    assert_eq!(site.run(second).await.status, ImportStatus::Done);
+    assert!(noted(&site).await.len() < before.len());
+    assert_eq!(undo(&site, second, None).await.status, ImportStatus::Undone);
+    assert_eq!(noted(&site).await, before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     let site = site().await;

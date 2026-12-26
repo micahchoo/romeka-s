@@ -464,9 +464,7 @@ synchronous strategy), and records `completed`, `stopped` or `error`. Jobs read
   transaction, so a failed insert keeps the values a replace would delete. The
   job acts on the records its owner may open and the values its owner reads; a
   job with no owner acts on all. An
-  edited item joins each synced site whose pool selects it now and did not
-  before, as an API update does; an item removed from a site by hand stays out
-  until an edit makes it newly match.
+  edited item joins no site, as with an API update.
 - `IndexFulltextSearch`: no arguments. Clears `fulltext_search` and indexes
   items, item sets, media and site pages, each with the row a save writes.
 - `UpdateSiteItems`: `action` (`add`, `replace`, `remove`, `remove_all`) and

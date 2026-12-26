@@ -31,6 +31,7 @@ export const en = {
   'itemHistory.inTrash': '{name} (in the trash)',
   'itemHistory.deletedSet': 'Deleted set {id}',
   'itemHistory.privateValue': '{value} (private)',
+  'itemHistory.notedValue': '{value} (note: {note})',
   'itemHistory.putBack': 'Put this value back',
   'itemHistory.puttingBack': 'Putting the value back…',
   'itemHistory.putBackDone': 'The value is back. The newest change at the top says so.',

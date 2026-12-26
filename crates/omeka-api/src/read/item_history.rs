@@ -15,16 +15,24 @@
 //! deleted set and a hidden one are the same: left out.
 //!
 //! Each value carries the members the item write reads (`type`, `property_id`, `@value`, `@id`,
-//! `o:label`, `value_resource_id`, `@language`/`o:lang`, `is_public`), so the admin's "Put this
-//! value back" sends them through the ordinary item write, which records its own entry.
+//! `o:label`, `value_resource_id`, `@language`/`o:lang`, `is_public`), and its note under
+//! `@annotation`, by term. Of a note the caller reads what the item page shows: its public
+//! values, and its private ones only under [`sees_private_values`] for the owner of the note. An
+//! entry stored before entries named that owner shows them to `view-all` only.
+//!
+//! "Put this value back" is [`crate::write::put_back`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use omeka_db::ids::{ClassId, ItemId, ItemSetId, ResourceId, SiteId, TemplateId, UserId};
+use omeka_db::ids::{
+    ClassId, ItemId, ItemSetId, PropertyId, ResourceId, SiteId, TemplateId, UserId,
+};
 use omeka_db::repos::{
     BulkRepo, ClassRepo, ItemHistoryRepo, ItemRepo, SiteRepo, TemplateRepo, UserRepo,
 };
-use omeka_db::rows::{FieldChange, HistoryEntryRow, HistorySource, ImageValue, TrashKind};
+use omeka_db::rows::{
+    FieldChange, HistoryEntryRow, HistorySource, ImageNote, ImageValue, ItemRow, TrashKind,
+};
 use omeka_db::with_db;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -128,7 +136,8 @@ struct Named {
     name: String,
 }
 
-pub async fn item_history(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+/// The item whose history the caller may read.
+pub(crate) async fn editable(api: &Api<'_>, raw_id: &str) -> Result<ItemRow, ApiError> {
     let id = ItemId(parse_id(ITEM_CLASS, raw_id)?);
     let item = with_db!(api.pool(), |db| ItemRepo::new(db).get(id).await)
         .map_err(db_error)?
@@ -136,8 +145,21 @@ pub async fn item_history(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, Ap
         .ok_or_else(|| not_found(ITEM_CLASS, raw_id))?;
     api.allow_write("items", Operation::Update)?;
     api.authorize_resource(ITEM_CLASS, item.resource.owner_id)?;
-    let rows =
-        with_db!(api.pool(), |db| ItemHistoryRepo::new(db).list(id).await).map_err(db_error)?;
+    Ok(item)
+}
+
+/// Whether the caller reads the private values of a note.
+pub(crate) fn sees_private_note(actor: &Actor, note: &ImageNote) -> bool {
+    let owner = note.details.as_ref().and_then(|details| details.owner);
+    sees_private_values(actor, owner)
+}
+
+pub async fn item_history(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+    let item = editable(api, raw_id).await?;
+    let rows = with_db!(api.pool(), |db| ItemHistoryRepo::new(db)
+        .list(item.id())
+        .await)
+    .map_err(db_error)?;
     let names = Names::load(
         api,
         &rows,
@@ -152,7 +174,7 @@ pub async fn item_history(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, Ap
 }
 
 /// The names and the visibility of everything the entries name, read once for all of them.
-struct Names {
+pub(crate) struct Names {
     private: bool,
     users: BTreeMap<UserId, String>,
     classes: BTreeMap<ClassId, String>,
@@ -165,7 +187,7 @@ struct Names {
 }
 
 impl Names {
-    async fn load(
+    pub(crate) async fn load(
         api: &Api<'_>,
         rows: &[HistoryEntryRow],
         private: bool,
@@ -180,12 +202,10 @@ impl Names {
             users.extend(row.user_id);
             for change in &row.changes {
                 match change {
-                    FieldChange::Values { before, after, .. } => resources.extend(
-                        before
-                            .iter()
-                            .chain(after)
-                            .filter_map(|value| value.content.value_resource_id),
-                    ),
+                    FieldChange::Values { before, after, .. } => {
+                        add_links(&mut resources, before);
+                        add_links(&mut resources, after);
+                    }
                     FieldChange::Class { before, after } => {
                         classes.extend(before.iter().chain(after))
                     }
@@ -249,6 +269,30 @@ impl Names {
         Ok(names)
     }
 
+    /// Whether the caller may see a site.
+    pub(crate) fn names_site(&self, site: SiteId) -> bool {
+        self.sites.contains_key(&site)
+    }
+
+    /// Whether the caller may see an item set, or see it named.
+    pub(crate) fn names_set(&self, set: ItemSetId) -> bool {
+        self.resources.contains_key(&set.0) || self.gone_sets.contains_key(&set.0)
+    }
+
+    /// Whether the caller reads one value of a change.
+    pub(crate) fn reads(&self, value: &ImageValue) -> bool {
+        self.reads_as(self.private, value)
+    }
+
+    /// [`Self::reads`] on the item, or on a note, whose private values the caller reads or not.
+    fn reads_as(&self, private: bool, value: &ImageValue) -> bool {
+        (private || value.content.is_public)
+            && value
+                .content
+                .value_resource_id
+                .is_none_or(|link| self.resources.contains_key(&link.0))
+    }
+
     /// One side of an item set change: each set the caller may see or see named.
     fn sets(&self, ids: &[ItemSetId]) -> Vec<Value> {
         ids.iter()
@@ -294,15 +338,15 @@ impl Names {
     }
 
     /// One change as the caller may see it, or `None` when what they may see did not change.
-    fn change(&self, api: &Api<'_>, change: &FieldChange) -> Option<Value> {
+    pub(crate) fn change(&self, api: &Api<'_>, change: &FieldChange) -> Option<Value> {
         let answer = match change {
             FieldChange::Values {
                 property,
                 before,
                 after,
             } => {
-                let before = self.values(before);
-                let after = self.values(after);
+                let before = self.values(api, self.private, before);
+                let after = self.values(api, self.private, after);
                 if before == after {
                     return None;
                 }
@@ -357,24 +401,43 @@ impl Names {
     }
 
     /// The values the caller may see, each in the shape the item write reads plus `display`.
-    fn values(&self, values: &[ImageValue]) -> Vec<Value> {
+    fn values(&self, api: &Api<'_>, private: bool, values: &[ImageValue]) -> Vec<Value> {
         values
             .iter()
-            .filter(|value| self.private || value.content.is_public)
-            .filter_map(|value| self.value(value))
+            .filter(|value| self.reads_as(private, value))
+            .map(|value| self.value(api, value))
             .collect()
     }
 
-    fn value(&self, value: &ImageValue) -> Option<Value> {
+    /// What the caller reads of a note, by term; `None` for nothing.
+    fn note(&self, api: &Api<'_>, note: &ImageNote) -> Option<Value> {
+        let private = sees_private_note(api.actor(), note);
+        let mut terms: Map<String, Value> = Map::new();
+        for value in self.values(api, private, &note.values) {
+            let property = value["property_id"].as_u64().map(PropertyId);
+            let Some(info) = property.and_then(|id| api.catalog().property(id)) else {
+                continue;
+            };
+            let list = terms
+                .entry(info.term.clone())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Value::Array(list) = list {
+                list.push(value);
+            }
+        }
+        (!terms.is_empty()).then_some(Value::Object(terms))
+    }
+
+    fn value(&self, api: &Api<'_>, value: &ImageValue) -> Value {
         let content = &value.content;
         let mut out = Map::new();
         out.insert("type".into(), Value::from(content.r#type.clone()));
         out.insert("property_id".into(), Value::from(content.property_id.0));
         out.insert("is_public".into(), Value::from(content.is_public));
         let display = if let Some(target) = content.value_resource_id {
-            let title = self.resources.get(&target.0)?;
             out.insert("value_resource_id".into(), Value::from(target.0));
-            title.clone().unwrap_or_default()
+            let title = self.resources.get(&target.0).cloned().flatten();
+            title.unwrap_or_default()
         } else if let Some(uri) = &content.uri {
             out.insert("@id".into(), Value::from(uri.clone()));
             if let Some(label) = &content.value {
@@ -393,7 +456,18 @@ impl Names {
             text
         };
         out.insert("display".into(), Value::from(display));
-        Some(Value::Object(out))
+        if let Some(note) = value.note.as_ref().and_then(|note| self.note(api, note)) {
+            out.insert("@annotation".into(), note);
+        }
+        Value::Object(out)
+    }
+}
+
+/// The resources the values link to, those of their notes included.
+fn add_links(links: &mut BTreeSet<ResourceId>, values: &[ImageValue]) {
+    for value in values {
+        links.extend(value.content.value_resource_id);
+        add_links(links, value.note_values());
     }
 }
 

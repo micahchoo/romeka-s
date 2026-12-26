@@ -75,9 +75,15 @@ semantic versioning.
   Resource, with "Record number" for the linked record's id.
 - A record with no title is "[Untitled] #12" wherever a number tells it apart; the bulk preview, bulk
   delete and History each worded it differently.
+- `romeka backup` can run while people add and delete records. `romeka restore` warns about a file the archive lacks and
+  exits 0, and exits 3 when it refused the archive and changed nothing.
+- The history of an item states the note of a value after it.
 
 ### Fixed
 
+- "Put this value back" and Undo restore a value with its type and notes. The undo of a bulk change or an import leaves
+  the values the change did not touch as they are. An undo or a history entry stored by an earlier version does not hold
+  the owner and the class of a removed note: that note comes back private and with no owner.
 - Bulk changes and batch jobs follow the same value rules as the item form: a change acts on the values the person it
   acts for reads, and the preview of a bulk change lists and counts those. The other values stay as stored, in their place.
 - `Omeka\Job\BatchUpdate` removes the note of a value it removes. The note stayed in the database.

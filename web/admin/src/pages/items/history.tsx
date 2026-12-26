@@ -2,18 +2,16 @@
  * The item page's History: each recorded change, newest first, as the server read it for this
  * caller (`GET /api/romeka/items/{id}/history`). A line says when, who and what made it ("Oct 22,
  * 2026 · Admin · Bulk change 12"), then each changed field before and after ("Date: 1950 →
- * c. 1950"). "Put this value back" is an ordinary edit of the item through `PUT /api/items/{id}`,
- * so it is itself recorded and appears at the top.
+ * c. 1950"). "Put this value back" is an edit of the item, which the server makes from the entry it
+ * stored, so it is itself recorded and appears at the top.
  *
  * Its own chunk: the item page loads it with `lazy` when History opens.
  */
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { api } from '../../api/client';
-import { loadItemHistory } from '../../api/item-history';
+import { loadItemHistory, putBack as putBackChange } from '../../api/item-history';
 import type { HistoryChange, HistoryEntry, HistorySet, HistorySource, HistoryValue } from '../../api/item-history';
-import type { Item, ItemId, ItemWrite, ValueWrite } from '../../api/types';
-import { notesOf, resourceDraftFrom, toValueWrites } from '../../app/draft';
+import type { Item, ItemId } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
 import { formatDateTime } from '../../app/format';
 import { toError, useAsync } from '../../app/useAsync';
@@ -28,70 +26,6 @@ import { common } from '../../i18n/namespaces/common';
 const ENTRIES_PER_PAGE = 20;
 
 type Translate = (key: keyof typeof en, params?: MessageParams) => string;
-
-const contentOf = (value: ValueWrite): string => {
-  switch (value.kind) {
-    case 'literal':
-      return JSON.stringify([value.text, value.lang]);
-    case 'uri':
-      return JSON.stringify([value.uri, value.label, value.lang]);
-    case 'resource':
-      return JSON.stringify([value.resourceId]);
-  }
-};
-
-/**
- * The values to put back, with the notes the field's values have now: the history records none.
- * A value goes on with its own notes, and one value left on each side is that value, edited.
- */
-const withNotes = (back: readonly ValueWrite[], now: readonly ValueWrite[]): readonly ValueWrite[] => {
-  const left = now.map((value) => ({ value, content: contentOf(value) }));
-  const same = back.map((value) => {
-    const content = contentOf(value);
-    const at = left.findIndex((other) => other.content === content);
-    return at === -1 ? undefined : left.splice(at, 1)[0]?.value;
-  });
-  const edited = left.length === 1 && same.filter((value) => value === undefined).length === 1 ? left[0]?.value : undefined;
-  return back.map((value, index) => ({ ...value, ...notesOf(same[index] ?? edited ?? {}) }));
-};
-
-/** The item as an edit would write it now, with one field set back to its `before`. */
-export const putBackWrite = (item: Item, change: HistoryChange): ItemWrite => {
-  const draft = resourceDraftFrom(item);
-  const write: ItemWrite = {
-    isPublic: draft.isPublic,
-    owner: draft.owner,
-    resourceClass: draft.resourceClass,
-    resourceTemplate: draft.resourceTemplate,
-    thumbnail: draft.thumbnail,
-    values: toValueWrites(draft.values),
-    itemSets: item.itemSets.map((ref) => ref.id),
-    primaryMedia: item.primaryMedia?.id ?? null,
-    sites: item.sites.map((ref) => ref.id),
-  };
-  switch (change.field) {
-    case 'values': {
-      const at = write.values.findIndex((value) => value.propertyId === change.propertyId);
-      const others = write.values.filter((value) => value.propertyId !== change.propertyId);
-      const back = withNotes(
-        change.before.map((value) => value.write),
-        write.values.filter((value) => value.propertyId === change.propertyId),
-      );
-      const place = at === -1 ? others.length : at;
-      return { ...write, values: [...others.slice(0, place), ...back, ...others.slice(place)] };
-    }
-    case 'visibility':
-      return { ...write, isPublic: change.before ?? write.isPublic };
-    case 'class':
-      return { ...write, resourceClass: change.before?.id ?? null };
-    case 'template':
-      return { ...write, resourceTemplate: change.before?.id ?? null };
-    case 'item_sets':
-      return { ...write, itemSets: change.before.map((set) => set.id) };
-    case 'sites':
-      return { ...write, sites: change.before.map((site) => site.id) };
-  }
-};
 
 /**
  * Whether the change has a state to go back to. A field that had no value is emptied in the form.
@@ -130,9 +64,10 @@ const joined = (words: readonly string[], t: Translate): string =>
 
 const valueWords = (values: readonly HistoryValue[], t: Translate): string =>
   joined(
-    values.map((value) =>
-      value.write.isPublic ? value.display : t('itemHistory.privateValue', { value: value.display }),
-    ),
+    values.map((one) => {
+      const value = one.isPublic ? one.display : t('itemHistory.privateValue', { value: one.display });
+      return one.notes.length === 0 ? value : t('itemHistory.notedValue', { value, note: valueWords(one.notes, t) });
+    }),
     t,
   );
 
@@ -223,7 +158,7 @@ const EntryLine = ({
 }: {
   readonly entry: HistoryEntry;
   readonly busy: boolean;
-  readonly onPutBack: (change: HistoryChange) => void;
+  readonly onPutBack: (entry: number, change: HistoryChange) => void;
 }): ReactElement => {
   const { t, locale } = useTranslator(itemHistory);
   const date = formatDateTime(entry.created, locale);
@@ -236,7 +171,14 @@ const EntryLine = ({
       </p>
       <ul>
         {entry.changes.map((change, at) => (
-          <ChangeLine key={`${change.field}:${String(at)}`} change={change} busy={busy} onPutBack={onPutBack} />
+          <ChangeLine
+            key={`${change.field}:${String(at)}`}
+            change={change}
+            busy={busy}
+            onPutBack={(chosen) => {
+              onPutBack(entry.id, chosen);
+            }}
+          />
         ))}
       </ul>
     </li>
@@ -256,11 +198,11 @@ export const ItemHistory = ({ item, onSaved }: ItemHistoryProps): ReactElement =
   const [putBack, setPutBack] = useState<PutBackState>({ status: 'idle' });
   const state = useAsync(() => loadItemHistory(item), [item, reads]);
 
-  const put = (newest: number | null) => (change: HistoryChange): void => {
+  const put = (newest: number | null) => (entry: number, change: HistoryChange): void => {
     setPutBack({ status: 'saving' });
     void (async () => {
       try {
-        const saved = await api.updateItem(item, putBackWrite(await api.getItem(item), change));
+        const saved = await putBackChange(item, entry, change);
         const after = await loadItemHistory(item);
         onSaved(saved);
         setPutBack({ status: 'done', changed: (after[0]?.id ?? null) !== newest });

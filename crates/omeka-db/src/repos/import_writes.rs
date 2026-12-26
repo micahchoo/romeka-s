@@ -401,7 +401,10 @@ where
     }
 
     /// Delete an annotation no value names any more, with its own values.
-    async fn delete_annotation(&mut self, annotation: ResourceId) -> Result<(), DbError> {
+    pub(super) async fn delete_annotation(
+        &mut self,
+        annotation: ResourceId,
+    ) -> Result<(), DbError> {
         Box::pin(self.delete_values(annotation, None)).await?;
         sqlx::query("DELETE FROM resource WHERE id = ?")
             .bind(bind_id(annotation))

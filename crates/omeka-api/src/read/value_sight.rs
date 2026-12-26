@@ -57,6 +57,12 @@ impl<'a> ValueSight<'a> {
         })
     }
 
+    /// The person.
+    #[must_use]
+    pub fn actor(&self) -> &Actor {
+        self.actor
+    }
+
     /// Whether the person reads every value.
     #[must_use]
     pub fn reads_all(&self) -> bool {
