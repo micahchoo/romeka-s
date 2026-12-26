@@ -247,12 +247,29 @@ impl Store for FileStore {
 
     /// `remove_dir_all` removes a symlink it meets and never follows it.
     fn delete_folder(&self, folder: &str) -> Result<(), StoreError> {
+        self.delete_folder_by(folder, |dir| std::fs::remove_dir_all(dir))
+    }
+
+    /// `Local::getUri`. The local store cannot sign, so a signed URL is the
+    /// public one; `/files` access control is the web server's.
+    fn url(&self, storage_path: &str, _access: Access) -> String {
+        format!("{}/{}", self.base_uri, storage_path)
+    }
+}
+
+impl FileStore {
+    /// Remove `folder` with `remove`, again while other requests write into it.
+    fn delete_folder_by(
+        &self,
+        folder: &str,
+        mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+    ) -> Result<(), StoreError> {
         let mut attempt = 1;
         loop {
             let Some(dir) = self.directory(folder)? else {
                 return Ok(());
             };
-            match std::fs::remove_dir_all(&dir) {
+            match remove(&dir) {
                 Ok(()) => return Ok(()),
                 // A file came into the folder, or another delete took a part of it.
                 Err(error)
@@ -267,12 +284,6 @@ impl Store for FileStore {
                 Err(error) => return Err(io(&dir)(error)),
             }
         }
-    }
-
-    /// `Local::getUri`. The local store cannot sign, so a signed URL is the
-    /// public one; `/files` access control is the web server's.
-    fn url(&self, storage_path: &str, _access: Access) -> String {
-        format!("{}/{}", self.base_uri, storage_path)
     }
 }
 
@@ -474,27 +485,64 @@ mod tests {
         assert!(!tiles.join("real").exists());
     }
 
-    /// Tiles that land while their folder goes make the delete start again.
+    /// A folder removal in which a tile lands after the folder was emptied, which is where the
+    /// system refuses it, for the first `times` removals.
+    fn remove_while_tiles_land(
+        store: &FileStore,
+        times: usize,
+    ) -> impl FnMut(&Path) -> std::io::Result<()> {
+        let mut landed = 0;
+        move |dir| {
+            if landed == times {
+                return std::fs::remove_dir_all(dir);
+            }
+            landed += 1;
+            std::fs::remove_dir_all(dir)?;
+            let tile = format!("tiles/abc/{landed}/tile.jpg");
+            store.put(b"x", &tile, None).expect("put a tile");
+            std::fs::remove_dir(dir)
+        }
+    }
+
     #[test]
     fn a_folder_delete_goes_on_when_files_land_in_it() {
         let root = tempfile::tempdir().expect("tempdir");
         let store = FileStore::new(root.path(), "/files");
-        let done = std::sync::atomic::AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                for at in 0..2_000 {
-                    // The folder may go between its making and the file's.
-                    let _ = store.put(b"x", &format!("tiles/abc/{at}/tile.jpg"), None);
-                    std::thread::sleep(std::time::Duration::from_micros(50));
-                }
-                done.store(true, Ordering::Relaxed);
-            });
-            while !done.load(Ordering::Relaxed) {
-                store.delete_folder("tiles/abc").expect("delete");
-            }
-        });
-        store.delete_folder("tiles/abc").expect("delete");
+        store.put(b"x", "tiles/abc/0/tile.jpg", None).expect("put");
+        let last = FOLDER_ATTEMPTS - 1;
+        store
+            .delete_folder_by("tiles/abc", remove_while_tiles_land(&store, last))
+            .expect("delete");
         assert!(store.list_folders("tiles").expect("list").is_empty());
+    }
+
+    #[test]
+    fn a_folder_delete_goes_on_when_another_one_takes_a_part_of_it() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = FileStore::new(root.path(), "/files");
+        store.put(b"x", "tiles/abc/0/tile.jpg", None).expect("put");
+        let mut others = 0;
+        store
+            .delete_folder_by("tiles/abc", |dir| {
+                others += 1;
+                if others == 1 {
+                    return std::fs::remove_dir(dir.join("gone"));
+                }
+                std::fs::remove_dir_all(dir)
+            })
+            .expect("delete");
+        assert_eq!(others, 2);
+        assert!(store.list_folders("tiles").expect("list").is_empty());
+    }
+
+    #[test]
+    fn a_folder_delete_ends_when_files_never_stop_to_land_in_it() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let store = FileStore::new(root.path(), "/files");
+        store.put(b"x", "tiles/abc/0/tile.jpg", None).expect("put");
+        store
+            .delete_folder_by("tiles/abc", remove_while_tiles_land(&store, usize::MAX))
+            .expect_err("the last attempt says what refused it");
     }
 
     /// Two uploads share one parts folder, so one request lists it while
