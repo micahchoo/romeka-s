@@ -207,9 +207,12 @@ where
         }
     };
     if let Err(error) = repo.insert_complete(&unpacked.rows).await {
-        let written = unpacked.written.clone();
-        let store = Arc::clone(store);
-        let _ = tokio::task::spawn_blocking(move || discard(store.as_ref(), &written)).await;
+        // After a lost connection the rows may be there, and they name the files.
+        if error.stored_nothing() {
+            let written = unpacked.written.clone();
+            let store = Arc::clone(store);
+            let _ = tokio::task::spawn_blocking(move || discard(store.as_ref(), &written)).await;
+        }
         return Err(error.into());
     }
     let new_paths: BTreeSet<&str> = unpacked.rows.iter().map(|row| row.path.as_str()).collect();

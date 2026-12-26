@@ -4,7 +4,8 @@
 //! read or is refused fails that media record and no other. Then one
 //! transaction writes the item (unless an earlier attempt did), every media
 //! whose bytes arrived, the ledger rows, and each before-image. If it does
-//! not commit, every record in it fails and the stored bytes are removed.
+//! not commit, every record in it fails and the stored bytes are removed. They stay when the
+//! connection was lost: `romeka media sweep` finds those that got no row after all.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -520,7 +521,8 @@ where
         Ok(())
     }
 
-    /// Take in a unit that committed, or fail it: remove its bytes, list it.
+    /// Take in a unit that committed, or fail it: remove its bytes unless its rows may be there,
+    /// list it.
     async fn settle(
         &mut self,
         wrote: Result<Wrote, UnitError>,
@@ -535,10 +537,14 @@ where
                 }
             }
             Err(error) => {
-                let store = Arc::clone(&self.env.store);
-                tokio::task::spawn_blocking(move || media_in::remove(store.as_ref(), &stored))
-                    .await
-                    .map_err(|error| RunError::State(error.to_string()))?;
+                // After a lost connection the rows may be there, and they name the bytes.
+                let unsure = matches!(&error, UnitError::Db(error) if !error.stored_nothing());
+                if !unsure {
+                    let store = Arc::clone(&self.env.store);
+                    tokio::task::spawn_blocking(move || media_in::remove(store.as_ref(), &stored))
+                        .await
+                        .map_err(|error| RunError::State(error.to_string()))?;
+                }
                 let (name, detail) = match error {
                     UnitError::Gone => (
                         "IMPORT_RESOURCE_GONE",

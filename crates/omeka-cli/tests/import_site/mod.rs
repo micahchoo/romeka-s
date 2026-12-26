@@ -732,3 +732,45 @@ pub fn col(sheet: &str, index: u32, header: &str) -> Value {
 pub fn rule(sources: Value, combine: &str) -> Value {
     json!({ "sources": sources, "combine": combine })
 }
+
+/// A ZIP of stored entries, names as given (no UTF-8 flag).
+pub fn zip_of(items: &[(&[u8], &[u8])]) -> Vec<u8> {
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, data) in items {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        let offset = out.len() as u32;
+        let head = |signature: u32, central: bool| {
+            let mut head = signature.to_le_bytes().to_vec();
+            if central {
+                head.extend_from_slice(&20_u16.to_le_bytes());
+            }
+            head.extend_from_slice(&20_u16.to_le_bytes());
+            head.extend_from_slice(&[0; 8]);
+            head.extend_from_slice(&crc.sum().to_le_bytes());
+            head.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            head.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            head.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            head.extend_from_slice(&0_u16.to_le_bytes());
+            if central {
+                head.extend_from_slice(&[0; 10]);
+                head.extend_from_slice(&offset.to_le_bytes());
+            }
+            head.extend_from_slice(name);
+            head
+        };
+        out.extend(head(0x0403_4b50, false));
+        out.extend_from_slice(data);
+        central.extend(head(0x0201_4b50, true));
+    }
+    let at = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&(items.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(items.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&at.to_le_bytes());
+    out.extend_from_slice(&[0; 2]);
+    out
+}
