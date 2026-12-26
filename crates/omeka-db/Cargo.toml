@@ -28,8 +28,10 @@ sqlx = { version = "0.8.6", default-features = false, features = [
     "chrono",
 ] }
 thiserror.workspace = true
-# The task-local that ties a connection to the request that took it (`src/read_scope.rs`).
-tokio = { version = "1", features = ["rt"] }
+# The task-local that ties a connection to the request that took it (`src/read_scope.rs`), and the
+# wait before a write runs again (`src/repos/run_again.rs`).
+tokio = { version = "1", features = ["rt", "time"] }
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

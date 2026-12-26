@@ -60,11 +60,29 @@ impl DbError {
         )
     }
 
-    /// True where MySQL or MariaDB ended the transaction because it and another waited for each
-    /// other. Nothing of it is stored, so it can run again.
-    pub(crate) fn is_deadlock(&self) -> bool {
-        matches!(self, Self::Sqlx(sqlx::Error::Database(e)) if e.code().as_deref() == Some("40001"))
+    /// True where MySQL or MariaDB ended the transaction because of another one: each waited for the
+    /// other, or a row changed after this transaction first read (MariaDB from 11.6). Nothing of it
+    /// is stored, so it can run again. A lock wait that timed out is not one: it already lasted 50
+    /// seconds, and each new try could last as long.
+    pub(crate) fn lost_to_another_write(&self) -> bool {
+        let Self::Sqlx(sqlx::Error::Database(error)) = self else {
+            return false;
+        };
+        error.code().as_deref() == Some("40001") || row_changed(error.as_ref())
     }
+}
+
+/// `ER_CHECKREAD`, which has no SQLSTATE of its own.
+#[cfg(feature = "mysql")]
+fn row_changed(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error
+        .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+        .is_some_and(|error| error.number() == 1020)
+}
+
+#[cfg(not(feature = "mysql"))]
+fn row_changed(_: &dyn sqlx::error::DatabaseError) -> bool {
+    false
 }
 
 #[cfg(test)]
