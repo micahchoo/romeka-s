@@ -7,9 +7,13 @@ mod common;
 mod import_db;
 
 use import_db::on_both;
+#[cfg(feature = "mysql")]
+use omeka_db::ids::ResourceId;
 use omeka_db::repos::{
     ClassRepo, ItemRepo, PropertyRepo, TemplateRepo, TermRepo, TermScope, ValueRepo, VocabularyRepo,
 };
+#[cfg(feature = "mysql")]
+use omeka_db::repos::{ItemFilter, Paging};
 use omeka_db::rows::{
     NewClass, NewItem, NewProperty, NewResource, NewTemplate, NewTemplateProperty, NewVocabulary,
     ValueContent,
@@ -153,3 +157,112 @@ on_both!(the_referenced_scope_keeps_the_terms_a_row_names, |pool| {
     all.sort();
     assert_eq!(all, [person.id, unused_class.id]);
 });
+
+/// The rows that scans on the one connection of `pool` have read.
+#[cfg(feature = "mysql")]
+async fn scanned(pool: &sqlx::MySqlPool) -> u64 {
+    let (_, rows): (String, String) =
+        sqlx::query_as("SHOW SESSION STATUS LIKE 'Handler_read_rnd_next'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    rows.parse().unwrap()
+}
+
+/// MariaDB 11 planned a kept statement anew after another one read whole rows, and then read the
+/// whole table for each term.
+#[cfg(feature = "mysql")]
+#[tokio::test]
+async fn the_term_lists_do_not_read_every_row_after_whole_rows_were_read_on_mysql() {
+    const ITEMS: usize = 500;
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    // One connection, so its counter holds the reads of the lists.
+    let one = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*db.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let pool = &one;
+    let vocabulary = VocabularyRepo::<sqlx::MySql>::new(pool)
+        .create(&NewVocabulary {
+            owner_id: None,
+            namespace_uri: "http://example.org/terms/".into(),
+            prefix: "made".into(),
+            label: "Made up".into(),
+            comment: None,
+        })
+        .await
+        .unwrap();
+    let property_repo = PropertyRepo::<sqlx::MySql>::new(pool);
+    let class_repo = ClassRepo::<sqlx::MySql>::new(pool);
+    let (mut properties, mut classes) = (Vec::new(), Vec::new());
+    for number in 0..30 {
+        let property = NewProperty {
+            owner_id: None,
+            vocabulary_id: vocabulary.id,
+            local_name: format!("term{number}"),
+            label: format!("Term {number}"),
+            comment: None,
+        };
+        let made = property_repo.create(&property).await.unwrap();
+        properties.push(made.id);
+        let class = NewClass {
+            owner_id: None,
+            vocabulary_id: vocabulary.id,
+            local_name: format!("Class{number}"),
+            label: format!("Class {number}"),
+            comment: None,
+        };
+        let made = class_repo.create(&class).await.unwrap();
+        classes.push(made.id);
+    }
+    let values = ValueRepo::<sqlx::MySql>::new(pool);
+    let items = ItemRepo::<sqlx::MySql>::new(pool);
+    let mut item = ResourceId(0);
+    for number in 0..ITEMS {
+        let new = NewItem {
+            resource: NewResource {
+                resource_class_id: Some(classes[number % 3]),
+                ..NewResource::default()
+            },
+            ..NewItem::default()
+        };
+        item = items.create(&new).await.unwrap().resource.id;
+        values
+            .create(&ValueContent::literal(properties[number % 3], "Ada").on(item))
+            .await
+            .unwrap();
+    }
+    sqlx::raw_sql("ANALYZE TABLE `value`, `resource`")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let terms = TermRepo::<sqlx::MySql>::new(pool);
+    let (mut of_properties, mut of_classes) = (0, 0);
+    // The last round tells what a statement costs that was kept over the reads of the others.
+    for _ in 0..3 {
+        let before = scanned(pool).await;
+        let named = terms.properties(TermScope::Referenced).await.unwrap();
+        assert_eq!(named.len(), 3);
+        let between = scanned(pool).await;
+        let named = terms.classes(TermScope::Referenced).await.unwrap();
+        assert_eq!(named.len(), 3);
+        of_classes = scanned(pool).await - between;
+        of_properties = between - before;
+        values.list_for_resource(item).await.unwrap();
+        items
+            .list(&ItemFilter::default(), &Paging::default())
+            .await
+            .unwrap();
+    }
+    // The counter also holds the rows of the status list and of the short table of the terms.
+    assert!(
+        of_properties.max(of_classes) < 2 * ITEMS as u64,
+        "rows read: {of_properties} for the properties, {of_classes} for the classes"
+    );
+    one.close().await;
+    db.cleanup().await;
+}
