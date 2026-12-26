@@ -31,6 +31,7 @@ use std::borrow::Cow;
 
 use chrono::NaiveDateTime;
 use serde_json::Value;
+use sqlx::database::HasStatementCache;
 use sqlx::{ColumnIndex, Database, Decode, Row, Type};
 
 use crate::DbError;
@@ -50,7 +51,7 @@ pub enum RowTest {
 ///
 /// The read methods are required rather than provided so that each one decodes through the
 /// concrete driver: a provided method with a `Decode` bound would push that bound onto every caller.
-pub trait Backend: Database {
+pub trait Backend: Database + HasStatementCache {
     /// The engine name, for errors and the README.
     const NAME: &'static str;
 
@@ -159,6 +160,14 @@ pub trait Backend: Database {
     /// the same records.
     fn row_test(_before: usize) -> RowTest {
         RowTest::InSet
+    }
+
+    /// Whether the term lists of a request may stay prepared on a connection. MariaDB 11 plans a
+    /// kept statement again at each run, and once another statement has read whole rows of `value`
+    /// or `resource` it no longer sees that the index alone answers these, and reads the whole table
+    /// for each term. A statement prepared for one run is planned well.
+    fn keeps_term_lists() -> bool {
+        true
     }
 
     /// The `LIKE ... ESCAPE` clause, including its leading space.
@@ -462,6 +471,10 @@ impl Backend for sqlx::Sqlite {
 #[cfg(feature = "mysql")]
 impl Backend for sqlx::MySql {
     const NAME: &'static str = "mysql";
+
+    fn keeps_term_lists() -> bool {
+        false
+    }
 
     /// Both servers make a join of each `IN (SELECT ...)` and compare the orders of the joins,
     /// which takes longer than the search itself when there are many. On MySQL each row past seven
