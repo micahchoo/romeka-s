@@ -57,6 +57,23 @@
         ]
       },
       {
+        "id": 4,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
+          }
+        ]
+      },
+      {
         "id": 8,
         "kind": "media",
         "reasons": [
@@ -75,6 +92,23 @@
             "detail": "The item of this media is kept, so the media is kept too.",
             "key": "server.importUndoItemKept",
             "reason": "itemKept"
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
           }
         ]
       },
@@ -101,6 +135,23 @@
         ]
       },
       {
+        "id": 10,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
+          }
+        ]
+      },
+      {
         "id": 14,
         "kind": "media",
         "reasons": [
@@ -123,6 +174,23 @@
         ]
       },
       {
+        "id": 13,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
+          }
+        ]
+      },
+      {
         "id": 17,
         "kind": "media",
         "reasons": [
@@ -130,6 +198,23 @@
             "detail": "The item of this media is kept, so the media is kept too.",
             "key": "server.importUndoItemKept",
             "reason": "itemKept"
+          }
+        ]
+      },
+      {
+        "id": 16,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
           }
         ]
       },
@@ -145,6 +230,23 @@
         ]
       },
       {
+        "id": 18,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
+          }
+        ]
+      },
+      {
         "id": 21,
         "kind": "media",
         "reasons": [
@@ -156,6 +258,23 @@
         ]
       },
       {
+        "id": 20,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
+          }
+        ]
+      },
+      {
         "id": 23,
         "kind": "media",
         "reasons": [
@@ -163,6 +282,23 @@
             "detail": "The item of this media is kept, so the media is kept too.",
             "key": "server.importUndoItemKept",
             "reason": "itemKept"
+          }
+        ]
+      },
+      {
+        "id": 22,
+        "kind": "item",
+        "reasons": [
+          {
+            "detail": "This was edited after the import wrote it.",
+            "key": "server.importUndoEdited",
+            "reason": "edited"
+          },
+          {
+            "detail": "Import 2 changed this after this import did.",
+            "import": 2,
+            "key": "server.importUndoLaterImport",
+            "reason": "laterImport"
           }
         ]
       },
@@ -196,142 +332,6 @@
             "detail": "The item of this media is kept, so the media is kept too.",
             "key": "server.importUndoItemKept",
             "reason": "itemKept"
-          }
-        ]
-      },
-      {
-        "id": 4,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 7,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 10,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 13,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 16,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 18,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 20,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
-          }
-        ]
-      },
-      {
-        "id": 22,
-        "kind": "item",
-        "reasons": [
-          {
-            "detail": "This was edited after the import wrote it.",
-            "key": "server.importUndoEdited",
-            "reason": "edited"
-          },
-          {
-            "detail": "Import 2 changed this after this import did.",
-            "import": 2,
-            "key": "server.importUndoLaterImport",
-            "reason": "laterImport"
           }
         ]
       },

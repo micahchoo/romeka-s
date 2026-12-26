@@ -28,7 +28,8 @@ const EDIT: HistoryStamp = HistoryStamp {
 };
 
 /// Each write that somebody could make on a record, with the record.
-fn writes(w: &World, item: ItemId, file: MediaId) -> Vec<(ImportTarget, String)> {
+/// `theirs` is a file of another item.
+fn writes(w: &World, item: ItemId, file: MediaId, theirs: MediaId) -> Vec<(ImportTarget, String)> {
     let year = Cell::new(2030);
     let edit = |id: u64| {
         year.set(year.get() + 1);
@@ -56,6 +57,12 @@ fn writes(w: &World, item: ItemId, file: MediaId) -> Vec<(ImportTarget, String)>
              SELECT MAX(id), {item}, {file}, '', 1 FROM site_page_block"
         )
     };
+    let note = format!(
+        "INSERT INTO romeka_media_annotation
+             (media_id, created, modified, motivation, selector_kind, body_json, body_text)
+         VALUES ({}, '2030-01-01 00:00:00', '2030-01-01 00:00:00', 'commenting', 'whole', '{{}}', 'n')",
+        file.0
+    );
     let on_item = ImportTarget::Item(item);
     let on_file = ImportTarget::Media(file);
     let set = w.sets[0];
@@ -64,29 +71,36 @@ fn writes(w: &World, item: ItemId, file: MediaId) -> Vec<(ImportTarget, String)>
         (on_item, link(item.0)),
         (on_file, edit(file.0)),
         (on_file, link(file.0)),
+        (on_file, note.clone()),
+        // The item takes its files along, so what changes one of them counts for the item.
+        (on_item, edit(file.0)),
+        (on_item, link(file.0)),
+        (on_item, note),
         (
-            on_file,
+            on_item,
             format!(
-                "INSERT INTO romeka_media_annotation
-                     (media_id, created, modified, motivation, selector_kind, body_json, body_text)
-                 VALUES ({}, '2030-01-01 00:00:00', '2030-01-01 00:00:00', 'commenting', 'whole', '{{}}', 'n')",
-                file.0
+                "UPDATE media SET item_id = {} WHERE id = {}",
+                item.0, theirs.0
             ),
         ),
-        // The file stays with its item, so what changes the item counts for the file.
-        (on_file, edit(item.0)),
-        (on_file, link(item.0)),
         (on_item, block.clone()),
         (on_file, block),
         (on_item, attach(item.0, "NULL")),
         (on_file, attach(item.0, &file.0.to_string())),
-        (on_file, attach(item.0, "NULL")),
+        (on_item, attach(other, &file.0.to_string())),
+        (
+            on_file,
+            format!("UPDATE media SET item_id = {other} WHERE id = {}", file.0),
+        ),
         (ImportTarget::ItemSet(set), edit(set.0)),
         (ImportTarget::ItemSet(set), link(set.0)),
         (ImportTarget::ItemSet(set), join(other, set.0)),
         (
             ImportTarget::ResourceTemplate(w.template),
-            format!("UPDATE resource SET resource_template_id = {} WHERE id = {other}", w.template.0),
+            format!(
+                "UPDATE resource SET resource_template_id = {} WHERE id = {other}",
+                w.template.0
+            ),
         ),
         (
             ImportTarget::Property(w.subject),
@@ -99,6 +113,22 @@ fn writes(w: &World, item: ItemId, file: MediaId) -> Vec<(ImportTarget, String)>
     ]
 }
 
+/// A new file of an item.
+macro_rules! file_in {
+    ($pool:expr, $item:expr) => {
+        MediaRepo::<Db>::new($pool)
+            .create(&NewMedia {
+                item_id: $item,
+                ingester: "html".into(),
+                renderer: "html".into(),
+                ..NewMedia::default()
+            })
+            .await
+            .unwrap()
+            .id()
+    };
+}
+
 /// Each write of [`writes`] on a record that was seen before it, then the delete.
 macro_rules! each_write {
     ($pool:expr, |$sql:ident, $delete:ident| $body:block) => {{
@@ -108,16 +138,8 @@ macro_rules! each_write {
             .await
             .unwrap()
             .id();
-        let file = MediaRepo::<Db>::new($pool)
-            .create(&NewMedia {
-                item_id: item,
-                ingester: "html".into(),
-                renderer: "html".into(),
-                ..NewMedia::default()
-            })
-            .await
-            .unwrap()
-            .id();
+        let file = file_in!($pool, item);
+        let theirs = file_in!($pool, w.other);
         let page = SiteRepo::<Db>::new($pool)
             .add_page(&NewSitePage {
                 site_id: w.sites[0],
@@ -128,7 +150,7 @@ macro_rules! each_write {
             .await
             .unwrap();
         assert_eq!(page.id.0, 1);
-        for (target, $sql) in writes(&w, item, file) {
+        for (target, $sql) in writes(&w, item, file, theirs) {
             let seen = ImportTouchRepo::<Db>::new($pool)
                 .seen(target)
                 .await
@@ -201,15 +223,24 @@ on_both!(an_unchanged_record_goes_with_all_its_rows, |pool| {
         content: ValueContent::literal(w.title, "mine"),
         annotation: None,
     };
-    ValueRepo::<Db>::new(pool)
-        .replace_all(item.resource.id, &[text])
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO fulltext_search (id, resource, is_public, title, text) VALUES (?, 'items', 1, 'a', 'a')")
-        .bind(i64::try_from(item.id().0).unwrap())
-        .execute(pool)
-        .await
-        .unwrap();
+    let files = [file_in!(pool, item.id()), file_in!(pool, item.id())];
+    let theirs = file_in!(pool, w.other);
+    for (id, kind) in [
+        (item.resource.id, "items"),
+        (files[0].as_resource(), "media"),
+        (files[1].as_resource(), "media"),
+    ] {
+        ValueRepo::<Db>::new(pool)
+            .replace_all(id, std::slice::from_ref(&text))
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO fulltext_search (id, resource, is_public, title, text) VALUES (?, ?, 1, 'a', 'a')")
+            .bind(i64::try_from(id.0).unwrap())
+            .bind(kind)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     let touch = ImportTouchRepo::<Db>::new(pool);
     let target = ImportTarget::Item(item.id());
     let seen = touch.seen(target).await.unwrap();
@@ -218,6 +249,12 @@ on_both!(an_unchanged_record_goes_with_all_its_rows, |pool| {
     let second = touch.delete_as_seen(target, &seen, &EDIT).await.unwrap();
 
     assert_eq!((first, second), (Deletion::Deleted, Deletion::Gone));
+    for file in files {
+        let left = touch.presence(ImportTarget::Media(file)).await.unwrap();
+        assert_eq!(left, Presence::Gone);
+    }
+    let other = touch.presence(ImportTarget::Media(theirs)).await.unwrap();
+    assert_ne!(other, Presence::Gone, "a file of another item stays");
     for sql in [
         "SELECT COUNT(*) FROM value WHERE value = 'mine'",
         "SELECT COUNT(*) FROM fulltext_search",

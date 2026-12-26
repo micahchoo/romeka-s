@@ -4,6 +4,8 @@
 //! Each read answers one fact; the rule that combines them lives with undo in the api, which also
 //! knows which resources are the import's own.
 
+use std::collections::HashMap;
+
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
@@ -145,6 +147,24 @@ where
             .fetch_all(self.pool)
             .await?;
         rows.iter().map(|row| DB::id(row, "id")).collect()
+    }
+
+    /// The item of each media in the import's ledger.
+    pub async fn items_of_media(
+        &self,
+        import: ImportId,
+    ) -> Result<HashMap<MediaId, ItemId>, DbError> {
+        let rows = sqlx::query(
+            "SELECT media.id AS id, media.item_id AS item_id FROM romeka_import_resource ledger
+             JOIN media ON media.id = ledger.target_id
+             WHERE ledger.import_id = ? AND ledger.kind = 'media'",
+        )
+        .bind(bind_id(import))
+        .fetch_all(self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| Ok((DB::id(row, "id")?, DB::id(row, "item_id")?)))
+            .collect()
     }
 
     /// Whether somebody wrote a note or a caption on the media.

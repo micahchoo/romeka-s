@@ -7,14 +7,17 @@
 //!
 //! 1. the changed resources, restored from their
 //!    before-images ([`ImportWrites::restore`]);
-//! 2. the created media, then items, then item sets, deleted by
-//!    [`remove`], which also takes a media's files out of the store;
+//! 2. the created media in items the import did not make, then each created
+//!    item with its created media, then the item sets, deleted by [`remove`],
+//!    which also takes a media's files out of the store;
 //! 3. the created item types and fields, deleted when nothing uses them.
 //!
 //! A resource [`touched`] since the import wrote it is kept, and listed with
-//! what touched it, unless the job's `force` names it or says `all`. A media
-//! whose item is kept is kept too, and so are the item of a kept media and a
-//! set that holds a kept item. A resource already gone is skipped and listed.
+//! what touched it, unless the job's `force` names it or says `all`. An item the
+//! import made and its media are kept or deleted together, whichever of them
+//! was touched. A set that holds a kept item is kept too. In an item that was
+//! there before the import, each media stands alone. A resource already gone is
+//! skipped and listed.
 //! People work on while an undo runs, so each write looks again in its own
 //! transaction: a resource that is not as it was when the undo judged it is
 //! judged again. Each row leaves the ledger when its resource is dealt with: a
@@ -32,13 +35,18 @@
 //! ([`super::person`]). [`preview_undo`] answers what an undo would do, by the same
 //! [`judge`], without writing.
 
+mod item;
 mod judge;
 mod preview;
 mod remove;
 mod report;
 mod shown;
+mod units;
 
 use std::collections::HashMap;
+use std::convert::Infallible;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::time::{Duration, Instant};
 
 use omeka_db::Backend;
@@ -46,6 +54,7 @@ use omeka_db::DbError;
 use omeka_db::ids::{ImportId, JobId};
 use omeka_db::repos::{
     BeforeImageRepo, ImportRepo, ImportResourceRepo, ImportTouchRepo, ImportWrites, JobRepo, Runs,
+    Seen,
 };
 use omeka_db::rows::{
     BeforeImage, HistorySource, HistoryStamp, ImportChange, ImportEnding, ImportKind,
@@ -59,6 +68,7 @@ pub use remove::{ApiRemoval, Removal, Removed};
 pub use report::{Counts, Force, Kept, Named, Progress, Reason, Stopped, UndoReport};
 
 use self::judge::{Judge, Verdict};
+use self::units::{Unit, units};
 use super::person::{Behind, Lapsed};
 use super::touched::Touch;
 use crate::messages::{self, ServerMessage};
@@ -74,6 +84,9 @@ pub const UNDO_MEMBER: &str = "undo";
 /// list again for each. A killed undo leaves such a report at most this old; the
 /// ledger, which a new undo goes on from, is exact.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
+
+/// How often the job says that it is alive while one delete goes on.
+const ALIVE_EVERY: Duration = Duration::from_secs(10);
 
 /// The most resources a report lists that is stored after each one.
 const SHORT_REPORT: usize = 50;
@@ -189,7 +202,7 @@ where
             ..UndoReport::default()
         },
     };
-    undo.go(rows).await
+    undo.go(units(pool, import, rows).await?).await
 }
 
 /// The ledger rows and before-images of `import`. A row that records a
@@ -291,27 +304,25 @@ where
     for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
 {
-    async fn go(&mut self, rows: Vec<ImportResourceRow>) -> Result<UndoEnd, UndoError> {
-        for row in &rows {
-            let dealt = match self.standing {
-                Ok(()) => self.one(row).await,
-                Err(lapsed) => Err(lapsed.into()),
+    async fn go(&mut self, units: Vec<Unit>) -> Result<UndoEnd, UndoError> {
+        for unit in &units {
+            let dealt = match (self.standing, unit) {
+                (Err(lapsed), _) => Err(lapsed.into()),
+                (Ok(()), Unit::One(row)) => self.one(row).await,
+                (Ok(()), Unit::Item { row, files }) => self.item(row, files).await,
             };
-            match dealt {
-                Ok(outcome) => self.count(row, outcome),
-                Err(error) => {
-                    self.report.error = Some(Stopped {
-                        key: ServerMessage {
-                            name: "import_undo_stopped",
-                            pattern: "",
-                        }
-                        .key(),
-                        detail: messages::import_undo_stopped(error),
-                    });
-                    break;
-                }
+            if let Err(error) = dealt {
+                self.report.error = Some(Stopped {
+                    key: ServerMessage {
+                        name: "import_undo_stopped",
+                        pattern: "",
+                    }
+                    .key(),
+                    detail: messages::import_undo_stopped(error),
+                });
+                break;
             }
-            self.report.progress.done += 1;
+            self.report.progress.done += unit.rows();
             match self.pulse().await? {
                 Next::Go => {}
                 Next::Stop => {
@@ -335,11 +346,43 @@ where
     }
 
     /// Deal with one row: keep, restore, delete or skip its resource.
-    async fn one(&mut self, row: &ImportResourceRow) -> Result<Outcome, UndoError> {
+    async fn one(&mut self, row: &ImportResourceRow) -> Result<(), UndoError> {
         loop {
             if let Some(outcome) = self.once(row).await? {
-                return Ok(outcome);
+                self.count(row, outcome);
+                return Ok(());
             }
+        }
+    }
+
+    /// Delete, and go on saying that the job is alive: an item can have thousands of stored files.
+    async fn remove(
+        &self,
+        target: ImportTarget,
+        seen: Option<&Seen>,
+    ) -> Result<Removed, UndoError> {
+        let mut removing = self.removal.remove(target, seen);
+        let mut alive = pin!(self.say_alive());
+        // Both go on: on SQLite the heartbeat waits for the transaction of the delete.
+        poll_fn(|context| {
+            let removed = removing.as_mut().poll(context);
+            if removed.is_pending() {
+                let _ = alive.as_mut().poll(context);
+            }
+            removed
+        })
+        .await
+        .map_err(UndoError::State)
+    }
+
+    async fn say_alive(&self) -> Infallible {
+        loop {
+            tokio::time::sleep(ALIVE_EVERY).await;
+            // The pulse after the delete meets the same failure, and ends the undo when the import
+            // is no longer this job's.
+            let _ = ImportRepo::<DB>::new(self.pool)
+                .heartbeat(self.import, self.job)
+                .await;
         }
     }
 
@@ -356,7 +399,7 @@ where
         };
         let judged = match self.judge.judge(row).await? {
             Verdict::Gone => {
-                self.forget(target).await?;
+                self.forget(&[target]).await?;
                 return Ok(Some(Outcome::Skipped));
             }
             Verdict::Keep(touches) => return Ok(Some(Outcome::Kept(touches))),
@@ -376,17 +419,14 @@ where
                 Ok(Some(outcome))
             }
             ImportChange::Created => {
-                let removed = self
-                    .removal
-                    .remove(target, seen.as_ref().filter(|_| judged.is_some()))
-                    .await
-                    .map_err(UndoError::State)?;
+                let seen = seen.as_ref().filter(|_| judged.is_some());
+                let removed = self.remove(target, seen).await?;
                 let outcome = match removed {
                     Removed::Removed => Outcome::Removed,
                     Removed::AlreadyGone => Outcome::Skipped,
                     Removed::Changed => return Ok(None),
                 };
-                self.forget(target).await?;
+                self.forget(&[target]).await?;
                 Ok(Some(outcome))
             }
             ImportChange::Deleted => Err(UndoError::Deleted(target)),
@@ -458,10 +498,12 @@ where
         })
     }
 
-    async fn forget(&self, target: ImportTarget) -> Result<(), UndoError> {
+    async fn forget(&self, targets: &[ImportTarget]) -> Result<(), UndoError> {
         let mut tx = self.pool.begin().await?;
-        ImportResourceRepo::<DB>::delete(&mut *tx, self.import, target).await?;
-        BeforeImageRepo::<DB>::delete(&mut *tx, self.import, target).await?;
+        for target in targets {
+            ImportResourceRepo::<DB>::delete(&mut *tx, self.import, *target).await?;
+            BeforeImageRepo::<DB>::delete(&mut *tx, self.import, *target).await?;
+        }
         tx.commit().await?;
         Ok(())
     }

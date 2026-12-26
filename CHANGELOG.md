@@ -112,6 +112,9 @@ semantic versioning.
 
 ### Fixed
 
+- The undo of an import keeps an item it added whole: when somebody worked on one file, linked to it or shows it on a
+  page, the other files of the item stay too. An item and its files go in one step, or none of them, and the preview says
+  the same.
 - Files that an import adds to an item come after the files the item already has, also when some of those were deleted
   before. Adding 2,000 files to one item takes 3 s instead of 14 s.
 - The undo of an import keeps an item or a file that a page of a site shows, and says so in its preview and report.

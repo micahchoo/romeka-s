@@ -1,6 +1,6 @@
 //! People work on while an undo runs. What they change stays, whenever they change it.
 //!
-//! The undo removes the files first, then the items, the sets, the types and the fields. A
+//! The undo removes each item with its files, then the sets, the types and the fields. A
 //! [`Person`] works at the last moment there is: the undo has judged the record and is about to
 //! delete it.
 
@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 struct World {
     site: Site,
     import: u64,
-    /// The first item and its files, in the order the undo removes them.
+    /// The first item and its files, in the order the import made them.
     item: u64,
     files: [u64; 2],
     set: u64,
@@ -150,6 +150,25 @@ impl World {
         }
     }
 
+    /// The stored files that belong to a media.
+    fn bytes_left(&self) -> Vec<String> {
+        let mut left = self.site.stored_files();
+        left.retain(|name| !name.starts_with("imports/"));
+        left
+    }
+
+    /// The second item of the import.
+    async fn other_item(&self) -> ImportTarget {
+        let mut items = self.site.items().await;
+        items.retain(|item| ![self.item, self.by_hand].contains(&item.id().0));
+        ImportTarget::Item(items[0].id())
+    }
+
+    async fn preview(&self) -> Value {
+        let path = format!("/api/romeka/imports/{}/undo/preview", self.import);
+        self.site.send("GET", &path, None).await.json()
+    }
+
     async fn status(&self, path: &str) -> u16 {
         self.site.send("GET", path, None).await.status
     }
@@ -248,6 +267,7 @@ enum Work {
     LinkTo(&'static str, u64),
     EditFile(u64),
     NoteOnFile(u64),
+    ImportLater(u64),
     JoinSet,
     Show(Block),
     UseType,
@@ -292,6 +312,19 @@ impl Work {
                          (media_id, created, modified, motivation, selector_kind, body_json, body_text)
                      VALUES (?, '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'commenting', 'whole', '{}', 'by hand')",
                 )
+                .bind(i64::try_from(id).unwrap())
+                .execute(&site.pool)
+                .await
+                .unwrap();
+            }
+            Self::ImportLater(id) => {
+                let later = site.draft(|_| {}).await;
+                sqlx::query(
+                    "INSERT INTO romeka_import_resource
+                         (import_id, kind, target_id, record, change_kind, written)
+                     VALUES (?, 'media', ?, 'f:later', 'changed', '2030-01-01 00:00:00')",
+                )
+                .bind(i64::try_from(later).unwrap())
                 .bind(i64::try_from(id).unwrap())
                 .execute(&site.pool)
                 .await
@@ -378,31 +411,7 @@ async fn assert_item_stays(world: &World, report: &UndoReport, case: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_item_changed_before_its_first_file_goes_keeps_its_files() {
-    for work in [Work::EditItem, Work::AddFile, Work::PutItemInOwnSet] {
-        let world = World::new().await;
-        let report = world.undo(file(&world, 0), work, Force::Nothing).await;
-        let case = format!("{work:?}");
-        assert_item_stays(&world, &report, &case).await;
-        assert_eq!(world.files_left().await, world.files, "{case}");
-        let media = 2 + usize::from(work == Work::AddFile);
-        assert_eq!(world.site.media().await.len(), media, "{case}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_item_changed_between_its_files_keeps_the_rest() {
-    for work in [Work::EditItem, Work::AddFile, Work::PutItemInOwnSet] {
-        let world = World::new().await;
-        let report = world.undo(file(&world, 1), work, Force::Nothing).await;
-        let case = format!("{work:?}");
-        assert_item_stays(&world, &report, &case).await;
-        assert_eq!(world.files_left().await, world.files[1..], "{case}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_item_changed_at_its_own_turn_stays() {
+async fn an_item_changed_at_its_turn_stays_with_its_files() {
     for kind in 0..4 {
         let world = World::new().await;
         let work = match kind {
@@ -414,7 +423,8 @@ async fn an_item_changed_at_its_own_turn_stays() {
         let report = world.undo(item(&world), work, Force::Nothing).await;
         let case = format!("{work:?}");
         assert_item_stays(&world, &report, &case).await;
-        let media = usize::from(work == Work::AddFile);
+        assert_eq!(world.files_left().await, world.files, "{case}");
+        let media = 2 + usize::from(work == Work::AddFile);
         assert_eq!(world.site.media().await.len(), media, "{case}");
         if let Work::LinkTo(..) = work {
             let by_hand = format!("/api/items/{}", world.by_hand);
@@ -425,27 +435,156 @@ async fn an_item_changed_at_its_own_turn_stays() {
     }
 }
 
+/// Each thing somebody can do with one file, for the first and the last file of the item.
+fn works_on_a_file(world: &World, kind: usize) -> (u64, Work, &'static str) {
+    let file = world.files[kind % 2];
+    let (work, reason) = match kind / 2 {
+        0 => (Work::EditFile(file), "edited"),
+        1 => (Work::NoteOnFile(file), "edited"),
+        2 => (Work::LinkTo("resource:media", file), "linked"),
+        _ => (Work::ImportLater(file), "laterImport"),
+    };
+    (file, work, reason)
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_somebody_worked_on_stays_with_its_item() {
-    for kind in 0..3 {
+async fn a_file_somebody_works_on_at_the_turn_of_its_item_keeps_the_item_whole() {
+    // Not the later import: only one import or undo works at a time.
+    for kind in 0..6 {
         let world = World::new().await;
-        let last = world.files[1];
-        let work = match kind {
-            0 => Work::EditFile(last),
-            1 => Work::NoteOnFile(last),
-            _ => Work::LinkTo("resource:media", last),
-        };
-        let report = world.undo(file(&world, 1), work, Force::Nothing).await;
+        let (_, work, _) = works_on_a_file(&world, kind);
+        let report = world.undo(item(&world), work, Force::Nothing).await;
         let case = format!("{work:?}");
         assert_item_stays(&world, &report, &case).await;
-        assert_eq!(kept(&report, "media"), [last], "{case}");
-        assert_eq!(world.files_left().await, [last], "{case}");
+        assert_eq!(kept(&report, "media"), world.files, "{case}");
+        assert_eq!(world.files_left().await, world.files, "{case}");
         let notes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM romeka_media_annotation")
             .fetch_one(&world.site.pool)
             .await
             .unwrap();
-        assert_eq!(notes, i64::from(kind == 1), "{case}");
+        let written = matches!(work, Work::NoteOnFile(_));
+        assert_eq!(notes, i64::from(written), "{case}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_somebody_worked_on_keeps_the_item_whole_as_the_preview_says() {
+    for kind in 0..8 {
+        let world = World::new().await;
+        let (file, work, reason) = works_on_a_file(&world, kind);
+        work.on(&world).await;
+        let case = format!("{work:?}");
+        let preview = world.preview().await;
+        assert_eq!(preview["remove"]["items"], 1, "{case}: {preview}");
+        assert_eq!(preview["remove"]["media"], 2, "{case}: {preview}");
+        for id in world.files {
+            let mut expected = vec!["itemKept"];
+            if id == file {
+                expected.insert(0, reason);
+            }
+            assert_eq!(reasons(&preview["kept"], "media", id), expected, "{case}");
+        }
+        assert_eq!(
+            reasons(&preview["kept"], "item", world.item),
+            [reason],
+            "{case}"
+        );
+
+        let other = world.other_item().await;
+        let report = world.undo(other, Work::Nothing, Force::Nothing).await;
+        assert_item_stays(&world, &report, &case).await;
+        assert_eq!(world.files_left().await, world.files, "{case}");
+        assert_eq!(json!(report)["kept"], preview["kept"], "{case}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_it_anyway_takes_the_item_or_the_one_file_or_all() {
+    // The item: it goes with all its files.
+    let world = World::new().await;
+    Work::NoteOnFile(world.files[1]).on(&world).await;
+    let named = Force::These([item(&world)].into());
+    let report = world.undo(item(&world), Work::Nothing, named).await;
+    assert_eq!(report.removed.items, 2, "{report:?}");
+    assert!(world.site.media().await.is_empty());
+    assert_eq!(world.bytes_left(), Vec::<String>::new());
+
+    // The file that was worked on: nothing else keeps the item.
+    let world = World::new().await;
+    Work::NoteOnFile(world.files[1]).on(&world).await;
+    let named = Force::These([file(&world, 1)].into());
+    let report = world.undo(item(&world), Work::Nothing, named).await;
+    assert_eq!((report.removed.items, report.removed.media), (2, 4));
+    let forced: Vec<_> = report.forced.iter().map(|named| named.id).collect();
+    assert_eq!(forced, [world.files[1]]);
+
+    // Another file: it goes, and the item stays with the one that was worked on.
+    let world = World::new().await;
+    Work::NoteOnFile(world.files[1]).on(&world).await;
+    let named = Force::These([file(&world, 0)].into());
+    let report = world.undo(file(&world, 0), Work::Nothing, named).await;
+    assert_item_stays(&world, &report, "another file").await;
+    assert_eq!(world.files_left().await, world.files[1..]);
+
+    let world = World::new().await;
+    Work::NoteOnFile(world.files[0]).on(&world).await;
+    let report = world.undo(item(&world), Work::Nothing, Force::All).await;
+    assert_eq!((report.removed.items, report.removed.media), (2, 4));
+    assert_eq!(world.bytes_left(), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forced_file_does_not_hide_what_happens_to_another_file() {
+    let world = World::new().await;
+    Work::NoteOnFile(world.files[0]).on(&world).await;
+    let named = Force::These([file(&world, 0)].into());
+    let work = Work::NoteOnFile(world.files[1]);
+    let report = world.undo(item(&world), work, named).await;
+    assert_item_stays(&world, &report, "a note on the other file").await;
+    assert_eq!(world.files_left().await, world.files[1..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_an_item_from_before_the_import_only_the_file_that_was_worked_on_stays() {
+    for at in 0..2 {
+        let world = World::new().await;
+        // As if the item had been there and the import had only put the files in it.
+        sqlx::query("DELETE FROM romeka_import_resource WHERE kind = 'item' AND target_id = ?")
+            .bind(i64::try_from(world.item).unwrap())
+            .execute(&world.site.pool)
+            .await
+            .unwrap();
+        Work::NoteOnFile(world.files[at]).on(&world).await;
+        let preview = world.preview().await;
+        assert_eq!(preview["remove"]["media"], 3, "{preview}");
+        let report = world
+            .undo(file(&world, 1 - at), Work::Nothing, Force::Nothing)
+            .await;
+        assert_eq!(kept(&report, "media"), [world.files[at]], "{report:?}");
+        assert_eq!(world.files_left().await, [world.files[at]]);
+        let item = format!("/api/items/{}", world.item);
+        assert_eq!(world.status(&item).await, 200);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_somebody_moved_to_another_item_stays_there() {
+    let world = World::new().await;
+    let moved = world.files[1];
+    let by_hand = i64::try_from(world.by_hand).unwrap();
+    sqlx::query("UPDATE media SET item_id = ? WHERE id = ?")
+        .bind(by_hand)
+        .bind(i64::try_from(moved).unwrap())
+        .execute(&world.site.pool)
+        .await
+        .unwrap();
+    Work::EditFile(moved).on(&world).await;
+    let report = world
+        .undo(item(&world), Work::Nothing, Force::Nothing)
+        .await;
+    assert_eq!((report.removed.items, report.removed.media), (2, 3));
+    assert_eq!(kept(&report, "media"), [moved]);
+    assert_eq!(world.files_left().await, [moved]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -454,8 +593,7 @@ async fn the_preview_keeps_the_item_of_a_file_that_was_worked_on() {
     Work::EditFile(world.files[0]).on(&world).await;
     Work::NoteOnFile(world.files[1]).on(&world).await;
 
-    let path = format!("/api/romeka/imports/{}/undo/preview", world.import);
-    let preview = world.site.send("GET", &path, None).await.json();
+    let preview = world.preview().await;
 
     assert_eq!(preview["remove"]["items"], 1, "{preview}");
     assert_eq!(preview["remove"]["media"], 2, "{preview}");
@@ -492,9 +630,9 @@ async fn what_a_page_shows_stays() {
         let case = format!("{block:?}");
         let world = World::new().await;
         page_with(&world, block).await;
-        let path = format!("/api/romeka/imports/{}/undo/preview", world.import);
-        let preview = world.site.send("GET", &path, None).await.json();
+        let preview = world.preview().await;
         assert_eq!(preview["remove"]["items"], 1, "{case}: {preview}");
+        assert_eq!(preview["remove"]["media"], 2, "{case}: {preview}");
         let item = reasons(&preview["kept"], "item", world.item);
         assert_eq!(item, ["onPage"], "{case}");
         let file = reasons(&preview["kept"], "media", world.files[1]);
@@ -504,17 +642,10 @@ async fn what_a_page_shows_stays() {
             "{case}: {file:?}"
         );
 
-        // The other item goes.
-        let other = world
-            .site
-            .media()
-            .await
-            .into_iter()
-            .find(|media| media.item_id.0 != world.item);
-        let other = ImportTarget::Media(other.unwrap().id());
+        let other = world.other_item().await;
         let report = world.undo(other, Work::Nothing, Force::Nothing).await;
         assert_item_stays(&world, &report, &case).await;
-        assert!(world.files_left().await.contains(&world.files[1]), "{case}");
+        assert_eq!(world.files_left().await, world.files, "{case}");
     }
 }
 
@@ -524,18 +655,10 @@ async fn what_a_page_starts_to_show_while_the_undo_runs_stays() {
         let case = format!("{block:?}");
         let world = World::new().await;
         let report = world
-            .undo(file(&world, 1), Work::Show(block), Force::Nothing)
-            .await;
-        assert_item_stays(&world, &report, &case).await;
-        assert_eq!(world.files_left().await, [world.files[1]], "{case}");
-        if block.shows_file() {
-            continue;
-        }
-        let world = World::new().await;
-        let report = world
             .undo(item(&world), Work::Show(block), Force::Nothing)
             .await;
         assert_item_stays(&world, &report, &case).await;
+        assert_eq!(world.files_left().await, world.files, "{case}");
     }
 }
 

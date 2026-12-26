@@ -577,19 +577,25 @@ the folders left out, and the lists no folder uses. The mode switch keeps the se
 
 - Touched reasons: `edited` (for a media also a note on it), `linked`, `mediaAdded`, `membersAdded`, `laterImport{import}`,
   `inUse` (a template or field used outside the import), `itemKept` (the media's item is kept),
-  `memberKept` (the set holds a kept item). An item with a kept media is kept for the same reasons.
+  `memberKept` (the set holds a kept item).
+- An item the import made and its media are one unit: what touches one of the media keeps the item, for
+  the same reasons, and so every media of the import in it (`itemKept`). They are judged once together and
+  deleted in one transaction, or none of them. `force` on the item covers its media; `force` on one media
+  takes that one out of the question. In an item from before the import each media is judged alone, and
+  so is a media that somebody moved to another item.
 - `onPage`: a page block shows the created item or media, as an attachment or in the settings of a block
   of this product. An import never makes such a use. Old versions of a page and the results of a
   stored search do not count.
 - A delete looks again at what the undo judged by, in its own transaction, with the record locked.
   When something changed, nothing is deleted and the record is judged again. The stored files of a
-  media go after that transaction; a stop between the two leaves bytes that `romeka media sweep`
-  finds. A forced delete does not look.
+  media, or of all media of an item, go after that transaction; a worker killed between the two leaves
+  bytes that `romeka media sweep` finds. A forced item is judged again too and then goes; the forced
+  delete of anything else does not look.
 - An undo that keeps anything ends **`partly_undone`** (a new status), not `undo_failed`; a later
   undo with `force` can finish it. `undo_failed` means an error.
 - The before-image also holds the resource's `modified`, and a restore puts it back, so undoing a
   later import does not make an earlier import's resources look edited.
-- The stop route also stops an undo; a stopped undo ends `undo_failed` with `stopped: true`.
+- The stop route also stops an undo, after the item in hand and its media; a stopped undo ends `undo_failed` with `stopped: true`.
 - Undo orders rows by rank, kind and id, never by written time.
 - Forcing a template or field deletes other resources' values of it; the confirmation says so.
 - Times are whole seconds; an edit in the same second as the import's write is not seen.
