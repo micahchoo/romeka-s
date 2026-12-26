@@ -6,6 +6,7 @@
 //! item that matches. The window and the order (`page`, `per_page`, `sort_by`, `sort_order`)
 //! choose no items, so they neither widen a ticked list nor narrow the selection.
 
+use indexmap::IndexMap;
 use omeka_core::permissions::Action;
 use omeka_db::ids::ItemId;
 use omeka_db::rows::BulkKind;
@@ -13,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::errors::{ApiError, ValidationErrors};
 use crate::read::params::Params;
-use crate::read::{Api, matching_item_ids};
+use crate::read::{Api, matching_item_ids, narrows_items};
 use crate::site_items::query_pairs;
 
 /// The members of a list query that choose no items.
@@ -24,30 +25,6 @@ const WINDOW: [&str; 6] = [
     "sort_order",
     "limit",
     "offset",
-];
-
-/// The members that choose items: the filters `GET /api/items` reads (its table in `docs/api.md`,
-/// which a test compares).
-const FILTERS: [&str; 19] = [
-    "fulltext_search",
-    "has_media",
-    "has_media_kind",
-    "id",
-    "in_sites",
-    "is_public",
-    "item_set_id",
-    "not_item_set_id",
-    "owner_id",
-    "property",
-    "resource_class_id",
-    "resource_template_id",
-    "romeka_changed_by_others_since",
-    "romeka_has_resource_class",
-    "romeka_no_item_set",
-    "romeka_no_resource_template",
-    "search",
-    "site_attachments_only",
-    "site_id",
 ];
 
 /// The items a query selects.
@@ -92,44 +69,74 @@ impl Scope {
     }
 }
 
-/// Refuse a member the items list does not read: it would drop out as a filter, and a change meant
-/// for some items would take every one. A member may be written as a parameter (`item_set_id[]`).
+/// Refuse a filter that gives the items list nothing to narrow by: it would drop out, and a change
+/// meant for some items would take every one. That is a name the list does not read, and a name
+/// whose value it drops (an empty list, a text where an id is wanted). Each value of a list and
+/// each `property` row is asked for itself, because one that drops out of `not_item_set_id`
+/// widens the selection. The items list's own reading decides, so a new filter needs no line here.
 ///
 /// # Errors
-/// A 422 that names each such member.
-pub(super) fn check_members(query: &Value) -> Result<(), ApiError> {
-    let unknown: ValidationErrors = query
-        .as_object()
-        .into_iter()
-        .flat_map(Map::keys)
-        .filter(|key| {
-            let name = key.split('[').next().unwrap_or_default();
-            !WINDOW.contains(&name) && !FILTERS.contains(&name)
-        })
-        .map(|key| {
-            let reason = format!("the items list has no filter \"{key}\"");
+/// A 422 that names each such filter.
+pub(super) async fn check_filters(api: &Api<'_>, query: &Value) -> Result<(), ApiError> {
+    let mut members = filters(query);
+    // [`Scope::of`] has read the ids, and there may be thousands.
+    members.remove("id");
+    let mut parts: IndexMap<String, Vec<(String, String)>> = IndexMap::new();
+    for (key, value) in query_pairs(&spelled_out(Value::Object(members))) {
+        let end = key.find(']').map_or(key.len(), |at| at + 1);
+        parts
+            .entry(key[..end].to_string())
+            .or_default()
+            .push((key, value));
+    }
+    let on_a_site = parts.contains_key("site_id");
+    let mut dropped = ValidationErrors::new();
+    for (name, pairs) in parts {
+        // The attachments are those of `site_id`'s site; alone, the filter adds nothing.
+        let alone = name == "site_attachments_only" && !on_a_site;
+        if alone || !narrows_items(api, &Params::from_decoded(pairs)).await? {
+            let reason = format!("\"{name}\" gives the items list nothing to narrow by");
             let message = crate::messages::import_request_unreadable(reason);
-            (key.clone(), vec![message])
-        })
-        .collect();
-    if unknown.is_empty() {
+            dropped.insert(name, vec![message]);
+        }
+    }
+    if dropped.is_empty() {
         Ok(())
     } else {
-        Err(ApiError::Validation(unknown))
+        Err(ApiError::Validation(dropped))
     }
+}
+
+/// `value` with an empty text for each null and each empty list or object, which would otherwise
+/// leave no trace among the parameters.
+fn spelled_out(value: Value) -> Value {
+    match value {
+        Value::Null => Value::from(""),
+        Value::Array(entries) if entries.is_empty() => Value::from(""),
+        Value::Object(members) if members.is_empty() => Value::from(""),
+        Value::Array(entries) => entries.into_iter().map(spelled_out).collect(),
+        Value::Object(members) => members
+            .into_iter()
+            .map(|(key, value)| (key, spelled_out(value)))
+            .collect(),
+        plain => plain,
+    }
+}
+
+/// The members of `query` that choose items.
+fn filters(query: &Value) -> Map<String, Value> {
+    query
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !WINDOW.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 /// The ids `query` selects for the caller, ascending: those `GET /api/items` lists for it.
 pub(super) async fn select(api: &Api<'_>, query: &Value) -> Result<Vec<ItemId>, ApiError> {
-    let filters: Map<String, Value> = match query {
-        Value::Object(members) => members
-            .iter()
-            .filter(|(key, _)| !WINDOW.contains(&key.as_str()))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect(),
-        _ => Map::new(),
-    };
-    let params = Params::from_decoded(query_pairs(&Value::Object(filters)));
+    let params = Params::from_decoded(query_pairs(&Value::Object(filters(query))));
     matching_item_ids(api, &params, None).await
 }
 
@@ -186,41 +193,5 @@ mod tests {
         ] {
             assert!(Scope::of(&query).is_err(), "{query}");
         }
-    }
-
-    /// A filter added to the items list and not to `FILTERS` would be refused here.
-    #[test]
-    fn the_members_are_the_parameters_the_items_list_reads() {
-        let api = include_str!("../../../../docs/api.md");
-        let table = api
-            .split("List parameters (`GET /api/items`).")
-            .nth(1)
-            .and_then(|rest| rest.split("Request body").next())
-            .unwrap();
-        let mut read: Vec<&str> = table
-            .lines()
-            .filter_map(|line| line.strip_prefix("| `")?.split('`').next())
-            .filter(|name| !WINDOW.contains(name))
-            .collect();
-        // Every list reads `id`, and the generated table leaves it out.
-        read.push("id");
-        read.sort_unstable();
-        assert_eq!(read, FILTERS);
-    }
-
-    #[test]
-    fn a_member_the_items_list_does_not_read_is_refused_by_name() {
-        for query in [
-            json!({ "id": [3], "sort_by": "title", "page": 2 }),
-            json!({ "resource_class_id[]": 3, "property[0][type]": "ex" }),
-        ] {
-            assert!(check_members(&query).is_ok(), "{query}");
-        }
-        let refused = check_members(&json!({ "search": "letter", "itemSetId": 2 })).unwrap_err();
-        assert_eq!(refused.status(), 422);
-        let ApiError::Validation(errors) = refused else {
-            panic!("{refused:?}");
-        };
-        assert_eq!(errors.keys().collect::<Vec<_>>(), ["itemSetId"]);
     }
 }

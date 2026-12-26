@@ -25,6 +25,9 @@ semantic versioning.
 - A search takes at most 40 property conditions. A request with more answers 400 with a message that says so: `/api/items`,
   `/api/item_sets`, `/api/media`, the items CSV, and a site's browse pages. Rows with no type or no text do not count.
   A query stored in a page block or an item pool runs whatever its length.
+- `POST /api/romeka/bulk` answers 422 and names the filter when a filter in `query` gives it nothing to narrow by: an
+  unknown name, an empty list or text, `null`, a value that is no id, an incomplete `property` row. Before, that filter
+  dropped out and the change could take every item. A query with no filter still means every item.
 - `GET /api/items` with an empty `page` and a `limit` of 0 or less answers an empty list with the real total in every
   order, as descending order did.
 - The last use of an API key is stored at most once a minute, and the time of a session at most once in five minutes.
