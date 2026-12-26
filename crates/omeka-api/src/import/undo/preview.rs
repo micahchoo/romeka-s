@@ -11,6 +11,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
 
 use super::judge::{Judge, Verdict};
 use super::report::{Counts, Force, Kept, Named};
+use super::units::{Unit, units};
 use super::{UndoError, ledger};
 
 /// The answer of `GET …/undo/preview`.
@@ -56,9 +57,22 @@ where
     let (rows, images) = ledger(pool, import).await?;
     let mut judge = Judge::new(pool, import, force, &rows, images);
     let mut preview = UndoPreview::default();
-    for row in &rows {
-        let verdict = judge.judge(row).await?;
-        preview.add(row, verdict);
+    for unit in units(pool, import, rows).await? {
+        let alone = match unit {
+            Unit::One(row) => vec![row],
+            Unit::Item { row, files } => {
+                let whole = judge.judge_item(&row, &files).await?;
+                for (file, verdict) in whole.files {
+                    preview.add(&file, verdict);
+                }
+                preview.add(&row, whole.item);
+                whole.away
+            }
+        };
+        for row in alone {
+            let verdict = judge.judge(&row).await?;
+            preview.add(&row, verdict);
+        }
     }
     Ok(preview)
 }

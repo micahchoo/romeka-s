@@ -462,7 +462,7 @@ async fn an_interrupted_undo_converges_on_rerun() {
     let removal = FailingRemoval {
         inner: ApiRemoval { api: &api },
         calls: AtomicUsize::new(0),
-        fail_at: 10,
+        fail_at: 6,
     };
 
     let end = undo_import(&site.pool, &removal, ImportId(id), job.id, Force::Nothing)
@@ -472,7 +472,8 @@ async fn an_interrupted_undo_converges_on_rerun() {
     let UndoEnd::Failed(first) = end else {
         panic!("the failure ends the undo failed: {end:?}");
     };
-    assert_eq!(first.removed.media, 9, "nine deletes before the failure");
+    assert_eq!(first.removed.items, 5, "five deletes before the failure");
+    assert_eq!(site.items().await.len(), 4);
     assert!(
         first
             .error
@@ -482,7 +483,12 @@ async fn an_interrupted_undo_converges_on_rerun() {
             .contains("the worker died")
     );
     assert_eq!(site.row(id).await.status, ImportStatus::UndoFailed);
-    assert_eq!(site.media().await.len(), 6);
+    let media = 15 - first.removed.media;
+    assert_eq!(
+        site.media().await.len(),
+        media,
+        "each file went with its item"
+    );
     JobRepo::new(&site.pool)
         .finish(job.id, "error")
         .await
@@ -492,8 +498,8 @@ async fn an_interrupted_undo_converges_on_rerun() {
 
     assert_eq!(row.status, ImportStatus::Undone, "{}", summary(&row));
     let report = report(&row);
-    assert_eq!(report["removed"]["media"], 6, "the rest of the media");
-    assert_eq!(report["removed"]["items"], 9);
+    assert_eq!(report["removed"]["media"], media, "the rest of the media");
+    assert_eq!(report["removed"]["items"], 4);
     assert_eq!(report["removed"]["itemSets"], 3);
     assert_eq!(report["kept"], json!([]), "its own deletes touch nothing");
     assert!(site.items().await.is_empty() && site.media().await.is_empty());

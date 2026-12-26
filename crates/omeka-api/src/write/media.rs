@@ -713,9 +713,7 @@ pub(crate) async fn delete_as_seen(
         .await)
     .map_err(db_error)?;
     if done == Deletion::Deleted {
-        drop_made_files(api, &row);
-        let files =
-            crate::write::files::delete_media_files(api.store().map(|store| store.as_ref()), &row);
+        let files = drop_files(api, &row);
         fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
         files?;
     }
@@ -743,6 +741,12 @@ pub(crate) async fn remove_with_item(api: &Api<'_>, row: &MediaRow) -> Result<()
     with_db!(api.pool(), |db| MediaRepo::new(db).delete(row.id()).await).map_err(db_error)?;
     drop_made_files(api, row);
     fulltext::remove(api, "media", row.resource.id).await
+}
+
+/// Delete the bytes of a media whose row is gone.
+pub(crate) fn drop_files(api: &Api<'_>, row: &MediaRow) -> Result<(), ApiError> {
+    drop_made_files(api, row);
+    crate::write::files::delete_media_files(api.store().map(|store| store.as_ref()), row)
 }
 
 /// Drop the tiles of a media whose row is gone, and the captions an undo would bring back.

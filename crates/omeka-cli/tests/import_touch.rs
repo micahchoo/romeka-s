@@ -228,8 +228,8 @@ async fn a_media_patch_keeps_the_media_and_its_item() {
 
     let report = at.undo().await;
 
-    assert_eq!(reasons(&report, "media", media), ["edited"]);
-    // The media goes when its item is deleted, so the item stays too.
+    assert_eq!(reasons(&report, "media", media), ["edited", "itemKept"]);
+    // An item and its files stay together.
     assert_eq!(reasons(&report, "item", at.item(0)), ["edited"]);
     assert_eq!(at.media_of(0).await, media);
 }

@@ -20,28 +20,30 @@ use crate::backend::Backend;
 use crate::ids::ResourceId;
 use crate::rows::{HistoryStamp, ImportTarget};
 
-/// `blocks` stands for the settings of the page blocks, which name items and media in JSON: a save of
-/// a page writes its blocks anew, with new ids.
+/// An item goes with its files, so what somebody does to one of them counts for the item. `blocks`
+/// stands for the settings of the page blocks, which name items and media in JSON: a save of a page
+/// writes its blocks anew, with new ids.
 const ITEM: &str =
     "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment FROM resource WHERE id = ?
      UNION ALL SELECT 'link', resource_id, NULL FROM value WHERE value_resource_id = ?
-     UNION ALL SELECT 'media', id, NULL FROM media WHERE item_id = ?
+     UNION ALL SELECT 'media', media.id, CAST(resource.modified AS CHAR) FROM media
+         JOIN resource ON resource.id = media.id WHERE media.item_id = ?
+     UNION ALL SELECT 'media link', value.resource_id, CAST(media.id AS CHAR) FROM media
+         JOIN value ON value.value_resource_id = media.id WHERE media.item_id = ?
+     UNION ALL SELECT 'note', note.id, CAST(note.modified AS CHAR) FROM media
+         JOIN romeka_media_annotation note ON note.media_id = media.id WHERE media.item_id = ?
      UNION ALL SELECT 'page', id, NULL FROM site_block_attachment WHERE item_id = ?
+     UNION ALL SELECT 'media page', shown.id, NULL FROM media
+         JOIN site_block_attachment shown ON shown.media_id = media.id WHERE media.item_id = ?
      UNION ALL SELECT 'blocks', COALESCE(MAX(id), 0), CAST(COUNT(*) AS CHAR) FROM site_page_block";
 
-/// The item of a media counts too, because a media stays with an item that stays.
-const MEDIA: &str = "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment FROM resource WHERE id = ?
+/// A media on its own: the item it is in stays, and only a move to another one counts.
+const MEDIA: &str =
+    "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment FROM resource WHERE id = ?
+     UNION ALL SELECT 'item', item_id, NULL FROM media WHERE id = ?
      UNION ALL SELECT 'link', resource_id, NULL FROM value WHERE value_resource_id = ?
      UNION ALL SELECT 'note', id, CAST(modified AS CHAR) FROM romeka_media_annotation WHERE media_id = ?
-     UNION ALL SELECT 'item', resource.id, CAST(resource.modified AS CHAR) FROM media
-         JOIN resource ON resource.id = media.item_id WHERE media.id = ?
-     UNION ALL SELECT 'item link', value.resource_id, NULL FROM media
-         JOIN value ON value.value_resource_id = media.item_id WHERE media.id = ?
-     UNION ALL SELECT 'item media', other.id, NULL FROM media
-         JOIN media other ON other.item_id = media.item_id WHERE media.id = ?
      UNION ALL SELECT 'page', id, NULL FROM site_block_attachment WHERE media_id = ?
-     UNION ALL SELECT 'item page', shown.id, NULL FROM media
-         JOIN site_block_attachment shown ON shown.item_id = media.item_id WHERE media.id = ?
      UNION ALL SELECT 'blocks', COALESCE(MAX(id), 0), CAST(COUNT(*) AS CHAR) FROM site_page_block";
 
 const ITEM_SET: &str =
@@ -111,9 +113,10 @@ where
         read::<DB>(&mut conn, target).await
     }
 
-    /// Delete `target` with its values and its search row when it still is as `seen`. An item
-    /// that loses a set gains a history entry under `stamp`. The stored files of a media are the
-    /// caller's to delete, once this answers [`Deletion::Deleted`].
+    /// Delete `target` with its values and its search row when it still is as `seen`. An item goes
+    /// with its media, all or nothing. An item that loses a set gains a history entry under
+    /// `stamp`. The stored files of a media are the caller's to delete, once this answers
+    /// [`Deletion::Deleted`].
     pub async fn delete_as_seen(
         &self,
         target: ImportTarget,
@@ -148,6 +151,9 @@ where
         }
         match target {
             ImportTarget::Item(id) => {
+                for media in seen.ids("media") {
+                    delete_resource::<DB>(&mut tx, ResourceId(media), "media").await?;
+                }
                 forget_item::<DB>(&mut tx, id).await?;
                 delete_resource::<DB>(&mut tx, id.as_resource(), "items").await?;
             }
@@ -236,11 +242,7 @@ where
 {
     let rows: Vec<(&str, u64)> = match target {
         ImportTarget::Item(id) => vec![("resource", id.0), ("item", id.0)],
-        ImportTarget::Media(id) => seen
-            .ids("item")
-            .flat_map(|item| [("resource", item), ("item", item)])
-            .chain([("resource", id.0), ("media", id.0)])
-            .collect(),
+        ImportTarget::Media(id) => vec![("resource", id.0), ("media", id.0)],
         ImportTarget::ItemSet(id) => {
             let resources: BTreeSet<ResourceId> = seen
                 .ids("member")
@@ -254,26 +256,33 @@ where
         ImportTarget::ResourceTemplate(id) => vec![("resource_template", id.0)],
         ImportTarget::Property(id) => vec![("property", id.0)],
     };
-    if DB::for_update().is_empty() {
+    let update = DB::for_update();
+    if update.is_empty() {
         return Ok(());
     }
     if matches!(target, ImportTarget::Item(_) | ImportTarget::Media(_)) {
         // The place where the next block goes: this waits for a save of a page, and the next save
         // waits for this. It comes first, because such a save waits for the items it shows.
         sqlx::query(&format!(
-            "SELECT id FROM site_page_block ORDER BY id DESC LIMIT 1{}",
-            DB::for_update()
+            "SELECT id FROM site_page_block ORDER BY id DESC LIMIT 1{update}"
         ))
         .fetch_optional(&mut *conn)
         .await?;
     }
     for (table, id) in rows {
+        sqlx::query(&format!("SELECT id FROM {table} WHERE id = ?{update}"))
+            .bind(bind_id(id))
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
+    if let ImportTarget::Item(id) = target {
+        let files: Vec<ResourceId> = seen.ids("media").map(ResourceId).collect();
+        lock_resources::<DB>(&mut *conn, files.iter()).await?;
         sqlx::query(&format!(
-            "SELECT id FROM {table} WHERE id = ?{}",
-            DB::for_update()
+            "SELECT id FROM media WHERE item_id = ? ORDER BY id{update}"
         ))
         .bind(bind_id(id))
-        .fetch_optional(&mut *conn)
+        .fetch_all(&mut *conn)
         .await?;
     }
     Ok(())

@@ -29,7 +29,9 @@ pub enum Removed {
 /// read layer, so the caller supplies them, as a run's caller supplies
 /// [`SiteSync`](crate::import::run::SiteSync).
 pub trait Removal: Send + Sync {
-    /// Delete `target`: whatever it is now, or, with `seen`, only when it still is as seen.
+    /// Delete `target`: whatever it is now, or, with `seen`, only when it still is as seen. An item
+    /// goes with its files. The future yields between two stored files, so the caller can go on
+    /// saying that it is alive.
     fn remove<'a>(
         &'a self,
         target: ImportTarget,
@@ -85,7 +87,7 @@ impl Removal for ApiRemoval<'_> {
 async fn as_seen(api: &Api<'_>, target: ImportTarget, seen: &Seen) -> Result<Deletion, ApiError> {
     match target {
         ImportTarget::Media(id) => return media::delete_as_seen(api, id, seen).await,
-        ImportTarget::Item(id) => drop(items::deletable(api, &id.0.to_string()).await?),
+        ImportTarget::Item(id) => return items::delete_as_seen(api, id, seen).await,
         ImportTarget::ItemSet(id) => drop(item_sets::deletable(api, &id.0.to_string()).await?),
         ImportTarget::ResourceTemplate(id) => {
             drop(templates::deletable(api, &id.0.to_string()).await?);

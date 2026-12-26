@@ -195,7 +195,7 @@ describe('an undo that ended', () => {
     installFetch(runRoutes(1, { reads: [reported('undo-report-stopped.json')] }));
     render(at(1));
     expect(await screen.findByText('The undo stopped before the end.')).toBeInTheDocument();
-    expect(screen.getByText('It stopped because someone asked it to, after 3 of 27.')).toBeInTheDocument();
+    expect(screen.getByText('It stopped because someone asked it to, after 9 of 27.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo the rest' })).toBeInTheDocument();
   });
 

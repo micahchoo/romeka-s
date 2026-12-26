@@ -314,7 +314,7 @@ async fn a_failed_delete_stops_the_undo_with_its_error() {
     let site = site().await;
     let id = imported(&site).await;
 
-    undo_by_hand(&site, id, Some(10), None).await;
+    undo_by_hand(&site, id, Some(4), None).await;
 
     assert_eq!(site.row(id).await.status, ImportStatus::UndoFailed);
     record("error", history_row(&site, id).await);
