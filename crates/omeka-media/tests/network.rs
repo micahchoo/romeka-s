@@ -343,12 +343,10 @@ fn client_does_not_follow_a_cross_scheme_redirect() {
 
 #[test]
 fn client_reports_a_refused_connection() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let addr = listener.local_addr().expect("local addr");
-    drop(listener);
+    // Nothing listens on port 1, and the system never gives it to a test that asks for a free port.
     let client = loopback_client().with_timeout(Duration::from_millis(500));
     let error = client
-        .fetch(&format!("http://{addr}/x"))
+        .fetch("http://127.0.0.1:1/x")
         .expect_err("connection refused");
     assert_eq!(error.kind(), FetchErrorKind::Connect, "{error}");
 }

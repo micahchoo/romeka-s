@@ -180,14 +180,22 @@ test('Preview plays a video in place, steps to the PDF, and lands ready to add',
   await expect(viewer.getByText('File 1 of 2')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/items/${String(item)}\\?preview=${String(video)}$`, 'u'));
 
-  // A modal dialog keeps Tab inside it, so the page behind cannot be reached.
-  for (let step = 0; step < 8; step += 1) {
+  // A modal dialog keeps Tab from every control of the page behind it. After the viewer's last
+  // control the focus is in the browser's own bar for one stop, and then on Close again. How many
+  // stops come before depends on the video: its controls need its metadata.
+  let place = '';
+  for (let step = 1; step <= 40 && place !== 'Close'; step += 1) {
     await page.keyboard.press('Tab');
-    const inside = await page.evaluate(() =>
-      document.querySelector('dialog.media-viewer')?.contains(document.activeElement) ?? false,
-    );
-    expect(inside, `Tab ${String(step + 1)} stayed inside the viewer`).toBe(true);
+    place = await page.evaluate(() => {
+      const at = document.activeElement;
+      if (document.querySelector('dialog.media-viewer')?.contains(at) === true) {
+        return at?.matches('.media-viewer-close') === true ? 'Close' : 'viewer';
+      }
+      return at === document.body && !document.hasFocus() ? 'browser' : `behind: ${at?.outerHTML.slice(0, 200) ?? 'nothing'}`;
+    });
+    expect(place, `Tab ${String(step)} reached nothing behind the viewer`).toMatch(/^(Close|viewer|browser)$/u);
   }
+  expect(place, 'Tab went through the whole viewer').toBe('Close');
   await viewer.getByRole('button', { name: 'Close the preview' }).focus();
 
   // A muted play needs no gesture, which is the same player the media page uses.
