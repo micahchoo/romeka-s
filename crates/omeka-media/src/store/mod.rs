@@ -43,7 +43,7 @@ use thiserror::Error;
 
 use crate::file_render::ThumbnailType;
 
-pub use file::FileStore;
+pub use file::{FileStore, is_unfinished};
 pub use s3::{S3Config, S3ConfigError, S3Store};
 pub use urls::{
     Download, FileKind, FileUrls, attachment_disposition, content_disposition, download_name,

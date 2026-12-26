@@ -283,6 +283,18 @@ fn temp_sibling(path: &Path) -> Result<PathBuf, StoreError> {
     Ok(path.with_file_name(format!(".{name}.{}.tmp", random_hex::<8>()?)))
 }
 
+/// Whether `name` is one [`FileStore`] writes a file under until it is whole. No row names such a
+/// file: it gets its own name in the end, or it is what a stopped write left.
+#[must_use]
+pub fn is_unfinished(name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .and_then(|rest| rest.rsplit_once('.'))
+        .is_some_and(|(_, random)| {
+            random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::Ordering;
@@ -382,6 +394,21 @@ mod tests {
             0,
             "no temporary sibling is left"
         );
+    }
+
+    #[test]
+    fn an_unfinished_file_is_known_by_its_name() {
+        let temp = temp_sibling(Path::new("original/abc.jpg")).expect("name");
+        let name = temp.file_name().and_then(|name| name.to_str());
+        assert!(is_unfinished(name.expect("text")));
+        for kept in [
+            "abc.jpg",
+            ".hidden.tmp",
+            ".abc.jpg.notes.tmp",
+            "a.0123456789abcdef.tmp",
+        ] {
+            assert!(!is_unfinished(kept), "{kept}");
+        }
     }
 
     /// A symlinked file or folder under a prefix is never listed.

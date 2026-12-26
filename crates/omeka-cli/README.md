@@ -401,15 +401,17 @@ catch a torn page; `VACUUM INTO` reads through one read transaction, writes a
 complete file, and compacts it, so the archive holds one point in time and no
 free pages.
 
-Consistency between the two parts rests on the read order: the database first,
-the store second. A media row can only name a file that existed when the row was
-written, so a store read after the database snapshot holds every file the
-snapshot names. The reverse order would archive a store the database has not
-caught up with. Before writing, backup checks every media row's `original` and
-thumbnail paths (`FileStore::storage_path` and `thumbnail_path`) against the
-store and refuses the run when one is absent. An archive therefore never holds a
-media row without its file. The archive is written to a staging file beside
-`--out` and renamed into place, so a failed run leaves no archive behind.
+People can work while a backup runs, so it reads the store first, then copies the
+database, then adds the files that came since. A server stores a file before it
+writes the row that names it, so the copy names no later file. A record deleted
+between the copy and the last look at the store leaves a row without its file:
+then the database is copied again, at most five times. A file that goes before it
+is read is left out, and so is a file still being written. An archive therefore
+never holds a media row without its file. It can hold the files of a record
+deleted during the run, which `media sweep` finds ten minutes after a restore. A
+store that has lost a file is refused with its name, before the long part. The
+archive is written to a staging file beside `--out` and renamed into place, so a
+failed run leaves no archive behind.
 
 `manifest.json` holds:
 
@@ -431,9 +433,12 @@ manifest, and only then writes the target. The database lands through a temporar
 sibling renamed over the target. Stale `<db>-wal` and `<db>-shm` files are
 removed, because SQLite would replay a stale log over the restored database.
 `--force` also mirrors the store, removing a file the archive does not hold.
-After writing, restore opens the restored database, checks that every media row's
-file is in the restored store, and counts the rows, so the summary line reports
-measured counts rather than the manifest's claim.
+After writing, restore opens the restored database, warns about each file a media
+row names and the store does not hold, and counts the rows, so the summary line
+reports measured counts rather than the manifest's claim. A warning is no failure:
+all that the archive holds is in place. A restore that refuses the archive or the
+target exits 3 and has changed nothing; one that fails after its first write
+exits 1.
 
 Measured 2026-10-17: the Gawan Museum Trust sample (949 items, 100 media, a
 386,744,988 byte store) archives to 388,762,112 bytes: the database copy

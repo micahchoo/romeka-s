@@ -184,10 +184,19 @@ docker compose logs --follow romeka | grep -i mail
    ```
 
    It writes `backup-<UTC stamp>.tar` in this directory and prints what it holds.
-   The service keeps serving while it runs: `romeka backup` reads the database
-   through one SQLite read transaction (`VACUUM INTO`), so the archive is one
-   point in time even with writes in flight, and it checks that every media row
-   in that snapshot names a file it has.
+   The service keeps serving while it runs, and people can add and delete
+   records. `romeka backup` reads the store, then copies the database through one
+   SQLite read transaction (`VACUUM INTO`), then adds the files that came since,
+   and checks that the archive holds the file of every media row in that copy.
+
+   The archive can also hold files of records that somebody deleted while the
+   backup ran, private ones too. A sweep finds them after a restore. It skips
+   files younger than ten minutes, and a restore writes every file anew, so wait
+   ten minutes after the restore. Then `romeka media sweep` lists them and
+   `romeka media sweep --delete` removes them.
+
+   A store that has lost a file is refused with the name of the file. Put the
+   file back, or delete its media, and run the backup again.
 
 2. Name the archive when you want a fixed name:
 
@@ -234,7 +243,14 @@ restore replaces the database file and a running server holds it open.
    The script stops the service, verifies every checksum in the archive against
    the bytes it holds, writes the database and the store, and starts the service
    again. The store is mirrored rather than merged, so a file that was uploaded
-   after the archive was taken is removed.
+   after the archive was taken is removed. If the archive lacks a file that a
+   media row names, as one of an older version can, the restore prints its name
+   and goes on.
+
+   If a checksum is wrong, nothing is changed: the script starts the service
+   again with the data it had, and exits 1. If the restore fails later, when it
+   has begun to write, the service stays stopped. Correct the cause and run the
+   script again.
 
 3. Check it is healthy and the accounts are back:
 

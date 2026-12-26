@@ -30,13 +30,26 @@ docker compose stop romeka
 
 # The database and store paths come from the container's own environment, which
 # is what .env sets, so this script and the service cannot disagree about them.
+status=0
 docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
-    -c "exec romeka restore --database \"\$ROMEKA_DB\" --store \"\$ROMEKA_STORE\" --in $staged --force"
+    -c "exec romeka restore --database \"\$ROMEKA_DB\" --store \"\$ROMEKA_STORE\" --in $staged --force" \
+    || status=$?
 
 docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
-    -c "rm -f $staged"
+    -c "rm -f $staged" \
+    || echo "restore: could not remove .restore-archive.tar from the database volume" >&2
+
+# Exit 3 is an archive that was refused before anything changed, so the old state can serve.
+if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
+    echo "restore: the restore failed part way, so the service stays stopped" >&2
+    exit "$status"
+fi
 
 echo "restore: starting the service"
 docker compose up --detach
 
+if [ "$status" -ne 0 ]; then
+    echo "restore: $archive was refused and nothing was changed" >&2
+    exit 1
+fi
 echo "restore: restored $archive; watch the log with docker compose logs --follow romeka"

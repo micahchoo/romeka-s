@@ -36,6 +36,10 @@ use omeka_cli::commands::user::{
 };
 use omeka_cli::{CliError, commands};
 
+/// The exit code of a restore that changed nothing. `deploy/restore.sh` starts the service again
+/// on this one only: after any other failure the database and the store can be half replaced.
+const RESTORE_REFUSED: u8 = 3;
+
 fn main() -> ExitCode {
     // clap 4 exits 2 on a usage error; `romeka` has always exited 1, as clap 2 did.
     let matches = match build_app().try_get_matches() {
@@ -63,7 +67,10 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             eprintln!("romeka: {error}");
-            ExitCode::FAILURE
+            match error {
+                CliError::Untouched(_) => ExitCode::from(RESTORE_REFUSED),
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }
@@ -1065,6 +1072,9 @@ async fn run_restore(args: &ArgMatches) -> Result<ExitCode, CliError> {
         force: args.get_flag("force"),
     })
     .await?;
+    for path in &report.missing {
+        eprintln!("warning: the archive does not hold {path}, which a media record names");
+    }
     println!(
         "restored {} store files from an archive written by commit {} (version {})",
         report.store_files, report.commit, report.version

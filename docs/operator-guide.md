@@ -445,10 +445,12 @@ Both commands are for a SQLite database. On MySQL or MariaDB they refuse; see
 store but the tiles made for the zoom viewer (`iiif/`, which the server makes again), and a
 `manifest.json` with the commit, the row counts and a checksum per file. The database
 copy comes from SQLite's `VACUUM INTO`, not a file copy, so the archive holds one point in time with
-no `-wal` frames missing and no torn page. Before writing, it checks that every media row's original
-and thumbnails are present in the store and refuses the run when one is not, so an archive never
-holds a media row without its file. `restore` refuses an occupied target unless `--force`, verifies
-every checksum against the manifest, removes a stale `-wal` and `-shm`, and reports the counts it
+no `-wal` frames missing and no torn page. The server can run meanwhile: `backup` reads the store,
+then copies the database, then adds the files that came since. It checks that every original and
+thumbnail the media rows name is in the archive, and refuses the run by name when the store has lost
+one, so an archive never holds a media row without its file. It can hold the files of a record that
+was deleted during the run; ten minutes after a restore `romeka media sweep` finds them. `restore`
+refuses an occupied target unless `--force`, verifies every checksum against the manifest, removes a stale `-wal` and `-shm`, and reports the counts it
 measured after writing ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
 
 `crates/omeka-cli/scripts/verify-backup.sh` proves the cycle end to end with the built binary and the

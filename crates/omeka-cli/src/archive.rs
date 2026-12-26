@@ -12,14 +12,14 @@
 //! The store files keep their store-relative paths, so restore writes them back
 //! where the local store keeps them.
 //!
-//! Consistency. The database copy is taken first, then the store is read. A
-//! media row can only reference a file that existed when the row was written, so
-//! a store read after the database snapshot holds every file the snapshot names.
-//! [`verify_store_references`] proves it for the rows in hand and refuses the
-//! backup when a named file is absent, so an archive never holds a row without
-//! its file.
+//! Consistency. People work while a backup runs, so the store is read first, then
+//! the database is copied, then the files that came since are added. The copy is
+//! kept only when [`missing_files`] finds the file of every media row in the
+//! archive, so an archive never holds a media row without its file. It can hold a
+//! file without a row: one whose record went while the backup ran.
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,7 +33,7 @@ use omeka_db::DbError;
 use omeka_db::repos::{DatabaseRepo, MediaFilter, MediaRepo, Paging};
 use omeka_media::file_render::ThumbnailType;
 use omeka_media::iiif_image::TILES;
-use omeka_media::store::{StorePrefix, storage_path};
+use omeka_media::store::{StorePrefix, is_unfinished, storage_path};
 use omeka_media::thumbnailer::thumbnail_path;
 
 use crate::error::CliError;
@@ -222,22 +222,23 @@ pub struct StoreFileRef {
 /// # Errors
 /// A [`CliError`] when a directory cannot be read or a path is not UTF-8.
 pub fn collect_store_files(root: &Path) -> Result<Vec<StoreFileRef>, CliError> {
-    collect(root, None)
+    collect(root, false)
 }
 
 /// [`collect_store_files`] without the picture tiles, which the server makes
-/// again. Their folder is not read at all, because a tile may go at any moment.
+/// again, and without the files still being written. The folder of the tiles is
+/// not read at all, because a tile may go at any moment.
 ///
 /// # Errors
 /// As [`collect_store_files`].
 pub fn collect_backup_files(root: &Path) -> Result<Vec<StoreFileRef>, CliError> {
-    collect(root, Some(&root.join(TILES)))
+    collect(root, true)
 }
 
-fn collect(root: &Path, skip: Option<&Path>) -> Result<Vec<StoreFileRef>, CliError> {
+fn collect(root: &Path, backup: bool) -> Result<Vec<StoreFileRef>, CliError> {
     let mut files = Vec::new();
     if root.is_dir() {
-        walk(root, root, skip, &mut files)?;
+        walk(root, root, backup, &mut files)?;
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
     Ok(files)
@@ -246,19 +247,32 @@ fn collect(root: &Path, skip: Option<&Path>) -> Result<Vec<StoreFileRef>, CliErr
 fn walk(
     root: &Path,
     dir: &Path,
-    skip: Option<&Path>,
+    backup: bool,
     out: &mut Vec<StoreFileRef>,
 ) -> Result<(), CliError> {
-    let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, std::io::Error>>()?;
+    let read = std::fs::read_dir(dir).and_then(Iterator::collect::<std::io::Result<Vec<_>>>);
+    let mut entries = match read {
+        Ok(entries) => entries,
+        // The server removed the folder since its parent was read.
+        Err(error) if error.kind() == ErrorKind::NotFound && dir != root => return Ok(()),
+        Err(error) => return Err(cannot_read(dir, &error)),
+    };
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         let path = entry.path();
-        if skip == Some(path.as_path()) {
+        if backup
+            && (path == root.join(TILES) || entry.file_name().to_str().is_some_and(is_unfinished))
+        {
             continue;
         }
-        let kind = entry.file_type()?;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            // Some file systems tell the type only of an entry that is still there.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(cannot_read(&path, &error)),
+        };
         if kind.is_dir() {
-            walk(root, &path, skip, out)?;
+            walk(root, &path, backup, out)?;
         } else if path.is_file() {
             let relative = path.strip_prefix(root).map_err(|error| {
                 CliError::message(format!(
@@ -280,6 +294,10 @@ fn walk(
         }
     }
     Ok(())
+}
+
+fn cannot_read(path: &Path, error: &std::io::Error) -> CliError {
+    CliError::message(format!("cannot read {}: {error}", path.display()))
 }
 
 /// The row counts of [`COUNTED_TABLES`], read from a migrated database.
@@ -309,18 +327,20 @@ pub async fn open_read_only(path: &Path) -> Result<SqlitePool, DbError> {
     Ok(pool)
 }
 
-/// Check that every file the media rows name exists under `root`, and return the
-/// number of files checked. A row with `has_original` or `has_thumbnails` but no
-/// storage id is a failure too.
+/// Every file the media rows name and `holds` does not know, by store-relative
+/// path, with the id of its media.
 ///
 /// # Errors
-/// A [`CliError`] naming the first media row whose file is absent, or a
-/// [`DbError`] when the rows cannot be listed.
-pub async fn verify_store_references(pool: &SqlitePool, root: &Path) -> Result<usize, CliError> {
+/// A [`DbError`] when the rows cannot be listed, or a [`CliError`] for a row with
+/// `has_original` or `has_thumbnails` but no storage id.
+pub async fn missing_files(
+    pool: &SqlitePool,
+    holds: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, u64>, CliError> {
     let rows = MediaRepo::new(pool)
         .list(&MediaFilter::default(), &Paging::default())
         .await?;
-    let mut checked = 0usize;
+    let mut missing = BTreeMap::new();
     for row in &rows {
         if !row.has_original && !row.has_thumbnails {
             continue;
@@ -331,29 +351,20 @@ pub async fn verify_store_references(pool: &SqlitePool, root: &Path) -> Result<u
                 row.id().0
             )));
         };
-        if row.has_original {
-            let path = storage_path(StorePrefix::Original, storage_id, row.extension.as_deref());
-            require_file(root, &path, row.id().0)?;
-            checked += 1;
-        }
-        if row.has_thumbnails {
-            for kind in ThumbnailType::ALL {
-                require_file(root, &thumbnail_path(storage_id, kind), row.id().0)?;
-                checked += 1;
+        let original = row
+            .has_original
+            .then(|| storage_path(StorePrefix::Original, storage_id, row.extension.as_deref()));
+        let thumbnails = ThumbnailType::ALL
+            .into_iter()
+            .filter(|_| row.has_thumbnails)
+            .map(|kind| thumbnail_path(storage_id, kind));
+        for path in original.into_iter().chain(thumbnails) {
+            if !holds(&path) {
+                missing.insert(path, row.id().0);
             }
         }
     }
-    Ok(checked)
-}
-
-fn require_file(root: &Path, relative: &str, media: u64) -> Result<(), CliError> {
-    if root.join(relative).is_file() {
-        Ok(())
-    } else {
-        Err(CliError::message(format!(
-            "media {media} references {relative}, which the store does not hold"
-        )))
-    }
+    Ok(missing)
 }
 
 /// The current time in the upstream datetime format, used for the manifest's
@@ -448,6 +459,8 @@ fn nano_stamp() -> u128 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::*;
 
     #[test]
@@ -549,6 +562,34 @@ mod tests {
         assert_eq!(store_relative("store/"), None);
         assert_eq!(store_relative("manifest.json"), None);
         assert_eq!(store_entry("original/a.jpg"), "store/original/a.jpg");
+    }
+
+    /// The server removes the folders of tiles, captions and trash while a backup lists the store.
+    #[test]
+    fn a_folder_that_goes_while_the_store_is_listed_is_skipped() {
+        let root = tempfile::tempdir().expect("store dir");
+        let kept = root.path().join("original/a.png");
+        std::fs::create_dir(root.path().join("original")).expect("folder");
+        std::fs::write(kept, b"a").expect("write");
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    for at in 0..50 {
+                        std::fs::create_dir_all(root.path().join(format!("gone/{at}")))
+                            .expect("make");
+                    }
+                    std::fs::remove_dir_all(root.path().join("gone")).expect("remove");
+                }
+            });
+            let listed: Vec<_> = (0..500)
+                .map(|_| collect_backup_files(root.path()))
+                .collect();
+            done.store(true, Ordering::Relaxed);
+            for files in listed {
+                assert_eq!(files.expect("list").len(), 1);
+            }
+        });
     }
 
     #[test]
