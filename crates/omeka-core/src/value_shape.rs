@@ -21,8 +21,8 @@ pub enum ValueShape {
 
 impl ValueShape {
     /// The shape of a row with this `type`, given whether it fills `uri` and
-    /// `value_resource_id`. A name no data type registers reads as text, which
-    /// is the port's fallback for module types it does not know.
+    /// `value_resource_id`. A name no data type registers reads by the column the row fills: a
+    /// link, a URI, else text (`DataType\Manager::getForExtract`).
     #[must_use]
     pub fn of(data_type: &str, has_uri: bool, has_resource: bool) -> Self {
         if term_list::list_id(data_type).is_some() {
@@ -38,6 +38,12 @@ impl ValueShape {
             Self::Uri
         } else if data_type == "resource" || data_type.starts_with("resource:") {
             Self::Resource
+        } else if data_type == "literal" {
+            Self::Literal
+        } else if has_resource {
+            Self::Resource
+        } else if has_uri {
+            Self::Uri
         } else {
             Self::Literal
         }
@@ -61,8 +67,16 @@ mod tests {
             ValueShape::Resource
         );
         assert_eq!(
-            ValueShape::of("numeric:integer", true, false),
+            ValueShape::of("numeric:integer", false, false),
             ValueShape::Literal
+        );
+    }
+
+    #[test]
+    fn a_type_nobody_registers_keeps_its_uri() {
+        assert_eq!(
+            ValueShape::of("valuesuggest:lc:all", true, false),
+            ValueShape::Uri
         );
     }
 

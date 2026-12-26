@@ -89,10 +89,9 @@ pub async fn create(
         resource: hydrated.resource,
         primary_media_id: primary,
     };
-    let trees = values::trees(&hydrated.values);
     let save = ItemSave {
         write: ItemWrite::Create(&new),
-        values: Some(&trees),
+        values: Some(&hydrated.values),
         item_sets: Membership {
             add: item_sets,
             drop: Vec::new(),
@@ -158,10 +157,9 @@ pub async fn update(
         Some(wanted) => item_set_membership(api, row.id(), wanted).await?,
         None => Membership::default(),
     };
-    let trees = (!hydrated.keep_stored_values).then(|| values::trees(&hydrated.values));
     let save = ItemSave {
         write: ItemWrite::Update(&row),
-        values: trees.as_deref(),
+        values: (!hydrated.keep_stored_values).then_some(&hydrated.values),
         item_sets,
         sites: site_membership(sites),
         stamp: edit_stamp(api),
@@ -503,7 +501,7 @@ async fn primary_media(
     row: &ItemRow,
 ) -> Result<Option<MediaId>, ApiError> {
     let Some(raw) = payload.numeric_ref("o:primary_media") else {
-        return Ok(None);
+        return kept_primary_media(api, row).await;
     };
     let wanted = array_key(raw)
         .and_then(|id| u64::try_from(id).ok())
@@ -522,6 +520,21 @@ async fn primary_media(
         Some(wanted) if media.iter().any(|media| media.id() == wanted) => Ok(Some(wanted)),
         _ => Err(primary_media_error()),
     }
+}
+
+/// The item's primary media when it is outside the caller's read: a write that names none keeps
+/// it.
+async fn kept_primary_media(api: &Api<'_>, row: &ItemRow) -> Result<Option<MediaId>, ApiError> {
+    let Some(id) = row
+        .primary_media_id
+        .filter(|_| !api.actor().is_privileged())
+    else {
+        return Ok(None);
+    };
+    let media = with_db!(api.pool(), |db| MediaRepo::new(db).get(id).await).map_err(db_error)?;
+    Ok(media
+        .filter(|media| !api.sees(media.resource.is_public, media.resource.owner_id))
+        .map(|_| id))
 }
 
 /// The 422 `ItemAdapter::hydrate` raises for an `o:primary_media` that names no

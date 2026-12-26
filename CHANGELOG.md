@@ -76,6 +76,10 @@ semantic versioning.
 
 ### Fixed
 
+- An update keeps the data type, the link address and the note details of values that did not change, also when the
+  body holds the values in a new order or without some of them.
+- A value whose data type comes from a module Romeka S does not have, and which holds a link address, reads as `uri` with
+  its address, as in Omeka S. It read as text without the address.
 - A file sent to the API with a semicolon in its name keeps the whole name: `one;two.txt` was stored as `one`.
 - `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
   annotations from the search index. It now writes the rows a save writes.

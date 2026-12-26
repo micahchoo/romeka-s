@@ -227,10 +227,10 @@ async fn content(
     let mut body = Map::new();
     body.insert(term.to_string(), json!([object]));
     let parsed = crate::write::values::collect(api, &Payload::from_object(body), &[]).await?;
-    let [input] = parsed.as_slice() else {
+    let [content] = parsed.as_slice() else {
         return Err(ApiError::bad_request(format!("the value for {term} is not valid")).into());
     };
-    Ok(crate::write::values::content(input))
+    Ok(content.clone())
 }
 
 impl ValueEdits<ValueContent> {
