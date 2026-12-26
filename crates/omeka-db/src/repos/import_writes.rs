@@ -76,6 +76,12 @@ where
         Self { conn: &mut **tx }
     }
 
+    /// The position of the item's last media, which media added to it come after. Not how many it
+    /// holds: that is less once one was deleted.
+    pub async fn last_position(&mut self, item: ItemId) -> Result<i64, DbError> {
+        MediaRepo::<DB>::last_position(self.conn, item).await
+    }
+
     /// An item with its values, sets and sites. Its media follow with [`Self::create_media`].
     pub async fn create_item(&mut self, new: &NewImportItem) -> Result<ItemId, DbError> {
         let whole = NewWholeItem {
