@@ -19,6 +19,7 @@
 //! A delete of ticked media or item sets moves each one alone into the same trash.
 
 mod access;
+mod beat;
 mod change;
 pub mod preview;
 mod scope;

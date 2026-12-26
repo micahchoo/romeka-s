@@ -34,6 +34,8 @@ semantic versioning.
   A session can so end up to five minutes before its 14 idle days are over.
 - `/health` and `/ready` are logged at `debug` when they answer 2xx, so the default log no longer shows them.
   `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
+- The question the proxy asks before each stored file (`GET /api/romeka/files/allow`) is logged at `debug` when the
+  answer is yes. A refusal, an unknown file and an error stay at `info`.
 - A check of the stored files writes the lines of its log together, at most every five seconds. On a site where many
   files are missing or have no recorded SHA-256 it ends sooner and writes much less to the disk.
   The files that an unpacked ZIP leaves out or renames are also written to the log together.
@@ -87,6 +89,8 @@ semantic versioning.
 
 ### Fixed
 
+- A bulk run whose work was closed no longer moves records, and a run says that it is alive while it moves files, so a
+  slow store no longer ends it early.
 - "Put this value back" and Undo restore a value with its type and notes. The undo of a bulk change or an import leaves
   the values the change did not touch as they are. An undo or a history entry stored by an earlier version does not hold
   the owner and the class of a removed note: that note comes back private and with no owner.
@@ -132,6 +136,8 @@ semantic versioning.
   Update the server image and the office image together. SQLite only: MySQL and MariaDB keep the rule they had.
 - A server that starts while an import or a bulk change runs in another container no longer ends its job. An import that
   was killed goes on up to two minutes after its last sign of life, not always at once.
+- On a MySQL or MariaDB database, creating or saving records at the same moment as another person could answer an error, and
+  an upload could leave a media without its description. Such writes are now stored. SQLite installations were not affected.
 - Two files sent to an import at the same moment both arrive. One could fail with a file store error.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.

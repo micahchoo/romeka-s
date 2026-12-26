@@ -6,6 +6,7 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::relations::push_ids;
 use super::{Paging, Statement, bind_id, bind_opt_id, fetch_rows, insert_id, push_paging};
 use crate::DbError;
 use crate::backend::Backend;
@@ -16,6 +17,7 @@ use crate::rows::{
 
 use super::import_writes::ImportWrites;
 use super::resources::insert_resource;
+use super::run_again::Runs;
 
 /// One value text a property sort reads ([`ValueRepo::sort_values`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +123,20 @@ where
     /// replaces of one resource then end with one set, never the union of both, and
     /// a failure keeps the stored set. An empty `values` clears the resource.
     pub async fn replace_all(
+        &self,
+        resource_id: ResourceId,
+        values: &[ValueTree],
+    ) -> Result<(), DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.replace_all_once(resource_id, values).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn replace_all_once(
         &self,
         resource_id: ResourceId,
         values: &[ValueTree],
@@ -321,46 +337,70 @@ where
     Ok(())
 }
 
-/// Delete every value on `resource_id` and the annotation resources they carry,
-/// at any depth, on this connection.
+/// Delete every value on `resource_id` and on the annotation resources they carry, at any depth, on
+/// this connection. Answers those annotation resources, for [`delete_annotations`].
+///
+/// The values go by their ids, and no statement runs when there are none. MySQL and MariaDB lock the
+/// place after the rows a delete by resource finds, even when it finds none, and the values of the
+/// next new record go there: two creates would each wait for the other. The caller locks the
+/// resource's row before its first read. Every insert of a value needs that lock too, so this read
+/// finds each stored value and none joins after it.
 async fn clear_values<DB: Backend>(
     conn: &mut DB::Connection,
     resource_id: ResourceId,
+) -> Result<Vec<ResourceId>, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    const IDS_PER_STATEMENT: usize = 500;
+    let mut owners = vec![resource_id];
+    let mut stored: Vec<ValueId> = Vec::new();
+    let mut next = 0;
+    while let Some(owner) = owners.get(next).copied() {
+        next += 1;
+        let rows = sqlx::query(
+            "SELECT id, value_annotation_id FROM value WHERE resource_id = ? ORDER BY id",
+        )
+        .bind(bind_id(owner))
+        .fetch_all(&mut *conn)
+        .await?;
+        for row in &rows {
+            stored.push(DB::id(row, "id")?);
+            if let Some(annotation) = DB::opt_id::<ResourceId>(row, "value_annotation_id")?
+                && !owners.contains(&annotation)
+            {
+                owners.push(annotation);
+            }
+        }
+    }
+    for ids in stored.chunks(IDS_PER_STATEMENT) {
+        let mut statement = Statement::<DB>::new("DELETE FROM value WHERE id IN (");
+        push_ids(&mut statement, ids)?;
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        sqlx::query_with::<DB, _>(&sql, arguments)
+            .execute(&mut *conn)
+            .await?;
+    }
+    owners.remove(0);
+    Ok(owners)
+}
+
+/// Delete annotation resources that no value names any more.
+async fn delete_annotations<DB: Backend>(
+    conn: &mut DB::Connection,
+    annotations: &[ResourceId],
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
     for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
-    let mut owners = vec![resource_id];
-    let mut annotations = Vec::new();
-    let mut next = 0;
-    while let Some(owner) = owners.get(next).copied() {
-        next += 1;
-        let rows = sqlx::query(
-            "SELECT value_annotation_id FROM value
-             WHERE resource_id = ? AND value_annotation_id IS NOT NULL ORDER BY id",
-        )
-        .bind(bind_id(owner))
-        .fetch_all(&mut *conn)
-        .await?;
-        for row in &rows {
-            let id: ResourceId = DB::id(row, "value_annotation_id")?;
-            if !owners.contains(&id) {
-                owners.push(id);
-                annotations.push(id);
-            }
-        }
-    }
-    for owner in &owners {
-        sqlx::query("DELETE FROM value WHERE resource_id = ?")
-            .bind(bind_id(*owner))
-            .execute(&mut *conn)
-            .await?;
-    }
     for annotation in annotations {
         sqlx::query("DELETE FROM resource WHERE id = ?")
-            .bind(bind_id(annotation))
+            .bind(bind_id(*annotation))
             .execute(&mut *conn)
             .await?;
     }
@@ -388,7 +428,7 @@ where
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
-    clear_values::<DB>(&mut *conn, resource_id).await?;
+    let old_annotations = clear_values::<DB>(&mut *conn, resource_id).await?;
     let mut pending: Vec<(ResourceId, &[ValueTree])> = vec![(resource_id, values)];
     while let Some((owner, trees)) = pending.pop() {
         for tree in trees {
@@ -411,7 +451,9 @@ where
             insert_value(&mut *conn, &new).await?;
         }
     }
-    Ok(())
+    // Last, because on MySQL and MariaDB the delete of a resource locks the end of each table that
+    // names resources, where the values and annotations of every other save go.
+    delete_annotations::<DB>(&mut *conn, &old_annotations).await
 }
 
 #[cfg(test)]

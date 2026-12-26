@@ -16,6 +16,7 @@ use super::item_history::{images_before, record_each};
 use super::media_item::{Rows, push_item_seen};
 use super::resource_reads::push_visibility;
 use super::resources::touch_modified;
+use super::run_again::Runs;
 use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text, new_id};
 use crate::DbError;
 use crate::backend::Backend;
@@ -230,14 +231,16 @@ where
         &self,
         indexed: &BTreeMap<ResourceId, ImportResource>,
     ) -> Result<Transaction<'a, DB>, DbError> {
-        const ATTEMPTS: usize = 10;
-        let mut attempt = 1;
+        let mut runs = Runs::default();
         loop {
             let mut tx = self.pool.begin_with(DB::begin_write()).await?;
             match lock_resources::<DB>(&mut tx, indexed.keys()).await {
                 Ok(()) => return Ok(tx),
-                Err(error) if error.is_deadlock() && attempt < ATTEMPTS => attempt += 1,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    // The locks it holds go before the wait.
+                    drop(tx);
+                    runs.again(error).await?;
+                }
             }
         }
     }
