@@ -251,6 +251,7 @@ export const mlServer: ServerCatalogue = {
   'server.importUndoEdited': 'ഇംപോർട്ട് ഇത് എഴുതിയതിന് ശേഷം ഇത് എഡിറ്റ് ചെയ്തിട്ടുണ്ട്.',
   'server.importUndoLinked':
     'ഈ ഇംപോർട്ടിന് പുറത്തുള്ള ഒരു ഐറ്റം, മീഡിയ അല്ലെങ്കിൽ ഐറ്റം സെറ്റ് ഇതിലേക്ക് ലിങ്ക് ചെയ്യുന്നു.',
+  'server.importUndoOnPage': 'സൈറ്റിന്റെ ഒരു പേജ് ഇത് കാണിക്കുന്നു.',
   'server.importUndoMediaAdded': 'ഈ ഐറ്റത്തിൽ ഇംപോർട്ടിന് പുറത്തുനിന്ന് മീഡിയ ചേർത്തു.',
   'server.importUndoMembersAdded':
     'ഈ ഇംപോർട്ടിന് പുറത്തുള്ള ഐറ്റങ്ങൾ ഈ ഐറ്റം സെറ്റിൽ ഉൾപ്പെടുത്തി.',

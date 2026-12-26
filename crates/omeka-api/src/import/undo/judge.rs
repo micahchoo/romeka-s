@@ -21,6 +21,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
 
 use super::UndoError;
 use super::report::Force;
+use super::shown::Shown;
 use crate::import::touched::{Own, Touch, resource, touched};
 
 /// What the undo does with one row.
@@ -61,6 +62,7 @@ pub(super) struct Judge<'u, DB: Backend> {
     leaving_resources: HashSet<ResourceId>,
     /// Templates the undo deletes before it reaches a field.
     leaving_templates: HashSet<TemplateId>,
+    shown: Shown,
 }
 
 impl<'u, DB> Judge<'u, DB>
@@ -105,6 +107,7 @@ where
             kept_media: HashMap::new(),
             leaving_resources: HashSet::new(),
             leaving_templates: HashSet::new(),
+            shown: Shown::default(),
         }
     }
 
@@ -218,7 +221,7 @@ where
     }
 
     async fn read_touched(
-        &self,
+        &mut self,
         row: &ImportResourceRow,
         modified: Option<chrono::NaiveDateTime>,
     ) -> Result<Vec<Touch>, UndoError> {
@@ -226,7 +229,11 @@ where
             Some(ImageMemberships::Item { media_order, .. }) => media_order.as_slice(),
             _ => &[],
         };
-        Ok(touched(self.pool, self.import, row, modified, &self.own, before).await?)
+        let mut touches = touched(self.pool, self.import, row, modified, &self.own, before).await?;
+        if row.change == ImportChange::Created && self.shown.shows(self.pool, row.target).await? {
+            touches.push(Touch::OnPage);
+        }
+        Ok(touches)
     }
 
     async fn verdict(

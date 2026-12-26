@@ -243,6 +243,7 @@ export const mrServer: ServerCatalogue = {
   'server.importUndoEdited': 'आयातीने हे लिहिल्यानंतर यात संपादन केले गेले.',
   'server.importUndoLinked':
     'या आयातीबाहेरील एखादा आयटम, मीडिया किंवा आयटम सेट याच्याशी जोडलेला आहे.',
+  'server.importUndoOnPage': 'साइटचे एक पृष्ठ हे दाखवते.',
   'server.importUndoMediaAdded': 'या आयातीच्या बाहेरून या आयटममध्ये मीडिया जोडला गेला.',
   'server.importUndoMembersAdded': 'या आयातीबाहेरील आयटम या आयटम सेटमध्ये ठेवले गेले.',
   'server.importUndoLaterImport': 'या आयातीनंतर आयात {import} ने यात बदल केला.',

@@ -112,6 +112,7 @@ semantic versioning.
 
 ### Fixed
 
+- The undo of an import keeps an item or a file that a page of a site shows, and says so in its preview and report.
 - When item sets are added to a site, removed or moved, their new date is stored in the same step, so the undo of an import
   does not take such a set for untouched.
 - The undo of an import keeps an item, file, set, type or field that somebody changes or starts to use while the undo

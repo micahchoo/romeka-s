@@ -21,6 +21,7 @@ export interface NamedResource {
 export const TOUCH_REASONS = [
   'edited',
   'linked',
+  'onPage',
   'mediaAdded',
   'membersAdded',
   'laterImport',

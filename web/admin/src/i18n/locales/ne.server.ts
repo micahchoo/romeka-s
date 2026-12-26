@@ -239,6 +239,7 @@ export const neServer: ServerCatalogue = {
   'server.importUndoEdited': 'आयातले यो लेखेपछि यसलाई सम्पादन गरिएको हो।',
   'server.importUndoLinked':
     'यस आयात बाहिरको कुनै वस्तु, मिडिया वा वस्तु सेटले यसलाई लिङ्क गरेको छ।',
+  'server.importUndoOnPage': 'साइटको एउटा पृष्ठले यो देखाउँछ।',
   'server.importUndoMediaAdded': 'यस आयात बाहिरबाट यस वस्तुमा मिडिया थपिएको छ।',
   'server.importUndoMembersAdded': 'यस आयात बाहिरका वस्तुहरू यस वस्तु सेटमा राखिएका छन्।',
   'server.importUndoLaterImport': 'यस आयातपछि आयात {import} ले यसलाई परिवर्तन गर्‍यो।',

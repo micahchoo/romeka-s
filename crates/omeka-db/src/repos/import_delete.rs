@@ -20,10 +20,14 @@ use crate::backend::Backend;
 use crate::ids::ResourceId;
 use crate::rows::{HistoryStamp, ImportTarget};
 
+/// `blocks` stands for the settings of the page blocks, which name items and media in JSON: a save of
+/// a page writes its blocks anew, with new ids.
 const ITEM: &str =
     "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment FROM resource WHERE id = ?
      UNION ALL SELECT 'link', resource_id, NULL FROM value WHERE value_resource_id = ?
-     UNION ALL SELECT 'media', id, NULL FROM media WHERE item_id = ?";
+     UNION ALL SELECT 'media', id, NULL FROM media WHERE item_id = ?
+     UNION ALL SELECT 'page', id, NULL FROM site_block_attachment WHERE item_id = ?
+     UNION ALL SELECT 'blocks', COALESCE(MAX(id), 0), CAST(COUNT(*) AS CHAR) FROM site_page_block";
 
 /// The item of a media counts too, because a media stays with an item that stays.
 const MEDIA: &str = "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment FROM resource WHERE id = ?
@@ -34,7 +38,11 @@ const MEDIA: &str = "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment
      UNION ALL SELECT 'item link', value.resource_id, NULL FROM media
          JOIN value ON value.value_resource_id = media.item_id WHERE media.id = ?
      UNION ALL SELECT 'item media', other.id, NULL FROM media
-         JOIN media other ON other.item_id = media.item_id WHERE media.id = ?";
+         JOIN media other ON other.item_id = media.item_id WHERE media.id = ?
+     UNION ALL SELECT 'page', id, NULL FROM site_block_attachment WHERE media_id = ?
+     UNION ALL SELECT 'item page', shown.id, NULL FROM media
+         JOIN site_block_attachment shown ON shown.item_id = media.item_id WHERE media.id = ?
+     UNION ALL SELECT 'blocks', COALESCE(MAX(id), 0), CAST(COUNT(*) AS CHAR) FROM site_page_block";
 
 const ITEM_SET: &str =
     "SELECT 'self' AS what, id, CAST(modified AS CHAR) AS moment FROM resource WHERE id = ?
@@ -248,6 +256,16 @@ where
     };
     if DB::for_update().is_empty() {
         return Ok(());
+    }
+    if matches!(target, ImportTarget::Item(_) | ImportTarget::Media(_)) {
+        // The place where the next block goes: this waits for a save of a page, and the next save
+        // waits for this. It comes first, because such a save waits for the items it shows.
+        sqlx::query(&format!(
+            "SELECT id FROM site_page_block ORDER BY id DESC LIMIT 1{}",
+            DB::for_update()
+        ))
+        .fetch_optional(&mut *conn)
+        .await?;
     }
     for (table, id) in rows {
         sqlx::query(&format!(
