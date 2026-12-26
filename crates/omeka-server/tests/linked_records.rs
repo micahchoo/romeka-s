@@ -449,8 +449,9 @@ async fn block_page(pool: &SqlitePool) -> &'static str {
     "/s/museum/page/pictures"
 }
 
-/// No block prints an item's other files' markup, so 20 more files cost a block page no statement.
-/// The item with metadata still lists every one.
+/// No block prints an item's other files' markup, so 19 more files cost a block page no statement.
+/// The item with metadata still lists every one. The item starts with two files: the titles of
+/// the files after the first are read together, in one statement that an item of one file saves.
 #[tokio::test]
 async fn more_files_of_an_attached_item_cost_a_block_page_no_statement() {
     let _gate = GATE.lock().await;
@@ -458,14 +459,64 @@ async fn more_files_of_an_attached_item_cost_a_block_page_no_statement() {
     let (pool, _) = site_pool().await;
     item(&pool, TARGET, "Person", true, "").await;
     media(&pool, 5001, TARGET, 1, true, "").await;
+    media(&pool, 5002, TARGET, 2, true, "").await;
     let uri = block_page(&pool).await;
     let (_, few, _) = cost(&pool, uri).await;
-    for id in 5002..=5021 {
+    for id in 5003..=5021 {
         media(&pool, id, TARGET, id - 5000, true, "").await;
     }
     let (body, many, _) = cost(&pool, uri).await;
     assert_eq!(files_listed(&body).len(), 21, "{body}");
-    assert_eq!(many, few, "20 more files cost no statement");
+    assert_eq!(many, few, "19 more files cost no statement");
+}
+
+/// A search hit and a block that lists no files read one file of an item, whatever it holds. The
+/// item with metadata lists each file, and reads each once.
+#[tokio::test]
+async fn an_items_files_are_read_only_where_they_are_listed() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    item(&pool, TARGET, "Person", true, "").await;
+    media(&pool, 5001, TARGET, 1, true, "").await;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO item_site (item_id, site_id) \
+             SELECT {TARGET}, id FROM site WHERE slug = 'museum'"
+        ),
+    )
+    .await;
+    let listing = block_page(&pool).await;
+    run(
+        &pool,
+        "INSERT INTO site_page (id, site_id, slug, title, is_public, created) \
+         SELECT 710, site_id, 'plain', 'Plain', 1, created FROM site_page WHERE id = 700; \
+         INSERT INTO site_page_block (id, page_id, layout, data, position, layout_data) \
+         SELECT id + 10, 710, layout, data, position, layout_data FROM site_page_block \
+         WHERE page_id = 700 AND layout != 'itemWithMetadata'; \
+         INSERT INTO site_block_attachment (block_id, item_id, caption, position) \
+         SELECT block_id + 10, item_id, caption, position FROM site_block_attachment \
+         WHERE block_id = 701",
+    )
+    .await;
+    let pages = [
+        ("/s/museum/cross-site-search/items", 0),
+        ("/s/museum/page/plain", 0),
+        (listing, 20),
+    ];
+    let mut before = Vec::new();
+    for (uri, _) in pages {
+        before.push(cost(&pool, uri).await);
+    }
+    for id in 5002..=5021 {
+        media(&pool, id, TARGET, id - 5000, true, "").await;
+    }
+    for ((uri, listed), (body, _, few)) in pages.into_iter().zip(before) {
+        assert!(body.contains("Person"), "{uri}: {body}");
+        let (_, _, many) = cost(&pool, uri).await;
+        assert_eq!(many - few, listed, "{uri}: rows read for 20 more files");
+    }
 }
 
 /// A block lists an item's private file to its owner, and to no visitor.
