@@ -85,7 +85,7 @@ pub use import_lifecycle::{
 };
 pub use import_touched::{ImportTouchRepo, Pointer, Presence, PropertyUsers};
 pub use import_writes::ImportWrites;
-pub use imports::{ImportRepo, PlanSave};
+pub use imports::{ImportRepo, PlanSave, Standing, Watch};
 pub use item_history::ItemHistoryRepo;
 pub use item_saves::{ItemSave, ItemWrite, Membership};
 pub use item_sites::ItemSiteRepo;

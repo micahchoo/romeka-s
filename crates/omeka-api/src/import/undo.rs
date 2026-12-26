@@ -25,7 +25,8 @@
 //! summary's `undo` member, and reads the stop request. The import ends
 //! `undone` when its ledger is empty, `partly_undone` when the undo kept
 //! touched resources, and `undo_failed` when it stopped on request or on an
-//! error. [`preview_undo`] answers what an undo would do, by the same
+//! error, or when the person who asked for it may no longer import
+//! ([`super::person`]). [`preview_undo`] answers what an undo would do, by the same
 //! [`judge`], without writing.
 
 mod judge;
@@ -51,6 +52,7 @@ pub use remove::{ApiRemoval, Removal, Removed};
 pub use report::{Counts, Force, Kept, Named, Progress, Reason, Stopped, UndoReport};
 
 use self::judge::{Judge, Verdict};
+use super::person::{Behind, Lapsed};
 use super::touched::Touch;
 use crate::messages::{self, ServerMessage};
 
@@ -94,6 +96,8 @@ pub enum UndoError {
     /// The ledger records a delete, which is not undone.
     #[error("the ledger records that the import deleted {0:?}; a delete is not undone")]
     Deleted(ImportTarget),
+    #[error(transparent)]
+    Lapsed(#[from] Lapsed),
     #[error("{0}")]
     State(String),
 }
@@ -145,17 +149,17 @@ where
     };
     base.remove(UNDO_MEMBER);
     let (rows, images) = ledger(pool, import).await?;
-    let asker = JobRepo::<DB>::new(pool)
-        .get(job)
-        .await?
-        .and_then(|job| job.owner_id);
+    let behind = Behind::of(JobRepo::<DB>::new(pool).get(job).await?.as_ref());
+    let standing = behind.standing(pool).await?.map(|_| ());
     let mut undo = Undo {
         pool,
         removal,
         import,
         job,
+        behind,
+        standing,
         stamp: HistoryStamp {
-            user: asker,
+            user: behind.user(),
             source: HistorySource::ImportUndo(import),
         },
         judge: Judge::new(pool, import, force, &rows, images),
@@ -241,6 +245,9 @@ struct Undo<'u, DB: Backend> {
     removal: &'u dyn Removal,
     import: ImportId,
     job: JobId,
+    behind: Behind,
+    /// Whether that person may still import, as last read.
+    standing: Result<(), Lapsed>,
     /// The person who asked for the undo, the owner of its job, which an item's history names.
     stamp: HistoryStamp,
     judge: Judge<'u, DB>,
@@ -267,7 +274,11 @@ where
 {
     async fn go(&mut self, rows: Vec<ImportResourceRow>) -> Result<UndoEnd, UndoError> {
         for row in &rows {
-            match self.one(row).await {
+            let dealt = match self.standing {
+                Ok(()) => self.one(row).await,
+                Err(lapsed) => Err(lapsed.into()),
+            };
+            match dealt {
                 Ok(outcome) => self.count(row, outcome),
                 Err(error) => {
                     self.report.error = Some(Stopped {
@@ -404,13 +415,15 @@ where
         Value::Object(summary)
     }
 
-    async fn pulse(&self) -> Result<Next, UndoError> {
+    async fn pulse(&mut self) -> Result<Next, UndoError> {
         let imports = ImportRepo::<DB>::new(self.pool);
         if !imports.heartbeat(self.import, self.job).await? {
             return Ok(Next::Lost);
         }
         imports.set_summary(self.import, &self.summary()).await?;
-        Ok(if imports.stop_requested(self.import).await? {
+        let watched = imports.watch(self.import).await?;
+        self.standing = self.behind.judge(watched.account).map(|_| ());
+        Ok(if watched.stop_requested {
             Next::Stop
         } else {
             Next::Go

@@ -136,6 +136,9 @@ semantic versioning.
 
 ### Security
 
+- An import, or the undo of one, stops when the person who started it may no longer do its work: the account is no longer
+  an administrator, is deactivated, or is deleted. The log of the job says why. An administrator can run the import again
+  or undo it.
 - A media is shown only to a person who may see its item too, as in upstream: in reads, lists, counts, searches, links
   and page blocks. A visitor's lists and totals of media can be smaller than before.
 - A private record is named only to a person who may see it: in a bulk edit preview, an item's history, the item sets of

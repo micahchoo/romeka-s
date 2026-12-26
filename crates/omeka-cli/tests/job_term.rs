@@ -64,7 +64,7 @@ async fn started(site: &Site, id: u64) -> JobId {
     start::begin(&site.pool, &row, &assessed.check, Go::default())
         .await
         .unwrap();
-    let job = compose_job(&pool, RUN_JOB, &json!({ "importId": id }), None)
+    let job = compose_job(&pool, RUN_JOB, &json!({ "importId": id }), row.owner_id)
         .await
         .unwrap();
     ImportRepo::new(&site.pool)

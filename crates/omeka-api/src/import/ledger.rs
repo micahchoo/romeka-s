@@ -14,6 +14,7 @@ use omeka_db::rows::{ImportResourceRow, ImportTarget};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::person::Lapsed;
 use super::values::fold_title;
 
 /// The ledger key of a field the run makes in the `local` vocabulary.
@@ -98,6 +99,9 @@ pub struct Summary {
     /// When a TERM ended the run after the record in hand, in the stored
     /// datetime format.
     pub interrupted: Option<String>,
+    /// Why the run stopped when its person may no longer import. The job's log says it; the stored
+    /// summary does not.
+    pub lapsed: Option<Lapsed>,
 }
 
 impl Summary {
@@ -120,10 +124,10 @@ impl Summary {
         summary
     }
 
-    /// Whether the run ended before its last record: a stop, or a TERM.
+    /// Whether the run ended before its last record: a stop, a TERM, or a right that is gone.
     #[must_use]
     pub fn ended_early(&self) -> bool {
-        self.stopped || self.interrupted.is_some()
+        self.stopped || self.interrupted.is_some() || self.lapsed.is_some()
     }
 }
 
