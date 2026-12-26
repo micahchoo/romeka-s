@@ -14,6 +14,7 @@ use std::collections::HashSet;
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Sqlite, Transaction, Type};
 
+use super::own_notes::own_notes;
 use super::relations::push_ids;
 use super::resources::update_resource_columns;
 use super::values::insert_value;
@@ -400,11 +401,19 @@ where
         }
     }
 
-    /// Delete an annotation no value names any more, with its own values.
+    /// Delete an annotation with its own values. One that a value still names stays, and so does
+    /// a record that is no annotation.
     pub(super) async fn delete_annotation(
         &mut self,
         annotation: ResourceId,
     ) -> Result<(), DbError> {
+        let itself = [annotation];
+        if own_notes::<DB>(self.conn, &HashSet::new(), &itself)
+            .await?
+            .is_empty()
+        {
+            return Ok(());
+        }
         Box::pin(self.delete_values(annotation, None)).await?;
         sqlx::query("DELETE FROM resource WHERE id = ?")
             .bind(bind_id(annotation))

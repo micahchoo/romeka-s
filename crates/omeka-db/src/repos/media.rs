@@ -239,6 +239,16 @@ where
         Ok(true)
     }
 
+    /// Say that the thumbnails of a media are in the store. False when the media is gone.
+    pub async fn mark_thumbnails(&self, id: MediaId) -> Result<bool, DbError> {
+        let done = sqlx::query("UPDATE media SET has_thumbnails = ? WHERE id = ?")
+            .bind(true)
+            .bind(bind_id(id))
+            .execute(self.pool)
+            .await?;
+        Ok(DB::rows_affected(&done) > 0)
+    }
+
     /// Delete the media row, its values and its resource row. Site blocks and items that point at
     /// the media keep their rows and lose the reference (`ON DELETE SET NULL`).
     pub async fn delete(&self, id: MediaId) -> Result<bool, DbError> {
