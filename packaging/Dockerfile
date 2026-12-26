@@ -36,6 +36,8 @@ RUN npm run build
 FROM rust:1.93-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+# The flags the bundled SQLite is built with.
+COPY .cargo ./.cargo
 COPY crates ./crates
 # Cache mounts keep the registry and the compiled dependencies across rebuilds.
 # `--locked` refuses a dependency change that Cargo.lock does not record. The
@@ -48,6 +50,9 @@ COPY crates ./crates
 # installs whichever the build produced. Drop the second name and the loop once
 # the rename has landed everywhere.
 #
+# The loop also refuses a binary whose SQLite lost the flags in .cargo/config.toml:
+# it would answer correctly, only slower, so nothing else would show it.
+#
 # The target cache is shared by every build of this file, including builds of
 # other checkouts. Cargo trusts an artifact newer than its source's mtime, so a
 # build from an older checkout could leave a crate this tree then reuses
@@ -59,7 +64,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     find crates -type f -exec touch {} +; \
     cargo build --release --locked -p omeka-cli; \
     for bin in target/release/romeka target/release/omeka; do \
-        if [ -x "$bin" ]; then install -D -m 0755 "$bin" /out/romeka; exit 0; fi; \
+        if [ -x "$bin" ]; then \
+            grep -aq DEFAULT_MEMSTATUS=0 "$bin" \
+                || { echo "SQLite was built without the flags in .cargo/config.toml" >&2; exit 1; }; \
+            install -D -m 0755 "$bin" /out/romeka; exit 0; \
+        fi; \
     done; \
     echo "no CLI binary at target/release" >&2; exit 1
 

@@ -1,0 +1,6 @@
+# The SQLite that sqlx bundles is built with one page cache lock and one memory counter for the whole
+# process, so connections that read wait for each other. Romeka uses neither. Both flags are needed.
+# Cargo reads this file from the folder it runs in and the folders above it, and a LIBSQLITE3_FLAGS
+# in the environment wins over it. `crates/omeka-db/tests/sqlite_build.rs` checks the result.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0"
