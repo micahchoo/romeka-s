@@ -195,3 +195,48 @@ on_both!(
         assert_eq!(left, 0);
     }
 );
+
+on_both!(records_that_name_each_other_are_saved_at_once, |pool| {
+    let w = world!(pool);
+    let title = w.title;
+    let mut items = Vec::new();
+    for _ in 0..PEOPLE {
+        items.push(
+            ItemRepo::<Db>::new(pool)
+                .create(&NewItem::default())
+                .await
+                .unwrap(),
+        );
+    }
+    for _ in 0..ROUNDS {
+        let done = at_once!(
+            pool,
+            (
+                items[person].clone(),
+                items[(person + 1) % PEOPLE].resource.id
+            ),
+            |db, person, own| {
+                let (row, next) = own;
+                let mut link = plain(title, "");
+                link.content.r#type = "resource:item".to_string();
+                link.content.value = None;
+                link.content.value_resource_id = Some(next);
+                ItemRepo::<Db>::new(&db)
+                    .save(&save(ItemWrite::Update(&row), &[link]))
+                    .await
+            }
+        );
+        for (person, row) in done.into_iter().enumerate() {
+            let row = row.unwrap().unwrap();
+            let links = ValueRepo::<Db>::new(pool)
+                .list_for_resource(row.resource.id)
+                .await
+                .unwrap();
+            assert_eq!(links.len(), 1);
+            assert_eq!(
+                links[0].value_resource_id,
+                Some(items[(person + 1) % PEOPLE].resource.id)
+            );
+        }
+    }
+});

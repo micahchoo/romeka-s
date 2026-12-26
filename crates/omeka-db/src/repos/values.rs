@@ -17,6 +17,7 @@ use crate::rows::{
 
 use super::import_writes::ImportWrites;
 use super::resources::insert_resource;
+use super::run_again::Runs;
 
 /// One value text a property sort reads ([`ValueRepo::sort_values`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +123,20 @@ where
     /// replaces of one resource then end with one set, never the union of both, and
     /// a failure keeps the stored set. An empty `values` clears the resource.
     pub async fn replace_all(
+        &self,
+        resource_id: ResourceId,
+        values: &[ValueTree],
+    ) -> Result<(), DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.replace_all_once(resource_id, values).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn replace_all_once(
         &self,
         resource_id: ResourceId,
         values: &[ValueTree],

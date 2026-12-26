@@ -40,6 +40,10 @@ Everything else is shared: table names, column names, `?` placeholders, the join
 the readiness ping (`SELECT 1`), window functions (`ROW_NUMBER() OVER (...)`) and the row structs. `src/rows/**` parses one struct per upstream table through `Backend`, which
 owns the per-engine decoding.
 
+MySQL and MariaDB let several writes run at once and end one of two that wait for each other. A save of
+an item, and a replace of a record's values, then runs again up to nine times (`src/repos/run_again.rs`).
+Each such run is one whole transaction. SQLite lets one write run at a time, so this never happens there.
+
 No other crate holds SQL. `omeka-api`, `omeka-server` and `omeka-cli` reach every table through a
 repository. The integration tests of those crates still arrange most fixtures with raw SQLite
 statements; that is test setup, not a path a client reaches.
