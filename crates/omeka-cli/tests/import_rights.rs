@@ -401,3 +401,24 @@ async fn an_import_that_deletes_stops_too() {
         "two before the change, one in hand"
     );
 }
+
+/// A reader that finds the job dead ends its import. A job that was only slow sees that after the
+/// record in hand, and leaves the import as the reader left it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_stops_when_its_import_was_ended_beside_it() {
+    let (site, _) = site_and("global_admin").await;
+    after_two(
+        &site,
+        "progress",
+        "UPDATE romeka_import SET status = 'run_failed' WHERE id = NEW.id",
+    )
+    .await;
+    let id = draft(&site).await;
+    let row = site.run(id).await;
+    let log = job(&site, &row).await.log.unwrap_or_default();
+
+    assert_eq!(row.status, ImportStatus::RunFailed);
+    assert!(log.contains("no longer run by this job"), "{log}");
+    assert_eq!(site.items().await.len(), STOPPED_AT / 2);
+    assert_eq!(done(&site.row(id).await), json!(2), "it stores no more");
+}
