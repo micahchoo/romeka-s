@@ -108,6 +108,8 @@ semantic versioning.
 
 ### Fixed
 
+- When item sets are added to a site, removed or moved, their new date is stored in the same step, so the undo of an import
+  does not take such a set for untouched.
 - A disk that is full while `romeka restore` copies the database is now a refusal: exit code 3, nothing changed and nothing
   left. `deploy/restore.sh` removes its copy of the archive from the database volume also when it stops early.
 - On MySQL and MariaDB, turning words into a list and deleting an item set no longer fail because of a save at the same

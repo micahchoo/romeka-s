@@ -75,3 +75,73 @@ async fn a_new_site_is_modified_when_it_is_created() {
     assert!(document["o:created"]["@value"].is_string());
     assert_eq!(document["o:modified"], document["o:created"]);
 }
+
+/// Import undo takes an item set with an old `modified` for one nobody touched. So a site never
+/// shows, drops or moves a set whose `modified` stayed.
+#[tokio::test]
+async fn a_site_changes_its_item_sets_with_their_dates_or_not_at_all() {
+    let (pool, seed) = seeded_pool().await;
+    let app = router(pool.clone());
+    let shown = async || {
+        sqlx::query_as::<_, (i64, i64, Option<i64>)>(
+            "SELECT site_id, item_set_id, position FROM site_item_set ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let update = |sets: &str| {
+        json_request(
+            "PATCH",
+            &append_key(&format!("/api/sites/{}", seed.site)),
+            &format!(r#"{{"o:site_item_set":[{sets}]}}"#),
+        )
+    };
+    let set = format!(r#"{{"o:item_set":{{"o:id":{}}}}}"#, seed.item_set.0);
+    let answer = send(app.clone(), update("")).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(shown().await, []);
+
+    sqlx::query(
+        "CREATE TRIGGER refuse BEFORE UPDATE OF modified ON resource
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let create = format!(
+        r#"{{"o:slug":"dated","o:title":"Dated","o:theme":"default","o:site_item_set":[{set}]}}"#
+    );
+    let answer = send(
+        app.clone(),
+        json_request("POST", &append_key("/api/sites"), &create),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(shown().await, [], "a new site");
+    let answer = send(app.clone(), update(&set)).await;
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(shown().await, [], "a set that joins");
+
+    sqlx::query("DROP TRIGGER refuse")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let old = "UPDATE resource SET modified = '2001-01-01 00:00:00'";
+    sqlx::query(old).execute(&pool).await.unwrap();
+    let dated = async || {
+        sqlx::query_scalar::<_, bool>("SELECT modified > '2001-01-02' FROM resource WHERE id = ?")
+            .bind(i64::try_from(seed.item_set.0).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let answer = send(app.clone(), update(&set)).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(dated().await, "it joined");
+    sqlx::query(old).execute(&pool).await.unwrap();
+    send(app.clone(), update(&set)).await;
+    assert!(!dated().await, "it stayed where it was");
+    send(app.clone(), update("")).await;
+    assert!(dated().await, "it left");
+}
