@@ -10,6 +10,7 @@ import { brandId } from '../src/api/parse';
 import { UploadSession, totals } from '../src/app/upload/session';
 import type { UploadSnapshot } from '../src/app/upload/session';
 import type { PickedFile } from '../src/app/upload/pick';
+import { sentSize } from './stub';
 
 const ID = brandId<'ImportId'>(4);
 const BASE = '/api/romeka/imports/4/uploads';
@@ -27,8 +28,6 @@ const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 const refused = ({ status, body }: Refusal): Response => json(status, { errors: { error: 'refused' }, ...body });
-
-const bodySize = (init: RequestInit | undefined): number => (init?.body instanceof Blob ? init.body.size : 0);
 
 const headerOf = (init: RequestInit | undefined, name: string): string | null => new Headers(init?.headers).get(name);
 
@@ -134,7 +133,7 @@ class FakeServer {
     if (Number(headerOf(init, 'Upload-Offset')) !== stored.offset) {
       return refused({ status: 409, body: { code: 'offsetConflict' } });
     }
-    stored.offset += bodySize(init);
+    stored.offset += sentSize(init);
     if (this.dropAfterStore) {
       this.dropAfterStore = false;
       throw new TypeError('Failed to fetch');
@@ -419,6 +418,53 @@ describe('refusals', () => {
     session.retry('a.tif');
     await session.whenIdle();
     expect([...server.uploads]).toEqual([['u2', { path: 'a.tif', length: 25, offset: 25 }]]);
+  });
+
+  /** A session whose first POST loses its connection, before the server saw it or after it made the upload. */
+  const droppedCreate = (seen: boolean, wait: () => Promise<void> = () => Promise.resolve()) => {
+    const server = new FakeServer();
+    let dropped = false;
+    const flaky: typeof fetch = async (input, init) => {
+      if (init?.method !== 'POST' || dropped) {
+        return server.fetch(input, init);
+      }
+      dropped = true;
+      if (seen) {
+        await server.fetch(input, init);
+        server.refuseCreate = { status: 409, body: { code: 'uploadInProgress', upload: 'u1' } };
+      }
+      throw new TypeError('Failed to fetch');
+    };
+    const session = new UploadSession({ target: importTarget(ID, { baseUrl: '', fetchFn: flaky }), chunkSize: CHUNK, wait });
+    return { server, session };
+  };
+
+  it.each([
+    ['before the server saw it', false],
+    ['after the server made it', true],
+  ])('opens a file again when the connection drops %s', async (_, seen) => {
+    const { server, session } = droppedCreate(seen);
+    await session.add({ files: [file('a.tif', 25)], skipped: 0 });
+    await session.whenIdle();
+    expect(session.snapshot().rows[0]?.phase).toEqual({ kind: 'done', unpacked: false });
+    expect([...server.uploads]).toEqual([['u1', { path: 'a.tif', length: 25, offset: 25 }]]);
+    expect(server.patches()).toEqual(['u1@0', 'u1@10', 'u1@20']);
+  });
+
+  it('does not open a file again that was removed while it waited', async () => {
+    let waiting = (): void => undefined;
+    const waits = new Promise<void>((resolve) => { waiting = resolve; });
+    let release = (): void => undefined;
+    const { server, session } = droppedCreate(false, () => {
+      waiting();
+      return new Promise<void>((resolve) => { release = resolve; });
+    });
+    await session.add({ files: [file('a.tif', 25)], skipped: 0 });
+    await waits;
+    await session.remove('a.tif');
+    release();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(server.methods()).toEqual(['GET']);
   });
 
   it('fails a file after the connection drops more times than it retries', async () => {

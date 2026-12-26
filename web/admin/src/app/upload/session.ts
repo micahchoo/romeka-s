@@ -367,12 +367,19 @@ export class UploadSession {
     if (file === null) {
       throw new Error(`no bytes for ${key}`);
     }
-    let offset = await this.open(key, held, file);
+    let offset = 0;
+    let opened = false;
     let job: Unpack | null = null;
     let failures = 0;
     let resync = false;
     for (;;) {
       try {
+        // Paused or removed during the wait: opening it now would leave a file nobody asked for.
+        signal.throwIfAborted();
+        if (!opened) {
+          offset = await this.open(key, held, file);
+          opened = true;
+        }
         if (resync) {
           offset = await this.serverOffset(held);
           resync = false;
@@ -396,7 +403,9 @@ export class UploadSession {
         if (error instanceof TypeError) {
           await this.wait(Math.min(8000, 1000 * 2 ** (failures - 1)));
         }
-        resync = true;
+        // Asking again after a lost answer to the opening is safe: an import names the
+        // upload it made, and a user's empty one is swept.
+        resync = opened;
       }
     }
   }

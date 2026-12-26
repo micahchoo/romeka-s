@@ -79,6 +79,20 @@ export interface TusChunk {
   readonly header: string | null;
 }
 
+/**
+ * The bytes themselves, for `fetch`. Chromium reads a blob body after the
+ * request starts; when the network changes in that moment (a new address, a VPN)
+ * the request neither goes out nor fails, and the file would hang for good.
+ */
+const inMemory = async (bytes: Blob): Promise<ArrayBuffer> => {
+  try {
+    return await bytes.arrayBuffer();
+  } catch {
+    // What `fetch` throws for a blob it cannot read, so the session tries again.
+    throw new TypeError('The file could not be read');
+  }
+};
+
 export interface AppendOptions {
   readonly signal?: AbortSignal;
   /** A tus extension header this destination reads, such as the import's unzip job. */
@@ -279,7 +293,7 @@ export class TusUploads<L extends TusListing = TusListing> {
 
   async append(upload: string, offset: number, bytes: Blob, options: AppendOptions = {}): Promise<TusChunk> {
     const headers = { ...TUS, 'Content-Type': 'application/offset+octet-stream', 'Upload-Offset': String(offset) };
-    const response = await this.send('PATCH', this.one(upload), headers, bytes, options.signal);
+    const response = await this.send('PATCH', this.one(upload), headers, await inMemory(bytes), options.signal);
     return {
       offset: headerCount(response, 'Upload-Offset'),
       header: options.readHeader === undefined ? null : response.headers.get(options.readHeader),
@@ -302,7 +316,7 @@ export class TusUploads<L extends TusListing = TusListing> {
     method: string,
     path: string,
     headers: Record<string, string>,
-    body?: Blob,
+    body?: ArrayBuffer,
     signal?: AbortSignal,
   ): Promise<Response> {
     const response = await this.fetchFn(this.url(path), {
