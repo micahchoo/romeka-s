@@ -42,6 +42,8 @@ semantic versioning.
 - The office worker looks each minute for a file the server could not convert, so a Word file or a 16-bit TIFF has its
   copy about a minute after the upload, not up to an hour. `ROMEKA_OFFICE_INTERVAL_SECS` keeps its meaning: the time
   between two full passes, which also retry failed copies. A Portainer stack takes the new `command` of the service.
+- With files in an S3 store, a pass of `romeka media derivatives`, and so of the office worker, asks for the thumbnails of
+  imported pictures by the list, 1,000 names a request, and no longer three times a picture.
 - `romeka media derivatives` prints the media it worked on and those with a row that waits or failed, then the totals,
   not every media. `--media ID` always prints the rows of that media. A pass with nothing to do no longer reads
   the originals: 1.4 MB instead of 1 GB on a collection of 996 media.

@@ -12,6 +12,7 @@
 //! command records its work in the queue and the job log, can retry a row a
 //! tool failed on (`--retry`), and can make ready copies again (`--redo`).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,8 +24,9 @@ use omeka_db::repos::{JobRepo, MediaDerivativeRepo, MediaFilter, MediaRepo, Pagi
 use omeka_db::rows::{DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative};
 use omeka_db::{DbPool, Location, LockAttempt, with_db};
 use omeka_media::access::{AccessTarget, original_reader};
-use omeka_media::store::Store;
-use omeka_media::thumbnailer::thumbnails_stored;
+use omeka_media::file_render::ThumbnailType;
+use omeka_media::store::{Store, StorePrefix};
+use omeka_media::thumbnailer::{thumbnail_path, thumbnails_stored};
 use omeka_media::tool::Tools;
 
 use crate::CliError;
@@ -173,8 +175,9 @@ pub async fn run_with_store(
     let media = selected(&pool, options.media).await?;
     let mut report = DerivativeReport::default();
     let mut shown = Vec::new();
+    let mut stored = StoredThumbnails::among(media.len());
     for row in &media {
-        let named = queue(&pool, &store, row, options, &mut report).await?;
+        let named = queue(&pool, &store, row, options, &mut report, &mut stored).await?;
         if named || options.media.is_some() {
             shown.push(row);
         }
@@ -266,9 +269,10 @@ async fn queue(
     media: &MediaRow,
     options: &DerivativeOptions,
     report: &mut DerivativeReport,
+    stored: &mut StoredThumbnails,
 ) -> Result<bool, CliError> {
     let access = access(pool, store, media, options, report).await?;
-    let preview = preview(pool, store, media, options.retry, report).await?;
+    let preview = preview(pool, store, media, options.retry, report, stored).await?;
     Ok(access || preview)
 }
 
@@ -347,6 +351,7 @@ async fn preview(
     media: &MediaRow,
     retry: bool,
     report: &mut DerivativeReport,
+    stored: &mut StoredThumbnails,
 ) -> Result<bool, CliError> {
     let Some(kind) = preview_kind(media) else {
         report.skipped += 1;
@@ -357,7 +362,7 @@ async fn preview(
     let Some(row) = existing else {
         // No row: a media the import made, or one older than this table. The
         // store decides whether it needs anything.
-        if files_stored(store.as_ref(), media) {
+        if stored.hold(store.as_ref(), media) {
             report.ready += 1;
             return Ok(false);
         }
@@ -405,12 +410,54 @@ fn count(report: &mut DerivativeReport, state: DerivativeState) -> bool {
     !matches!(state, DerivativeState::Ready | DerivativeState::None)
 }
 
-/// Whether the three thumbnail files are in the store for this media.
-fn files_stored(store: &dyn Store, media: &MediaRow) -> bool {
-    let Some(storage_id) = media.storage_id.as_deref() else {
-        return false;
-    };
-    thumbnails_stored(store, storage_id).unwrap_or(false)
+/// How many names a bucket answers in one listing request.
+const NAMES_A_PAGE: usize = 1000;
+
+/// Which media have their three thumbnail files in the store.
+///
+/// A media the import made has no preview row, so each pass asks about it again, for the files can
+/// have gone since. A bucket is paid for by the request: a few media are asked about file by file,
+/// and once that costs more than the listing of the three folders, the folders are listed.
+struct StoredThumbnails {
+    /// The media still to be asked about one by one: as many as a folder has pages.
+    singly: usize,
+    listed: Option<HashSet<String>>,
+}
+
+impl StoredThumbnails {
+    /// For a pass over `media` media.
+    fn among(media: usize) -> Self {
+        Self {
+            singly: media.div_ceil(NAMES_A_PAGE),
+            listed: None,
+        }
+    }
+
+    fn hold(&mut self, store: &dyn Store, media: &MediaRow) -> bool {
+        let Some(storage_id) = media.storage_id.as_deref() else {
+            return false;
+        };
+        if self.singly > 0 {
+            self.singly -= 1;
+        } else {
+            let listed = self.listed.get_or_insert_with(|| {
+                ThumbnailType::ALL
+                    .into_iter()
+                    .filter_map(|kind| store.list(StorePrefix::Thumbnail(kind).as_str()).ok())
+                    .flatten()
+                    .map(|file| file.storage_path)
+                    .collect()
+            });
+            if ThumbnailType::ALL
+                .into_iter()
+                .all(|kind| listed.contains(&thumbnail_path(storage_id, kind)))
+            {
+                return true;
+            }
+        }
+        // Not in the list, or stored since: only the store's own answer queues work.
+        thumbnails_stored(store, storage_id).unwrap_or(false)
+    }
 }
 
 /// Start the queue's one worker and run it in this process, as `romeka import
