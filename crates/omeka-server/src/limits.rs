@@ -5,32 +5,69 @@
 //! applied as a layer in [`crate::build_app`]; it makes the body extractor fail,
 //! and [`Payload`] turns that failure into the typed document. The timeout is a
 //! layer over the whole router, so it bounds every route including the site
-//! pages.
+//! pages. An upload from a signed-in caller gets its time again while it keeps
+//! arriving ([`Arriving`]), so a slow line is not a timeout.
 //!
 //! Upstream has no 408 and no 413; both are boundary decisions of the port, so
 //! they carry the port's own sentence in the same `{"errors":{"error":...}}`
 //! shape the API uses for every other failure.
 
+use std::pin::pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
+use http_body_util::BodyExt;
 use omeka_api::messages;
+use tokio::time::Instant;
+
+use crate::AppState;
+
+/// The bytes that start an upload's time again. A slow line brings them in seconds; a line that has
+/// all but stopped does not.
+const STEP: usize = 64 * 1024;
+
+/// When the request's time last started, shared with [`timeout_request`]. A handler that takes a
+/// file from a signed-in caller reads the body through [`Arriving::watch`].
+#[derive(Clone)]
+pub(crate) struct Arriving(Arc<Mutex<Instant>>);
+
+impl Arriving {
+    fn now() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+
+    fn since(&self) -> Instant {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `body`, starting the request's time again at every [`STEP`] read from it.
+    pub(crate) fn watch(self, body: Body) -> Body {
+        let mut step = 0;
+        Body::new(body.map_frame(move |frame| {
+            step += frame.data_ref().map_or(0, Bytes::len);
+            if step >= STEP {
+                step = 0;
+                *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+            }
+            frame
+        }))
+    }
+}
 
 /// The request body, capped by [`axum::extract::DefaultBodyLimit`] and rejected
 /// with the typed document.
 pub(crate) struct Payload(pub Bytes);
 
-impl<S> FromRequest<S> for Payload
-where
-    S: Send + Sync,
-{
+impl FromRequest<AppState> for Payload {
     type Rejection = Response;
 
-    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let request = watch_form(request, state).await;
         match Bytes::from_request(request, state).await {
             Ok(bytes) => Ok(Self(bytes)),
             Err(rejection) => Err(limit_error(rejection.status())),
@@ -38,26 +75,55 @@ where
     }
 }
 
-/// Answer 408 when a request runs past the configured timeout.
+/// A form carries a file, so a signed-in caller's may take the time its line needs.
+async fn watch_form(request: Request, state: &AppState) -> Request {
+    let is_form = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"multipart/form-data"));
+    if !is_form {
+        return request;
+    }
+    let Some(arriving) = request.extensions().get::<Arriving>().cloned() else {
+        return request;
+    };
+    match crate::actor_for(state, request.uri(), request.headers()).await {
+        Ok(actor) if actor.user().is_some() => request.map(|body| arriving.watch(body)),
+        _ => request,
+    }
+}
+
+/// Answer 408 when a request runs past the configured timeout, counted from its start or from the
+/// last [`STEP`] of an upload.
 ///
 /// Dropping a read also stops its query, here and when the browser disconnects. A write is left to
 /// end or roll back by itself ([`omeka_db::stop_reads_when_dropped`]).
 pub(crate) async fn timeout_request(
     State(timeout): State<Duration>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    let arriving = Arriving::now();
+    request.extensions_mut().insert(arriving.clone());
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
-    let answer = async move {
+    let mut answer = pin!(async move {
         if reads {
             omeka_db::stop_reads_when_dropped(next.run(request)).await
         } else {
             next.run(request).await
         }
-    };
-    match tokio::time::timeout(timeout, answer).await {
-        Ok(response) => response,
-        Err(_) => error_document(StatusCode::REQUEST_TIMEOUT, messages::REQUEST_TIMEOUT),
+    });
+    let mut since = arriving.since();
+    loop {
+        let left = timeout.saturating_sub(since.elapsed());
+        if let Ok(response) = tokio::time::timeout(left, &mut answer).await {
+            return response;
+        }
+        let latest = arriving.since();
+        if latest == since {
+            return error_document(StatusCode::REQUEST_TIMEOUT, messages::REQUEST_TIMEOUT);
+        }
+        since = latest;
     }
 }
 
@@ -79,12 +145,9 @@ fn error_document(status: StatusCode, message: &str) -> Response {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use std::sync::Arc;
-
     use super::*;
     use axum::Router;
     use axum::routing::get;
-    use http_body_util::BodyExt;
     use tokio::sync::Notify;
     use tower::ServiceExt;
 

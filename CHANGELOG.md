@@ -94,6 +94,10 @@ semantic versioning.
 - `Omeka\Job\BatchUpdate` removes the note of a value it removes. The note stayed in the database.
 - An update keeps the data type, the link address and the note details of values that did not change, also when the
   body holds the values in a new order or without some of them.
+- Uploads on a slow line arrive. A file, a picture for Assets or an import list that needed longer than
+  `ROMEKA_REQUEST_TIMEOUT_SECS` (30 seconds) stopped with "Request Timeout". Now the time starts again while a signed-in
+  person's file keeps arriving. A line that goes silent still ends after that time. When the server stops, open requests
+  get one request timeout to finish, so a long upload does not delay the stop.
 - A value whose data type comes from a module Romeka S does not have, and which holds a link address, reads as `uri` with
   its address, as in Omeka S. It read as text without the address.
 - An item, item set or media read from the API can be changed and sent back with `PUT` or `PATCH`. The API refused members
@@ -104,9 +108,14 @@ semantic versioning.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
   set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
   A pool applied before may have put other items on its site: apply it again with "Replace with these".
+- The advanced search of a public site finds what its fields say: the class, "In" and "Not in" for item sets, and the site's
+  own order. A stored list of classes or templates now applies, in a browse block, an item pool and a bulk change, and the
+  API takes such a list. Such a block or pool can now show fewer items.
 - `romeka install` finishes on MariaDB. It stopped at migration 11. Run it again with this version: it goes on
   from there and keeps the data.
 - The preview of a bulk delete works on MySQL and MariaDB. It answered an error there.
+- API requests on a large collection take milliseconds on MariaDB 11. They could take seconds where most values belong to
+  few properties. SQLite, MySQL and MariaDB 10 were not affected.
 - Pages stay quick on SQLite while a long save runs. A signed-in page or a request with an API key could wait five seconds,
   and some then failed.
 - A read that times out, or whose browser has gone, stops its query on SQLite and gives its database connection back.
@@ -122,6 +131,8 @@ semantic versioning.
   Update the server image and the office image together. SQLite only: MySQL and MariaDB keep the rule they had.
 - A server that starts while an import or a bulk change runs in another container no longer ends its job. An import that
   was killed goes on up to two minutes after its last sign of life, not always at once.
+- On a MySQL or MariaDB database, creating or saving records at the same moment as another person could answer an error, and
+  an upload could leave a media without its description. Such writes are now stored. SQLite installations were not affected.
 - Two files sent to an import at the same moment both arrive. One could fail with a file store error.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.

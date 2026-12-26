@@ -9,6 +9,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::resources::{touch_modified, update_resource_columns};
+use super::run_again::Runs;
 use super::values::replace_values;
 use super::{ItemRepo, bind_id, bind_opt_id};
 use crate::DbError;
@@ -72,6 +73,16 @@ where
     /// Write one item and record its history entry. Answers the row as written, or `None` when
     /// the item to update is gone.
     pub async fn save(&self, save: &ItemSave<'_>) -> Result<Option<ItemRow>, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.save_once(save).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn save_once(&self, save: &ItemSave<'_>) -> Result<Option<ItemRow>, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let (row, before) = match save.write {
             ItemWrite::Create(new) => (Self::insert_item(&mut tx, new).await?, None),
