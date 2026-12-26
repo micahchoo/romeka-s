@@ -240,6 +240,12 @@ impl QueryFilter {
             );
             statement.bind(bind_id(site_id))?;
             statement.push(")");
+        } else if let Some(in_sites) = self.in_sites {
+            statement.push(" AND ").push(if in_sites {
+                "EXISTS (SELECT 1 FROM site_item_set WHERE site_item_set.item_set_id = resource.id)"
+            } else {
+                "NOT EXISTS (SELECT 1 FROM site_item_set WHERE site_item_set.item_set_id = resource.id)"
+            });
         }
         Ok(())
     }

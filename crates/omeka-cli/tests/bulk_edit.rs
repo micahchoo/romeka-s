@@ -399,3 +399,84 @@ async fn the_recent_list_shows_no_one_else_s_runs_to_a_signed_out_or_ordinary_ca
         "only the admin made a run"
     );
 }
+
+/// A list of classes or types selects the items of any of them, for an edit and for a delete; read
+/// as nothing it would select every item.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_by_a_list_of_classes_takes_those_items_alone() {
+    let site = site().await;
+    let letter = class(&site, "bibo:Letter").await;
+    let book = class(&site, "bibo:Book").await;
+    let map = class(&site, "bibo:Map").await;
+    let mut items = Vec::new();
+    for (name, class) in [
+        ("A letter", Some(letter)),
+        ("A book", Some(book)),
+        ("A map", Some(map)),
+        ("A thing", None),
+    ] {
+        let id = item(&site, name, &[]).await;
+        if let Some(class) = class {
+            let (status, changed) = admin(
+                &site,
+                "PATCH",
+                &format!("/api/items/{id}"),
+                Some(json!({ "o:resource_class": { "o:id": class } })),
+            )
+            .await;
+            assert_eq!(status, 200, "{changed}");
+        }
+        items.push(id);
+    }
+
+    let edit = json!({ "kind": "edit", "isPublic": false });
+    let two = json!({ "resource_class_id": [letter, book] });
+    let previewed = preview(&site, two, edit).await;
+    assert_eq!(previewed["total"], 2, "{previewed}");
+    run(&site, previewed["id"].as_u64().unwrap()).await;
+    let mut public = Vec::new();
+    for id in &items {
+        public.push(shown(&site, *id).await.public);
+    }
+    assert_eq!(public, [false, false, true, true]);
+
+    let delete = json!({ "kind": "delete" });
+    let previewed = preview(&site, json!({ "resource_class_id": [map] }), delete).await;
+    assert_eq!(previewed["total"], 1, "{previewed}");
+    run(&site, previewed["id"].as_u64().unwrap()).await;
+    let mut left = Vec::new();
+    for id in &items {
+        left.push(
+            admin(&site, "GET", &format!("/api/items/{id}"), None)
+                .await
+                .0,
+        );
+    }
+    assert_eq!(left, [200, 200, 404, 200]);
+}
+
+/// A filter the server does not know would drop out and leave every item selected.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_by_a_name_the_server_does_not_know_is_refused() {
+    let site = site().await;
+    item(&site, "A letter", &[]).await;
+    for change in [
+        json!({ "kind": "edit", "isPublic": false }),
+        json!({ "kind": "delete" }),
+    ] {
+        for query in [
+            json!({ "resource_class": [3] }),
+            json!({ "search": "letter", "itemSetId": 2 }),
+        ] {
+            let body = json!({ "query": query, "change": change });
+            let (status, refused) = admin(&site, "POST", "/api/romeka/bulk", Some(body)).await;
+            assert_eq!(status, 422, "{query}: {refused}");
+            let name = query
+                .as_object()
+                .unwrap()
+                .keys()
+                .find(|key| *key != "search");
+            assert!(refused.to_string().contains(name.unwrap()), "{refused}");
+        }
+    }
+}

@@ -36,8 +36,16 @@ impl BatchQuery {
     pub fn item_filter(&self) -> ItemFilter {
         ItemFilter {
             owner_id: self.owner_id.map(UserId::from),
-            resource_class_id: self.resource_class_id.map(ClassId::from),
-            resource_template_id: self.resource_template_id.map(TemplateId::from),
+            resource_class_ids: self
+                .resource_class_id
+                .map(ClassId::from)
+                .into_iter()
+                .collect(),
+            resource_template_ids: self
+                .resource_template_id
+                .map(TemplateId::from)
+                .into_iter()
+                .collect(),
             item_set_id: self.item_set_id.map(ItemSetId::from),
             is_public: self.is_public,
         }
@@ -48,8 +56,16 @@ impl BatchQuery {
     pub fn item_set_filter(&self) -> ItemSetFilter {
         ItemSetFilter {
             owner_id: self.owner_id.map(UserId::from),
-            resource_class_id: self.resource_class_id.map(ClassId::from),
-            resource_template_id: self.resource_template_id.map(TemplateId::from),
+            resource_class_ids: self
+                .resource_class_id
+                .map(ClassId::from)
+                .into_iter()
+                .collect(),
+            resource_template_ids: self
+                .resource_template_id
+                .map(TemplateId::from)
+                .into_iter()
+                .collect(),
             is_public: self.is_public,
             is_open: self.is_open,
         }
@@ -60,8 +76,16 @@ impl BatchQuery {
     pub fn media_filter(&self) -> MediaFilter {
         MediaFilter {
             owner_id: self.owner_id.map(UserId::from),
-            resource_class_id: self.resource_class_id.map(ClassId::from),
-            resource_template_id: self.resource_template_id.map(TemplateId::from),
+            resource_class_ids: self
+                .resource_class_id
+                .map(ClassId::from)
+                .into_iter()
+                .collect(),
+            resource_template_ids: self
+                .resource_template_id
+                .map(TemplateId::from)
+                .into_iter()
+                .collect(),
             is_public: self.is_public,
             ..MediaFilter::default()
         }

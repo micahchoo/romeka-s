@@ -171,6 +171,24 @@ impl Params {
         values
     }
 
+    /// [`Self::list`] with PHP's rule for a name written both ways: a bare `name` replaces the list
+    /// before it, and a list replaces the bare name. `name=a&name=b` is `b`.
+    pub fn array(&self, name: &str) -> Vec<String> {
+        let mut values = Vec::new();
+        let mut bare = false;
+        for (key, value) in &self.pairs {
+            if !is_list_member(key, name) {
+                continue;
+            }
+            if bare || key == name {
+                values.clear();
+            }
+            bare = key == name;
+            values.push(value.clone());
+        }
+        values
+    }
+
     /// The `id` parameter's values as PHP `parse_str` builds them, with the
     /// scalar comma form split the way `AbstractEntityAdapter::buildBaseQuery`
     /// splits it.
