@@ -11,7 +11,7 @@
 //! memberships as `ItemRepo::list_item_sets` and `list_sites`, values as `ValueRepo::list`, and
 //! template properties in position order.
 
-use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
+use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Row, Sqlite, Type};
 
 use super::media::{MEDIA_FROM, MEDIA_PROJECTION};
 use super::media_item::{Rows, bind_item_seen};
@@ -101,6 +101,30 @@ where
         let (sql, arguments) = statement.into_parts();
         let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
         rows.iter().map(MediaRow::from_db_row::<DB>).collect()
+    }
+
+    /// How many media of each item `visibility` may see, in no particular order. An item without
+    /// one is absent. `visibility` sees the items: only the media are tested.
+    pub async fn media_counts_of_items(
+        &self,
+        items: &[ItemId],
+        visibility: MediaVisibility,
+    ) -> Result<Vec<(ItemId, usize)>, DbError> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        let statement = media_counts_statement::<DB>(items, visibility)?;
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        rows.iter()
+            .map(|row| {
+                let files: i64 = row.try_get("files")?;
+                Ok((
+                    DB::id(row, "item_id")?,
+                    usize::try_from(files).unwrap_or_default(),
+                ))
+            })
+            .collect()
     }
 
     /// Every media row of the items, by item, then position, then id.
@@ -416,6 +440,27 @@ where
     Ok(statement)
 }
 
+/// The statement [`RelationRepo::media_counts_of_items`] runs.
+fn media_counts_statement<'q, DB: Backend>(
+    items: &[ItemId],
+    visibility: MediaVisibility,
+) -> Result<Statement<'q, DB>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let mut statement = Statement::<DB>::new(
+        "SELECT media.item_id AS item_id, COUNT(*) AS files FROM media \
+         JOIN resource ON resource.id = media.id WHERE media.item_id IN (",
+    );
+    push_ids(&mut statement, items)?;
+    statement.push(")");
+    // The unary plus keeps SQLite off the index on `is_public`, which nearly every row of a
+    // public site matches.
+    push_row_visibility(&mut statement, visibility, "+resource")?;
+    statement.push(" GROUP BY media.item_id");
+    Ok(statement)
+}
+
 /// The statement [`RelationRepo::hidden_titles`] runs for one chunk of ids.
 pub(super) fn hidden_titles_statement<'q, DB: Backend>(
     ids: &[ResourceId],
@@ -529,6 +574,34 @@ mod tests {
                     .any(|step| step.starts_with("SCAN") || step.starts_with("USE TEMP B-TREE")),
                 "{visibility:?}: {plan:#?}"
             );
+        }
+    }
+
+    /// So are the files a card counts, whatever the number of public records.
+    #[tokio::test]
+    async fn media_counts_read_the_files_of_each_item_only() {
+        let pool = open_memory().await.expect("open in-memory database");
+        migrate(&pool).await.expect("apply migrations");
+        for visibility in [
+            MediaVisibility::All,
+            MediaVisibility::Actor(None),
+            MediaVisibility::Actor(Some(UserId(1))),
+        ] {
+            let (sql, arguments) =
+                media_counts_statement::<Sqlite>(&[ItemId(1), ItemId(2)], visibility)
+                    .unwrap()
+                    .into_parts();
+            let sql = format!("EXPLAIN QUERY PLAN {sql}");
+            let rows = fetch_rows(&sql, arguments, &pool).await.unwrap();
+            let plan: Vec<String> = rows
+                .iter()
+                .map(|row| Sqlite::text(row, "detail").unwrap())
+                .collect();
+            let want = [
+                "SEARCH media USING COVERING INDEX ix_media_item_id (item_id=?)",
+                "SEARCH resource USING INTEGER PRIMARY KEY (rowid=?)",
+            ];
+            assert_eq!(plan, want, "{visibility:?}");
         }
     }
 

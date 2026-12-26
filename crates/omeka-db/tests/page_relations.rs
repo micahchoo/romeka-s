@@ -6,6 +6,8 @@
 mod common;
 mod import_db;
 
+use std::collections::HashMap;
+
 use import_db::on_both;
 use omeka_db::ids::{ItemId, ItemSetId, MediaId, ResourceId, TemplateId};
 use omeka_db::repos::{
@@ -259,6 +261,8 @@ on_both!(an_empty_id_list_reads_nothing, |pool| {
             .unwrap()
             .is_empty()
     );
+    let counts = reads.media_counts_of_items(&no_items, MediaVisibility::All);
+    assert!(counts.await.unwrap().is_empty());
     let first = reads.first_media_of_items(&no_items, MediaVisibility::All);
     assert!(first.await.unwrap().is_empty());
     assert!(reads.first_items(&no_sets).await.unwrap().is_empty());
@@ -462,16 +466,22 @@ on_both!(
             made.push(ids);
         }
         let relations = RelationRepo::<Db>::new(pool);
-        for (visibility, want) in [
+        for (visibility, want, files_seen) in [
             (
                 MediaVisibility::All,
                 vec![made[0][1], made[1][1], made[2][0]],
+                [Some(3), Some(3), Some(1)],
             ),
             (
                 MediaVisibility::Actor(Some(owner)),
                 vec![made[0][1], made[1][1]],
+                [Some(3), Some(3), None],
             ),
-            (MediaVisibility::Actor(None), vec![made[0][2], made[1][1]]),
+            (
+                MediaVisibility::Actor(None),
+                vec![made[0][2], made[1][1]],
+                [Some(2), Some(3), None],
+            ),
         ] {
             let mut found: Vec<MediaId> = relations
                 .first_media_of_items(&items, visibility)
@@ -484,6 +494,11 @@ on_both!(
             let mut want = want;
             want.sort_unstable();
             assert_eq!(found, want, "{visibility:?}");
+
+            let counts = relations.media_counts_of_items(&items, visibility).await;
+            let counts: HashMap<ItemId, usize> = counts.unwrap().into_iter().collect();
+            let counts = items[..3].iter().map(|item| counts.get(item).copied());
+            assert_eq!(counts.collect::<Vec<_>>(), files_seen, "{visibility:?}");
         }
     }
 );
