@@ -2058,6 +2058,7 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "log",
  "omeka-api",
  "omeka-core",
  "omeka-db",

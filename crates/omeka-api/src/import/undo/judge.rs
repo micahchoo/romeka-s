@@ -13,9 +13,9 @@ use std::collections::{HashMap, HashSet};
 
 use omeka_db::Backend;
 use omeka_db::ids::{ImportId, ItemId, ResourceId, TemplateId};
-use omeka_db::repos::{ImportResourceRepo, ImportTouchRepo, MediaRepo, Presence, Seen};
+use omeka_db::repos::{ImportTouchRepo, MediaRepo, Presence, Seen};
 use omeka_db::rows::{
-    BeforeImage, ImageMemberships, ImportChange, ImportKind, ImportResourceRow, ImportTarget,
+    BeforeImage, ImageMemberships, ImportChange, ImportResourceRow, ImportTarget,
 };
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
 
@@ -45,6 +45,9 @@ pub(super) struct Judge<'u, DB: Backend> {
     pub force: Force,
     pub own: Own,
     pub images: HashMap<ImportTarget, BeforeImage>,
+    /// The ledger rows of the items the import made. Only an undo writes them once the run
+    /// ended, so the rows it began with serve each of an item's media.
+    made_items: HashMap<ItemId, ImportResourceRow>,
     /// What touched each item the import made, and the item as it was when that was read: its
     /// media ask before the item's own turn. An item nothing touched is read again once it is
     /// not as seen, because somebody can change it while the undo removes its files. A touched one
@@ -89,6 +92,14 @@ where
             force,
             own: Own::from_rows(rows),
             images,
+            made_items: rows
+                .iter()
+                .filter(|row| row.change == ImportChange::Created)
+                .filter_map(|row| match row.target {
+                    ImportTarget::Item(item) => Some((item, row.clone())),
+                    _ => None,
+                })
+                .collect(),
             verdicts: HashMap::new(),
             kept_items: HashSet::new(),
             kept_media: HashMap::new(),
@@ -244,19 +255,12 @@ where
         if self.kept_items.contains(&item) {
             return Ok(true);
         }
-        let target = ImportTarget::Item(item);
-        if !self.own.holds(target) || self.force.covers(target) {
+        if self.force.covers(ImportTarget::Item(item)) {
             return Ok(false);
         }
-        let ledger = ImportResourceRepo::<DB>::new(self.pool)
-            .list(self.import, Some(ImportKind::Item))
-            .await?;
-        let Some(item_row) = ledger
-            .iter()
-            .find(|row| row.target == target && row.change == ImportChange::Created)
-        else {
+        let Some(row) = self.made_items.get(&item).cloned() else {
             return Ok(false);
         };
-        Ok(!self.verdict(item_row, item).await?.is_empty())
+        Ok(!self.verdict(&row, item).await?.is_empty())
     }
 }
