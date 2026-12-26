@@ -44,7 +44,7 @@ use omeka_media::render::youtube;
 use omeka_media::render::{MediaView, RenderEnv, RenderOptions, RendererRegistry, View};
 use omeka_media::text::escape_html;
 
-use crate::site::load::media_core;
+use crate::site::load::{media_core, show_titles};
 use crate::{AppState, actor_for, error_response};
 
 /// The renderers this route answers: the two whose markup only the server may
@@ -203,20 +203,20 @@ async fn visible(
     headers: &HeaderMap,
 ) -> Result<Visible, ApiError> {
     let actor = actor_for(state, uri, headers).await?;
-    let media = with_db!(&state.pool, |db| MediaRepo::new(db)
-        .get_visible(id, omeka_api::read::query::media_visibility(&actor))
+    let visibility = omeka_api::read::query::media_visibility(&actor);
+    let mut media = with_db!(&state.pool, |db| MediaRepo::new(db)
+        .get_visible(id, visibility)
         .await)
     .map_err(ApiError::internal)?
     .ok_or_else(|| ApiError::not_found(messages::NOT_FOUND))?;
+    // The view takes the row's title, so the row gets the one the API gives this caller.
+    show_titles(&state.pool, visibility, [&mut media.resource])
+        .await
+        .map_err(ApiError::internal)?;
     let catalog = Catalog::load(&state.pool).await?;
-    let alt_text = omeka_api::settings::media_alt_text(
-        &state.pool,
-        &catalog,
-        &media,
-        omeka_api::read::query::media_visibility(&actor),
-    )
-    .await
-    .map_err(ApiError::internal)?;
+    let alt_text = omeka_api::settings::media_alt_text(&state.pool, &catalog, &media, visibility)
+        .await
+        .map_err(ApiError::internal)?;
     let core = media_core(&media, alt_text);
     let base = state.base.as_str().to_string();
     let view = MediaView::new(
