@@ -122,6 +122,8 @@ pub struct AppState {
     pub(crate) extents: Arc<iiif::Extents>,
     /// The pictures the Image API is decoding or cutting now.
     pub(crate) decodes: Arc<iiif::Decodes>,
+    /// The emptying of the trash that is at work now.
+    pub(crate) emptying: bulk::Emptying,
 }
 
 /// What the process supplies beyond the pool and the [`Config`]: the file
@@ -213,6 +215,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         import_caches: Arc::new(Caches::default()),
         extents,
         decodes,
+        emptying: bulk::Emptying::within(config.request_timeout),
     };
     let routes = Router::new()
         .route("/health", get(health))

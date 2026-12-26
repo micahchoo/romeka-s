@@ -23,7 +23,7 @@ use omeka_db::repos::{
     MediaRepo, Paging,
 };
 use omeka_db::rows::{ImportResourceRow, ImportRow, ItemRow, ItemSetRow, MediaRow};
-use omeka_media::store::{Access, FileStore, ListedFile, Store, StoreError};
+use omeka_media::store::{Access, FileStore, ListedFile, Spare, Store, StoreError};
 use omeka_server::{Config, DispatchError, JobDispatch, Services};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -231,6 +231,12 @@ impl Store for GatedStore {
     fn delete(&self, path: &str) -> Result<bool, StoreError> {
         self.inner.delete(path)
     }
+    fn delete_all(&self, paths: &[String]) -> Result<(), StoreError> {
+        self.inner.delete_all(paths)
+    }
+    fn move_all(&self, moves: &[(String, String)], spare: Spare) -> Result<(), StoreError> {
+        self.inner.move_all(moves, spare)
+    }
     fn exists(&self, path: &str) -> Result<bool, StoreError> {
         self.inner.exists(path)
     }
@@ -347,6 +353,14 @@ pub async fn site() -> Site {
 /// A site whose store is the one `store` makes; it is handed the local
 /// `files` folder, which an object store leaves empty.
 pub async fn site_with(store: impl FnOnce(&Path) -> Arc<dyn Store>) -> Site {
+    site_that_answers_within(Config::default().request_timeout, store).await
+}
+
+/// [`site_with`], whose requests may take `timeout`.
+pub async fn site_that_answers_within(
+    timeout: Duration,
+    store: impl FnOnce(&Path) -> Arc<dyn Store>,
+) -> Site {
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join("romeka.db");
     install(&InstallOptions {
@@ -370,6 +384,7 @@ pub async fn site_with(store: impl FnOnce(&Path) -> Arc<dyn Store>) -> Site {
     let config = Config {
         base_url: base.clone(),
         archive_roots: roots.clone(),
+        request_timeout: timeout,
         ..Config::default()
     };
     let store = Arc::new(GatedStore {

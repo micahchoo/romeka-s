@@ -20,6 +20,7 @@
 use std::fmt;
 use std::io::Read;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use rusty_s3::actions::{
@@ -30,7 +31,7 @@ use rusty_s3::{Bucket, Credentials, UrlStyle};
 use url::Url;
 
 use super::s3_http::{Http, Sent};
-use super::{Access, Download, ListedFile, Store, StoreError, checked_folder, checked_path};
+use super::{Access, Download, ListedFile, Spare, Store, StoreError, checked_folder, checked_path};
 
 /// The smallest part S3 accepts, except the last: 5 MiB. A stream shorter than
 /// one part goes up as one `PutObject`.
@@ -265,6 +266,46 @@ impl S3Store {
     }
 }
 
+/// How many requests one call has open at a time: a purge of the trash must not
+/// crowd out the pages that read the same bucket.
+const AT_ONCE: usize = 8;
+
+/// Do `work` on every entry, [`AT_ONCE`] at a time, since each waits for the
+/// network. After a refusal it starts no further entry, and answers the first
+/// refusal in the order of `entries`.
+fn at_once<T: Sync>(
+    entries: &[T],
+    work: impl Fn(&T) -> Result<(), StoreError> + Sync,
+) -> Result<(), StoreError> {
+    let next = AtomicUsize::new(0);
+    let refused = AtomicBool::new(false);
+    let lane = || {
+        let mut first = None;
+        while !refused.load(Ordering::Relaxed) {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(entry) = entries.get(at) else { break };
+            if let Err(error) = work(entry) {
+                refused.store(true, Ordering::Relaxed);
+                first = Some((at, error));
+            }
+        }
+        first
+    };
+    let first = std::thread::scope(|scope| {
+        let lanes: Vec<_> = (0..entries.len().min(AT_ONCE))
+            .map(|_| scope.spawn(lane))
+            .collect();
+        lanes
+            .into_iter()
+            .filter_map(|lane| {
+                lane.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .min_by_key(|(at, _)| *at)
+    });
+    first.map_or(Ok(()), |(_, error)| Err(error))
+}
+
 /// How deep a listing of a folder goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Depth {
@@ -384,10 +425,22 @@ impl Store for S3Store {
         Ok(true)
     }
 
-    /// `CopyObject` on the server, which keeps the object's type, then
-    /// `DeleteObject` of the source. One `CopyObject` copies at most 5 GiB, so
-    /// a larger object fails here and stays where it was.
-    fn rename(&self, from: &str, to: &str) -> Result<bool, StoreError> {
+    /// Each path keeps its `HeadObject`: a delete of a key that is not there
+    /// writes a delete marker in a bucket with versions.
+    fn delete_all(&self, paths: &[String]) -> Result<(), StoreError> {
+        at_once(paths, |path| self.delete(path).map(drop))
+    }
+
+    fn move_all(&self, moves: &[(String, String)], spare: Spare) -> Result<(), StoreError> {
+        at_once(moves, |(from, to)| {
+            super::settle_move(self, from, to, spare)
+        })
+    }
+
+    /// `CopyObject` on the server, which keeps the object's type. One copies at
+    /// most 5 GiB, so a larger object fails here, and its move leaves it where
+    /// it was.
+    fn copy(&self, from: &str, to: &str) -> Result<bool, StoreError> {
         let source = checked_path(from)?;
         let key = checked_path(to)?;
         if !self.exists(source)? {
@@ -410,7 +463,6 @@ impl Store for S3Store {
                 format!("CopyObject failed: {}", sent.error_code()),
             ));
         }
-        self.delete(source)?;
         Ok(true)
     }
 

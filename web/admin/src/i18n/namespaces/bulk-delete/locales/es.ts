@@ -36,6 +36,8 @@ export const es: BulkDeleteMessages = {
   'bulkDelete.empty.setsOne': 'Se eliminó para siempre 1 conjunto de elementos.',
   'bulkDelete.empty.setsMany': 'Se eliminaron para siempre {count} conjuntos de elementos.',
   'bulkDelete.empty.nothing': 'La papelera ya estaba vacía.',
+  'bulkDelete.empty.going':
+    'La papelera todavía se está vaciando. El proceso continúa solo, así que puede salir de esta página.',
   'bulkDelete.item.checking': 'Comprobando lo que se va con este elemento…',
   'bulkDelete.item.cannotCheck':
     'No se puede comprobar lo que se va con este elemento, así que ahora no puede pasar a la papelera.',

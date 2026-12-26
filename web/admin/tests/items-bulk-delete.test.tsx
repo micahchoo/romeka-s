@@ -44,7 +44,11 @@ interface Sent {
 }
 
 /** The list and option routes, and the bulk routes answering each run read with the next of `reads`. */
-const installServer = (reads: readonly unknown[], runs: readonly unknown[] = []): Sent[] => {
+const installServer = (
+  reads: readonly unknown[],
+  runs: readonly unknown[] = [],
+  emptied: Response = json(loadFixture('bulk/trash-purged.json')),
+): Sent[] => {
   const sent: Sent[] = [];
   let read = 0;
   const handle = (method: string, path: string): Response => {
@@ -59,7 +63,7 @@ const installServer = (reads: readonly unknown[], runs: readonly unknown[] = [])
       return method === 'POST' ? json(loadFixture('bulk/delete-preview.json'), 201) : json(runs);
     }
     if (path === '/api/romeka/bulk/trash/purge') {
-      return json(loadFixture('bulk/trash-purged.json'));
+      return emptied;
     }
     if (path === '/api/romeka/bulk/1/run' || path === '/api/romeka/bulk/1/undo') {
       return json({ jobId: 1 });
@@ -195,6 +199,21 @@ describe('items bulk delete', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Empty the trash' }));
     expect(await within(panel).findByText('The trash is empty. 1 item was deleted for good.')).toBeInTheDocument();
     expect(sent.some((entry) => entry.method === 'POST' && entry.path === '/api/romeka/bulk/trash/purge')).toBe(true);
+  });
+
+  it('says that the trash is still being emptied when that takes long', async () => {
+    setSession(person('global_admin'));
+    installServer([], [listed(done, 1)], json({ stillEmptying: true }, 202));
+    await openList();
+    fireEvent.click(screen.getByRole('button', { name: 'Recent bulk changes' }));
+    const panel = await screen.findByRole('region', { name: 'Recent bulk changes' });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Empty the trash…' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Empty the trash' }));
+    expect(
+      await within(panel).findByText(
+        'The trash is still being emptied. This goes on by itself, so you can leave this page.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows an editor no way to empty the trash', async () => {

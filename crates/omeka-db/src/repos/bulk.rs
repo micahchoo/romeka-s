@@ -273,6 +273,12 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
+    /// Whether the run still works in `phase` under this job.
+    pub async fn works(&self, id: BulkId, job: JobId, phase: BulkPhase) -> Result<bool, DbError> {
+        let row = self.get(id).await?;
+        Ok(row.is_some_and(|row| row.job_id == Some(job) && phase.live().contains(&row.status)))
+    }
+
     /// End the run as `ending` says. False when the run no longer works under this job.
     pub async fn finish(
         &self,

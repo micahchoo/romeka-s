@@ -39,6 +39,8 @@ export const mr: BulkDeleteMessages = {
   'bulkDelete.empty.setsOne': '1 आयटम सेट कायमचा हटवला.',
   'bulkDelete.empty.setsMany': '{count} आयटम सेट्स कायमचे हटवले.',
   'bulkDelete.empty.nothing': 'कचरा आधीच रिकामी होता.',
+  'bulkDelete.empty.going':
+    'कचरा अजूनही रिकामा केला जात आहे. हे आपोआप सुरू राहील, त्यामुळे तुम्ही हे पृष्ठ सोडू शकता.',
   'bulkDelete.item.checking': 'या बाबीसोबत काय येते ते तपासत आहे…',
   'bulkDelete.item.cannotCheck':
     'या बाबीसोबत काय येते ते तपासता येत नाही, त्यामुळे आता ती ट्रॅशमध्ये हलवता येत नाही.',
