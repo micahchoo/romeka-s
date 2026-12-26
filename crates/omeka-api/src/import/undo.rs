@@ -7,19 +7,21 @@
 //!
 //! 1. the changed resources, restored from their
 //!    before-images ([`ImportWrites::restore`]);
-//! 2. the created media, then items, then item sets, deleted through the
-//!    API's delete paths ([`remove`]), so a media's files leave the store;
+//! 2. the created media, then items, then item sets, deleted by
+//!    [`remove`], which also takes a media's files out of the store;
 //! 3. the created item types and fields, deleted when nothing uses them.
 //!
 //! A resource [`touched`] since the import wrote it is kept, and listed with
 //! what touched it, unless the job's `force` names it or says `all`. A media
-//! whose item is kept is kept too, and so is a set that holds a kept item. A
-//! resource already gone is skipped and
-//! listed. Each row leaves the ledger when its resource is dealt with: a
+//! whose item is kept is kept too, and so are the item of a kept media and a
+//! set that holds a kept item. A resource already gone is skipped and listed.
+//! People work on while an undo runs, so each write looks again in its own
+//! transaction: a resource that is not as it was when the undo judged it is
+//! judged again. Each row leaves the ledger when its resource is dealt with: a
 //! restore forgets its row and image in the restore's own transaction, so a
-//! rerun of an interrupted undo never sees the restore as a later change.
-//! What stays in the ledger is what the undo kept, so a second undo with
-//! `force` can finish it.
+//! rerun of an interrupted undo never sees the restore as a later change. What
+//! stays in the ledger is what the undo kept, so a second undo with `force` can
+//! finish it.
 //!
 //! After each resource the job proves it is alive, stores its report in the
 //! summary's `undo` member, and reads the stop request. The import ends
@@ -40,7 +42,7 @@ use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::{ImportId, JobId};
 use omeka_db::repos::{
-    BeforeImageRepo, ImportRepo, ImportResourceRepo, ImportWrites, JobRepo, Runs,
+    BeforeImageRepo, ImportRepo, ImportResourceRepo, ImportTouchRepo, ImportWrites, JobRepo, Runs,
 };
 use omeka_db::rows::{
     BeforeImage, HistorySource, HistoryStamp, ImportChange, ImportEnding, ImportKind,
@@ -319,13 +321,30 @@ where
 
     /// Deal with one row: keep, restore, delete or skip its resource.
     async fn one(&mut self, row: &ImportResourceRow) -> Result<Outcome, UndoError> {
+        loop {
+            if let Some(outcome) = self.once(row).await? {
+                return Ok(outcome);
+            }
+        }
+    }
+
+    /// `None` when something changed the resource after it was judged: it is as it was, and the
+    /// next turn judges it with the change.
+    async fn once(&mut self, row: &ImportResourceRow) -> Result<Option<Outcome>, UndoError> {
         let target = row.target;
+        // Before the judge reads, so that no change falls between the two.
+        let seen = match row.change {
+            ImportChange::Created => {
+                Some(ImportTouchRepo::<DB>::new(self.pool).seen(target).await?)
+            }
+            _ => None,
+        };
         let judged = match self.judge.judge(row).await? {
             Verdict::Gone => {
                 self.forget(target).await?;
-                return Ok(Outcome::Skipped);
+                return Ok(Some(Outcome::Skipped));
             }
-            Verdict::Keep(touches) => return Ok(Outcome::Kept(touches)),
+            Verdict::Keep(touches) => return Ok(Some(Outcome::Kept(touches))),
             Verdict::Act { forced, modified } => {
                 if forced {
                     self.report.forced.push(Named::of(target));
@@ -334,18 +353,26 @@ where
             }
         };
         match row.change {
-            ImportChange::Changed => self.restore(target, judged).await,
+            ImportChange::Changed => {
+                let outcome = self.restore(target, judged).await?;
+                if matches!(outcome, Outcome::Kept(_)) {
+                    self.judge.stays(target);
+                }
+                Ok(Some(outcome))
+            }
             ImportChange::Created => {
                 let removed = self
                     .removal
-                    .remove(target)
+                    .remove(target, seen.as_ref().filter(|_| judged.is_some()))
                     .await
                     .map_err(UndoError::State)?;
-                self.forget(target).await?;
-                Ok(match removed {
+                let outcome = match removed {
                     Removed::Removed => Outcome::Removed,
                     Removed::AlreadyGone => Outcome::Skipped,
-                })
+                    Removed::Changed => return Ok(None),
+                };
+                self.forget(target).await?;
+                Ok(Some(outcome))
             }
             ImportChange::Deleted => Err(UndoError::Deleted(target)),
         }

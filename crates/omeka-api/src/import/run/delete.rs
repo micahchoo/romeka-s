@@ -76,7 +76,7 @@ where
         if !gone.insert(target) {
             return Ok(());
         }
-        if let Err(reason) = self.env.removal.remove(target).await {
+        if let Err(reason) = self.env.removal.remove(target, None).await {
             gone.remove(&target);
             self.fail(
                 key,
