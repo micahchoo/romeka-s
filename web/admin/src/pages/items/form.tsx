@@ -8,6 +8,7 @@ import { ErrorNotice, FormErrors } from '../../app/errors';
 import { loadFormOptions, type FormOptions } from '../../app/options';
 import { useSave } from '../../app/save';
 import { useAsync } from '../../app/useAsync';
+import type { AsyncState } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
 import { createLocalField } from '../../app/local-fields';
 import { ValuesEditor } from '../../app/values-editor';
@@ -35,7 +36,10 @@ interface ItemOptions extends FormOptions {
   readonly sites: readonly Site[];
 }
 
-const loadItemOptions = async (): Promise<ItemOptions> => {
+/** The lists as the page holds them; `null` while no form is open. */
+export type ItemOptionsState = AsyncState<ItemOptions | null>;
+
+export const loadItemOptions = async (): Promise<ItemOptions> => {
   const [options, sites] = await Promise.all([loadFormOptions(), loadAssignableSites()]);
   return { ...options, sites };
 };
@@ -168,26 +172,25 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
 };
 
 const OptionsState = ({
-  load,
+  state,
   children,
 }: {
-  readonly load: () => Promise<ItemOptions>;
+  readonly state: ItemOptionsState;
   readonly children: (options: ItemOptions) => ReactElement;
 }): ReactElement => {
   const { t } = useTranslator(common, resources);
-  const state = useAsync(load, []);
-  if (state.status === 'loading') {
-    return <p role="status">{t('loading.form')}</p>;
-  }
   if (state.status === 'error') {
     return <ErrorNotice error={state.error} />;
+  }
+  if (state.status === 'loading' || state.data === null) {
+    return <p role="status">{t('loading.form')}</p>;
   }
   return children(state.data);
 };
 
 /** `Admin/ItemController::addAction`: a new item with the current admin rules. */
 export const ItemForm = (): ReactElement => (
-  <OptionsState load={loadItemOptions}>
+  <OptionsState state={useAsync(loadItemOptions, [])}>
     {(options) => (
       <ItemEditor
         item={null}
@@ -205,16 +208,18 @@ export const ItemForm = (): ReactElement => (
 /** The item page's values form, in place of the read list, with the item already loaded. */
 export const ItemEditForm = ({
   item,
+  options,
   onSaved,
   onCancel,
   saveNext,
 }: {
   readonly item: Item;
+  readonly options: ItemOptionsState;
   readonly onSaved: (item: Item) => void;
   readonly onCancel: () => void;
   readonly saveNext: string | null;
 }): ReactElement => (
-  <OptionsState load={loadItemOptions}>
-    {(options) => <ItemEditor item={item} options={options} onSaved={onSaved} onCancel={onCancel} saveNext={saveNext} />}
+  <OptionsState state={options}>
+    {(lists) => <ItemEditor item={item} options={lists} onSaved={onSaved} onCancel={onCancel} saveNext={saveNext} />}
   </OptionsState>
 );

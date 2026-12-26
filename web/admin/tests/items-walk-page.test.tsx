@@ -11,7 +11,7 @@ import { ItemsPage } from '../src/pages/items/page';
 import { ItemsList } from '../src/pages/items/list';
 import { classRoutes } from './class-routes';
 import { loadFixture } from './loadFixture';
-import { installFetch, jsonResponse, listResponse, requestsFor, route, urlsFor } from './stub';
+import { installFetch, jsonResponse, listResponse, requestsFor, requestUrl, route, urlsFor } from './stub';
 import type { Handler } from './stub';
 
 const recordOf = (value: unknown): Record<string, unknown> => {
@@ -197,5 +197,84 @@ describe('Save and next', () => {
 
     expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(screen.getByText('Edit this item')).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('the form lists of an item page', () => {
+  const EDIT = `${IN_SET}&at=3&edit=1`;
+  /** A list only the form reads. */
+  const formLists = (fetchMock: ReturnType<typeof installFetch>): number => urlsFor(fetchMock, '/api/properties').length;
+
+  /** `openItem`, with the record's answer held until `answer()`. */
+  const openHeld = (query: string) => {
+    const serve = itemPage([50, 60, 1]);
+    let answer = (): void => undefined;
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    window.history.replaceState(null, '', `/#/items/1?${query}`);
+    const fetchMock = installFetch(serve);
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.pathname === '/api/items/1') {
+        await held;
+      }
+      return serve(url, init);
+    });
+    render(<ItemsPage param="1" />);
+    return { fetchMock, answer };
+  };
+
+  it('are asked for beside the record when the address opens the form', async () => {
+    const { fetchMock, answer } = openHeld(EDIT);
+
+    await waitFor(() => {
+      expect(formLists(fetchMock)).toBe(1);
+    });
+    expect(screen.queryByRole('heading', { name: 'Item 1' })).not.toBeInTheDocument();
+    // The page and its form both need the classes: a second request for one address waits for the first.
+    expect(urlsFor(fetchMock, '/api/resource_classes')).toHaveLength(1);
+    expect(urlsFor(fetchMock, '/api/vocabularies')).toHaveLength(1);
+
+    answer();
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(formLists(fetchMock)).toBe(1);
+  });
+
+  it('are not asked for on a plain read, and are read again each time the form opens', async () => {
+    const fetchMock = openItem(`${IN_SET}&at=3`, [50, 60, 1]);
+    await screen.findByRole('navigation', { name: 'Place in the list' });
+    expect(formLists(fetchMock)).toBe(0);
+
+    fireEvent.click(screen.getByText('Edit this item'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(formLists(fetchMock)).toBe(1);
+
+    fireEvent.click(screen.getByText('Edit this item'));
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(formLists(fetchMock)).toBe(2);
+  });
+
+  it('that fail say so in place of the form, under the record', async () => {
+    window.history.replaceState(null, '', `/#/items/1?${EDIT}`);
+    const refused = jsonResponse({ errors: { error: 'Lists refused' } }, { status: 500 });
+    const serve = itemPage([50, 60, 1]);
+    installFetch((url, init) => (url.pathname === '/api/properties' ? refused : serve(url, init)));
+    render(<ItemsPage param="1" />);
+
+    expect(await screen.findByText(/Lists refused/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Item 1', level: 2 })).toBeInTheDocument();
+  });
+
+  it('that fail beside a record that is gone leave the record error alone', async () => {
+    window.history.replaceState(null, '', `/#/items/1?${EDIT}`);
+    installFetch((url) =>
+      jsonResponse({ errors: { error: url.pathname === '/api/items/1' ? 'Item gone' : 'Lists refused' } }, { status: 404 }),
+    );
+    render(<ItemsPage param="1" />);
+
+    expect(await screen.findByText(/Item gone/)).toBeInTheDocument();
+    expect(screen.queryByText(/Lists refused/)).not.toBeInTheDocument();
   });
 });

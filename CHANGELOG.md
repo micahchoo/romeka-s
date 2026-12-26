@@ -91,6 +91,8 @@ semantic versioning.
 - The admin shows each screen up to 0.3 seconds sooner on its first visit, and the first preview of a site's Theme page too.
 - The first opening of a panel, such as the delete question, an item's history or the bulk change panel, is also up to 0.3
   seconds sooner.
+- "Save and next", and an address that opens an item to edit, show the form sooner on a slow connection: they ask for its
+  lists together with the item, not after it. A plain read of an item asks for nothing new.
 - The bulk change panel says that a small change is over as soon as it is, and no longer about 2 seconds later. Stop shows sooner too.
 - For theme and block code in Rust: `View::Item`, `View::ItemSet` and `View::Media` carry a `ShownResource`, and a page
   block's `ResourceView` no longer has `media_embeds`, `site_pages`, `linked_resources`, `share` or `iiif_manifest`.
