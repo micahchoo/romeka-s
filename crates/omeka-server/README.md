@@ -18,7 +18,7 @@ environment, then the arguments `romeka serve` passes.
 | `base_url` | `ROMEKA_BASE_URL` | `http://localhost:8123` | Origin for every JSON-LD `@id` and generated link |
 | `log_level` | `ROMEKA_LOG` | `info` | One of `off`, `error`, `warn`, `info`, `debug`, `trace` |
 | `max_body_bytes` | `ROMEKA_MAX_BODY_BYTES` | `268435456` (256 MiB) | Largest accepted request body |
-| `request_timeout_secs` | `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | Seconds a request may run before the 408 |
+| `request_timeout_secs` | `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | Seconds a request may run before the 408; an upload that keeps arriving starts them again |
 | `smtp_host` | `ROMEKA_SMTP_HOST` | unset | SMTP relay host; unset means the log transport |
 | `smtp_port` | `ROMEKA_SMTP_PORT` | the TLS mode's port | SMTP relay port |
 | `smtp_user` | `ROMEKA_SMTP_USER` | unset | SMTP user name |

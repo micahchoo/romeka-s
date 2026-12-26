@@ -47,7 +47,7 @@ itself ([`../crates/omeka-server/src/config.rs`](../crates/omeka-server/src/conf
 | `ROMEKA_BASE_URL` | `http://localhost:8123` | unless `--base-url` overrides it |
 | `ROMEKA_LOG` | `info` | the tracing filter |
 | `ROMEKA_MAX_BODY_BYTES` | `268435456` | the request body cap, 256 MiB |
-| `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | per-request timeout |
+| `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | seconds a request may run; an upload that keeps arriving starts them again |
 | `ROMEKA_SMTP_HOST`, `ROMEKA_SMTP_PORT` | none | an SMTP relay. With no host, mail goes to the log |
 | `ROMEKA_SMTP_USER`, `ROMEKA_SMTP_PASSWORD`, `ROMEKA_SMTP_TLS` | none, none, `starttls` | relay credentials and transport security |
 | `ROMEKA_MAIL_FROM` | `no-reply@omeka.invalid` | the envelope sender |

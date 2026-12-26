@@ -35,7 +35,7 @@ except the first one.
 | `ROMEKA_TITLE`, `ROMEKA_TIME_ZONE`, `ROMEKA_LOCALE` | the entrypoint | written by an install; the install rewrites them every time it runs |
 | `ROMEKA_LOG` | the server | `off`, `error`, `warn`, `info`, `debug` or `trace` |
 | `ROMEKA_MAX_BODY_BYTES` | the server | the request body cap; Caddy sets no smaller one |
-| `ROMEKA_REQUEST_TIMEOUT_SECS` | the server | seconds before the server answers 408 |
+| `ROMEKA_REQUEST_TIMEOUT_SECS` | the server | seconds a request may run before the server answers 408; an upload that keeps arriving starts them again |
 | `ROMEKA_SMTP_HOST`, `ROMEKA_SMTP_PORT`, `ROMEKA_SMTP_USER`, `ROMEKA_SMTP_PASSWORD`, `ROMEKA_SMTP_TLS`, `ROMEKA_MAIL_FROM` | the server | mail; with no host the messages go to the log |
 | `ROMEKA_DB`, `ROMEKA_STORE` | the entrypoint and the server | the database file and the store root, which the volumes in `compose.yaml` are mounted at. The entrypoint passes the store as `serve --store`, and the server passes it on to every job process. `ROMEKA_STORE` is always a path, never the backend |
 | `ROMEKA_STORE_BACKEND` | the server and every job | `local` (the default) or `s3`. With `s3` the files go to the bucket below, and `ROMEKA_STORE` holds nothing |
