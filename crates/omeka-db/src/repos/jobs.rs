@@ -7,15 +7,19 @@
 //!
 //! The list filter mirrors `JobAdapter::buildQuery`: `class` and `status`, both exact.
 
+use std::collections::HashMap;
+
+use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::relations::push_ids;
 use super::{
     Paging, Statement, bind_id, bind_opt_id, fetch_rows, insert_id, json_text, push_paging,
 };
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{JobId, UserId};
-use crate::rows::{JobRow, NewJob};
+use crate::rows::{JobOutline, JobRow, NewJob};
 use crate::time;
 
 /// A list filter for `job`.
@@ -82,6 +86,33 @@ where
     /// The stored status, which the runner polls for a stop request.
     pub async fn status(&self, id: JobId) -> Result<Option<String>, DbError> {
         Ok(self.get(id).await?.and_then(|row| row.status))
+    }
+
+    /// Every job, oldest first, without what its run left in `args` and `log`.
+    pub async fn outlines(&self) -> Result<Vec<JobOutline>, DbError> {
+        let rows =
+            sqlx::query("SELECT id, owner_id, status, class, started, ended FROM job ORDER BY id")
+                .fetch_all(self.pool)
+                .await?;
+        rows.iter().map(JobOutline::from_db_row::<DB>).collect()
+    }
+
+    /// The `args` of each of `ids`. A job that does not exist has no entry.
+    pub async fn args_of(&self, ids: &[JobId]) -> Result<HashMap<JobId, Option<Value>>, DbError> {
+        // A caller may ask for every job, more ids than one statement may bind.
+        const IDS_PER_STATEMENT: usize = 1000;
+        let mut found = HashMap::with_capacity(ids.len());
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let mut statement = Statement::<DB>::new("SELECT id, args FROM job WHERE id IN (");
+            push_ids(&mut statement, chunk)?;
+            statement.push(")");
+            let (sql, arguments) = statement.into_parts();
+            let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+            for row in &rows {
+                found.insert(DB::id(row, "id")?, DB::opt_json(row, "args")?);
+            }
+        }
+        Ok(found)
     }
 
     pub async fn list(&self, filter: &JobFilter, paging: &Paging) -> Result<Vec<JobRow>, DbError> {

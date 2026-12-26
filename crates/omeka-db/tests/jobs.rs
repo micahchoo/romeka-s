@@ -4,7 +4,7 @@
 
 mod common;
 
-use omeka_db::ids::UserId;
+use omeka_db::ids::{JobId, UserId};
 use omeka_db::repos::{JobFilter, JobRepo, Paging, UserRepo};
 use omeka_db::rows::{NewJob, NewUser};
 use serde_json::json;
@@ -202,4 +202,24 @@ async fn a_deleted_job_is_gone() {
     assert_eq!(jobs.get(job.id).await.unwrap(), None);
     assert!(!jobs.delete(job.id).await.unwrap());
     assert_eq!(jobs.status(job.id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn args_are_read_for_the_jobs_named() {
+    let pool = common::memory().await;
+    let jobs = JobRepo::new(&pool);
+    let bare = jobs.create(&batch_delete(None, "completed")).await.unwrap();
+    let mut new = batch_delete(None, "completed");
+    new.args = Some(json!({"n": 1}));
+    let named = jobs.create(&new).await.unwrap();
+    let gone = JobId(5000);
+
+    // More ids than one statement takes.
+    let ids: Vec<JobId> = (1..=5000).map(JobId).collect();
+    let found = jobs.args_of(&ids).await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[&named.id], new.args);
+    assert_eq!(found.get(&bare.id), Some(&bare.args));
+    assert_eq!(found.get(&gone), None, "no such job");
+    assert!(jobs.args_of(&[]).await.unwrap().is_empty());
 }
