@@ -271,7 +271,7 @@ fn install(staging: &Path, options: &RestoreOptions) -> Result<(), CliError> {
     if options.force {
         remove_extra_files(&options.store, &staging.join(STAGED_STORE))?;
     }
-    copy_tree(&staging.join(STAGED_STORE), &options.store)?;
+    move_tree(&staging.join(STAGED_STORE), &options.store)?;
     Ok(())
 }
 
@@ -313,13 +313,17 @@ fn remove_extra_files(target: &Path, source: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-fn copy_tree(source: &Path, target: &Path) -> Result<(), CliError> {
+fn move_tree(source: &Path, target: &Path) -> Result<(), CliError> {
     for StoreFileRef { relative, path } in collect_store_files(source)? {
         let destination = target.join(&relative);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::copy(&path, &destination)?;
+        // The staging directory stands beside the store, so the checked file moves into place whole
+        // and takes no more space. A store that is a mount of its own refuses the move: copy there.
+        if std::fs::rename(&path, &destination).is_err() {
+            std::fs::copy(&path, &destination)?;
+        }
     }
     Ok(())
 }

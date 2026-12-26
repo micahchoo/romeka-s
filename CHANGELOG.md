@@ -88,6 +88,9 @@ semantic versioning.
   Resource, with "Record number" for the linked record's id.
 - A record with no title is "[Untitled] #12" wherever a number tells it apart; the bulk preview, bulk
   delete and History each worded it differently.
+- `romeka restore` moves the checked files into the store. Before, it copied them, so a restore into an empty place needed
+  room for the files twice. Where the store is on another file system it still copies. An interrupted restore leaves no
+  partly written file when files can be moved, and a write-protected old file no longer stops it half way.
 - `romeka backup` can run while people add and delete records. `romeka restore` warns about a file the archive lacks and
   exits 0, and exits 3 when it refused the archive and changed nothing.
 - The history of an item states the note of a value after it.

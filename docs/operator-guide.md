@@ -455,7 +455,9 @@ thumbnail the media rows name is in the archive, and refuses the run by name whe
 one, so an archive never holds a media row without its file. It can hold the files of a record that
 was deleted during the run; ten minutes after a restore `romeka media sweep` finds them. `restore`
 refuses an occupied target unless `--force`, verifies every checksum against the manifest, removes a stale `-wal` and `-shm`, and reports the counts it
-measured after writing ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
+measured after writing. It unpacks the archive beside the store and moves the files in, so it needs
+free space for the files of the archive once; where the store is a mount of its own it copies them,
+and the disk beside it needs that space too ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
 
 `crates/omeka-cli/scripts/verify-backup.sh` proves the cycle end to end with the built binary and the
 system `tar`, including that a second restore without `--force` is refused.
