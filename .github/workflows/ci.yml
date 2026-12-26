@@ -18,17 +18,18 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug info makes target/ 88 GB, more than the runner's disk; without
+  # it and without symbols it is 13 GB. A panic still names its file and line.
+  # Here and not in one job: the Rust cache that `rust` writes and `e2e` reads
+  # is keyed on these.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: symbols
 
 jobs:
   rust:
     name: rust (fmt, clippy, tests)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      # Full debug info makes target/ 88 GB, more than the runner's disk; without
-      # it and without symbols it is 13 GB. A panic still names its file and line.
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_DEV_STRIP: symbols
     steps:
       - uses: actions/checkout@v4
 
@@ -48,8 +49,13 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # Caches the cargo home and the target directory, keyed on the lockfile.
+      # Caches the cargo home and the compiled dependencies, keyed on the lockfile and the
+      # manifests of the crates. It does not read the root Cargo.toml: after a change to a
+      # profile there, raise the number, or every run compiles the dependencies again and
+      # none saves them. `e2e` names the same key.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-1
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
@@ -103,6 +109,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             ffmpeg poppler-utils libvips-tools libreoffice-writer-nogui
+      # The toolchain and the cache of the `rust` job: the same dependencies, compiled the
+      # same way. Only that job saves them, so they are held once.
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-1
+          save-if: false
       # Builds the SPA, installs a temporary database, starts the server and
       # drives the admin and the public site in a browser.
       - run: npm run e2e
@@ -128,5 +141,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: docker build
-        run: docker build -f packaging/Dockerfile -t romeka-s:ci .
+      - uses: docker/setup-buildx-action@v3
+      # Reads the layers that image.yml keeps on main, so ffmpeg is not compiled for each
+      # pull request. It writes none, and with no cache it builds all of them.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/Dockerfile
+          target: runtime
+          push: false
+          cache-from: type=gha,scope=runtime
