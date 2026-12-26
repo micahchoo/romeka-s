@@ -49,8 +49,9 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-threa
 
 # The server sends its job processes TERM, then KILL, on shutdown
 # (`jobs/dispatcher.rs`, `ProcessDispatch::shutdown`) without unsafe code.
+# A restore flushes a file system with one call (`flush.rs`).
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 # `tests/import_staging.rs` writes the ZIPs it uploads.

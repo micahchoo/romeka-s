@@ -35,6 +35,7 @@ use crate::archive::{
 };
 use crate::commands::install::VERSION;
 use crate::error::CliError;
+use crate::flush::flush_name;
 use crate::tar::{TarError, TarWriter};
 
 /// The database copy's name inside the staging directory.
@@ -100,6 +101,7 @@ pub async fn run(options: &BackupOptions) -> Result<BackupReport, CliError> {
     let staging = Staging::new_beside(&options.out, "romeka-backup")?;
     let report = build(database, options, &staging).await?;
     std::fs::rename(staging.path(ARCHIVE_NAME), &options.out)?;
+    flush_name(&options.out);
     staging.retire();
     Ok(report)
 }

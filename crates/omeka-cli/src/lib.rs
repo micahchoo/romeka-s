@@ -14,6 +14,7 @@
 pub mod archive;
 pub mod commands;
 pub mod error;
+mod flush;
 pub mod jobs;
 mod system_api;
 pub mod tar;

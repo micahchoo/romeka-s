@@ -19,11 +19,22 @@ fi
 # The archive is read into the database volume over stdin. A bind mount of the
 # host directory would need that directory and the file in it to be readable by
 # the container's user, which an operator's own backup directory often is not.
-# The name is hidden and removed again below, and a rerun overwrites it.
+# The name is hidden, and the copy is removed again whatever ends this script: the
+# service writes to the same volume, and a full disk stops it.
 staged='$(dirname "$ROMEKA_DB")/.restore-archive.tar'
+remove_staged() {
+    docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
+        -c "rm -f $staged" \
+        || echo "restore: could not remove .restore-archive.tar from the database volume" >&2
+}
+trap remove_staged EXIT
+
 echo "restore: reading $archive into the container"
-docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
-    -c "cat > $staged" < "$archive"
+if ! docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
+    -c "cat > $staged" < "$archive"; then
+    echo "restore: $archive could not be read into the container and nothing was changed" >&2
+    exit 1
+fi
 
 echo "restore: stopping the service"
 docker compose stop romeka
@@ -35,9 +46,8 @@ docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
     -c "exec romeka restore --database \"\$ROMEKA_DB\" --store \"\$ROMEKA_STORE\" --in $staged --force" \
     || status=$?
 
-docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
-    -c "rm -f $staged" \
-    || echo "restore: could not remove .restore-archive.tar from the database volume" >&2
+remove_staged
+trap - EXIT
 
 # Exit 3 is an archive that was refused before anything changed, so the old state can serve.
 if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then

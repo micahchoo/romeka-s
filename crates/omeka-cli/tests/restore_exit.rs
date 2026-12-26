@@ -52,6 +52,17 @@ fn a_refused_archive_exits_3_and_a_restore_that_stops_part_way_exits_1() {
         at,
     );
     assert_eq!(stopped.status.code(), Some(1), "{stopped:?}");
+    assert_eq!(hidden(&at.join("other")), Vec::<String>::new());
+}
+
+/// The names of the working files and folders that a restore left in `folder`.
+fn hidden(folder: &Path) -> Vec<String> {
+    std::fs::read_dir(folder)
+        .expect("folder")
+        .map(|entry| entry.expect("entry").file_name().into_string())
+        .map(|name| name.expect("name"))
+        .filter(|name| name.starts_with('.'))
+        .collect()
 }
 
 /// A site with one stored picture, and its backup in `good.tar`.
@@ -139,4 +150,47 @@ fn a_write_protected_old_file_does_not_stop_a_restore() {
 
     assert!(restored.status.success(), "{restored:?}");
     assert_eq!(std::fs::read(&stored).expect("stored"), b"original bytes");
+}
+
+/// The copy of the database beside the old one is the last step before anything is replaced.
+#[cfg(unix)]
+#[test]
+fn a_database_folder_that_takes_no_copy_exits_3() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let at = dir.path();
+    backed_up_site(at);
+    let folder = at.join("db");
+    std::fs::create_dir(&folder).expect("folder");
+    std::fs::rename(at.join("romeka.db"), folder.join("romeka.db")).expect("move");
+    let mode = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    mode(0o555);
+    let mut args = RESTORE;
+    args[2] = "db/romeka.db";
+
+    let refused = romeka(&args, at);
+
+    mode(0o755);
+    assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+    assert_eq!(hidden(at), Vec::<String>::new());
+}
+
+/// The folder can belong to a restore that still runs, so it is named and not removed.
+#[test]
+fn a_restore_names_the_folder_that_a_killed_one_left() {
+    let dir = tempfile::tempdir().expect("dir");
+    let at = dir.path();
+    backed_up_site(at);
+    let left = ".romeka-restore-1-0-1700000000000000000";
+    std::fs::create_dir(at.join(left)).expect("left");
+
+    let restored = romeka(&RESTORE, at);
+
+    assert!(restored.status.success(), "{restored:?}");
+    let said = String::from_utf8(restored.stderr).expect("text");
+    assert_eq!(said.matches(".romeka-restore-").count(), 1, "{said}");
+    assert!(said.contains(left), "{said}");
+    assert_eq!(hidden(at), [left]);
 }
