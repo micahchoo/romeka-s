@@ -6,7 +6,7 @@
 //! row leaves no list, value or template row half changed. Each statement re-checks the type it
 //! expects, so a value another writer changed after the read is left as that writer left it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Transaction, Type};
@@ -20,7 +20,7 @@ use super::run_again::Runs;
 use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text, new_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{CustomVocabId, ItemId, PropertyId, ResourceId, TemplateId};
+use crate::ids::{CustomVocabId, ItemId, ItemSetId, PropertyId, ResourceId, TemplateId};
 use crate::rows::{
     HistoryStamp, ImportResource, MergeWrite, PromoteList, PromoteWrite, PublicationTarget,
     TextValueRow, ValueRow, resource_type,
@@ -99,7 +99,9 @@ where
         write: &PromoteWrite,
         stamp: &HistoryStamp,
     ) -> Result<CustomVocabId, DbError> {
-        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        // By id, so two writes take their row locks in one order.
+        let records: BTreeSet<_> = write.resources.iter().copied().collect();
+        let mut tx = self.begin_locked(records.iter()).await?;
         let before = images_before::<DB>(&mut tx, &write.resources).await?;
         let list = match &write.list {
             PromoteList::Create(new) => {
@@ -161,7 +163,7 @@ where
         for item in self.items_of_media(&write.resources).await? {
             indexed.insert(item.as_resource(), ImportResource::Item(item));
         }
-        let mut tx = self.begin_locked(&indexed).await?;
+        let mut tx = self.begin_locked(indexed.keys()).await?;
         let resources: Vec<_> = write.resources.iter().map(|target| target.id()).collect();
         let changing: Vec<_> = write.rewrite.iter().chain(&write.delete).copied().collect();
         let mut touched: HashMap<ResourceId, Vec<ValueRow>> = HashMap::new();
@@ -224,17 +226,17 @@ where
         Ok(())
     }
 
-    /// Begin the merge's transaction with every record of `indexed` locked. A save that links two
-    /// of them can hold one and wait for another; the engine then ends one of the two writes, and
-    /// a merge that holds only locks begins again.
+    /// Begin a transaction with every one of `records` locked. A save that links two of them can
+    /// hold one and wait for another; the engine then ends one of the two writes, and a rewrite
+    /// that holds only locks begins again.
     async fn begin_locked(
         &self,
-        indexed: &BTreeMap<ResourceId, ImportResource>,
+        records: impl Iterator<Item = &ResourceId> + Clone,
     ) -> Result<Transaction<'a, DB>, DbError> {
         let mut runs = Runs::default();
         loop {
             let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-            match lock_resources::<DB>(&mut tx, indexed.keys()).await {
+            match lock_resources::<DB>(&mut tx, records.clone()).await {
                 Ok(()) => return Ok(tx),
                 Err(error) => {
                     // The locks it holds go before the wait.
@@ -285,6 +287,39 @@ where
             .fetch_optional(&mut *conn)
             .await?;
     }
+    Ok(())
+}
+
+/// Whether one of `touched` is not in `locked`, which then takes them all for the next run. Never on
+/// SQLite, which holds its one lock.
+pub(super) fn misses_a_lock<DB: Backend>(
+    locked: &mut BTreeSet<ResourceId>,
+    touched: &[ResourceId],
+) -> bool {
+    let known = locked.len();
+    locked.extend(touched);
+    !DB::for_update().is_empty() && locked.len() > known
+}
+
+/// Lock an item set's own row, which an item that joins the set waits for. Without it a member could
+/// join between the read of the members and the delete of the set, and leave with no history entry.
+pub(super) async fn lock_item_set<DB: Backend>(
+    conn: &mut DB::Connection,
+    set: ItemSetId,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    if DB::for_update().is_empty() {
+        return Ok(());
+    }
+    let sql = format!("SELECT id FROM item_set WHERE id = ?{}", DB::for_update());
+    sqlx::query(&sql)
+        .bind(bind_id(set))
+        .fetch_optional(&mut *conn)
+        .await?;
     Ok(())
 }
 

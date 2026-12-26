@@ -105,6 +105,9 @@ semantic versioning.
 
 - A disk that is full while `romeka restore` copies the database is now a refusal: exit code 3, nothing changed and nothing
   left. `deploy/restore.sh` removes its copy of the archive from the database volume also when it stops early.
+- On MySQL and MariaDB, turning words into a list and deleting an item set no longer fail because of a save at the same
+  moment, and the item history shows that save. On MySQL the undo of a deleted set also brings back an item that joined
+  the set at that moment.
 - A bulk run whose work was closed no longer moves records, and a run says that it is alive while it moves files, so a
   slow store no longer ends it early.
 - "Put this value back" and Undo restore a value with its type and notes. The undo of a bulk change or an import leaves
