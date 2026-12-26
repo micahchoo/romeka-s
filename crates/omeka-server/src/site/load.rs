@@ -251,6 +251,20 @@ pub(crate) struct Loader<'a> {
     /// The property rows of each template this render has read: the cards of a list mostly share
     /// one template.
     templates: Mutex<HashMap<u64, Arc<[TemplatePropertyRow]>>>,
+    /// The label of each class this render has read.
+    classes: Mutex<HashMap<u64, Option<String>>>,
+    /// The public values [`Self::learn_values`] read, by resource.
+    values: Mutex<HashMap<u64, Arc<[ValueRow]>>>,
+    /// The records [`Self::learn_links`] read, `None` for one that is gone or hidden.
+    links: Mutex<HashMap<u64, Option<(ResourceKind, ResourceRef)>>>,
+}
+
+/// What the cards of a list show of their items' files.
+#[derive(Default)]
+struct ListFiles {
+    /// The files the caller can see. An item without one is absent.
+    counts: HashMap<db::ItemId, usize>,
+    primary: HashMap<db::ItemId, MediaRow>,
 }
 
 /// The titles a visitor is shown, learned a batch at a time and kept for the render.
@@ -267,6 +281,11 @@ struct PublicTitles {
     /// The title shown where the stored one came from a private value, `None` when no public
     /// title value is left.
     replaced: HashMap<u64, Option<String>>,
+}
+
+/// What a render has read so far.
+fn kept<T>(rows: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    rows.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The ids of the loaded rows that are items.
@@ -383,11 +402,10 @@ impl<'a> Loader<'a> {
             extents,
             titles: Mutex::default(),
             templates: Mutex::default(),
+            classes: Mutex::default(),
+            values: Mutex::default(),
+            links: Mutex::default(),
         }
-    }
-
-    fn learned_titles(&self) -> std::sync::MutexGuard<'_, PublicTitles> {
-        self.titles.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Learn, in one query, the public title of each resource this render has not asked about.
@@ -396,7 +414,7 @@ impl<'a> Loader<'a> {
         ids: impl IntoIterator<Item = db::ResourceId>,
     ) -> Result<(), DbError> {
         let ids: Vec<db::ResourceId> = {
-            let learned = self.learned_titles();
+            let learned = kept(&self.titles);
             let mut fresh = HashSet::new();
             ids.into_iter()
                 .filter(|id| !learned.asked.contains(&id.0) && fresh.insert(id.0))
@@ -406,7 +424,7 @@ impl<'a> Loader<'a> {
             return Ok(());
         }
         let replaced = replaced_titles(self.pool, &ids).await?;
-        let mut learned = self.learned_titles();
+        let mut learned = kept(&self.titles);
         learned.asked.extend(ids.iter().map(|id| id.0));
         learned.replaced.extend(replaced);
         Ok(())
@@ -419,7 +437,7 @@ impl<'a> Loader<'a> {
     ) -> Result<(), DbError> {
         let mut rows: Vec<&mut ResourceRow> = rows.into_iter().collect();
         self.learn_titles(rows.iter().map(|row| row.id)).await?;
-        let learned = self.learned_titles();
+        let learned = kept(&self.titles);
         for row in &mut rows {
             apply_title(&learned.replaced, row);
         }
@@ -441,23 +459,101 @@ impl<'a> Loader<'a> {
         let item_sets = with_db!(self.pool, |db| RelationRepo::new(db)
             .item_sets_of_items(items)
             .await)?;
-        let values = with_db!(self.pool, |db| RelationRepo::new(db)
-            .values_of(ids, MediaVisibility::Actor(None))
-            .await)?;
+        let linked = self.learn_values(ids).await?;
         self.learn_titles(
             ids.iter()
                 .copied()
                 .chain(media.iter().map(|media| media.resource.id))
                 .chain(item_sets.iter().map(|(_, set)| set.as_resource()))
-                .chain(values.iter().filter_map(|value| value.value_resource_id)),
+                .chain(linked.iter().copied()),
         )
-        .await
+        .await?;
+        self.learn_links(linked).await
     }
 
-    /// [`Self::learn_list_titles`] for loaded rows.
-    async fn learn_page_titles(&self, rows: &[LoadedRow]) -> Result<(), DbError> {
+    /// Read what the cards of a list print, in a number of queries that does not grow with the
+    /// list: the titles, the values, the records these link to, and the files of the items. The
+    /// database counts the files, because an album can hold thousands and a card shows one.
+    async fn read_list(&self, rows: &[LoadedRow]) -> Result<ListFiles, DbError> {
         let ids: Vec<db::ResourceId> = rows.iter().map(|row| row.resource().id).collect();
-        self.learn_list_titles(&ids, &item_ids(rows)).await
+        let linked = self.learn_values(&ids).await?;
+        self.learn_titles(ids.into_iter().chain(linked.iter().copied()))
+            .await?;
+        self.learn_links(linked).await?;
+        let items: Vec<&ItemRow> = rows
+            .iter()
+            .filter_map(|row| match row {
+                LoadedRow::Item(row) => Some(row),
+                _ => None,
+            })
+            .collect();
+        let counts = with_db!(self.pool, |db| RelationRepo::new(db)
+            .media_counts_of_items(&item_ids(rows), self.visibility())
+            .await)?;
+        Ok(ListFiles {
+            counts: counts.into_iter().collect(),
+            primary: self.primary_media_of(&items).await?,
+        })
+    }
+
+    /// Read the public values of each resource, and answer the records they name.
+    async fn learn_values(
+        &self,
+        ids: &[db::ResourceId],
+    ) -> Result<HashSet<db::ResourceId>, DbError> {
+        let rows = with_db!(self.pool, |db| RelationRepo::new(db)
+            .values_of(ids, MediaVisibility::Actor(None))
+            .await)?;
+        let linked = rows
+            .iter()
+            .filter_map(|row| row.value_resource_id)
+            .collect();
+        let mut of: HashMap<u64, Vec<ValueRow>> = ids.iter().map(|id| (id.0, Vec::new())).collect();
+        for row in rows {
+            of.entry(row.resource_id.0).or_default().push(row);
+        }
+        kept(&self.values).extend(of.into_iter().map(|(id, rows)| (id, rows.into())));
+        Ok(linked)
+    }
+
+    /// The public values of one resource, by value id.
+    async fn public_values(&self, id: db::ResourceId) -> Result<Arc<[ValueRow]>, DbError> {
+        if let Some(read) = kept(&self.values).get(&id.0) {
+            return Ok(Arc::clone(read));
+        }
+        self.learn_values(&[id]).await?;
+        Ok(kept(&self.values).get(&id.0).cloned().unwrap_or_default())
+    }
+
+    /// Read together the records this render has not asked about, for [`Self::link`].
+    async fn learn_links(
+        &self,
+        ids: impl IntoIterator<Item = db::ResourceId>,
+    ) -> Result<(), DbError> {
+        let fresh: HashSet<db::ResourceId> = {
+            let read = kept(&self.links);
+            ids.into_iter()
+                .filter(|id| !read.contains_key(&id.0))
+                .collect()
+        };
+        let ids: Vec<db::ResourceId> = fresh.into_iter().collect();
+        let mut found = self.value_resource_refs(&ids).await?;
+        kept(&self.links).extend(ids.iter().map(|id| {
+            let record = found.remove(&id.0);
+            (id.0, record.map(|record| (record.kind, record.link)))
+        }));
+        Ok(())
+    }
+
+    /// A record a value points at, as its pretty link needs it. `None` when the row is gone or the
+    /// caller cannot see it. A record no batch has read is read here, so `None` never means "not
+    /// asked".
+    async fn link(
+        &self,
+        id: db::ResourceId,
+    ) -> Result<Option<(ResourceKind, ResourceRef)>, DbError> {
+        self.learn_links([id]).await?;
+        Ok(kept(&self.links).get(&id.0).cloned().flatten())
     }
 
     /// The caller's visibility facts for this site render.
@@ -660,9 +756,9 @@ impl<'a> Loader<'a> {
 
     /// A resource view for its loaded row, as a list shows it: an item is its
     /// card ([`Self::item_card`]), not its page.
-    async fn view_of(&self, row: &LoadedRow) -> Result<ResourceView, DbError> {
+    async fn view_of(&self, row: &LoadedRow, files: &ListFiles) -> Result<ResourceView, DbError> {
         match row {
-            LoadedRow::Item(row) => self.item_card(row).await,
+            LoadedRow::Item(row) => self.item_card(row, files).await,
             LoadedRow::ItemSet(row) => self.item_set_resource_view(row).await,
             LoadedRow::Media(row) => Ok(self.media_resource_view(row, None, None).await?.resource),
         }
@@ -672,8 +768,12 @@ impl<'a> Loader<'a> {
     /// site's `browse_heading_property_term` as the heading and of
     /// `browse_body_property_term` as the body, falling back to the display
     /// title and description when the resource has no such value.
-    async fn browse_resource(&self, row: &LoadedRow) -> Result<ResourceView, DbError> {
-        let mut view = self.view_of(row).await?;
+    async fn browse_resource(
+        &self,
+        row: &LoadedRow,
+        files: &ListFiles,
+    ) -> Result<ResourceView, DbError> {
+        let mut view = self.view_of(row, files).await?;
         if let Some(term) = self.settings.browse_heading_property_term()
             && let Some(value) = self.value_for_term(row.resource(), term).await?
         {
@@ -695,13 +795,7 @@ impl<'a> Loader<'a> {
     ) -> Result<Option<String>, DbError> {
         let locale = self.settings.locale().tag();
         let filter_locale = self.settings.filter_locale_values();
-        for value in with_db!(self.pool, |db| ValueRepo::new(db)
-            .list_for_resource(row.id)
-            .await)?
-        {
-            if !value.is_public {
-                continue;
-            }
+        for value in self.public_values(row.id).await?.iter() {
             if filter_locale && !in_locale(value.lang.as_deref(), locale) {
                 continue;
             }
@@ -709,7 +803,7 @@ impl<'a> Loader<'a> {
                 continue;
             };
             if info.term == term
-                && let Some(text) = self.value_text(&value).await?
+                && let Some(text) = self.value_text(value).await?
             {
                 return Ok(Some(text));
             }
@@ -722,22 +816,11 @@ impl<'a> Loader<'a> {
     /// prints no embed, note, page or link of an item, so none is read here. The
     /// item sets are left out too; [`Self::search`] adds them, because a browse
     /// preview's card can name one.
-    async fn item_card(&self, row: &ItemRow) -> Result<ResourceView, DbError> {
+    async fn item_card(&self, row: &ItemRow, files: &ListFiles) -> Result<ResourceView, DbError> {
         let mut view = self.base_view(ResourceKind::Item, &row.resource).await?;
-        let media = self.media_of(row.id()).await?;
-        view.file_count = media.iter().filter(|media| self.sees_media(media)).count();
-        let primary = match row.primary_media_id {
-            // The stored primary media can belong to another item.
-            Some(id) if media.iter().all(|media| media.id() != id) => {
-                self.primary_media(row).await?
-            }
-            Some(id) => media
-                .into_iter()
-                .find(|media| media.id() == id && self.sees_media(media)),
-            None => media.into_iter().find(|media| self.sees_media(media)),
-        };
-        if let Some(media) = primary {
-            self.show_primary(&mut view, &media, row.resource.is_public)
+        view.file_count = files.counts.get(&row.id()).copied().unwrap_or_default();
+        if let Some(media) = files.primary.get(&row.id()) {
+            self.show_primary(&mut view, media, row.resource.is_public)
                 .await?;
         }
         Ok(view)
@@ -1407,7 +1490,7 @@ impl<'a> Loader<'a> {
         let (rows, total) = self
             .page(kind, &query.query, query.sort.as_ref(), 0, query.limit)
             .await?;
-        self.learn_page_titles(&rows).await?;
+        let files = self.read_list(&rows).await?;
         let items = item_ids(&rows);
         let mut item_sets = if items.is_empty() {
             HashMap::new()
@@ -1416,7 +1499,7 @@ impl<'a> Loader<'a> {
         };
         let mut resources = Vec::with_capacity(rows.len());
         for row in &rows {
-            let mut view = self.view_of(row).await?;
+            let mut view = self.view_of(row, &files).await?;
             if let LoadedRow::Item(row) = row {
                 view.item_sets = item_sets.remove(&row.id()).unwrap_or_default();
             }
@@ -1620,10 +1703,10 @@ impl<'a> Loader<'a> {
         let (rows, total) = self
             .selected_page(kind, query, scope, skip, per_page)
             .await?;
-        self.learn_page_titles(&rows).await?;
+        let files = self.read_list(&rows).await?;
         let mut resources = Vec::with_capacity(rows.len());
         for row in &rows {
-            resources.push(self.browse_resource(row).await?);
+            resources.push(self.browse_resource(row, &files).await?);
         }
         Ok(BrowseView {
             kind,
@@ -1752,26 +1835,27 @@ impl<'a> Loader<'a> {
         scope: BrowseScope,
     ) -> Result<(Vec<SearchHit>, usize), SiteError> {
         let (rows, total) = self.selected_page(kind, query, scope, skip, limit).await?;
-        if kind == ResourceKind::Item {
+        let files = if kind == ResourceKind::Item {
             // An item hit prints its own title only.
             self.learn_titles(rows.iter().map(|row| row.resource().id))
                 .await?;
+            ListFiles::default()
         } else {
-            self.learn_page_titles(&rows).await?;
-        }
+            self.read_list(&rows).await?
+        };
         let mut hits = Vec::with_capacity(rows.len());
         for row in &rows {
-            hits.push(self.hit_of(row).await?);
+            hits.push(self.hit_of(row, &files).await?);
         }
         Ok((hits, total))
     }
 
     /// One row as a search result: its title, its link and its thumbnail.
-    async fn hit_of(&self, row: &LoadedRow) -> Result<SearchHit, DbError> {
+    async fn hit_of(&self, row: &LoadedRow, files: &ListFiles) -> Result<SearchHit, DbError> {
         if let LoadedRow::Item(row) = row {
             return self.item_hit(row).await;
         }
-        let view = self.view_of(row).await?;
+        let view = self.view_of(row, files).await?;
         Ok(SearchHit {
             title: view.title,
             url: view.url,
@@ -1903,15 +1987,13 @@ impl<'a> Loader<'a> {
         &self,
         row: &ResourceRow,
     ) -> Result<(Vec<ValueRef>, Option<String>), DbError> {
-        let all = with_db!(self.pool, |db| ValueRepo::new(db)
-            .list_for_resource(row.id)
-            .await)?;
+        let all = self.public_values(row.id).await?;
         let locale = self.settings.locale().tag();
         let filter_locale = self.settings.filter_locale_values();
         let exclude = self.settings.exclude_resources_not_in_site();
         let mut public: Vec<&ValueRow> = Vec::new();
-        for value in &all {
-            if !value.is_public || self.catalog.property(value.property_id).is_none() {
+        for value in all.iter() {
+            if self.catalog.property(value.property_id).is_none() {
                 continue;
             }
             // `resource-values.phtml` keeps a value whose language is empty or
@@ -1926,7 +2008,7 @@ impl<'a> Loader<'a> {
             }
             public.push(value);
         }
-        self.learn_titles(public.iter().filter_map(|value| value.value_resource_id))
+        self.learn_links(public.iter().filter_map(|value| value.value_resource_id))
             .await?;
         let template = self.template_properties(row.resource_template_id).await?;
         let order: Option<Vec<u64>> = template
@@ -1979,7 +2061,7 @@ impl<'a> Loader<'a> {
                 }
                 // `DataType\Resource\AbstractResource::render`: `linkPretty('square')`.
                 name if name.starts_with("resource") => match value.value_resource_id {
-                    Some(id) => match self.value_resource_ref(id).await? {
+                    Some(id) => match self.link(id).await? {
                         Some((kind, reference)) => {
                             let text = reference.title.clone();
                             let html = link_pretty(&reference);
@@ -2025,7 +2107,7 @@ impl<'a> Loader<'a> {
             value.value_resource_id.is_some(),
         );
         let (text, html) = match (shape, value.value_resource_id) {
-            (ValueShape::Resource, Some(id)) => match self.value_resource_ref(id).await? {
+            (ValueShape::Resource, Some(id)) => match self.link(id).await? {
                 Some((_, reference)) => (reference.title.clone(), link_pretty(&reference)),
                 None => (String::new(), String::new()),
             },
@@ -2058,7 +2140,7 @@ impl<'a> Loader<'a> {
         let Some(template_id) = template_id else {
             return Ok(None);
         };
-        if let Some(read) = self.read_templates().get(&template_id.0) {
+        if let Some(read) = kept(&self.templates).get(&template_id.0) {
             return Ok(Some(Arc::clone(read)));
         }
         let properties: Arc<[TemplatePropertyRow]> =
@@ -2066,17 +2148,8 @@ impl<'a> Loader<'a> {
                 .list_properties(template_id)
                 .await)?
             .into();
-        self.read_templates()
-            .insert(template_id.0, Arc::clone(&properties));
+        kept(&self.templates).insert(template_id.0, Arc::clone(&properties));
         Ok(Some(properties))
-    }
-
-    fn read_templates(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<u64, Arc<[TemplatePropertyRow]>>> {
-        self.templates
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The value text for its data type: a literal, a URI, or the display title
@@ -2317,7 +2390,6 @@ impl<'a> Loader<'a> {
         if exclude {
             self.keep_site_records(&mut records).await?;
         }
-        let mut class_labels: HashMap<Option<db::ClassId>, Option<String>> = HashMap::new();
         for value in pointing {
             let Some(record) = records.get(&value.resource_id.0) else {
                 continue;
@@ -2327,15 +2399,11 @@ impl<'a> Loader<'a> {
                 .property(value.property_id)
                 .map(|info| self.property_label(info))
                 .unwrap_or_default();
-            let class_label = match class_labels.entry(record.class) {
-                Entry::Occupied(known) => known.into_mut(),
-                Entry::Vacant(new) => new.insert(self.class_label(record.class).await?),
-            };
             out.push(LinkedResource {
                 property,
                 kind: record.kind,
                 resource: record.link.clone(),
-                class_label: class_label.clone(),
+                class_label: self.class_label(record.class).await?,
             });
         }
         Ok(out)
@@ -2383,37 +2451,29 @@ impl<'a> Loader<'a> {
         let Some(id) = class else {
             return Ok(None);
         };
-        Ok(
-            with_db!(self.pool, |db| ClassRepo::new(db).get(id).await)?.map(|row| {
-                let term = format!(
-                    "{}:{}",
-                    self.catalog.prefix(row.vocabulary_id),
-                    row.local_name
-                );
-                self.settings
-                    .locale()
-                    .translator()
-                    .term_label(&term, &row.label)
-                    .to_string()
-            }),
-        )
+        if let Some(read) = kept(&self.classes).get(&id.0) {
+            return Ok(read.clone());
+        }
+        let row = with_db!(self.pool, |db| ClassRepo::new(db).get(id).await)?;
+        let label = row.map(|row| {
+            let term = format!(
+                "{}:{}",
+                self.catalog.prefix(row.vocabulary_id),
+                row.local_name
+            );
+            self.settings
+                .locale()
+                .translator()
+                .term_label(&term, &row.label)
+                .to_string()
+        });
+        kept(&self.classes).insert(id.0, label.clone());
+        Ok(label)
     }
 
-    /// A resource a value points at, as its pretty link needs it. `None` when
-    /// the row is gone or the caller cannot see it.
-    async fn value_resource_ref(
-        &self,
-        id: db::ResourceId,
-    ) -> Result<Option<(ResourceKind, ResourceRef)>, DbError> {
-        Ok(self
-            .value_resource_refs(&[id])
-            .await?
-            .remove(&id.0)
-            .map(|record| (record.kind, record.link)))
-    }
-
-    /// [`Self::value_resource_ref`] for many resources, by id. The number of
-    /// queries grows with the groups of [`RECORDS_PER_READ`], not with the ids.
+    /// The records values point at, by id. One that is gone or that the caller
+    /// cannot see is absent. The number of queries grows with the groups of
+    /// [`RECORDS_PER_READ`], not with the ids.
     async fn value_resource_refs(
         &self,
         ids: &[db::ResourceId],
@@ -2443,7 +2503,9 @@ impl<'a> Loader<'a> {
         rows.retain(|row| self.sees_row(&row.resource));
         self.show_public_titles(rows.iter_mut().map(|row| &mut row.resource))
             .await?;
-        let media = self.primary_media_of(&rows).await?;
+        let media = self
+            .primary_media_of(&rows.iter().collect::<Vec<_>>())
+            .await?;
         for row in rows {
             let title = display_title(&row.resource, self.messages());
             let thumbnail = media.get(&row.id()).and_then(|media| {
@@ -2628,7 +2690,7 @@ impl<'a> Loader<'a> {
     /// is absent.
     async fn primary_media_of(
         &self,
-        items: &[ItemRow],
+        items: &[&ItemRow],
     ) -> Result<HashMap<db::ItemId, MediaRow>, DbError> {
         let stored: Vec<db::MediaId> = items
             .iter()
@@ -2645,7 +2707,7 @@ impl<'a> Loader<'a> {
         let unset: Vec<db::ItemId> = items
             .iter()
             .filter(|row| row.primary_media_id.is_none())
-            .map(ItemRow::id)
+            .map(|row| row.id())
             .collect();
         let first = with_db!(self.pool, |db| RelationRepo::new(db)
             .first_media_of_items(&unset, self.visibility())
