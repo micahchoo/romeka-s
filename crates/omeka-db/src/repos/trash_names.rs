@@ -4,13 +4,15 @@
 //! at their own paths when the delete stopped before it moved them. Code that asks "does anything
 //! name this file?" asks here as well as in `media`.
 
+use std::collections::BTreeSet;
+
 use chrono::NaiveDateTime;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::{BulkRepo, Statement, bind_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{BulkId, ItemId};
+use crate::ids::{BulkId, ItemId, MediaId};
 use crate::rows::TrashImage;
 use crate::time;
 
@@ -35,6 +37,21 @@ where
     /// counts too: its files are the purge's to delete.
     pub async fn trashed_names(&self) -> Result<Vec<StoredName>, DbError> {
         let mut names = Vec::new();
+        self.each_trashed(|image| push_names_of(image, &mut names))
+            .await?;
+        Ok(names)
+    }
+
+    /// The ids of the media every snapshot in the trash holds, as [`Self::trashed_names`] counts
+    /// the trash.
+    pub async fn trashed_media(&self) -> Result<BTreeSet<MediaId>, DbError> {
+        let mut media = BTreeSet::new();
+        self.each_trashed(|image| media.extend(image.media_ids().into_iter().map(MediaId)))
+            .await?;
+        Ok(media)
+    }
+
+    async fn each_trashed(&self, mut visit: impl FnMut(&TrashImage)) -> Result<(), DbError> {
         let mut after = (BulkId(0), ItemId(0));
         loop {
             let rows = sqlx::query(
@@ -51,14 +68,11 @@ where
             .fetch_all(self.pool)
             .await?;
             let Some(last) = rows.last() else {
-                return Ok(names);
+                return Ok(());
             };
             after = (DB::id(last, "bulk_id")?, DB::id(last, "item_id")?);
             for row in &rows {
-                push_names_of(
-                    &TrashImage::from_json(&DB::json(row, "image")?)?,
-                    &mut names,
-                );
+                visit(&TrashImage::from_json(&DB::json(row, "image")?)?);
             }
         }
     }

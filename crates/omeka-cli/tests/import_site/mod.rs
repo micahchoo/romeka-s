@@ -456,7 +456,13 @@ impl Site {
         .await
     }
 
-    async fn send_raw(&self, method: &str, path: &str, content_type: &str, body: &[u8]) -> Reply {
+    pub async fn send_raw(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: &str,
+        body: &[u8],
+    ) -> Reply {
         let mut request = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: {ORIGIN}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n",
             body.len()

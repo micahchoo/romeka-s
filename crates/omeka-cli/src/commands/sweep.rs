@@ -24,6 +24,10 @@
 //! trash rule spares a tile, because the server makes it again when somebody
 //! looks at the picture.
 //!
+//! And it lists the folders of `caption-undo/<media id>` whose media has no row
+//! and is not in the trash. No age or import rule is needed: a media has its row
+//! before its captions can be replaced, and its id is not given again.
+//!
 //! Idempotent: the decision for each file is derived from the rows and the
 //! store as they are now, so a second `--delete` finds nothing left to remove.
 
@@ -32,7 +36,9 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use chrono::{NaiveDateTime, TimeDelta, Utc};
+use omeka_api::annotation::{KEPT_EDITIONS, kept_folder};
 use omeka_api::write::files::media_paths;
+use omeka_db::ids::MediaId;
 use omeka_db::repos::{AssetRepo, BulkRepo, ImportRepo, MediaRepo};
 use omeka_db::{DbPool, Location, with_db};
 use omeka_media::iiif_image::{TILES, TILES_VERSION};
@@ -74,7 +80,10 @@ pub struct SweepReport {
     /// Folders of picture tiles no media row names, as storage paths. Under
     /// `--delete` these were removed unless they are also in `failed`.
     pub tile_folders: Vec<String>,
-    /// Orphans and tile folders `--delete` could not remove, with the reason.
+    /// Folders of caption editions kept for an undo whose media is neither a
+    /// row nor in the trash, as storage paths. As `tile_folders` under `--delete`.
+    pub caption_folders: Vec<String>,
+    /// Orphans and folders `--delete` could not remove, with the reason.
     pub failed: Vec<(String, String)>,
 }
 
@@ -150,7 +159,43 @@ pub async fn sweep(
         }
         report.tile_folders.push(folder);
     }
+    for media in lost_captions(pool, store).await? {
+        // Again: a record can have come back from the trash.
+        if has_row(pool, media).await? {
+            continue;
+        }
+        let folder = kept_folder(media);
+        if delete && let Err(error) = store.delete_folder(&folder) {
+            report.failed.push((folder.clone(), error.to_string()));
+        }
+        report.caption_folders.push(folder);
+    }
     Ok(report)
+}
+
+/// The media that have a folder of kept caption editions, but no row and no
+/// place in the trash. The row first: a media deleted between the two reads is
+/// in one of them.
+async fn lost_captions(pool: &DbPool, store: &dyn Store) -> Result<Vec<MediaId>, CliError> {
+    let mut lost = Vec::new();
+    for name in store.list_folders(KEPT_EDITIONS)? {
+        // Any other name is not a folder this server made.
+        let Some(media) = name.parse().ok().map(MediaId) else {
+            continue;
+        };
+        if kept_folder(media).ends_with(&format!("/{name}")) && !has_row(pool, media).await? {
+            lost.push(media);
+        }
+    }
+    if !lost.is_empty() {
+        let trashed = with_db!(pool, |db| BulkRepo::new(db).trashed_media().await)?;
+        lost.retain(|media| !trashed.contains(media));
+    }
+    Ok(lost)
+}
+
+async fn has_row(pool: &DbPool, media: MediaId) -> Result<bool, CliError> {
+    Ok(with_db!(pool, |db| MediaRepo::new(db).get(media).await)?.is_some())
 }
 
 /// The storage id and the path of every folder of tiles. The first servers that

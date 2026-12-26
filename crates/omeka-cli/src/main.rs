@@ -838,7 +838,11 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
         })
         .await?;
         let failed = |path: &String| report.failed.iter().find(|(failed, _)| failed == path);
-        for (what, paths) in [("", &report.orphans), ("tiles ", &report.tile_folders)] {
+        for (what, paths) in [
+            ("", &report.orphans),
+            ("tiles ", &report.tile_folders),
+            ("captions ", &report.caption_folders),
+        ] {
             for path in paths {
                 match failed(path) {
                     Some((_, reason)) => println!("failed to remove {what}{path}: {reason}"),
@@ -872,10 +876,19 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
                 "; run again with --delete to remove them"
             }
         );
-        if !report.tile_folders.is_empty() {
-            let (done, refused) = count(&report.tile_folders);
+        for (what, folders) in [
+            ("tile folders whose picture is gone", &report.tile_folders),
+            (
+                "folders of replaced captions whose media is gone",
+                &report.caption_folders,
+            ),
+        ] {
+            if folders.is_empty() {
+                continue;
+            }
+            let (done, refused) = count(folders);
             println!(
-                "{verb} {done} tile folders whose picture is gone, failed {refused}{}",
+                "{verb} {done} {what}, failed {refused}{}",
                 if delete {
                     ""
                 } else {

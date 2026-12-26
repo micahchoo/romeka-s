@@ -40,6 +40,7 @@ use serde_json::Value;
 use super::BulkError;
 use super::scope::{Scope, select};
 use super::work::{Ground, Step, assignable, chunks, permitted};
+use crate::annotation::kept_folder;
 use crate::errors::ApiError;
 use crate::messages;
 use crate::read::Api;
@@ -464,7 +465,8 @@ pub async fn purge(
 }
 
 /// Delete a record's files from the trash, and from their own paths when no media holds them:
-/// a delete cut short before its files moved left them there. The inner error is why the store
+/// a delete cut short before its files moved left them there. The caption editions kept for its
+/// media go too: until now an undo could bring the record back. The inner error is why the store
 /// refused one file, at which the record's turn ends.
 ///
 /// # Errors
@@ -498,6 +500,14 @@ async fn empty_files(
                     .map_err(ApiError::internal)?;
                 return Ok(Err(refused.to_string()));
             }
+        }
+    }
+    for id in image.media_ids().into_iter().map(MediaId) {
+        let row = with_db!(pool, |db| MediaRepo::new(db).get(id).await)?;
+        if row.is_none()
+            && let Err(refused) = store.delete_folder(&kept_folder(id))
+        {
+            return Ok(Err(refused.to_string()));
         }
     }
     Ok(Ok(()))
