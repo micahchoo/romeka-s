@@ -395,16 +395,6 @@ where
         })
     }
 
-    pub async fn get_block(&self, id: BlockId) -> Result<Option<SiteBlockRow>, DbError> {
-        let row = sqlx::query("SELECT * FROM site_page_block WHERE id = ?")
-            .bind(bind_id(id))
-            .fetch_optional(self.pool)
-            .await?;
-        row.as_ref()
-            .map(SiteBlockRow::from_db_row::<DB>)
-            .transpose()
-    }
-
     pub async fn list_blocks(&self, page_id: PageId) -> Result<Vec<SiteBlockRow>, DbError> {
         let rows =
             sqlx::query("SELECT * FROM site_page_block WHERE page_id = ? ORDER BY position, id")
@@ -412,37 +402,6 @@ where
                 .fetch_all(self.pool)
                 .await?;
         rows.iter().map(SiteBlockRow::from_db_row::<DB>).collect()
-    }
-
-    pub async fn update_block(&self, row: &SiteBlockRow) -> Result<bool, DbError> {
-        let done = sqlx::query(
-            "UPDATE site_page_block
-             SET page_id = ?, layout = ?, data = ?, layout_data = ?, position = ?
-             WHERE id = ?",
-        )
-        .bind(bind_id(row.page_id))
-        .bind(&row.layout)
-        .bind(json_text(&row.data)?)
-        .bind(row.layout_data.as_ref().map(json_text).transpose()?)
-        .bind(row.position)
-        .bind(bind_id(row.id))
-        .execute(self.pool)
-        .await?;
-        Ok(DB::rows_affected(&done) > 0)
-    }
-
-    pub async fn delete_block(&self, id: BlockId) -> Result<bool, DbError> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM site_block_attachment WHERE block_id = ?")
-            .bind(bind_id(id))
-            .execute(&mut *tx)
-            .await?;
-        let done = sqlx::query("DELETE FROM site_page_block WHERE id = ?")
-            .bind(bind_id(id))
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(DB::rows_affected(&done) > 0)
     }
 
     /// Attach an item set to a site. Attaching twice replaces the position.

@@ -1,8 +1,8 @@
 //! `site_block_attachment`: the items, media and assets a page block shows.
 //!
 //! `SitePageBlock` owns its attachments and removes them in Doctrine
-//! (`Entity/SitePageBlock.php`); the database gives `block_id` no delete action, so a block delete
-//! must remove its attachments first, which `SiteRepo::delete_block` does. `item_id` and
+//! (`Entity/SitePageBlock.php`); the database gives `block_id` no delete action, so what deletes
+//! a block must remove its attachments first, as `SiteRepo::delete_page` does. `item_id` and
 //! `media_id` are `ON DELETE SET NULL`, so deleting an item or a media leaves the attachment row
 //! with a null reference, which the block layout renders as an empty slot.
 //!
