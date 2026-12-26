@@ -86,6 +86,8 @@ semantic versioning.
 
 ### Fixed
 
+- A bulk run whose work was closed no longer moves records, and a run says that it is alive while it moves files, so a
+  slow store no longer ends it early.
 - "Put this value back" and Undo restore a value with its type and notes. The undo of a bulk change or an import leaves
   the values the change did not touch as they are. An undo or a history entry stored by an earlier version does not hold
   the owner and the class of a removed note: that note comes back private and with no owner.

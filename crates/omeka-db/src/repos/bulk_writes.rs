@@ -25,8 +25,9 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{BulkId, ItemId};
 use crate::rows::{
-    Applied, BeforeImage, Described, FailReason, HistoryStamp, ImportAction, ImportFields,
-    ImportResource, ItemSlots, Restore, Reverted, Slot, TargetState, ValueWrites, Verdict,
+    Applied, BeforeImage, BulkPhase, Described, FailReason, HistoryStamp, ImportAction,
+    ImportFields, ImportResource, ItemSlots, Restore, Reverted, Slot, TargetState, ValueWrites,
+    Verdict,
 };
 use crate::time;
 
@@ -54,7 +55,7 @@ where
         decide: impl FnOnce(&BeforeImage) -> Verdict,
     ) -> Result<Applied, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        if lock_target(&mut tx, id, item).await? != Some(TargetState::Pending) {
+        if lock_target(&mut tx, id, item, BulkPhase::Run).await? != Some(TargetState::Pending) {
             tx.rollback().await?;
             return Ok(Applied::Settled);
         }
@@ -110,7 +111,7 @@ where
     ) -> Result<Reverted, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         if !matches!(
-            lock_target(&mut tx, id, item).await?,
+            lock_target(&mut tx, id, item, BulkPhase::Undo).await?,
             Some(TargetState::Done | TargetState::Kept)
         ) {
             tx.rollback().await?;
@@ -235,11 +236,14 @@ fn import_fields(fields: &Described) -> (ImportFields, ItemSlots) {
     )
 }
 
-/// The target's state, locked until the transaction ends; `None` when the run has no such target.
+/// The target's state, locked with its run's until the transaction ends; `None` when the run has
+/// no such target, or no longer works in `phase`: a reader settles a run that was silent for too
+/// long, and its worker may still be there. The lock on the run keeps its state for this turn.
 pub(super) async fn lock_target<DB: Backend>(
     tx: &mut Transaction<'_, DB>,
     id: BulkId,
     item: ItemId,
+    phase: BulkPhase,
 ) -> Result<Option<TargetState>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -250,7 +254,12 @@ where
     for<'x> &'x str: ColumnIndex<DB::Row>,
 {
     let sql = format!(
-        "SELECT state FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?{}",
+        "SELECT t.state FROM romeka_bulk_target t JOIN romeka_bulk b ON b.id = t.bulk_id
+         WHERE t.bulk_id = ? AND t.item_id = ? AND b.status IN ({}){}",
+        phase
+            .live()
+            .map(|status| format!("'{}'", status.as_str()))
+            .join(", "),
         DB::for_update()
     );
     let row = sqlx::query(&sql)

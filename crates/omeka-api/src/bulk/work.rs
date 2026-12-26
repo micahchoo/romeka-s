@@ -2,8 +2,9 @@
 //!
 //! Each target is its own transaction (`BulkRepo::apply_target`, `revert_target`), which settles
 //! it whatever happens to the next one. After each chunk the job counts the targets, proves it is
-//! alive, and reads the state a stop request may have left. The chunks follow the item ids
-//! upwards, so a target an undo keeps is passed once, not read again forever.
+//! alive, and reads the state a stop request may have left. While a chunk works, [`super::beat`]
+//! says that the job is alive. The chunks follow the item ids upwards, so a target an undo keeps is
+//! passed once, not read again forever.
 //!
 //! A run acts as its owner and an undo as the person who asked for it, with the account as it
 //! stands before each chunk: the batch right, and for a run the change's own checks, are read
@@ -28,6 +29,7 @@ use omeka_db::with_db;
 
 use super::BulkError;
 use super::access::{denied, holds};
+use super::beat::{Beating, Steps};
 use super::change::{Assign, BulkChange, BulkEdit};
 use super::preview::check;
 use super::scope::Scope;
@@ -74,7 +76,12 @@ pub async fn work(
         .ok_or_else(|| {
             ApiError::internal(format!("bulk change {bulk} is not worked on by job {job}"))
         })?;
-    let ground = Ground { pool, base, store };
+    let ground = Ground {
+        pool,
+        base,
+        store,
+        steps: Steps::default(),
+    };
     let outcome = match phase {
         BulkPhase::Run => run(&ground, &row, job).await,
         BulkPhase::Undo => undo(&ground, &row, job, force).await,
@@ -100,6 +107,7 @@ pub(super) struct Ground<'g> {
     pub(super) pool: &'g DbPool,
     pub(super) base: &'g BaseUrl,
     pub(super) store: &'g Arc<dyn Store>,
+    pub(super) steps: Steps,
 }
 
 /// Where the chunk loop left the run.
@@ -145,7 +153,7 @@ async fn run(ground: &Ground<'_>, row: &BulkRow, job: JobId) -> Result<Step, Bul
     let pool = ground.pool;
     let required = &required(pool).await?;
     let change = &change;
-    chunks(pool, row, job, BulkPhase::Run, |items| async move {
+    chunks(ground, row, job, BulkPhase::Run, |items| async move {
         let api = permitted(ground, row.owner_id, right).await?;
         let values = check(&api, change).await?;
         let sight = sight(&api, &items, edit, values.as_ref(), required).await?;
@@ -185,7 +193,7 @@ async fn undo(
     let BulkChange::Edit(edit) = &change else {
         return super::trash::undo(ground, row, job, asker, right).await;
     };
-    chunks(pool, row, job, BulkPhase::Undo, |items| async move {
+    chunks(ground, row, job, BulkPhase::Undo, |items| async move {
         let api = permitted(ground, asker, right).await?;
         let restorer = Restorer {
             api: &api,
@@ -212,7 +220,7 @@ async fn undo(
 /// Visit the open targets of `phase` in id order, a chunk at a time, pulsing after each. `each`
 /// checks the rights the chunk needs before it deals with the chunk's targets.
 pub(super) async fn chunks<F, Fut>(
-    pool: &DbPool,
+    ground: &Ground<'_>,
     row: &BulkRow,
     job: JobId,
     phase: BulkPhase,
@@ -222,6 +230,8 @@ where
     F: FnMut(Vec<ItemId>) -> Fut,
     Fut: Future<Output = Result<(), BulkError>>,
 {
+    let pool = ground.pool;
+    let _beating = Beating::start(pool, row.id, job, phase, &ground.steps);
     let mut after = None;
     loop {
         let items = with_db!(pool, |db| BulkRepo::new(db)
@@ -232,6 +242,7 @@ where
         };
         let began = Instant::now();
         each(items).await?;
+        ground.steps.took();
         after = Some(last);
         let counts = with_db!(pool, |db| BulkRepo::new(db).counts(row.id).await)?;
         match with_db!(pool, |db| BulkRepo::new(db)

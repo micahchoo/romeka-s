@@ -19,7 +19,7 @@ use common::{Answer, Seed, caller, login_cookie, router, send, site_pool};
 use omeka_db::ids::{BulkId, ItemId, SiteId};
 use omeka_db::repos::{BulkRepo, PropertyRepo, SiteRepo};
 use omeka_db::rows::{
-    HistorySource, HistoryStamp, NewProperty, NewSiteBlock, NewSitePage, TrashKind,
+    BulkPhase, HistorySource, HistoryStamp, NewProperty, NewSiteBlock, NewSitePage, TrashKind,
 };
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
@@ -263,6 +263,8 @@ async fn the_bulk_preview_and_the_history_name_what_the_caller_may_see() {
         user: None,
         source: HistorySource::Bulk(run),
     };
+    let started = BulkRepo::new(&world.pool).start(run, BulkPhase::Run).await;
+    assert!(started.unwrap());
     for set in sets {
         BulkRepo::new(&world.pool)
             .trash_target(run, TrashKind::ItemSet, ItemId(set), &stamp, |_| None)
