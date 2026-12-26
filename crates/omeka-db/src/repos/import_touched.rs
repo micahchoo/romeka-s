@@ -38,6 +38,14 @@ pub struct PropertyUsers {
     pub templates: Vec<TemplateId>,
 }
 
+/// The ledger's key begins with the import. Asked by target alone, a database reads the rows of
+/// every import there was, so this asks each import for the one row. SQLite takes the tables of a
+/// `CROSS JOIN` in the order written.
+const LATER_IMPORTS: &str = "SELECT ledger.import_id AS import_id FROM romeka_import other
+     CROSS JOIN romeka_import_resource ledger ON ledger.import_id = other.id
+     WHERE ledger.kind = ? AND ledger.target_id = ? AND other.id <> ? AND ledger.written > ?
+     ORDER BY other.id";
+
 /// The reads of the touched test.
 pub struct ImportTouchRepo<'a, DB: Backend = Sqlite> {
     pub(super) pool: &'a Pool<DB>,
@@ -156,17 +164,13 @@ where
         target: ImportTarget,
         after: NaiveDateTime,
     ) -> Result<Vec<ImportId>, DbError> {
-        let rows = sqlx::query(
-            "SELECT import_id FROM romeka_import_resource
-             WHERE kind = ? AND target_id = ? AND import_id <> ? AND written > ?
-             ORDER BY import_id",
-        )
-        .bind(target.kind().as_str())
-        .bind(target.raw_id())
-        .bind(bind_id(import))
-        .bind(time::format(after))
-        .fetch_all(self.pool)
-        .await?;
+        let rows = sqlx::query(LATER_IMPORTS)
+            .bind(target.kind().as_str())
+            .bind(target.raw_id())
+            .bind(bind_id(import))
+            .bind(time::format(after))
+            .fetch_all(self.pool)
+            .await?;
         rows.iter().map(|row| DB::id(row, "import_id")).collect()
     }
 
@@ -212,5 +216,37 @@ where
                 .map(|row| DB::id(row, "id"))
                 .collect::<Result<_, _>>()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use crate::{migrate, open_memory};
+
+    /// An undo asks this for each resource of an import, so it may not read the ledger of the
+    /// other imports.
+    #[tokio::test]
+    async fn later_imports_reads_one_ledger_row_of_each_import() {
+        let pool = open_memory().await.expect("open in-memory database");
+        migrate(&pool).await.expect("apply migrations");
+        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {LATER_IMPORTS}"))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| Sqlite::text(row, "detail").unwrap())
+            .collect();
+        assert!(
+            plan.iter().any(|step| step.starts_with("SEARCH ledger")
+                && step.ends_with("(import_id=? AND kind=? AND target_id=?)")),
+            "{plan:#?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.starts_with("SCAN ledger")),
+            "{plan:#?}"
+        );
     }
 }
