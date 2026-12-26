@@ -1,5 +1,5 @@
 //! A bounded sample of a stored original: its first and last megabyte, at the
-//! offsets they have in the original.
+//! offsets they have in the original, and the whole index of a long film.
 //!
 //! A header read (`ffprobe`'s codecs, a TIFF's directory) seeks to where the
 //! metadata sits, which is at one end of the file. Reading the whole original
@@ -12,7 +12,7 @@
 //! This is for reading a header. A command that decodes pixels or samples
 //! needs the whole original, through its own bounded copy.
 
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read as _, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 use crate::store::{Store, StoreError};
@@ -27,7 +27,8 @@ pub const TAIL: u64 = 1024 * 1024;
 const CHUNK: u64 = 8 * 1024 * 1024;
 
 /// A temporary file holding the first [`HEAD`] bytes and the last [`TAIL`]
-/// bytes of the stored file at `storage_path`.
+/// bytes of the stored file at `storage_path`, and the index of an MP4 or a
+/// QuickTime film wherever it lies.
 ///
 /// `size` is a fallback the caller already knows; the store's own answer wins,
 /// so a row whose recorded size is stale cannot truncate the sample. A file no
@@ -73,7 +74,81 @@ pub fn stored(
         .seek(SeekFrom::Start(tail))
         .map_err(|error| io_error(storage_path, error))?;
     copy(store, storage_path, tail, TAIL, file.as_file_mut())?;
+    copy_movie_index(store, storage_path, size, file.as_file_mut())?;
     Ok(file)
+}
+
+/// The largest index read whole. A film of ten hours has one of about 30 MB.
+/// A larger one stays in its hole, as before.
+const INDEX: u64 = 64 * 1024 * 1024;
+
+/// The most box headers read from the store, each one request to an object store.
+const BOXES: usize = 32;
+
+/// What the first box of an MP4 or a QuickTime file is called.
+const FIRST_BOXES: [&[u8]; 6] = [b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"];
+
+/// Put the whole index (`moov`) of an MP4 or a QuickTime film into the sample. It grows with the
+/// film's length, past a megabyte after about a quarter of an hour, and a prober that meets the
+/// gap in place of it names no codec, or only the picture's. The header of each box before the
+/// index comes too: a prober walks them to find it. Any other file is left as it is.
+fn copy_movie_index(
+    store: &dyn Store,
+    storage_path: &str,
+    size: u64,
+    sample: &mut std::fs::File,
+) -> Result<(), StoreError> {
+    let mut at = 0;
+    let mut asked = 0;
+    // `at` never passes `size`, so no sum below can overflow, and each box moves it on.
+    while size - at >= 16 {
+        if !sampled(at, 16, size) {
+            asked += 1;
+            if asked > BOXES {
+                return Ok(());
+            }
+            seek(sample, storage_path, at)?;
+            copy(store, storage_path, at, 16, sample)?;
+        }
+        let mut header = [0; 16];
+        seek(sample, storage_path, at)?;
+        sample
+            .read_exact(&mut header)
+            .map_err(|error| io_error(storage_path, error))?;
+        let [a, b, c, d, kind @ .., _, _, _, _, _, _, _, _] = header;
+        let [_, _, _, _, _, _, _, _, long @ ..] = header;
+        if at == 0 && !FIRST_BOXES.contains(&kind.as_slice()) {
+            return Ok(());
+        }
+        let length = match u32::from_be_bytes([a, b, c, d]) {
+            0 => size - at,
+            1 => u64::from_be_bytes(long),
+            short => u64::from(short),
+        };
+        if length < 8 || length > size - at {
+            return Ok(());
+        }
+        if kind == *b"moov" {
+            if length <= INDEX && !sampled(at, length, size) {
+                seek(sample, storage_path, at)?;
+                copy(store, storage_path, at, length, sample)?;
+            }
+            return Ok(());
+        }
+        at += length;
+    }
+    Ok(())
+}
+
+/// Whether the two ends already hold `length` bytes at `at`.
+fn sampled(at: u64, length: u64, size: u64) -> bool {
+    at + length <= HEAD || at >= size - TAIL
+}
+
+fn seek(file: &mut std::fs::File, storage_path: &str, at: u64) -> Result<(), StoreError> {
+    file.seek(SeekFrom::Start(at))
+        .map(|_| ())
+        .map_err(|error| io_error(storage_path, error))
 }
 
 /// Copy `length` bytes starting at `start` into `out`, one store read at a

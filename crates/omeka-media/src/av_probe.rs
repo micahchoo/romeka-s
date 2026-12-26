@@ -87,9 +87,9 @@ pub fn probe_stored(
 /// object store holds is never copied whole to answer this, because a video's
 /// metadata sits at one end and a create pays this cost.
 ///
-/// Every member is `None` when the file cannot be read, is larger than
-/// [`MAX_BYTES`], or the probe fails, so a caller's rule decides what an
-/// unknown codec means.
+/// Every member is `None` when the file cannot be read or the probe fails, so a
+/// caller's rule decides what an unknown codec means. The sample is small
+/// whatever the file's size, so [`MAX_BYTES`] is no limit here.
 #[must_use]
 pub fn probe_streams(
     store: &dyn Store,
@@ -98,9 +98,6 @@ pub fn probe_streams(
     extension: Option<&str>,
     size: Option<u64>,
 ) -> Streams {
-    if size.is_some_and(|size| size > MAX_BYTES) {
-        return Streams::default();
-    }
     let Ok(file) = sample::stored(store, storage_path, size, extension) else {
         return Streams::default();
     };
