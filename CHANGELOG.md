@@ -113,6 +113,8 @@ semantic versioning.
 - An item, item set or media read from the API can be changed and sent back with `PUT` or `PATCH`. The API refused members
   it had written itself, such as the thumbnail addresses. A misspelt term is still refused.
 - A file sent to the API with a semicolon in its name keeps the whole name: `one;two.txt` was stored as `one`.
+- When the connection to a MySQL or MariaDB server breaks while an import stores a record, unpacks a ZIP or takes a
+  list, the stored files stay, because the database may name them already.
 - `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
   annotations from the search index. It now writes the rows a save writes.
 - On an update of an item, item set or media, the stored record is read in one step, so a note cannot be left out when

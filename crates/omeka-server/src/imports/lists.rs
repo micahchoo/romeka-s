@@ -13,7 +13,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::Response;
 use omeka_api::import::catalog_load;
-use omeka_api::import::draft;
+use omeka_api::import::draft::{self, DraftError};
 use omeka_api::import::plan::{ImportPlan, ReadOptions, RelPath, SeriesIx, SheetId};
 use omeka_api::import::preview::staging_path;
 use omeka_api::import::sheet;
@@ -149,6 +149,8 @@ pub(super) async fn upload(
                     add_list(&mut plan, series, stored.clone(), read, &list, &catalog).map(|_| None)
                 }
             };
+            // After a lost connection the saved plan may name the new file.
+            let mut unsure = false;
             let saved = match old {
                 Ok(old) => {
                     let value: serde_json::Value = serde_json::from_str(&plan.to_json())
@@ -161,15 +163,20 @@ pub(super) async fn upload(
                     )
                     .await)
                     .map(|_| old)
-                    .map_err(|error| draft_error(error, row.id, false))
+                    .map_err(|error| {
+                        unsure = matches!(&error, DraftError::Db(error) if !error.stored_nothing());
+                        draft_error(error, row.id, false)
+                    })
                 }
                 Err(error) => Err(list_error(error, &plan)),
             };
             match saved {
                 Err(error) => {
-                    let store = state.store.clone();
-                    let path = staging_path(import, &stored);
-                    blocking(move || store.delete(&path).map(|_| ()).map_err(internal)).await?;
+                    if !unsure {
+                        let store = state.store.clone();
+                        let path = staging_path(import, &stored);
+                        blocking(move || store.delete(&path).map(|_| ()).map_err(internal)).await?;
+                    }
                     return Err(error);
                 }
                 Ok(Some(old)) => {
