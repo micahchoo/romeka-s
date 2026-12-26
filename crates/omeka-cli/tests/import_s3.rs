@@ -277,7 +277,8 @@ async fn uploads_are_staged_in_the_bucket_part_by_part_unpacked_and_run() {
     let draft = made.json();
     let id = draft["id"].as_u64().unwrap();
     let mut plan = draft["plan"].clone();
-    plan["grouping"]["pattern"] = json!(r"^(?:[^/]+/)*(?<identifier>BHC_\d+)\.jpg$");
+    plan["structure"]["levels"][0]["grouping"]["pattern"] =
+        json!(r"^(?:[^/]+/)*(?<identifier>BHC_\d+)\.jpg$");
     let saved = site
         .send(
             "PUT",

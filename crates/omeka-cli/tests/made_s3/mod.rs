@@ -117,9 +117,9 @@ impl MadeS3 {
         reader.read_exact(&mut body).ok()?;
 
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+        // Another program on this machine can still ask a server that had this port before.
         let mut key = path
-            .strip_prefix("/made")
-            .unwrap_or(path)
+            .strip_prefix("/made")?
             .trim_start_matches('/')
             .to_string();
         let mut deep = true;

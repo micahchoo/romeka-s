@@ -10,6 +10,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod made_s3;
+
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,9 +37,11 @@ use omeka_db::rows::{
 };
 use omeka_db::with_db;
 use omeka_media::derivative::{DerivativeWork, PreviewSource, make_preview};
+use omeka_media::file_render::ThumbnailType;
 use omeka_media::store::{
     Access, FileStore, ListedFile, Store, StoreError, StorePrefix, storage_path,
 };
+use omeka_media::thumbnailer::thumbnail_path;
 use omeka_media::tool::Tools;
 use omeka_server::{Config, DispatchError, JobDispatch, Services};
 use serde_json::{Value, json};
@@ -1275,6 +1279,69 @@ async fn a_second_pass_reads_no_settled_original() {
         settled,
         "and it left every row as it was"
     );
+}
+
+/// An import makes the thumbnails and writes no preview row, so every pass asks
+/// the store about each imported picture. A bucket answers a thousand names with
+/// one request, and a pass over a settled collection must not cost three a picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_lists_the_thumbnails_of_a_bucket_and_still_finds_a_lost_one() {
+    let harness = harness().await;
+    let bucket = made_s3::MadeS3::start();
+    let store = Arc::new(bucket.store());
+    let mut pictures = Vec::new();
+    for _ in 0..12 {
+        let (media, storage_id) = insert_media(&harness, "image/png", "png", &png()).await;
+        store
+            .put(&png(), &format!("original/{storage_id}.png"), None)
+            .unwrap();
+        for kind in ThumbnailType::ALL {
+            store
+                .put(b"small", &thumbnail_path(&storage_id, kind), None)
+                .unwrap();
+        }
+        pictures.push((media, storage_id));
+    }
+    let options = DerivativeOptions {
+        database: harness._dir.path().join("romeka.db").into(),
+        store: None,
+        retry: true,
+        redo: None,
+        media: None,
+    };
+    let pass = || async {
+        bucket.taken();
+        let report = derivatives::run_with_store(&options, store.clone())
+            .await
+            .expect("the pass ran");
+        (report, bucket.taken().0)
+    };
+    pass().await;
+
+    let (report, asked) = pass().await;
+    assert_eq!((report.ready, report.queued), (12, 0), "{report:?}");
+    assert!(asked.len() <= 6, "{} requests: {asked:?}", asked.len());
+
+    // One file goes: that picture alone is made again.
+    let (lost, storage_id) = &pictures[7];
+    let gone = thumbnail_path(storage_id, ThumbnailType::ALL[2]);
+    assert!(store.delete(&gone).unwrap());
+    let (report, _) = pass().await;
+    assert_eq!((report.ready, report.queued), (11, 1), "{report:?}");
+    assert!(report.rows.iter().all(|row| row.media == lost.0));
+    assert!(store.exists(&gone).unwrap());
+
+    // One media asked for by name costs its own three files.
+    let one = DerivativeOptions {
+        media: Some(pictures[3].0.0),
+        ..options.clone()
+    };
+    bucket.taken();
+    derivatives::run_with_store(&one, store.clone())
+        .await
+        .expect("the pass ran");
+    let asked = bucket.taken().0;
+    assert_eq!(asked.len(), 3, "{asked:?}");
 }
 
 /// The office worker's log gets this report every hour, so a pass that did
