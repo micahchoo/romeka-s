@@ -24,7 +24,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::Response;
 use omeka_api::auth::Actor;
@@ -41,6 +41,7 @@ use serde_json::{Map, Value, json};
 
 use super::wire::{ImportError, admin, load};
 use crate::AppState;
+use crate::limits::Arriving;
 use crate::tus::{self, BodyReader, metadata_value};
 
 /// The header that names the unzip job a finished `.zip` started.
@@ -423,6 +424,7 @@ pub(super) async fn patch(
     State(state): State<AppState>,
     Path((id, upload)): Path<(String, String)>,
     uri: Uri,
+    Extension(arriving): Extension<Arriving>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -449,7 +451,7 @@ pub(super) async fn patch(
             if tus::number(&headers, "content-length").is_some_and(|sent| sent > MAX_CHUNK) {
                 return Err(chunk_too_large());
             }
-            let reader = BodyReader::spawn(body, MAX_CHUNK);
+            let reader = BodyReader::spawn(arriving.watch(body), MAX_CHUNK);
             let over = reader.over();
             let work = {
                 let state = state.clone();
