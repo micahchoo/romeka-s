@@ -1,21 +1,25 @@
-//! What the preview of an undo reads as an import grows.
+//! What an undo and its preview read and write as an import grows.
 //!
-//! The counter is process-wide, so this file holds this one test.
+//! The counter is process-wide, so this file holds one test per measure and
+//! runs them one at a time.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod import_site;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use import_site::{Site, jpeg, site};
 use omeka_db::rows::ImportStatus;
-use serde_json::json;
+use serde_json::{Value, json};
 
 static ROWS: AtomicUsize = AtomicUsize::new(0);
+static STORES: AtomicUsize = AtomicUsize::new(0);
 static COUNTER: Counter = Counter;
+static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Counts the rows the statements return.
+/// Counts the rows the statements return, and the writes of an import's summary.
 struct Counter;
 
 impl log::Log for Counter {
@@ -31,6 +35,9 @@ impl log::Log for Counter {
         if let Some((_, field)) = record.split_once("rows_returned=") {
             let digits = field.split(|c: char| !c.is_ascii_digit()).next().unwrap();
             ROWS.fetch_add(digits.parse().unwrap(), Ordering::Relaxed);
+        }
+        if record.contains("UPDATE romeka_import SET summary") {
+            STORES.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -80,11 +87,51 @@ async fn read_for_each(items: usize) -> usize {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_preview_reads_no_more_for_each_file_of_a_larger_import() {
+    let _gate = GATE.lock().await;
     let small = read_for_each(5).await;
     let large = read_for_each(40).await;
     // Not the same number: the reads of the server beside the preview count too.
     assert!(
         large < 2 * small,
         "{small} rows for each resource of 5 items, {large} of 40"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_that_keeps_much_does_not_store_its_report_for_each_resource() {
+    let _gate = GATE.lock().await;
+    let (site, id) = imported(40).await;
+    // Times are whole seconds: an edit in the second of the write is not seen.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    sqlx::query("UPDATE resource SET modified = '2099-01-01 00:00:00'")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    STORES.store(0, Ordering::Relaxed);
+    let began = Instant::now();
+    let started = site
+        .send("POST", &format!("/api/romeka/imports/{id}/undo"), None)
+        .await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    let row = loop {
+        let row = site.row(id).await;
+        if row.status != ImportStatus::Undoing {
+            break row;
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "stayed undoing");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let stores = STORES.load(Ordering::Relaxed);
+    let seconds = usize::try_from(began.elapsed().as_secs()).unwrap();
+
+    assert_eq!(row.status, ImportStatus::PartlyUndone);
+    let report: Value = row.summary.unwrap()["undo"].clone();
+    assert_eq!(report["progress"], json!({ "done": 120, "total": 120 }));
+    assert_eq!(report["kept"].as_array().map(Vec::len), Some(120));
+    // Two writes, the heartbeat and the report, for each of the first 51, then
+    // once a second and at the end.
+    assert!(
+        stores <= 2 * (51 + seconds + 2),
+        "{stores} writes of the summary in {seconds} s for 120 resources"
     );
 }

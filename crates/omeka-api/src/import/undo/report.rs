@@ -167,6 +167,13 @@ pub struct UndoReport {
     pub error: Option<Stopped>,
 }
 
+impl UndoReport {
+    /// How many resources it names: what its size grows with.
+    pub(super) fn listed(&self) -> usize {
+        self.kept.len() + self.skipped.len() + self.forced.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

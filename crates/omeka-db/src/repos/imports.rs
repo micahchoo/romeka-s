@@ -39,6 +39,9 @@ pub struct Standing {
 /// What the worker of an import reads after each record.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Watch {
+    /// The job that runs or undoes the import; `None` once it does neither, for example because a
+    /// reader found the job dead. Another job than the worker's own: the worker should stop.
+    pub worker: Option<JobId>,
     pub stop_requested: bool,
     /// The account the import's job belongs to; `None` when the job has none, or it is deleted.
     pub account: Option<Standing>,
@@ -218,7 +221,7 @@ where
     /// each record of an import.
     pub async fn watch(&self, id: ImportId) -> Result<Watch, DbError> {
         let row = sqlx::query(
-            "SELECT i.stop_requested, u.role, u.is_active
+            "SELECT i.status, i.job_id, i.stop_requested, u.role, u.is_active
              FROM romeka_import i
              LEFT JOIN job j ON j.id = i.job_id
              LEFT JOIN user u ON u.id = j.owner_id
@@ -237,7 +240,12 @@ where
             }),
             None => None,
         };
+        let working = matches!(
+            ImportStatus::parse(&DB::text(&row, "status")?)?,
+            ImportStatus::Running | ImportStatus::Undoing
+        );
         Ok(Watch {
+            worker: DB::opt_id(&row, "job_id")?.filter(|_| working),
             stop_requested: DB::boolean(&row, "stop_requested")?,
             account,
         })

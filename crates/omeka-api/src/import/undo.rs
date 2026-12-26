@@ -23,9 +23,10 @@
 //! stays in the ledger is what the undo kept, so a second undo with `force` can
 //! finish it.
 //!
-//! After each resource the job proves it is alive, stores its report in the
-//! summary's `undo` member, and reads the stop request. The import ends
-//! `undone` when its ledger is empty, `partly_undone` when the undo kept
+//! After each resource the job stores its report in the summary's `undo`
+//! member, which proves it is alive, and reads whether the import is still its
+//! own and the stop request. A report that lists many resources is stored once
+//! a second, and at the end. The import ends `undone` when its ledger is empty, `partly_undone` when the undo kept
 //! touched resources, and `undo_failed` when it stopped on request or on an
 //! error, or when the person who asked for it may no longer import
 //! ([`super::person`]). [`preview_undo`] answers what an undo would do, by the same
@@ -37,6 +38,7 @@ mod remove;
 mod report;
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use omeka_db::Backend;
 use omeka_db::DbError;
@@ -65,6 +67,15 @@ pub const UNDO_JOB: &str = "Romeka\\Job\\ImportUndo";
 
 /// The summary member that holds the undo's report, beside the run's.
 pub const UNDO_MEMBER: &str = "undo";
+
+/// How often a working undo stores a report that lists more than
+/// [`SHORT_REPORT`] resources: to store it after each resource writes the whole
+/// list again for each. A killed undo leaves such a report at most this old; the
+/// ledger, which a new undo goes on from, is exact.
+const REPORT_EVERY: Duration = Duration::from_secs(1);
+
+/// The most resources a report lists that is stored after each one.
+const SHORT_REPORT: usize = 50;
 
 /// The states an undo may start from, as `ImportRepo::start_undo` reads them.
 #[must_use]
@@ -168,6 +179,7 @@ where
         },
         judge: Judge::new(pool, import, force, &rows, images),
         base,
+        stored: None,
         report: UndoReport {
             progress: Progress {
                 done: 0,
@@ -258,6 +270,8 @@ struct Undo<'u, DB: Backend> {
     /// The summary as the run left it.
     base: Map<String, Value>,
     report: UndoReport,
+    /// When the report was last stored.
+    stored: Option<Instant>,
 }
 
 impl<DB> Undo<'_, DB>
@@ -462,11 +476,19 @@ where
 
     async fn pulse(&mut self) -> Result<Next, UndoError> {
         let imports = ImportRepo::<DB>::new(self.pool);
-        if !imports.heartbeat(self.import, self.job).await? {
+        if self.report.listed() <= SHORT_REPORT
+            || self.stored.is_none_or(|at| at.elapsed() >= REPORT_EVERY)
+        {
+            if !imports.heartbeat(self.import, self.job).await? {
+                return Ok(Next::Lost);
+            }
+            imports.set_summary(self.import, &self.summary()).await?;
+            self.stored = Some(Instant::now());
+        }
+        let watched = imports.watch(self.import).await?;
+        if watched.worker != Some(self.job) {
             return Ok(Next::Lost);
         }
-        imports.set_summary(self.import, &self.summary()).await?;
-        let watched = imports.watch(self.import).await?;
         self.standing = self.behind.judge(watched.account).map(|_| ());
         Ok(if watched.stop_requested {
             Next::Stop
