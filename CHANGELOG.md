@@ -78,6 +78,10 @@ semantic versioning.
 
 ### Fixed
 
+- An update keeps the data type, the link address and the note details of values that did not change, also when the
+  body holds the values in a new order or without some of them.
+- A value whose data type comes from a module Romeka S does not have, and which holds a link address, reads as `uri` with
+  its address, as in Omeka S. It read as text without the address.
 - An item, item set or media read from the API can be changed and sent back with `PUT` or `PATCH`. The API refused members
   it had written itself, such as the thumbnail addresses. A misspelt term is still refused.
 - A file sent to the API with a semicolon in its name keeps the whole name: `one;two.txt` was stored as `one`.

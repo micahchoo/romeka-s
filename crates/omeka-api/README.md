@@ -432,11 +432,20 @@ way any resource is (`ValueHydrator` lines 134-153 run the subrequest through
 `AbstractResourceEntityAdapter`). A non-empty object on create or update makes
 the annotation; the port writes the resource, its values and the
 `value.value_annotation_id` link in the same pass that writes the value. A value
-that carried an annotation and no longer names one drops it, and a value that
-leaves the set takes its annotation with it, as `Value::$valueAnnotation`
+that leaves the set takes its annotation with it, as `Value::$valueAnnotation`
 `orphanRemoval` does upstream. A read returns the annotation's term-keyed value
 map under `@annotation`, and nothing when the annotation has no values
 (`ValueRepresentation::jsonSerialize`).
+
+An update keeps the data type, the link address and the note details of values
+that did not change (`src/write/stored.rs`, `src/write/pairing.rs`). It finds a
+value by its content (property, text or URI or link, label, language), never by
+position. One value left on each side of a property is that value, edited, and
+its annotation goes on with it. An annotation keeps its owner, class, template,
+thumbnail and visibility unless the body names them. The body stands for the
+values its caller reads; any other value of the resource, and an item's primary
+media, stay as they were, in their place. A caller with `view-all` reads every
+value, so what they leave out is deleted.
 
 Every reference a body names is resolved before the first write, so a failure
 leaves the stored row untouched. The references are a value object's

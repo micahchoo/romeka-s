@@ -18,19 +18,17 @@
 //!
 //! An object may also carry `@annotation` (`ValueHydrator` lines 134-153). A
 //! non-empty one is hydrated as a `value_annotations` resource with its own
-//! values and stored beside the value; a value that carried one and no longer
-//! does takes its annotation with it, as `orphanRemoval` does upstream.
+//! values and stored beside the value. What an update keeps of the stored
+//! values and their annotations is in [`super::stored`].
 
 use std::collections::HashMap;
 
-use omeka_core::permissions::SubjectKind;
 use omeka_core::term_list::{self, TermList, php_trim};
 use omeka_core::value::{literal_is_valid, uri_is_valid};
-use omeka_db::ids::{AnnotationId, CustomVocabId, PropertyId, ResourceId, TemplateId};
+use omeka_core::value_shape::ValueShape;
+use omeka_db::ids::{CustomVocabId, PropertyId, ResourceId, TemplateId};
 use omeka_db::repos::{CustomVocabRepo, ResourceRepo, TemplateRepo, ValueRepo};
-use omeka_db::rows::{
-    AnnotationTree, NewResource, ResourceRow, ValueContent, ValueTree, resource_type,
-};
+use omeka_db::rows::{ValueContent, ValueRow, ValueTree, resource_type};
 use omeka_db::with_db;
 use serde_json::Value;
 
@@ -38,11 +36,11 @@ use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, db_error};
 use crate::write::body::{Payload, is_numeric, ref_row};
-use crate::write::resource;
+use crate::write::stored;
 
 /// The nesting cap the read side uses for `@annotation` (read/values.rs). A
 /// write deeper than this would not survive a read, so it is not stored.
-const MAX_ANNOTATION_DEPTH: u8 = 8;
+pub(crate) const MAX_ANNOTATION_DEPTH: u8 = 8;
 
 /// The members the shared resource hydrate reads. A value annotation is a plain
 /// resource of the `value_annotations` adapter.
@@ -76,30 +74,59 @@ const READ_ONLY_MEMBERS: &[&str] = &[
     "o-module-romeka:preview",
 ];
 
-/// One value object reduced to the columns it sets.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ValueInput {
-    pub property: PropertyId,
-    /// The `type` column: the data type name the value is stored under.
-    pub data_type: String,
-    pub data: ValueKind,
-    pub lang: Option<String>,
-    pub is_public: bool,
-    pub annotation: Option<Box<Annotation>>,
+/// One valid value object of a body.
+#[derive(Debug)]
+pub(crate) struct Sent {
+    pub content: ValueContent,
+    /// The `type` member; empty when absent.
+    pub type_name: String,
+    /// The type names a term list that exists.
+    pub listed: bool,
+    /// The type names a term list that is gone. A new value of it is ignored; a stored one stays.
+    pub gone_list: bool,
+    pub note: Option<SentNote>,
 }
 
-/// A `value_annotation`: the resource a value carries. `ValueHydrator` hydrates
-/// it with the `value_annotations` adapter, which is the shared resource
-/// adapter, so it is a resource row plus its own values.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Annotation {
-    pub resource: NewResource,
-    pub values: Vec<ValueInput>,
+/// A non-empty `@annotation`: the body of a `value_annotations` resource.
+#[derive(Debug)]
+pub(crate) struct SentNote {
+    pub payload: Payload,
+    pub values: Vec<Sent>,
+}
+
+impl Sent {
+    /// Whether the value, whose content is that of `row`, also names the data type a read of
+    /// `row` names. Its columns then stay, with a type name no read gives. A term list that
+    /// exists writes its own label and language.
+    pub(crate) fn keeps_columns(&self, row: &ValueRow) -> bool {
+        if self.listed {
+            return false;
+        }
+        if self.type_name == row.r#type {
+            return true;
+        }
+        if term_list::list_id(&row.r#type).is_some() {
+            return false;
+        }
+        match stored::shape(row) {
+            ValueShape::Literal => matches!(self.type_name.as_str(), "" | "literal"),
+            ValueShape::Uri => self.type_name == "uri",
+            ValueShape::Resource => {
+                !matches!(
+                    row.r#type.as_str(),
+                    "resource:item" | "resource:itemset" | "resource:media"
+                ) && matches!(
+                    self.type_name.as_str(),
+                    "resource" | "resource:itemset" | "resource:media"
+                )
+            }
+        }
+    }
 }
 
 /// The three data type shapes the port hydrates.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ValueKind {
+enum ValueKind {
     Literal(String),
     Uri { uri: String, label: Option<String> },
     Resource(ResourceId),
@@ -119,26 +146,23 @@ pub async fn collect(
     api: &Api<'_>,
     payload: &Payload,
     control: &[&str],
-) -> Result<Vec<ValueInput>, ApiError> {
-    collect_at(api, payload, control, None, 0).await
+) -> Result<Vec<ValueContent>, ApiError> {
+    let sent = parse(api, payload, control, 0).await?;
+    let valid = sent.into_iter().filter(|one| !one.gone_list);
+    Ok(valid.map(|one| one.content).collect())
 }
 
-/// `collect` with the annotation nesting depth the caller is at, for the
-/// stored resource an update rehydrates (`None` on a create).
-pub(crate) async fn collect_at(
+/// `collect` with what an update needs to find each value among the stored
+/// ones. `depth` is the annotation nesting of the body.
+pub(crate) async fn parse(
     api: &Api<'_>,
     payload: &Payload,
     control: &[&str],
-    stored: Option<ResourceId>,
     depth: u8,
-) -> Result<Vec<ValueInput>, ApiError> {
-    let mut inputs = Vec::new();
+) -> Result<Vec<Sent>, ApiError> {
+    let mut sent = Vec::new();
     let mut errors = ValidationErrors::new();
     let mut lists = TermLists::default();
-    let mut stored = StoredAnnotations {
-        resource: stored,
-        ids: None,
-    };
     for (key, value) in payload.members() {
         if is_control(api, key, control) {
             continue;
@@ -154,19 +178,17 @@ pub(crate) async fn collect_at(
             continue;
         };
         for item in array {
-            let position = inputs.len();
-            if let Some(input) =
-                parse_one(api, &mut lists, &mut stored, position, key, item, depth).await?
-            {
-                if let ValueKind::Resource(id) = &input.data {
-                    ensure_resource(api, *id, &input.data_type).await?;
-                }
-                inputs.push(input);
+            let Some(one) = parse_one(api, &mut lists, key, item, depth).await? else {
+                continue;
+            };
+            if let Some(id) = one.content.value_resource_id.filter(|_| !one.gone_list) {
+                ensure_resource(api, id, &one.content.r#type).await?;
             }
+            sent.push(one);
         }
     }
     if errors.is_empty() {
-        Ok(inputs)
+        Ok(sent)
     } else {
         Err(ApiError::Validation(errors))
     }
@@ -329,10 +351,7 @@ fn parse_scalar(
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let type_name = object.get("type").and_then(Value::as_str).unwrap_or("");
-    if term_list::list_id(type_name).is_some() {
-        let Some(list) = list else {
-            return Ok(None);
-        };
+    if let Some(list) = list {
         return Ok(term_value(list, object)?
             .map(|(data, lang)| (property, type_name.to_string(), data, lang, is_public)));
     }
@@ -369,6 +388,32 @@ fn parse_scalar(
             };
             ValueKind::Resource(ResourceId(id))
         }
+        // A type nobody registers takes the shape of its members, as its read does.
+        kind if kind != "literal"
+            && !object.contains_key("@value")
+            && object.get("value_resource_id").is_some_and(is_numeric) =>
+        {
+            let Some(id) = object.get("value_resource_id").and_then(ref_row) else {
+                return Ok(None);
+            };
+            ValueKind::Resource(ResourceId(id))
+        }
+        kind if kind != "literal"
+            && !object.contains_key("@value")
+            && object.contains_key("@id") =>
+        {
+            let uri = object.get("@id").and_then(Value::as_str);
+            let Some(uri) = uri.filter(|uri| uri_is_valid(uri)) else {
+                return Ok(None);
+            };
+            ValueKind::Uri {
+                uri: uri.to_string(),
+                label: object
+                    .get("o:label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            }
+        }
         _ => {
             let Some(text) = object.get("@value").and_then(Value::as_str) else {
                 return Ok(None);
@@ -403,111 +448,55 @@ fn parse_scalar(
     Ok(Some((property, stored.to_string(), data, lang, is_public)))
 }
 
-/// The value annotations of the resource an update rehydrates, by value
-/// position. `ValueHydrator` reuses the stored values in id order, so the Nth
-/// valid value object updates the Nth stored value's annotation
-/// (`ValueHydrator.php:134-148`): `hydrateOwner` then compares with that
-/// annotation's owner, and a body without `o:owner` keeps it.
-struct StoredAnnotations {
-    resource: Option<ResourceId>,
-    ids: Option<Vec<Option<AnnotationId>>>,
-}
-
-impl StoredAnnotations {
-    async fn at(
-        &mut self,
-        api: &Api<'_>,
-        position: usize,
-    ) -> Result<Option<ResourceRow>, ApiError> {
-        let Some(resource) = self.resource else {
-            return Ok(None);
-        };
-        if self.ids.is_none() {
-            let rows = with_db!(api.pool(), |db| ValueRepo::new(db)
-                .list_for_resource(resource)
-                .await)
-            .map_err(db_error)?;
-            self.ids = Some(
-                rows.into_iter()
-                    .map(|row| row.value_annotation_id)
-                    .collect(),
-            );
-        }
-        let Some(id) = self
-            .ids
-            .as_ref()
-            .and_then(|ids| ids.get(position).copied().flatten())
-        else {
-            return Ok(None);
-        };
-        with_db!(api.pool(), |db| ResourceRepo::new(db)
-            .get(id.as_resource())
-            .await)
-        .map_err(db_error)
-    }
-}
-
-/// A value as PHP interpolates it into a message string.
 async fn parse_one(
     api: &Api<'_>,
     lists: &mut TermLists,
-    stored: &mut StoredAnnotations,
-    position: usize,
     term: &str,
     value: &Value,
     depth: u8,
-) -> Result<Option<ValueInput>, ApiError> {
+) -> Result<Option<Sent>, ApiError> {
     let Some(object) = value.as_object() else {
         return Ok(None);
     };
     let type_name = object.get("type").and_then(Value::as_str).unwrap_or("");
     let list = lists.get(api, type_name).await?;
-    let Some((property, data_type, data, lang, is_public)) = parse_scalar(api, term, object, list)?
-    else {
+    let listed = list.is_some();
+    let Some(scalar) = parse_scalar(api, term, object, list)? else {
         return Ok(None);
     };
-    let annotation = match object.get("@annotation") {
+    let note = match object.get("@annotation") {
         Some(Value::Object(map)) if !map.is_empty() && depth < MAX_ANNOTATION_DEPTH => {
             let payload = Payload::from_object(map.clone());
-            let existing = stored.at(api, position).await?;
-            let hydrated = Box::pin(resource::hydrate_at(
-                api,
-                &payload,
-                ANNOTATION_CONTROL,
-                resource::Owned::new(SubjectKind::ValueAnnotation),
-                existing.as_ref(),
-                false,
-                depth + 1,
-            ))
-            .await?;
-            Some(Box::new(Annotation {
-                resource: hydrated.resource,
-                values: hydrated.values,
-            }))
+            let values = Box::pin(parse(api, &payload, ANNOTATION_CONTROL, depth + 1)).await?;
+            Some(SentNote { payload, values })
         }
         _ => None,
     };
-    Ok(Some(ValueInput {
-        property,
-        data_type,
-        data,
-        lang,
-        is_public,
-        annotation,
+    let gone_list = !listed && term_list::list_id(type_name).is_some();
+    let mut content = content(scalar);
+    if gone_list {
+        // The name decides how the content is compared with a stored value of that list.
+        content.r#type = type_name.to_string();
+    }
+    Ok(Some(Sent {
+        content,
+        type_name: type_name.to_string(),
+        listed,
+        gone_list,
+        note,
     }))
 }
 
-/// Replace a resource's values with `inputs`, in one transaction: the old
+/// Replace a resource's values with `values`, in one transaction: the old
 /// values and their annotation resources go and the new ones arrive together,
 /// as upstream's single flush writes them.
 pub async fn store(
     api: &Api<'_>,
     resource: ResourceId,
-    inputs: &[ValueInput],
+    values: &[ValueTree],
 ) -> Result<(), ApiError> {
-    let trees = trees(inputs);
     with_db!(api.pool(), |db| ValueRepo::new(db)
-        .replace_all(resource, &trees)
+        .replace_all(resource, values)
         .await)
     .map_err(db_error)
 }
@@ -517,36 +506,23 @@ pub async fn clear(api: &Api<'_>, resource: ResourceId) -> Result<(), ApiError> 
     store(api, resource, &[]).await
 }
 
-/// The columns a parsed value stores, without its annotation.
-pub(crate) fn content(input: &ValueInput) -> ValueContent {
-    let (value, uri, value_resource_id) = match &input.data {
-        ValueKind::Literal(text) => (Some(text.clone()), None, None),
-        ValueKind::Uri { uri, label } => (label.clone(), Some(uri.clone()), None),
-        ValueKind::Resource(id) => (None, None, Some(*id)),
+/// The columns a parsed value stores.
+fn content((property_id, data_type, data, lang, is_public): Scalar) -> ValueContent {
+    let (value, uri, value_resource_id) = match data {
+        ValueKind::Literal(text) => (Some(text), None, None),
+        ValueKind::Uri { uri, label } => (label, Some(uri), None),
+        ValueKind::Resource(id) => (None, None, Some(id)),
     };
     ValueContent {
-        property_id: input.property,
+        property_id,
         value_resource_id,
         value_annotation_id: None,
-        r#type: input.data_type.clone(),
-        lang: input.lang.clone(),
+        r#type: data_type,
+        lang,
         value,
         uri,
-        is_public: input.is_public,
+        is_public,
     }
-}
-
-pub(crate) fn trees(inputs: &[ValueInput]) -> Vec<ValueTree> {
-    inputs
-        .iter()
-        .map(|input| ValueTree {
-            content: content(input),
-            annotation: input.annotation.as_ref().map(|annotation| AnnotationTree {
-                resource: annotation.resource.clone(),
-                values: trees(&annotation.values),
-            }),
-        })
-        .collect()
 }
 
 /// `ResourceTitleHydrator`: the first non-empty value of the template's title
@@ -554,7 +530,7 @@ pub(crate) fn trees(inputs: &[ValueInput]) -> Vec<ValueTree> {
 pub async fn title_for(
     api: &Api<'_>,
     template: Option<TemplateId>,
-    inputs: &[ValueInput],
+    values: &[ValueTree],
 ) -> Result<Option<String>, ApiError> {
     let title_property = match template {
         Some(id) => with_db!(api.pool(), |db| TemplateRepo::new(db).get(id).await)
@@ -569,18 +545,13 @@ pub async fn title_for(
     let Some(title_property) = title_property else {
         return Ok(None);
     };
-    for input in inputs {
-        if input.property != title_property {
-            continue;
-        }
-        let text = match &input.data {
-            ValueKind::Literal(text) => Some(text.clone()),
-            ValueKind::Uri { label, .. } => label.clone(),
-            ValueKind::Resource(_) => None,
-        };
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
-            return Ok(Some(text));
-        }
-    }
-    Ok(None)
+    // A link names no title: its row holds no text.
+    let text = values
+        .iter()
+        .map(|value| &value.content)
+        .filter(|content| {
+            content.property_id == title_property && content.value_resource_id.is_none()
+        })
+        .find_map(|content| content.value.clone().filter(|text| !text.is_empty()));
+    Ok(text)
 }

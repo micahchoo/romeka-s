@@ -14,21 +14,22 @@
 use omeka_core::ids::UserId as CoreUserId;
 use omeka_core::permissions::{Action, Context, SubjectKind};
 use omeka_db::ids::{AssetId, ClassId, PropertyId, ResourceId, TemplateId, UserId};
-use omeka_db::repos::{AssetRepo, ClassRepo, PropertyRepo, TemplateRepo, UserRepo, ValueRepo};
-use omeka_db::rows::{NewResource, ResourceRow};
+use omeka_db::repos::{AssetRepo, ClassRepo, PropertyRepo, TemplateRepo, UserRepo};
+use omeka_db::rows::{NewResource, ResourceRow, ValueTree};
 use omeka_db::with_db;
 use serde_json::Value;
 
 use crate::errors::{ApiError, ValidationErrors};
 use crate::read::{Api, db_error};
 use crate::write::body::{Payload, ref_row};
-use crate::write::values::{self, ValueInput};
+use crate::write::stored::{self, Merged, Stored};
+use crate::write::values::{self, Sent};
 
 /// The shared resource half of one create or update.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hydrated {
     pub resource: NewResource,
-    pub values: Vec<ValueInput>,
+    pub values: Vec<ValueTree>,
     /// `ValueHydrator` line 162: a partial update whose body named no valid
     /// value leaves every stored value alone. A create, a full update, and a
     /// partial update that named one all replace the stored set.
@@ -40,7 +41,7 @@ pub struct Hydrated {
 pub async fn store_values(
     api: &Api<'_>,
     resource: ResourceId,
-    values: &[ValueInput],
+    values: &[ValueTree],
     keep_stored_values: bool,
 ) -> Result<(), ApiError> {
     if keep_stored_values {
@@ -77,22 +78,38 @@ pub async fn hydrate(
     existing: Option<&ResourceRow>,
     partial: bool,
 ) -> Result<Hydrated, ApiError> {
-    hydrate_at(api, payload, control, owned, existing, partial, 0).await
+    let sent = values::parse(api, payload, control, 0).await?;
+    let stored = match existing {
+        // Nothing to compare: such a write keeps every value.
+        Some(row) if partial && sent.is_empty() => Some(Stored::unread(row)),
+        Some(row) => Some(Stored::load(api, row).await?),
+        None => None,
+    };
+    hydrate_over(api, payload, owned, stored, sent, partial, 0).await
 }
 
-/// `hydrate` with the annotation nesting depth the caller is at.
-pub(crate) async fn hydrate_at(
+/// `hydrate` for the values `sent` of the body over what is `stored`. `depth`
+/// is the annotation nesting: a resource is at 0, its values' notes at 1. A
+/// note is always `partial`, because no read gives its owner, class, template,
+/// thumbnail or visibility.
+pub(crate) async fn hydrate_over(
     api: &Api<'_>,
     payload: &Payload,
-    control: &[&str],
     owned: Owned,
-    existing: Option<&ResourceRow>,
+    stored: Option<Stored>,
+    sent: Vec<Sent>,
     partial: bool,
     depth: u8,
 ) -> Result<Hydrated, ApiError> {
-    let values =
-        values::collect_at(api, payload, control, existing.map(|row| row.id), depth).await?;
-    let keep_stored_values = partial && values.is_empty();
+    let is_note = depth > 0;
+    let any_shown = stored.as_ref().is_some_and(Stored::any_shown);
+    let (existing, before) = match stored {
+        Some(stored) => (Some(stored.row), stored.values),
+        None => (None, Vec::new()),
+    };
+    let existing = existing.as_ref();
+    let Merged { stated, values } = stored::merge(api, before, sent, depth).await?;
+    let keep_stored_values = partial && !is_note && stated.is_empty();
 
     let is_public = match (partial, payload.get("o:is_public")) {
         (true, None) => existing.map(|row| row.is_public).unwrap_or(true),
@@ -100,6 +117,11 @@ pub(crate) async fn hydrate_at(
     };
     let owner_id = match (partial && !payload.has("o:owner"), existing) {
         (true, Some(row)) => row.owner_id,
+        // A note with no value in the caller's read follows the owner rule of a new one.
+        (_, Some(row)) if is_note && !any_shown => {
+            let named = named_owner(api, payload, owned.kind, None).await?;
+            named.or(row.owner_id)
+        }
         _ => {
             owner_member(
                 api,
@@ -123,14 +145,16 @@ pub(crate) async fn hydrate_at(
         (true, Some(row)) => row.thumbnail_id,
         _ => asset(api, payload).await?,
     };
-    let title = match (partial && values.is_empty(), existing) {
+    let title = match (keep_stored_values, existing) {
         (true, Some(row)) => row.title.clone(),
         _ => values::title_for(api, resource_template_id, &values).await?,
     };
-    if let Some(template) = resource_template_id {
+    let checked = !is_note || payload.has("o:resource_template");
+    if let Some(template) = resource_template_id.filter(|_| checked) {
+        // The check counts the values the caller reads.
         let present = match (keep_stored_values, existing) {
-            (true, Some(row)) => stored_properties(api, row.id).await?,
-            _ => values.iter().map(|value| value.property).collect(),
+            (true, Some(row)) => Stored::load(api, row).await?.shown_properties(),
+            _ => stated,
         };
         require_template_values(api, template, &present).await?;
     }
@@ -189,21 +213,6 @@ async fn require_template_values(
     let mut errors = ValidationErrors::new();
     errors.insert("o:resource_template_property".to_string(), messages);
     Err(ApiError::Validation(errors))
-}
-
-/// The properties of a resource's stored values, which a partial update that
-/// names no value keeps.
-async fn stored_properties(
-    api: &Api<'_>,
-    resource: ResourceId,
-) -> Result<Vec<PropertyId>, ApiError> {
-    Ok(with_db!(api.pool(), |db| ValueRepo::new(db)
-        .list_for_resource(resource)
-        .await)
-    .map_err(db_error)?
-    .into_iter()
-    .map(|row| row.property_id)
-    .collect())
 }
 
 /// Copy the writable resource columns of `new` onto a stored row, leaving the
