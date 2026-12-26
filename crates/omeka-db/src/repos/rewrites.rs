@@ -266,7 +266,7 @@ where
 /// Lock each resource's row, before the first plain read: MySQL and MariaDB answer every plain read
 /// of a transaction as of its first one, so a save that ends between that read and a later lock
 /// would be missing from the history and the search rows. SQLite holds its one lock already.
-async fn lock_resources<DB: Backend>(
+pub(super) async fn lock_resources<DB: Backend>(
     conn: &mut DB::Connection,
     resources: impl Iterator<Item = &ResourceId>,
 ) -> Result<(), DbError>

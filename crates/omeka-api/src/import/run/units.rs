@@ -14,7 +14,7 @@ use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::{ItemId, ItemSetId, MediaId};
 use omeka_db::repos::{
-    BeforeImageRepo, ImportResourceRepo, ImportWrites, MediaFilter, MediaRepo, Paging,
+    BeforeImageRepo, ImportResourceRepo, ImportWrites, MediaFilter, MediaRepo, Paging, Runs,
 };
 use omeka_db::rows::{
     BeforeImage, HistorySource, HistoryStamp, ImageMemberships, ImportChange, ImportResource,
@@ -71,6 +71,30 @@ impl From<sqlx::Error> for UnitError {
     }
 }
 
+/// Commit a unit, or roll it back. Answers nothing when the database ended it because of another
+/// write: the unit then runs again, and its stored bytes stay.
+async fn finish<DB: Backend>(
+    runs: &mut Runs,
+    tx: Transaction<'static, DB>,
+    wrote: Result<Wrote, UnitError>,
+) -> Option<Result<Wrote, UnitError>> {
+    let ended = match wrote {
+        Ok(wrote) => match tx.commit().await {
+            Ok(()) => return Some(Ok(wrote)),
+            Err(error) => DbError::from(error),
+        },
+        Err(UnitError::Db(error)) => {
+            drop(tx);
+            error
+        }
+        Err(UnitError::Gone) => return Some(Err(UnitError::Gone)),
+    };
+    match runs.again(ended).await {
+        Ok(()) => None,
+        Err(error) => Some(Err(error.into())),
+    }
+}
+
 /// One media record of a unit and what the store holds for it.
 struct Media<'m> {
     record: &'m Record,
@@ -123,9 +147,15 @@ where
             return Ok(());
         }
         self.done();
-        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        let wrote = self.write_item_set(&mut tx, record).await;
-        self.settle(tx, wrote, Vec::new(), &key).await
+        let mut runs = Runs::default();
+        let wrote = loop {
+            let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+            let wrote = self.write_item_set(&mut tx, record).await;
+            if let Some(wrote) = finish(&mut runs, tx, wrote).await {
+                break wrote;
+            }
+        };
+        self.settle(wrote, Vec::new(), &key).await
     }
 
     async fn write_item_set(
@@ -196,8 +226,14 @@ where
         } else {
             self.done();
         }
-        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        let wrote = self.write_item(&mut tx, record, &media).await;
+        let mut runs = Runs::default();
+        let wrote = loop {
+            let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+            let wrote = self.write_item(&mut tx, record, &media).await;
+            if let Some(wrote) = finish(&mut runs, tx, wrote).await {
+                break wrote;
+            }
+        };
         let stored = media
             .iter()
             .filter_map(|one| one.arrived.as_ref())
@@ -212,7 +248,7 @@ where
             })
         });
         let media_count = media.len();
-        self.settle(tx, wrote, stored, &key).await?;
+        self.settle(wrote, stored, &key).await?;
         self.summary.done += media_count;
         if let Some(item) = created
             && self.written.holds(&key)
@@ -412,12 +448,19 @@ where
             .map(|arrived| arrived.stored.clone())
             .unwrap_or_default();
         let one = Media { record, arrived };
+        let media = [one];
         let position = self.media_count(item).await?;
-        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-        let wrote = self
-            .write_files(&mut tx, item, &[one], position, record)
-            .await;
-        self.settle(tx, wrote, stored, &key).await
+        let mut runs = Runs::default();
+        let wrote = loop {
+            let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+            let wrote = self
+                .write_files(&mut tx, item, &media, position, record)
+                .await;
+            if let Some(wrote) = finish(&mut runs, tx, wrote).await {
+                break wrote;
+            }
+        };
+        self.settle(wrote, stored, &key).await
     }
 
     async fn media_count(&self, item: ItemId) -> Result<i64, DbError> {
@@ -477,22 +520,14 @@ where
         Ok(())
     }
 
-    /// Commit a unit, or fail it: roll back, remove its bytes, list it.
+    /// Take in a unit that committed, or fail it: remove its bytes, list it.
     async fn settle(
         &mut self,
-        tx: Transaction<'static, DB>,
         wrote: Result<Wrote, UnitError>,
         stored: Vec<String>,
         key: &str,
     ) -> Result<(), RunError> {
-        let outcome = match wrote {
-            Ok(wrote) => tx.commit().await.map(|()| wrote).map_err(UnitError::from),
-            Err(error) => {
-                drop(tx);
-                Err(error)
-            }
-        };
-        match outcome {
+        match wrote {
             Ok(wrote) => {
                 for (at, record, target) in wrote {
                     self.ids.insert(at, target);

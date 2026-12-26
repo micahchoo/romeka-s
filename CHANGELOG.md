@@ -117,6 +117,9 @@ semantic versioning.
   annotations from the search index. It now writes the rows a save writes.
 - On an update of an item, item set or media, the stored record is read in one step, so a note cannot be left out when
   several people save the same record. The last save still wins for what its author sent.
+- On MySQL and MariaDB, a bulk change, a bulk delete, an import and their undos no longer stop, or
+  leave a record out, when somebody saves one of the same records at that moment. A bulk delete and the undo of a bulk
+  change or delete also see what that save wrote.
 - A save, an import, a bulk change, a delete and an undo remove a note only when the stored row is a note, and only of the
   record they change. Marking the thumbnails of a media changes only that mark.
 - Creating a media or an item set stores its row and its values together. When the values cannot be stored, no record

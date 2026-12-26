@@ -39,7 +39,9 @@ use std::collections::HashMap;
 use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::{ImportId, JobId};
-use omeka_db::repos::{BeforeImageRepo, ImportRepo, ImportResourceRepo, ImportWrites, JobRepo};
+use omeka_db::repos::{
+    BeforeImageRepo, ImportRepo, ImportResourceRepo, ImportWrites, JobRepo, Runs,
+};
 use omeka_db::rows::{
     BeforeImage, HistorySource, HistoryStamp, ImportChange, ImportEnding, ImportKind,
     ImportResource, ImportResourceRow, ImportStatus, ImportTarget,
@@ -371,6 +373,22 @@ where
         let image = self.judge.images.get(&target).ok_or_else(|| {
             UndoError::State(format!("the changed {target:?} has no before-image"))
         })?;
+        let mut runs = Runs::default();
+        loop {
+            match self.restore_once(target, resource, image, judged).await {
+                Err(error) => runs.again(error).await?,
+                done => return Ok(done?),
+            }
+        }
+    }
+
+    async fn restore_once(
+        &self,
+        target: ImportTarget,
+        resource: ImportResource,
+        image: &BeforeImage,
+        judged: Option<Option<chrono::NaiveDateTime>>,
+    ) -> Result<Outcome, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let mut writes = ImportWrites::<DB>::new(&mut tx);
         if let Some(judged) = judged
