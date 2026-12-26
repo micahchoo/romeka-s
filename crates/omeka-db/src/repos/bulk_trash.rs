@@ -26,13 +26,13 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Ty
 
 use super::bulk_writes::{fail, lock_target, set_state};
 use super::item_history::{images_before, record_each};
-use super::rewrites::lock_resources;
+use super::rewrites::{lock_item_set, lock_resources, misses_a_lock};
 use super::run_again::Runs;
 use super::trash_rows::{TrashRows, by_table, named, null_missing};
 use super::{BulkRepo, ImportWrites, bind_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{BulkId, ItemId, SiteId};
+use crate::ids::{BulkId, ItemId, ItemSetId, ResourceId, SiteId};
 use crate::rows::TrashKind;
 use crate::rows::trash::{TABLES, VALUE, int};
 use crate::rows::{BulkPhase, FailReason, HistoryStamp, TargetState, TrashImage, TrashRow};
@@ -94,41 +94,55 @@ where
         stamp: &HistoryStamp,
         mut refuse: impl FnMut(&TrashImage) -> Option<FailReason>,
     ) -> Result<Trashed, DbError> {
+        let mut locked = BTreeSet::from([item.as_resource()]);
         let mut runs = Runs::default();
         loop {
-            match self.trash_once(id, kind, item, stamp, &mut refuse).await {
+            let once = self.trash_once(id, kind, item, &mut locked, stamp, &mut refuse);
+            match once.await {
+                Ok(Some(trashed)) => return Ok(trashed),
+                Ok(None) => {}
                 Err(error) => runs.again(error).await?,
-                done => return done,
             }
         }
     }
 
+    /// `None` when the delete touches a record that is not in `locked`: nothing is deleted, and
+    /// `locked` now holds it for the next run.
     async fn trash_once(
         &self,
         id: BulkId,
         kind: TrashKind,
         item: ItemId,
+        locked: &mut BTreeSet<ResourceId>,
         stamp: &HistoryStamp,
         refuse: impl FnOnce(&TrashImage) -> Option<FailReason>,
-    ) -> Result<Trashed, DbError> {
+    ) -> Result<Option<Trashed>, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         if lock_target(&mut tx, id, item, BulkPhase::Run).await? != Some(TargetState::Pending) {
             tx.rollback().await?;
-            return Ok(Trashed::Settled);
+            return Ok(Some(Trashed::Settled));
         }
-        lock_resources::<DB>(&mut tx, [item.as_resource()].iter()).await?;
+        lock_resources::<DB>(&mut tx, locked.iter()).await?;
+        if kind == TrashKind::ItemSet {
+            lock_item_set::<DB>(&mut tx, ItemSetId(item.0)).await?;
+        }
         let mut rows = TrashRows::<DB> { conn: &mut *tx };
         let Some(image) = rows.snapshot(kind, item.0).await? else {
             fail(&mut tx, id, item, FailReason::Gone).await?;
             tx.commit().await?;
-            return Ok(Trashed::Failed(FailReason::Gone));
+            return Ok(Some(Trashed::Failed(FailReason::Gone)));
         };
+        let others = image.others_touched();
+        if misses_a_lock::<DB>(locked, &others) {
+            tx.rollback().await?;
+            return Ok(None);
+        }
         if let Some(reason) = refuse(&image) {
             fail(&mut tx, id, item, reason).await?;
             tx.commit().await?;
-            return Ok(Trashed::Failed(reason));
+            return Ok(Some(Trashed::Failed(reason)));
         }
-        let before = images_before::<DB>(&mut *rows.conn, &image.others_touched()).await?;
+        let before = images_before::<DB>(&mut *rows.conn, &others).await?;
         rows.remove(&image).await?;
         record_each::<DB>(&mut *rows.conn, &before, stamp).await?;
         sqlx::query(
@@ -142,7 +156,7 @@ where
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Trashed::Trashed(Box::new(image)))
+        Ok(Some(Trashed::Trashed(Box::new(image))))
     }
 
     /// The trash snapshot of a target an undo is about to put back; `None` when it has none, or

@@ -16,11 +16,11 @@ use std::time::{Duration, Instant};
 
 use import_writes_db::world;
 use omeka_db::ids::{BulkId, ItemId, PropertyId, ResourceId};
-use omeka_db::repos::{BulkRepo, ItemRepo, Trashed, Untrashed, ValueRepo};
+use omeka_db::repos::{BulkRepo, ItemHistoryRepo, ItemRepo, Trashed, Untrashed, ValueRepo};
 use omeka_db::rows::{
-    Applied, BeforeImage, BulkKind, BulkPhase, Described, HistorySource, HistoryStamp, NewBulk,
-    NewItem, Restore, Reverted, TrashImage, TrashKind, ValueContent, ValueTree, ValueWrites,
-    Verdict, Written,
+    Applied, BeforeImage, BulkKind, BulkPhase, Described, FieldChange, HistorySource, HistoryStamp,
+    NewBulk, NewItem, Restore, Reverted, TrashImage, TrashKind, ValueContent, ValueTree,
+    ValueWrites, Verdict, Written,
 };
 use serde_json::json;
 use sqlx::MySqlPool;
@@ -333,5 +333,77 @@ async fn an_undone_delete_that_waited_for_a_save_leaves_the_saved_record_alone()
     );
     let stored = values.list_for_resource(links.as_resource()).await.unwrap();
     assert_eq!(stored.len(), 1, "{stored:?}");
+    db.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_records_what_a_save_added_to_a_record_that_links_to_it() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let (gone, links) = (new_item(&db.pool).await, new_item(&db.pool).await);
+    let values = ValueRepo::<Db>::new(&db.pool);
+    let link = [link_to(gone, w.title)];
+    let linked = values.replace_all(links.as_resource(), &link).await;
+    linked.unwrap();
+    let (run, stamp) = run_of(&db.pool, BulkKind::Delete, gone).await;
+    let pool = db.pool.clone();
+    let deleted = after_a_save(&db.pool, links, w.title, async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.trash_target(run, TrashKind::Item, gone, &stamp, |_| None)
+            .await
+    });
+    assert!(matches!(deleted.await.unwrap(), Trashed::Trashed(_)));
+
+    let history = ItemHistoryRepo::<Db>::new(&db.pool);
+    let entries = history.list(links).await.unwrap();
+    let [FieldChange::Values { before, after, .. }] = &entries[0].changes[..] else {
+        panic!("{entries:?}");
+    };
+    assert_eq!((before.len(), after.len()), (2, 1), "{entries:?}");
+    assert_eq!(after[0].content.value.as_deref(), Some("saved"));
+    db.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undone_delete_of_a_set_brings_back_the_item_a_save_put_in_it() {
+    let Some(db) = common::mysql().await else {
+        return;
+    };
+    let w = world!(&db.pool);
+    let (set, item) = (w.sets[0], new_item(&db.pool).await);
+    let target = ItemId(set.0);
+    let (run, stamp) = run_of(&db.pool, BulkKind::Delete, target).await;
+    let mut save = db.pool.begin().await.unwrap();
+    let join = "INSERT INTO item_item_set (item_id, item_set_id) VALUES (?, ?)";
+    let join = sqlx::query(join).bind(item.0).bind(set.0);
+    join.execute(&mut *save).await.unwrap();
+    let pool = db.pool.clone();
+    let delete = tokio::spawn(async move {
+        let bulk = BulkRepo::<Db>::new(&pool);
+        bulk.trash_target(run, TrashKind::ItemSet, target, &stamp, |_| None)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!delete.is_finished(), "the delete did not wait");
+    save.commit().await.unwrap();
+    assert!(matches!(
+        delete.await.unwrap().unwrap(),
+        Trashed::Trashed(_)
+    ));
+    let history = ItemHistoryRepo::<Db>::new(&db.pool);
+    assert_eq!(history.list(item).await.unwrap().len(), 1);
+
+    undo(&db.pool, run).await;
+    let bulk = BulkRepo::<Db>::new(&db.pool);
+    let back = bulk
+        .untrash_target(run, target, &BTreeSet::new(), &stamp)
+        .await;
+    assert!(matches!(back.unwrap(), Untrashed::Restored { .. }));
+    let members = "SELECT item_id FROM item_item_set WHERE item_set_id = ?";
+    let members = sqlx::query_scalar::<Db, i64>(members).bind(set.0);
+    let members = members.fetch_all(&db.pool).await.unwrap();
+    assert_eq!(members, [item.0 as i64]);
     db.cleanup().await;
 }
