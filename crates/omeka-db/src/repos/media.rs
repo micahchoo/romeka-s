@@ -70,7 +70,7 @@ pub struct MediaFileOwner {
 
 /// `media` rows.
 pub struct MediaRepo<'a, DB: Backend = Sqlite> {
-    pool: &'a Pool<DB>,
+    pub(super) pool: &'a Pool<DB>,
 }
 
 impl<'a, DB: Backend> MediaRepo<'a, DB>
@@ -195,7 +195,14 @@ where
 
     pub async fn update(&self, row: &MediaRow) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
-        if !update_resource_columns(&mut tx, &row.resource).await? {
+        let found = Self::write(&mut tx, row).await?;
+        tx.commit().await?;
+        Ok(found)
+    }
+
+    /// Write every column of a media on the caller's connection. False when it is gone.
+    pub(super) async fn write(conn: &mut DB::Connection, row: &MediaRow) -> Result<bool, DbError> {
+        if !update_resource_columns(&mut *conn, &row.resource).await? {
             return Ok(false);
         }
         let data = row
@@ -227,9 +234,8 @@ where
         .bind(&row.lang)
         .bind(&row.alt_text)
         .bind(bind_id(row.resource.id))
-        .execute(&mut *tx)
+        .execute(conn)
         .await?;
-        tx.commit().await?;
         Ok(true)
     }
 

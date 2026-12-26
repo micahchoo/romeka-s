@@ -12,7 +12,10 @@ use omeka_core::permissions::SubjectKind;
 use omeka_core::value_shape::ValueShape;
 use omeka_db::ids::{PropertyId, ResourceId};
 use omeka_db::repos::{MediaVisibility, RelationRepo, ValueRepo};
-use omeka_db::rows::{AnnotationTree, NewResource, ResourceRow, ValueContent, ValueRow, ValueTree};
+use omeka_db::rows::{
+    AnnotationTree, ImageNote, ImageValue, NewResource, ResourceRow, ValueContent, ValueRow,
+    ValueTree,
+};
 use omeka_db::with_db;
 
 use super::pairing::{self, Plan};
@@ -109,6 +112,16 @@ impl Stored {
         self.values
             .iter()
             .all(|value| value.shown && value.note.as_ref().is_none_or(Self::all_shown))
+    }
+
+    /// The values with their notes, as a save compares them with what is stored then.
+    pub(crate) fn images(&self) -> Vec<ImageValue> {
+        let image = |value: &StoredValue| {
+            let note = value.note.as_ref();
+            let note = note.map(|note| ImageNote::new(&note.row, note.images()));
+            ImageValue::new(value.row.clone(), note)
+        };
+        self.values.iter().map(image).collect()
     }
 
     /// The note with its details and every value.

@@ -31,7 +31,7 @@ use omeka_core::permissions::SubjectKind;
 use omeka_core::resource::{Media as CoreMedia, Timestamp};
 use omeka_db::ids::{ItemId, MediaId, ResourceId, UserId};
 use omeka_db::repos::{ItemRepo, MediaRepo, UserUploadRepo};
-use omeka_db::rows::{ItemRow, MediaRow, NewMedia};
+use omeka_db::rows::{AsRead, ItemRow, MediaRow, NewMedia};
 use omeka_db::with_db;
 use omeka_media::data::MediaData;
 use omeka_media::http_client::HttpClient;
@@ -634,12 +634,25 @@ pub async fn update(
     payload: &Payload,
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
+    resource::decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     let mut row = writable(api, raw_id, |owner| {
         api.authorize_resource(MEDIA_CLASS, owner)
     })
     .await?;
     let hydrated =
         resource::hydrate(api, payload, CONTROL, OWNED, Some(&row.resource), partial).await?;
+    let read = AsRead {
+        row: row.clone(),
+        values: hydrated.read,
+    };
     resource::apply(&mut row.resource, &hydrated.resource);
     let placed = row.position;
     if let Some(position) = payload.int_member("position") {
@@ -651,7 +664,16 @@ pub async fn update(
     if !partial || payload.has("o:alt_text") {
         row.alt_text = payload.str_member("o:alt_text").map(str::to_string);
     }
-    with_db!(api.pool(), |db| MediaRepo::new(db).update(&row).await).map_err(db_error)?;
+    let values = (!hydrated.keep_stored_values).then_some(hydrated.values.as_slice());
+    let saved = with_db!(api.pool(), |db| MediaRepo::new(db)
+        .save(&read, &row, values)
+        .await);
+    let Some(found) = resource::unless_changed(saved)? else {
+        return Ok(None);
+    };
+    if !found {
+        return Err(not_found(MEDIA_CLASS, raw_id));
+    }
     if row.position != placed {
         // A media moved in its item's order is a change to the item too:
         // import undo keeps an item whose `modified` moved after the import.
@@ -660,16 +682,9 @@ pub async fn update(
             .await)
         .map_err(db_error)?;
     }
-    resource::store_values(
-        api,
-        row.resource.id,
-        &hydrated.values,
-        hydrated.keep_stored_values,
-    )
-    .await?;
     fulltext::reindex(api, "media", row.resource.id).await?;
     fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
-    api.read_member("media", raw_id).await
+    api.read_member("media", raw_id).await.map(Some)
 }
 
 /// Delete a media: its stored bytes, then its row, its values and its resource

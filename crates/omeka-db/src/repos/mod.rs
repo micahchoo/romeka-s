@@ -49,6 +49,7 @@ mod page_versions;
 mod passwords;
 mod publications;
 mod query;
+mod record_saves;
 mod relations;
 mod resource_reads;
 mod resources;

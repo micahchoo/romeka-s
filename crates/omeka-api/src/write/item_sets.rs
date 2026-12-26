@@ -7,7 +7,7 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::ItemSetId;
 use omeka_db::repos::ItemSetRepo;
-use omeka_db::rows::NewItemSet;
+use omeka_db::rows::{AsRead, NewItemSet};
 use omeka_db::with_db;
 
 use crate::errors::ApiError;
@@ -57,6 +57,15 @@ pub async fn update(
     payload: &Payload,
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
+    resource::decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     let id = parse_id(ITEM_SET_CLASS, raw_id)?;
     let Some(mut row) = with_db!(api.pool(), |db| ItemSetRepo::new(db)
         .get(ItemSetId(id))
@@ -68,20 +77,26 @@ pub async fn update(
     api.authorize_resource(ITEM_SET_CLASS, row.resource.owner_id)?;
     let hydrated =
         resource::hydrate(api, payload, CONTROL, OWNED, Some(&row.resource), partial).await?;
+    let read = AsRead {
+        row: row.clone(),
+        values: hydrated.read,
+    };
     resource::apply(&mut row.resource, &hydrated.resource);
     if !partial || payload.has("o:is_open") {
         row.is_open = payload.bool_member("o:is_open", false);
     }
-    with_db!(api.pool(), |db| ItemSetRepo::new(db).update(&row).await).map_err(db_error)?;
-    resource::store_values(
-        api,
-        row.resource.id,
-        &hydrated.values,
-        hydrated.keep_stored_values,
-    )
-    .await?;
+    let values = (!hydrated.keep_stored_values).then_some(hydrated.values.as_slice());
+    let saved = with_db!(api.pool(), |db| ItemSetRepo::new(db)
+        .save(&read, &row, values)
+        .await);
+    let Some(found) = resource::unless_changed(saved)? else {
+        return Ok(None);
+    };
+    if !found {
+        return Err(not_found(ITEM_SET_CLASS, raw_id));
+    }
     fulltext::reindex(api, "item_sets", row.resource.id).await?;
-    api.read_member("item_sets", raw_id).await
+    api.read_member("item_sets", raw_id).await.map(Some)
 }
 
 /// Delete an item set. `item_item_set` and `site_item_set` go with the database

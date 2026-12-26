@@ -40,7 +40,7 @@ pub use custom_vocabs::{CustomVocabRow, NewCustomVocab};
 pub use derivatives::{DerivativeKind, DerivativeRow, DerivativeState, NewDerivative};
 pub use import_evidence::{EntryRow, NewEntry, NewScan, NewUpload, ScanRow, UploadRow};
 pub use import_writes::{
-    BeforeImage, ImageMemberships, ImageNote, ImageValue, ImportAction, ImportFields,
+    AsRead, BeforeImage, ImageMemberships, ImageNote, ImageValue, ImportAction, ImportFields,
     ImportResource, ItemSlots, NewImportFields, NewImportItem, NewImportItemSet, NewImportMedia,
     NoteDetails, Slot, StoredFile,
 };

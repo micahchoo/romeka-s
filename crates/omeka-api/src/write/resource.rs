@@ -13,14 +13,15 @@
 
 use omeka_core::ids::UserId as CoreUserId;
 use omeka_core::permissions::{Action, Context, SubjectKind};
+use omeka_db::DbError;
 use omeka_db::ids::{AssetId, ClassId, PropertyId, ResourceId, TemplateId, UserId};
 use omeka_db::repos::{AssetRepo, ClassRepo, PropertyRepo, TemplateRepo, UserRepo};
-use omeka_db::rows::{NewResource, ResourceRow, ValueTree};
+use omeka_db::rows::{ImageValue, NewResource, ResourceRow, ValueTree};
 use omeka_db::with_db;
 use serde_json::Value;
 
 use crate::errors::{ApiError, ValidationErrors};
-use crate::read::{Api, db_error};
+use crate::read::{Api, ApiResponse, db_error};
 use crate::write::body::{Payload, ref_row};
 use crate::write::stored::{self, Merged, Stored};
 use crate::write::values::{self, Sent};
@@ -34,6 +35,36 @@ pub struct Hydrated {
     /// value leaves every stored value alone. A create, a full update, and a
     /// partial update that named one all replace the stored set.
     pub keep_stored_values: bool,
+    /// The stored values this was decided from, when it read them.
+    pub read: Option<Vec<ImageValue>>,
+}
+
+/// Decide an update and write it, again when another write changed the record in between: `once`
+/// answers `None` then, and has written nothing.
+///
+/// Each run after the first follows a save of somebody else, so the last one is reached only on a
+/// record that many people save without a break.
+pub(crate) async fn decide_and_save<F>(once: impl Fn() -> F) -> Result<ApiResponse, ApiError>
+where
+    F: Future<Output = Result<Option<ApiResponse>, ApiError>>,
+{
+    const RUNS: usize = 30;
+    for _ in 0..RUNS {
+        if let Some(answer) = once().await? {
+            return Ok(answer);
+        }
+    }
+    Err(ApiError::Conflict {
+        message: crate::messages::RECORD_KEEPS_CHANGING.to_string(),
+    })
+}
+
+/// What a save answered, with `None` for a record that changed after it was read.
+pub(crate) fn unless_changed<T>(saved: Result<T, DbError>) -> Result<Option<T>, ApiError> {
+    match saved {
+        Err(error) if error.is_conflict() => Ok(None),
+        saved => saved.map(Some).map_err(db_error),
+    }
 }
 
 /// Write the values one hydration produced, unless the write keeps the stored
@@ -85,7 +116,12 @@ pub async fn hydrate(
         Some(row) => Some(Stored::load(api, row).await?),
         None => None,
     };
-    hydrate_over(api, payload, owned, stored, sent, partial, 0).await
+    let read = stored
+        .as_ref()
+        .filter(|_| !(partial && sent.is_empty()))
+        .map(Stored::images);
+    let hydrated = hydrate_over(api, payload, owned, stored, sent, partial, 0).await?;
+    Ok(Hydrated { read, ..hydrated })
 }
 
 /// `hydrate` for the values `sent` of the body over what is `stored`. `depth`
@@ -171,6 +207,7 @@ pub(crate) async fn hydrate_over(
         },
         values,
         keep_stored_values,
+        read: None,
     })
 }
 

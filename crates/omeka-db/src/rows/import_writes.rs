@@ -12,7 +12,7 @@ use crate::ids::{
     AssetId, ClassId, ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId,
     UserId,
 };
-use crate::rows::{ImportTarget, ValueContent};
+use crate::rows::{ImportTarget, ResourceRow, ValueContent, ValueRow};
 use crate::time;
 
 /// A resource an import writes values to: an item, a media or an item set.
@@ -234,7 +234,49 @@ pub struct NoteDetails {
     pub created: NaiveDateTime,
 }
 
+/// A record as an update read it, which is what the update was decided from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsRead<R> {
+    pub row: R,
+    /// `None` where the update read no values, because it keeps them all.
+    pub values: Option<Vec<ImageValue>>,
+}
+
+impl ImageNote {
+    /// The note a stored resource is, with its values.
+    pub fn new(row: &ResourceRow, values: Vec<ImageValue>) -> Self {
+        Self {
+            details: Some(NoteDetails {
+                owner: row.owner_id,
+                class: row.resource_class_id,
+                template: row.resource_template_id,
+                thumbnail: row.thumbnail_id,
+                is_public: row.is_public,
+                created: row.created,
+            }),
+            values,
+        }
+    }
+}
+
 impl ImageValue {
+    /// A stored value with its note.
+    pub fn new(row: ValueRow, note: Option<ImageNote>) -> Self {
+        Self {
+            content: ValueContent {
+                property_id: row.property_id,
+                value_resource_id: row.value_resource_id,
+                value_annotation_id: None,
+                r#type: row.r#type,
+                lang: row.lang,
+                value: row.value,
+                uri: row.uri,
+                is_public: row.is_public,
+            },
+            note,
+        }
+    }
+
     /// The values of the note; none without one.
     pub fn note_values(&self) -> &[ImageValue] {
         self.note.as_ref().map_or(&[], |note| &note.values)

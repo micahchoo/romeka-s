@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use crate::DbError;
 
+/// What a write answers when the record it was decided from changed before it ran.
+pub(crate) const CHANGED: DbError = DbError::Conflict("the record changed after it was read");
+
 /// How many times one write runs before its caller sees the error.
 const ATTEMPTS: u32 = 10;
 
