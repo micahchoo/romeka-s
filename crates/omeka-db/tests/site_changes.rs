@@ -116,6 +116,27 @@ on_both!(a_change_of_many_items_records_each, |pool| {
     assert_eq!(entries, 2002);
 });
 
+// An import undo reads `modified` to see that somebody changed the item after the import.
+on_both!(a_change_moves_modified_of_the_items_it_changed, |pool| {
+    let w = world!(pool);
+    let items = items!(pool, 3);
+    let [joined, left, other] = items[..] else {
+        panic!("three items");
+    };
+    let repo = ItemSiteRepo::<Db>::new(pool);
+    repo.attach(w.sites[0], &[left, other]).await.unwrap();
+    let old = "UPDATE resource SET modified = '2001-01-01 00:00:00' WHERE id > ?";
+    import_db::exec_id!(pool, old, 0);
+    repo.change(w.sites[0], &[joined], &[left], &EDIT)
+        .await
+        .unwrap();
+    for (item, moved) in [(joined, true), (left, true), (other, false)] {
+        let row = ItemRepo::<Db>::new(pool).get(item).await.unwrap().unwrap();
+        let modified = row.resource.modified.unwrap().to_string();
+        assert_eq!(modified != "2001-01-01 00:00:00", moved, "{item}");
+    }
+});
+
 /// MySQL and MariaDB answer every plain read of a transaction as of its first one, and end one of
 /// two writes that wait for each other. SQLite has one writer at a time.
 #[cfg(feature = "mysql")]

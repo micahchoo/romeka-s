@@ -18,6 +18,7 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ItemId, ResourceId, SiteId};
 use crate::rows::{HistoryStamp, ItemSiteRow};
+use crate::time;
 
 /// Item ids per statement (`UpdateSiteItems::updateSiteItems` chunks at 1000).
 const CHUNK: usize = 1000;
@@ -97,8 +98,9 @@ where
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
-    /// Detach and attach items in one transaction, and record each item's history entry under
-    /// `stamp`: a person changed which items a site has.
+    /// Detach and attach items in one transaction, record each item's history entry under `stamp`,
+    /// and move its `modified` to now: a person changed which items a site has. An import undo
+    /// keeps an item whose `modified` moved after the import wrote it.
     pub async fn change(
         &self,
         site: SiteId,
@@ -133,11 +135,12 @@ where
         attach_rows::<DB>(&mut tx, site, attach).await?;
         let mut after = sites_of::<DB>(&mut tx, &touched).await?;
         let mut writes = ImportWrites::<DB>::new(&mut tx);
-        for item in touched {
+        for &item in &touched {
             let old = before.remove(&item).unwrap_or_default();
             let new = after.remove(&item).unwrap_or_default();
             writes.record_sites(item, old, new, stamp).await?;
         }
+        touch_rows::<DB>(&mut tx, &touched).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -176,6 +179,35 @@ where
         }
     }
     Ok(sites)
+}
+
+/// Move the `modified` of each item to now. The caller holds the row locks, so a statement for many
+/// rows waits for no other write.
+async fn touch_rows<DB: Backend>(conn: &mut DB::Connection, items: &[ItemId]) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    let now = time::format(time::now());
+    for chunk in items.chunks(CHUNK) {
+        let mut statement = Statement::<DB>::new("UPDATE resource SET modified = ");
+        statement.bind(now.clone())?;
+        statement.push(" WHERE id IN (");
+        for (at, item) in chunk.iter().enumerate() {
+            if at > 0 {
+                statement.push(", ");
+            }
+            statement.bind(bind_id(*item))?;
+        }
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        sqlx::query_with::<DB, _>(&sql, arguments)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn attach_rows<DB: Backend>(

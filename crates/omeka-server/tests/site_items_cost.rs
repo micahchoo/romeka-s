@@ -25,10 +25,10 @@ impl<S: tracing::Subscriber> Layer<S> for QueryCounter {
     }
 }
 
-/// Every other save waits for the change, so a further item costs it its history entry and its
-/// date, and no read.
+/// Every other save waits for the change, so a further item costs it its history entry
+/// and nothing else.
 #[tokio::test]
-async fn a_further_item_costs_a_change_two_statements() {
+async fn a_further_item_costs_a_change_one_statement() {
     tracing::subscriber::set_global_default(tracing_subscriber::registry().with(QueryCounter))
         .unwrap();
     let (pool, _) = seeded_pool().await;
@@ -58,6 +58,6 @@ async fn a_further_item_costs_a_change_two_statements() {
         let few = statements(action, &items[1..11]).await;
         assert!(few > 0, "the counter saw no query");
         let added = statements(action, &items[11..]).await - few;
-        assert_eq!(added, 40 * 2, "statements for 40 more items");
+        assert_eq!(added, 40, "statements for 40 more items");
     }
 }

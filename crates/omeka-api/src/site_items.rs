@@ -139,18 +139,6 @@ pub async fn apply(
             .change(site, &plan.attach, &plan.detach, &stamp)
             .await)
         .map_err(db_error)?;
-        // A site joined or left is a change to the item: import undo keeps
-        // an item whose `modified` moved after the import wrote it.
-        let moved: Vec<_> = plan
-            .detach
-            .iter()
-            .chain(&plan.attach)
-            .map(|item| item.as_resource())
-            .collect();
-        with_db!(api.pool(), |db| omeka_db::repos::ResourceRepo::new(db)
-            .touch(&moved)
-            .await)
-        .map_err(db_error)?;
     }
     Ok(Change {
         matched: selected.len(),
