@@ -1160,3 +1160,44 @@ holds that.
 a view that waits for the hold never appears. It does not depend on the speed of the machine.
 
 **Budget.** No ceiling moves. Initial js 87007 B before, 87062 B after, against 87552 B.
+
+## Decision 35: a panel's first opening no longer waits out the hold either (accepted, no budget change)
+
+**Hypothesis.** Decision 34 took the 300 ms hold off the screens. A panel inside a screen, with its
+own `React.lazy` and `Suspense`, still paid it the first time it opened after a page load, even when
+its chunk was already there: `React.lazy` suspends for one step on a module it has not read yet.
+
+**Change.** `src/app/lazy-part.tsx` loads a part's chunk and its message tables, shows the loading
+line as ordinary content meanwhile, and then renders the part. No boundary falls back, so nothing is
+held. The panels people open every day use it: the delete question and its Undo notice, an item's
+history, file viewer, add-media panel, notes and links, the bulk change panel, and the page editor's
+block form. A part that failed to load is asked for again after a visit to another page; `React.lazy`
+kept the failure until a reload. After a deployment the old names are gone, so there a reload is
+still the way.
+
+**Rejected.** Showing the part in a transition is as fast, but React finishes the transitions of one
+commit together: with the preview's chunk held for 3 s, the page editor's outline also waited 3 s.
+Loading every closed panel when the page is idle costs an item page 33 KB, to save about 30 ms more.
+
+**Measured.** Release server behind one local HTTP/2 origin with 25 ms of latency, five first
+openings each, each in a new page. Milliseconds from the press to the panel, median (min to max):
+
+| First opening | Before | After |
+| --- | --- | --- |
+| delete question | 314 (314 to 315) | 48 (47 to 48) |
+| an item's history | 331 (331 to 332) | 49 (47 to 63) |
+| add media | 315 (314 to 315) | 47 (47 to 49) |
+| file viewer, the file in it | 315 (315 to 316) | 80 (79 to 81) |
+| bulk change | 315 (314 to 315) | 48 (47 to 48) |
+| bulk change, the Values section | 348 (348 to 348) | 99 (99 to 114) |
+| bulk delete | 315 (314 to 315) | 81 (79 to 81) |
+| recent bulk changes | 348 (333 to 348) | 81 (81 to 81) |
+| page editor, a block's form | 315 (314 to 315) | 30 (26 to 32) |
+
+**Limitation.** In a translated locale the bulk panel's Values section reads the vocabulary comments
+table late (Decision 34), so that section still pays one hold, once per page load: 647 ms
+before and 447 ms after in Hindi.
+
+**Guard.** `tests/first-visit.test.tsx`, with react-dom's timers stopped.
+
+**Budget.** No ceiling moves. Initial js 87316 B before, 87357 B after, against 87552 B.

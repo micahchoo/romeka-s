@@ -4,11 +4,12 @@
  * the slot held such a record.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TrashOf } from '../../api/bulk';
+import { lazyPart } from '../../app/lazy-part';
 import { forgetTrashed, peekTrashed } from './slot';
 
-const TrashedNotice = lazy(() => import('./notice'));
+const TrashedNotice = lazyPart(() => import('./notice').then((module) => module.default));
 
 export const TrashedHere = ({
   of,
@@ -25,8 +26,6 @@ export const TrashedHere = ({
     }
   }, [trashed]);
   return trashed === null ? null : (
-    <Suspense fallback={null}>
-      <TrashedNotice trashed={trashed} onRestored={onRestored} />
-    </Suspense>
+    <TrashedNotice fallback={null} trashed={trashed} onRestored={onRestored} />
   );
 };

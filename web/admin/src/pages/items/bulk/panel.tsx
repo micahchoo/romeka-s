@@ -7,12 +7,13 @@
  * It is its own chunk, loaded when the person opens it, with its own message namespace.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import type { BulkQuery, BulkRefusal, BulkRun } from '../../../api/bulk';
 import { bulkApi, bulkRefusal, isLive, matchingQuery, tickedQuery, waitToLook } from '../../../api/bulk';
 import type { ResourceQuery } from '../../../api/client';
 import type { ItemId } from '../../../api/types';
 import { ErrorNotice } from '../../../app/errors';
+import { lazyPart } from '../../../app/lazy-part';
 import { toError } from '../../../app/useAsync';
 import { useTranslator } from '../../../i18n';
 import { bulk } from '../../../i18n/namespaces/bulk';
@@ -26,8 +27,8 @@ import type { Reach } from './scope-choice';
 import './bulk-panel.css';
 
 /** The delete's steps and the recent list are their own chunks, so the panel stays in budget. */
-const DeleteStep = lazy(() => import('./delete-step').then((module) => ({ default: module.DeleteStep })));
-const RecentStep = lazy(() => import('./recent-step').then((module) => ({ default: module.RecentStep })));
+const DeleteStep = lazyPart(() => import('./delete-step').then((module) => module.DeleteStep));
+const RecentStep = lazyPart(() => import('./recent-step').then((module) => module.RecentStep));
 
 export const POLL_MS = 2000;
 
@@ -188,30 +189,28 @@ const Step = ({
       return null;
     case 'delete':
       return (
-        <Suspense fallback={<p role="status">{t('bulk.recent.loading')}</p>}>
-          <DeleteStep
-            picked={props.picked}
-            query={props.query}
-            reach={props.reach}
-            onStarted={commands.started}
-            onCancel={props.onClose}
-          />
-        </Suspense>
+        <DeleteStep
+          fallback={<p role="status">{t('bulk.recent.loading')}</p>}
+          picked={props.picked}
+          query={props.query}
+          reach={props.reach}
+          onStarted={commands.started}
+          onCancel={props.onClose}
+        />
       );
     case 'recent':
       return (
-        <Suspense fallback={<p role="status">{t('bulk.recent.loading')}</p>}>
-          <RecentStep
-            runs={panel.runs}
-            options={props.options}
-            busy={busy}
-            onShow={(run) => {
-              dispatch({ type: 'show', run });
-            }}
-            onUndo={commands.undoCheck}
-            onEmptied={commands.refreshRecent}
-          />
-        </Suspense>
+        <RecentStep
+          fallback={<p role="status">{t('bulk.recent.loading')}</p>}
+          runs={panel.runs}
+          options={props.options}
+          busy={busy}
+          onShow={(run) => {
+            dispatch({ type: 'show', run });
+          }}
+          onUndo={commands.undoCheck}
+          onEmptied={commands.refreshRecent}
+        />
       );
     case 'edit':
     case 'previewing':

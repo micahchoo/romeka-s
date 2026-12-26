@@ -8,16 +8,17 @@
  * researcher none of it. The server checks the same rights again.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useState } from 'react';
+import { useState } from 'react';
 import type { ResourceQuery } from '../../api/client';
 import type { ItemId } from '../../api/types';
 import { useSession } from '../../app/auth';
+import { lazyPart } from '../../app/lazy-part';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
 import type { BrowseOptions } from './browse-options';
 
-const BulkPanel = lazy(() => import('./bulk/panel'));
+const BulkPanel = lazyPart(() => import('./bulk/panel').then((module) => module.default));
 
 const MAY_CHANGE_ALL: ReadonlySet<string> = new Set(['global_admin', 'site_admin', 'editor', 'reviewer']);
 const MAY_CHANGE_TICKED: ReadonlySet<string> = new Set([...MAY_CHANGE_ALL, 'author']);
@@ -83,25 +84,24 @@ export const BulkEditBar = ({
         </button>
       </p>
       {opened === null ? null : (
-        <Suspense fallback={<p role="status">{t('items.bulkOpening')}</p>}>
-          <BulkPanel
-            key={opened}
-            start={opened}
-            picked={picked}
-            query={query}
-            reach={{
-              ticked: picked.length,
-              matching: total,
-              filtered,
-              canMatchAll: (opened === 'delete' ? MAY_DELETE_ALL : MAY_CHANGE_ALL).has(role),
-            }}
-            options={options}
-            onClose={() => {
-              setOpened(null);
-            }}
-            onChanged={onChanged}
-          />
-        </Suspense>
+        <BulkPanel
+          key={opened}
+          fallback={<p role="status">{t('items.bulkOpening')}</p>}
+          start={opened}
+          picked={picked}
+          query={query}
+          reach={{
+            ticked: picked.length,
+            matching: total,
+            filtered,
+            canMatchAll: (opened === 'delete' ? MAY_DELETE_ALL : MAY_CHANGE_ALL).has(role),
+          }}
+          options={options}
+          onClose={() => {
+            setOpened(null);
+          }}
+          onChanged={onChanged}
+        />
       )}
     </div>
   );

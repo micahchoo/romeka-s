@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../../api/client';
 import { listMediaForItem } from '../../api/media';
 import { currentUser, subscribeSession } from '../../api/session';
@@ -8,6 +8,7 @@ import { fromBrowserEntry, fromDrop } from '../../app/upload/pick';
 import type { Picked } from '../../app/upload/pick';
 import { formatDateTime } from '../../app/format';
 import { ErrorNotice } from '../../app/errors';
+import { lazyPart } from '../../app/lazy-part';
 import { MediaImage, MediaKindBadge } from '../../app/media-image';
 import { mediaName, previewImageUrl, previewLinkUrl } from '../../app/media';
 import { useAsync } from '../../app/useAsync';
@@ -37,23 +38,19 @@ const OUTLINE_MS = 600;
  * Loaded the first time the panel opens, so an item page that nobody adds to
  * pays none of the panel's code.
  */
-const AddMediaPanel = lazy(() => import('./add-media/panel'));
+const AddMediaPanel = lazyPart(() => import('./add-media/panel').then((module) => module.default));
 
 /** The notes summary and the grouped list: their own chunk (`notes/`). */
-const ItemNotesSections = lazy(() =>
-  import('./notes/item-notes').then((module) => ({ default: module.ItemNotesSections })),
-);
+const ItemNotesSections = lazyPart(() => import('./notes/item-notes').then((module) => module.ItemNotesSections));
 
 /** "Linked from": its own chunk, shared with the set card. */
-const LinkedFrom = lazy(() => import('./linked-from'));
+const LinkedFrom = lazyPart(() => import('./linked-from').then((module) => module.default));
 
 /** History: its own chunk, loaded when the person opens it. */
-const ItemHistory = lazy(() => import('./history'));
+const ItemHistory = lazyPart(() => import('./history').then((module) => module.default));
 
 /** The file viewer: its own chunk, and the media page's stage loads inside it. */
-const MediaViewer = lazy(() =>
-  import('./preview/viewer').then((module) => ({ default: module.MediaViewer })),
-);
+const MediaViewer = lazyPart(() => import('./preview/viewer').then((module) => module.MediaViewer));
 
 /** The roles whose create the server accepts (`write/access.rs`), before the item check. */
 const ADDING_ROLES: readonly string[] = ['author', 'reviewer', 'editor', 'site_admin', 'global_admin'];
@@ -293,9 +290,7 @@ const HistoryFold = ({
         <h2>{t('itemHistory.heading')}</h2>
       </summary>
       {open ? (
-        <Suspense fallback={null}>
-          <ItemHistory item={item} onSaved={onSaved} />
-        </Suspense>
+        <ItemHistory fallback={null} item={item} onSaved={onSaved} />
       ) : null}
     </details>
   );
@@ -551,19 +546,18 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
           )}
 
           {panelOpen && adding ? (
-            <Suspense fallback={<p role="status">{t('list.loading', { resource: t('resource.media') })}</p>}>
-              <AddMediaPanel
-                item={item}
-                onAdded={onAdded}
-                onClose={() => {
-                  setPanelOpen(false);
-                }}
-                incoming={incoming}
-                onIncoming={() => {
-                  setIncoming(null);
-                }}
-              />
-            </Suspense>
+            <AddMediaPanel
+              fallback={<p role="status">{t('list.loading', { resource: t('resource.media') })}</p>}
+              item={item}
+              onAdded={onAdded}
+              onClose={() => {
+                setPanelOpen(false);
+              }}
+              incoming={incoming}
+              onIncoming={() => {
+                setIncoming(null);
+              }}
+            />
           ) : null}
 
           {media.length === 0 ? (
@@ -585,40 +579,34 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
           )}
 
           {media.length === 0 ? null : (
-            <Suspense
+            <ItemNotesSections
               fallback={
                 <p className="item-notes-status" role="status">
                   {t('notes.loading')}
                 </p>
               }
-            >
-              <ItemNotesSections
-                media={media}
-                state={itemNotes.state}
-                totalFiles={mediaTotal}
-                onRetry={itemNotes.retry}
-              />
-            </Suspense>
+              media={media}
+              state={itemNotes.state}
+              totalFiles={mediaTotal}
+              onRetry={itemNotes.retry}
+            />
           )}
         </div>
       )}
 
       {preview === null ? null : (
-        <Suspense fallback={null}>
-          <MediaViewer
-            files={media}
-            mediaId={preview}
-            writable={itemNotes.writable(preview)}
-            onShow={showPreview}
-            onClose={closePreview}
-          />
-        </Suspense>
+        <MediaViewer
+          fallback={null}
+          files={media}
+          mediaId={preview}
+          writable={itemNotes.writable(preview)}
+          onShow={showPreview}
+          onClose={closePreview}
+        />
       )}
 
       <h2>{t('linkedFrom.heading')}</h2>
-      <Suspense fallback={<p role="status">{t('linkedFrom.loading')}</p>}>
-        <LinkedFrom target={item.id} />
-      </Suspense>
+      <LinkedFrom fallback={<p role="status">{t('linkedFrom.loading')}</p>} target={item.id} />
 
       {adding ? <HistoryFold item={item.id} onSaved={setEdited} /> : null}
 

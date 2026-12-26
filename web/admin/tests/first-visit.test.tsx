@@ -8,7 +8,7 @@
  * appears, however fast or slow the machine is.
  */
 import { createRequire } from 'node:module';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,10 +46,15 @@ const stillReactDom = (): ReactDomClient => {
 const reactDom = stillReactDom();
 
 const LISTS: Readonly<Record<string, string>> = {
+  '/api/data_types': 'data-types-page.json',
   '/api/items': 'items-page.json',
   '/api/jobs': 'jobs-page.json',
+  '/api/media': 'media-page-kinds.json',
+  '/api/properties': 'properties-page.json',
+  '/api/resource_classes': 'resource-classes-page.json',
   '/api/site_pages': 'site-page-1.json',
   '/api/users': 'users-page.json',
+  '/api/vocabularies': 'vocabularies-page.json',
 };
 
 const RECORDS: Readonly<Record<string, string>> = {
@@ -135,6 +140,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.doUnmock('../src/pages/jobs/page');
   vi.doUnmock('../src/pages/system/page');
+  vi.doUnmock('../src/pages/trash/confirm');
+  vi.doUnmock('../src/pages/items/history');
+  vi.doUnmock('../src/pages/items/bulk/panel');
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
   window.localStorage.clear();
   window.location.hash = '';
@@ -229,5 +237,125 @@ describe('a chunk that fails', () => {
 
     go('#/system');
     expect(await screen.findByText(failed)).toBeInTheDocument();
+  });
+});
+
+describe('the first opening of a panel inside a view', () => {
+  const press = async (name: string): Promise<HTMLElement> => {
+    const button = await screen.findByRole('button', { name });
+    fireEvent.click(button);
+    return button;
+  };
+  /** Opens History; what it answers stands in the fold it returns. */
+  const openHistory = async (): Promise<HTMLElement> => {
+    const heading = await screen.findByRole('heading', { name: 'History' });
+    const fold = heading.closest('details');
+    if (fold === null) {
+      throw new Error('expected the History fold');
+    }
+    fold.open = true;
+    return fold;
+  };
+  /** Holds one panel's chunk until the test lets it through. */
+  const hold = (path: string): (() => void) => {
+    const chunk = heldChunk();
+    vi.doMock(path, async (original) => {
+      await chunk.wait;
+      return original();
+    });
+    return chunk.arrive;
+  };
+
+  it.each([
+    ['the_delete_question', 'Delete this item', 'Cancel'],
+    ['adding_media', 'Add media', 'Choose files'],
+  ])('%s_on_an_item', async (_, opener, control) => {
+    await open('#/items/1');
+    await press(opener);
+    expect(await screen.findByRole('button', { name: control })).toBeInTheDocument();
+  });
+
+  it('a_file_in_the_viewer', async () => {
+    await open('#/items/1');
+    await waitFor(() => {
+      expect(document.querySelector('[data-preview-for]')).not.toBeNull();
+    });
+    const card = document.querySelector('[data-preview-for]');
+    if (card === null) {
+      throw new Error('expected a media card');
+    }
+    fireEvent.click(card);
+    await waitFor(() => {
+      expect(document.querySelector('.media-viewer-stage img')).not.toBeNull();
+    });
+  });
+
+  it('the_history_of_an_item', async () => {
+    await open('#/items/1');
+    const fold = await openHistory();
+    expect(await within(fold).findByText(/offline/)).toBeInTheDocument();
+  });
+
+  it('changing_items', async () => {
+    await open('#/items');
+    await screen.findByRole('link', { name: 'Fixture Item One' });
+    await press('Change items…');
+    expect(await screen.findByRole('searchbox', { name: 'Change the values of a field' })).toBeInTheDocument();
+  });
+
+  it('a_panel_whose_message_table_is_not_english', async () => {
+    await open('#/items', 'hi');
+    await screen.findByRole('link', { name: 'Fixture Item One' });
+    await press('आइटम बदलें…');
+    expect(await screen.findByRole('region', { name: 'आइटम बदलें' })).toBeInTheDocument();
+  });
+
+  it('a_panel_does_not_wait_for_a_slower_one', async () => {
+    const arrive = hold('../src/pages/items/history');
+    await open('#/items/1');
+    const fold = await openHistory();
+    await press('Delete this item');
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(within(fold).queryByText(/offline/)).toBeNull();
+
+    arrive();
+    expect(await within(fold).findByText(/offline/)).toBeInTheDocument();
+  });
+
+  it('a_panel_closed_while_it_loads_stays_closed_and_opens_again', async () => {
+    const arrive = hold('../src/pages/items/bulk/panel');
+    await open('#/items');
+    await screen.findByRole('link', { name: 'Fixture Item One' });
+    const opener = await press('Change items…');
+    expect(await screen.findByText('Opening…')).toBeInTheDocument();
+    fireEvent.click(opener);
+    await waitFor(() => {
+      expect(screen.queryByText('Opening…')).toBeNull();
+    });
+    arrive();
+    await vi.dynamicImportSettled();
+    expect(screen.queryByRole('region', { name: 'Change items' })).toBeNull();
+    fireEvent.click(opener);
+    expect(await screen.findByRole('region', { name: 'Change items' })).toBeInTheDocument();
+  });
+
+  it('a_panel_that_failed_opens_after_a_visit_elsewhere', async () => {
+    let offline = true;
+    vi.doMock('../src/pages/trash/confirm', async (original) => {
+      if (offline) {
+        throw new Error('chunk offline');
+      }
+      return original();
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await open('#/items/1');
+    await press('Delete this item');
+    expect(await screen.findByText('This page could not load. Check the connection, then reload.')).toBeInTheDocument();
+    offline = false;
+    go('#/users');
+    await screen.findByRole('link', { name: 'Ada Lovelace' });
+    go('#/items/1');
+    await press('Delete this item');
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 });

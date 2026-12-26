@@ -4,10 +4,11 @@
  * chunk, so a record page carries only this button.
  */
 import type { ReactElement, ReactNode } from 'react';
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { lazyPart } from '../../app/lazy-part';
 import type { TrashTarget } from './slot';
 
-const TrashConfirm = lazy(() => import('./confirm'));
+const TrashConfirm = lazyPart(() => import('./confirm').then((module) => module.default));
 
 export interface TrashOpenerProps {
   readonly label: string;
@@ -28,17 +29,16 @@ export const TrashOpener = ({ label, target, name, detail }: TrashOpenerProps): 
   }, [open]);
   if (open) {
     return (
-      <Suspense fallback={<p role="status">…</p>}>
-        <TrashConfirm
-          target={target}
-          name={name}
-          detail={detail}
-          onCancel={() => {
-            closed.current = true;
-            setOpen(false);
-          }}
-        />
-      </Suspense>
+      <TrashConfirm
+        fallback={<p role="status">…</p>}
+        target={target}
+        name={name}
+        detail={detail}
+        onCancel={() => {
+          closed.current = true;
+          setOpen(false);
+        }}
+      />
     );
   }
   return (
