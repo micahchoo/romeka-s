@@ -70,8 +70,8 @@ pub(crate) fn push_item_seen(
 }
 
 /// Append the condition to a [`Statement`].
-pub(crate) fn bind_item_seen<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(crate) fn bind_item_seen<DB: Backend>(
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
     alias: &str,
     rows: Rows,
@@ -109,7 +109,7 @@ mod tests {
         ));
         bind_item_seen(&mut statement, visibility, "resource", rows).unwrap();
         let (sql, arguments) = statement.into_parts();
-        let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(&sql, arguments)
+        let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(sql, arguments)
             .fetch_all(&pool)
             .await
             .unwrap();

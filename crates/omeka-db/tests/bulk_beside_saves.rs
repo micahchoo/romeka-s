@@ -48,12 +48,14 @@ async fn beaten<T: Send + 'static>(
             .await
             .unwrap();
     }
-    let held = sqlx::query(holds.0).bind(holds.1.0).fetch_all(&mut *other);
+    let held = sqlx::query(sqlx::AssertSqlSafe(holds.0))
+        .bind(holds.1.0)
+        .fetch_all(&mut *other);
     assert_eq!(held.await.unwrap().len(), 1);
     let turn = tokio::spawn(turn);
     let deadline = Instant::now() + Duration::from_secs(30);
     let free = format!("{RECORD} NOWAIT");
-    while sqlx::query(&free)
+    while sqlx::query(sqlx::AssertSqlSafe(free.as_str()))
         .bind(wants.0)
         .fetch_all(pool)
         .await

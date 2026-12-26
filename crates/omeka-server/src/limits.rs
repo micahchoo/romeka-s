@@ -222,14 +222,18 @@ mod tests {
                 "/slow",
                 get(|| async move {
                     let sql = format!("{COUNT} SELECT count(*) FROM c");
-                    let read = sqlx::query(&sql).bind(ENDLESS).fetch_one(&read);
+                    let read = sqlx::query(sqlx::AssertSqlSafe(sql))
+                        .bind(ENDLESS)
+                        .fetch_one(&read);
                     read.await.unwrap();
                 })
                 .post(|| async move {
                     let sql = format!("INSERT INTO counted {COUNT} SELECT count(*) FROM c");
                     let mut conn = write.acquire().await.unwrap();
                     begun.notify_one();
-                    let write = sqlx::query(&sql).bind(SECONDS).execute(&mut *conn);
+                    let write = sqlx::query(sqlx::AssertSqlSafe(sql))
+                        .bind(SECONDS)
+                        .execute(&mut *conn);
                     write.await.unwrap();
                 }),
             )

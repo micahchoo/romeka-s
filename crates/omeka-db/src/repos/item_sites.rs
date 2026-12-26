@@ -31,7 +31,7 @@ pub struct ItemSiteRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ItemSiteRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
@@ -86,7 +86,7 @@ where
 impl<DB: Backend> ItemSiteRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -153,7 +153,7 @@ async fn sites_of<DB: Backend>(
 ) -> Result<HashMap<ItemId, Vec<SiteId>>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
@@ -170,7 +170,7 @@ where
         }
         statement.push(") ORDER BY item_id, site_id");
         let (sql, arguments) = statement.into_parts();
-        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(&mut *conn)
             .await?;
         for row in &rows {
@@ -186,7 +186,7 @@ where
 async fn touch_rows<DB: Backend>(conn: &mut DB::Connection, items: &[ItemId]) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
 {
@@ -203,7 +203,7 @@ where
         }
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *conn)
             .await?;
     }
@@ -217,7 +217,7 @@ async fn attach_rows<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     for chunk in items.chunks(CHUNK) {
@@ -230,7 +230,7 @@ where
             statement.push(")");
         }
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *conn)
             .await?;
     }
@@ -244,7 +244,7 @@ async fn detach_rows<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     for chunk in items.chunks(CHUNK) {
@@ -259,7 +259,7 @@ where
         }
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *conn)
             .await?;
     }

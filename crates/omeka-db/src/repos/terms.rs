@@ -65,7 +65,7 @@ pub struct TermRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> TermRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Type<DB>,
@@ -90,7 +90,7 @@ where
             TermScope::Referenced => format!("{PROPERTIES}{REFERENCED_PROPERTIES}"),
             TermScope::All => PROPERTIES.to_string(),
         };
-        let rows = sqlx::query::<DB>(&sql)
+        let rows = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql))
             .persistent(DB::keeps_term_lists())
             .fetch_all(self.pool)
             .await?;
@@ -112,7 +112,7 @@ where
             TermScope::Referenced => format!("{CLASSES}{REFERENCED_CLASSES}"),
             TermScope::All => CLASSES.to_string(),
         };
-        let rows = sqlx::query::<DB>(&sql)
+        let rows = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql))
             .persistent(DB::keeps_term_lists())
             .fetch_all(self.pool)
             .await?;

@@ -89,7 +89,7 @@ async fn shelve(pool: &SqlitePool, from: i64, to: i64, text: &str) {
         ),
     ] {
         // `WITH` leads the statement; SQLite takes it before an `INSERT`.
-        sqlx::query(&format!("{numbers}{statement}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("{numbers}{statement}")))
             .execute(pool)
             .await
             .unwrap();
@@ -284,7 +284,10 @@ async fn a_browse_page_is_the_same_cut_by_the_database_or_in_memory() {
          SELECT id, 3001 FROM item WHERE id BETWEEN 1002 AND 1009"
             .to_string(),
     ] {
-        sqlx::query(&sql).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let app = router(pool.clone());
     let cookie = common::login_cookie(app.clone(), "author@example.com", password).await;
@@ -500,7 +503,7 @@ async fn the_items_csv_reads_no_media_and_no_records_that_link_to_the_items() {
         "INSERT INTO value (resource_id, property_id, type, value_resource_id, is_public) \
          SELECT id, (SELECT MIN(id) FROM property), 'resource:item', 1001, 1 FROM n",
     ] {
-        sqlx::query(&format!("{numbers}{statement}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("{numbers}{statement}")))
             .execute(&pool)
             .await
             .unwrap();

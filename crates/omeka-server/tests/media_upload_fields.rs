@@ -319,9 +319,9 @@ async fn a_row_the_database_refuses_leaves_no_file() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (pool, seed) = seeded_pool().await;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER refuse {trigger} BEGIN SELECT RAISE(ABORT, 'refused'); END"
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap();
@@ -364,10 +364,10 @@ async fn a_media_row_keeps_its_file_when_a_later_step_fails() {
         let case = format!("{route}, {trigger}");
         let dir = tempfile::tempdir().unwrap();
         let (pool, seed) = seeded_pool().await;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER refuse BEFORE INSERT ON {trigger} \
                  BEGIN SELECT RAISE(ABORT, 'refused'); END"
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap();

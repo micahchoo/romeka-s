@@ -43,7 +43,7 @@ pub(super) const TITLE_TEXT: &str = "SELECT value FROM value
 impl<'t, DB: Backend> ImportWrites<'t, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -194,14 +194,15 @@ where
     /// The title follows `ResourceTitleHydrator`: the first non-empty text of the template's title
     /// property, else of `dcterms:title`. A link has no text.
     pub(super) async fn write_title(&mut self, id: ResourceId) -> Result<(), DbError> {
-        let property: Option<i64> = sqlx::query_scalar::<DB, Option<i64>>(&format!(
-            "SELECT {} FROM resource WHERE id = ?",
-            title_property("resource")
-        ))
-        .bind(bind_id(id))
-        .fetch_optional(&mut *self.conn)
-        .await?
-        .flatten();
+        let property: Option<i64> =
+            sqlx::query_scalar::<DB, Option<i64>>(sqlx::AssertSqlSafe(format!(
+                "SELECT {} FROM resource WHERE id = ?",
+                title_property("resource")
+            )))
+            .bind(bind_id(id))
+            .fetch_optional(&mut *self.conn)
+            .await?
+            .flatten();
         let title: Option<String> = match property {
             Some(property) => sqlx::query_scalar::<DB, Option<String>>(TITLE_TEXT)
                 .bind(bind_id(id))
@@ -262,7 +263,7 @@ where
             push_ids(&mut statement, chunk)?;
             statement.push(")");
             let (sql, arguments) = statement.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(&mut *self.conn)
                 .await?;
             for row in &rows {
@@ -437,7 +438,7 @@ where
 
     async fn exists(&mut self, table: &'static str, id: u64) -> Result<bool, DbError> {
         let sql = format!("SELECT 1 FROM {table} WHERE id = ?");
-        let found = sqlx::query(&sql)
+        let found = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(id))
             .fetch_optional(&mut *self.conn)
             .await?;

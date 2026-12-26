@@ -244,7 +244,10 @@ async fn a_merge_whose_search_rows_fail_changes_nothing_and_can_be_repeated() {
         "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search WHEN NEW.id = {second}
          BEGIN SELECT RAISE(ABORT, 'refused'); END"
     );
-    sqlx::query(&refuse).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(refuse))
+        .execute(pool)
+        .await
+        .unwrap();
     let body = json!({"from": ["Corke"], "to": "Cork"});
 
     let failed = post(pool, "/api/tags/merge", &body).await;

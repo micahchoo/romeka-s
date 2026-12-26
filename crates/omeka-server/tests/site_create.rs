@@ -21,7 +21,7 @@ async fn site_rows(pool: &SqlitePool) -> [i64; 6] {
         "site_item_set",
         "site_setting",
     ]) {
-        *count = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+        *count = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
             .fetch_one(pool)
             .await
             .unwrap();

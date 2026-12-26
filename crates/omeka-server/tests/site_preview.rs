@@ -61,10 +61,11 @@ async fn counts(pool: &SqlitePool) -> (i64, i64, i64) {
         .into_iter()
         .enumerate()
     {
-        out[index] = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-            .fetch_one(pool)
-            .await
-            .unwrap();
+        out[index] =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(pool)
+                .await
+                .unwrap();
     }
     (out[0], out[1], out[2])
 }

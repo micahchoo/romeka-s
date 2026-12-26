@@ -115,6 +115,25 @@ fn the_test_url_keeps_the_authority_and_replaces_the_database() {
     );
 }
 
+/// Text that comes from no column compares alike on both servers, unless the URL says otherwise.
+#[tokio::test]
+async fn a_connection_compares_text_as_the_tables_do() {
+    let Some(base) = common::mysql_url() else {
+        return;
+    };
+    for (query, expected) in [
+        ("", "utf8mb4_unicode_ci"),
+        ("?collation=utf8mb4_bin", "utf8mb4_bin"),
+    ] {
+        let pool = common::mysql_server(&format!("{base}{query}")).await;
+        let used: String = sqlx::query_scalar("SELECT @@collation_connection")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(used, expected);
+    }
+}
+
 #[tokio::test]
 async fn migrating_twice_leaves_the_schema_and_the_rows_unchanged() {
     let Some(db) = common::mysql().await else {
@@ -1202,10 +1221,11 @@ async fn a_whole_site_create_commits_together_or_not_at_all() {
         "site_permission",
         "site_setting",
     ] {
-        let rows: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-            .fetch_one(&db.pool)
-            .await
-            .expect("count rows");
+        let rows: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(&db.pool)
+                .await
+                .expect("count rows");
         assert_eq!(rows, 1, "{table} holds only the whole site's row");
     }
 }
@@ -1271,7 +1291,7 @@ async fn a_connection_the_server_closed_is_replaced() {
     .unwrap();
     assert!(!pooled.is_empty(), "the pool holds no connection to close");
     for id in pooled {
-        sqlx::query(&format!("KILL {id}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("KILL {id}")))
             .execute(&mut other)
             .await
             .unwrap();

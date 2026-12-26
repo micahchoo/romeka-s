@@ -32,7 +32,7 @@ serde = { workspace = true }
 # (`o:ini`, `o:args`, `o:item_pool`, `o:layout_data`, media `data`). Without it
 # a `serde_json::Map` is a BTreeMap and would sort those keys.
 serde_json = { workspace = true, features = ["preserve_order"] }
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 thiserror = { workspace = true }
 # `write::media::prepare` runs the media ingester, which does blocking network
 # and file I/O, on `spawn_blocking`, so a fetch never holds an async worker. The

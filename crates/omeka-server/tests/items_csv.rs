@@ -371,7 +371,7 @@ async fn every_kind_of_value_reads_as_the_list_answers_it() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO resource (id, title, is_public, owner_id, created, resource_type) VALUES \
          (901, 'Kinds', 1, {admin}, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item'), \
          (902, 'Closed', 0, {admin}, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item'), \
@@ -401,7 +401,7 @@ async fn every_kind_of_value_reads_as_the_list_answers_it() {
          INSERT INTO value (resource_id, property_id, type, value_resource_id, is_public) \
          SELECT 901, {property}, 'resource:item', id, 1 FROM resource WHERE title LIKE 'Own %'",
         admin = seed.user.0,
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();

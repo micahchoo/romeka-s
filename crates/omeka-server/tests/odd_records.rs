@@ -303,7 +303,10 @@ async fn plant(pool: &DbPool, statements: &[String]) {
             let off = "PRAGMA foreign_keys = OFF; BEGIN";
             sqlx::raw_sql(off).execute(&mut *conn).await.unwrap();
             for sql in statements {
-                sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+                sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
             }
             let on = "COMMIT; PRAGMA foreign_keys = ON";
             sqlx::raw_sql(on).execute(&mut *conn).await.unwrap();
@@ -313,7 +316,10 @@ async fn plant(pool: &DbPool, statements: &[String]) {
             let off = "SET foreign_key_checks = 0";
             sqlx::raw_sql(off).execute(&mut *conn).await.unwrap();
             for sql in statements {
-                sqlx::raw_sql(sql).execute(&mut *conn).await.unwrap();
+                sqlx::raw_sql(sqlx::AssertSqlSafe(sql.as_str()))
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
             }
             let on = "SET foreign_key_checks = 1";
             sqlx::raw_sql(on).execute(&mut *conn).await.unwrap();

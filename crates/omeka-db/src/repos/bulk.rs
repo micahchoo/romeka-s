@@ -67,7 +67,7 @@ pub struct BulkRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> BulkRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -114,7 +114,7 @@ where
                 statement.push(", 'pending')");
             }
             let (sql, arguments) = statement.into_parts();
-            sqlx::query_with::<DB, _>(&sql, arguments)
+            sqlx::query_with::<DB, _>(sql, arguments)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -190,7 +190,7 @@ where
             from.map(|status| status.as_str()),
         )?;
         let (sql, arguments) = statement.into_parts();
-        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+        let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
@@ -243,7 +243,7 @@ where
             phase.live().map(BulkStatus::as_str),
         )?;
         let (sql, arguments) = statement.into_parts();
-        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+        let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
             .await?;
         if DB::rows_affected(&done) == 0 {
@@ -267,7 +267,7 @@ where
             phase.live().map(BulkStatus::as_str),
         )?;
         let (sql, arguments) = statement.into_parts();
-        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+        let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
@@ -303,7 +303,7 @@ where
             ending.phase().live().map(BulkStatus::as_str),
         )?;
         let (sql, arguments) = statement.into_parts();
-        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+        let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
@@ -324,7 +324,7 @@ where
             BulkStatus::LIVE.map(BulkStatus::as_str),
         )?;
         let (sql, arguments) = statement.into_parts();
-        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(self.pool)
             .await?;
         let mut settled = Vec::new();
@@ -422,7 +422,7 @@ where
         statement.push(" ORDER BY item_id LIMIT ");
         statement.bind(limit)?;
         let (sql, arguments) = statement.into_parts();
-        let raw: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+        let raw: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
             .fetch_all(self.pool)
             .await?;
         raw.into_iter()
@@ -474,7 +474,7 @@ pub(super) fn members_of<T: From<u64> + Ord>(
 
 /// ` IN (a, b, c)` after `open`, over stored state names.
 fn push_names<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     open: &str,
     names: impl IntoIterator<Item = &'static str>,
 ) -> Result<(), DbError>
@@ -494,7 +494,7 @@ where
 
 /// `open` and an id list closed by `)`.
 pub(super) fn push_ids<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     open: &str,
     items: &[ItemId],
 ) -> Result<(), DbError>

@@ -100,7 +100,10 @@ async fn sqlite_0015_backfills_each_kept_version_with_what_made_it() {
 async fn a_version_row_that_contradicts_its_origin_is_refused() {
     let pool = common::memory().await;
     for statement in &PRE_0015_ROWS[..4] {
-        sqlx::query(statement).execute(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(*statement))
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     let insert = |version: i64, user: Option<i64>, origin: &'static str| {
         sqlx::query(

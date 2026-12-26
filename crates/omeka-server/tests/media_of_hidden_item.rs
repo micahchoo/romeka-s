@@ -279,7 +279,7 @@ impl World {
     }
 
     async fn set(&self, sql: &str, value: Option<i64>, id: u64) {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(value)
             .bind(id as i64)
             .execute(&self.pool)

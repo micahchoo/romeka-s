@@ -61,7 +61,7 @@ pub async fn refuse_value(pool: &SqlitePool, text: &str) {
         "CREATE TRIGGER refuse_value BEFORE INSERT ON value WHEN NEW.value = '{text}'
          BEGIN SELECT RAISE(ABORT, 'value refused'); END"
     );
-    sqlx::query(&trigger)
+    sqlx::query(sqlx::AssertSqlSafe(trigger))
         .execute(pool)
         .await
         .expect("create refusing trigger");

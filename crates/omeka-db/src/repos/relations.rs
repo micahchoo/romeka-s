@@ -32,7 +32,7 @@ pub struct RelationRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> RelationRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -99,7 +99,7 @@ where
         }
         let statement = first_media_statement::<DB>(items, visibility)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(MediaRow::from_db_row::<DB>).collect()
     }
 
@@ -115,7 +115,7 @@ where
         }
         let statement = media_counts_statement::<DB>(items, visibility)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter()
             .map(|row| {
                 let files: i64 = row.try_get("files")?;
@@ -283,7 +283,7 @@ where
         bind_value_visibility(&mut statement, visibility, "v")?;
         statement.push(order);
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(ValueRow::from_db_row::<DB>).collect()
     }
 
@@ -335,7 +335,7 @@ where
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let statement = hidden_titles_statement::<DB>(chunk, visibility)?;
             let (sql, arguments) = statement.into_parts();
-            let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+            let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
             for row in &rows {
                 shown.push((DB::id(row, "id")?, DB::opt_text(row, "shown")?));
             }
@@ -388,7 +388,7 @@ where
         push_row_visibility(&mut statement, visibility, "resource")?;
         bind_item_seen(&mut statement, visibility, "resource", Rows::Named)?;
         let (sql, arguments) = statement.into_parts();
-        fetch_rows(&sql, arguments, self.pool).await
+        fetch_rows(sql, arguments, self.pool).await
     }
 
     /// Run `head`, the ids as a `?` list, then `tail`. No ids, no statement.
@@ -410,15 +410,15 @@ where
         }
         statement.push(tail);
         let (sql, arguments) = statement.into_parts();
-        fetch_rows(&sql, arguments, self.pool).await
+        fetch_rows(sql, arguments, self.pool).await
     }
 }
 
 /// The statement [`RelationRepo::first_media_of_items`] runs.
-fn first_media_statement<'q, DB: Backend>(
+fn first_media_statement<DB: Backend>(
     items: &[ItemId],
     visibility: MediaVisibility,
-) -> Result<Statement<'q, DB>, DbError>
+) -> Result<Statement<DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -441,10 +441,10 @@ where
 }
 
 /// The statement [`RelationRepo::media_counts_of_items`] runs.
-fn media_counts_statement<'q, DB: Backend>(
+fn media_counts_statement<DB: Backend>(
     items: &[ItemId],
     visibility: MediaVisibility,
-) -> Result<Statement<'q, DB>, DbError>
+) -> Result<Statement<DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -462,10 +462,10 @@ where
 }
 
 /// The statement [`RelationRepo::hidden_titles`] runs for one chunk of ids.
-pub(super) fn hidden_titles_statement<'q, DB: Backend>(
+pub(super) fn hidden_titles_statement<DB: Backend>(
     ids: &[ResourceId],
     visibility: MediaVisibility,
-) -> Result<Statement<'q, DB>, DbError>
+) -> Result<Statement<DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -480,10 +480,10 @@ where
 }
 
 /// The title a visitor is shown of each of `ids` that `readers` may open; the others have no row.
-pub(super) fn open_titles_statement<'q, DB: Backend>(
+pub(super) fn open_titles_statement<DB: Backend>(
     ids: &[ResourceId],
     readers: MediaVisibility,
-) -> Result<Statement<'q, DB>, DbError>
+) -> Result<Statement<DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -501,8 +501,8 @@ where
 }
 
 /// The first non-empty value of the title property of `r` that `visibility` may see.
-fn push_first_title<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+fn push_first_title<DB: Backend>(
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
 ) -> Result<(), DbError>
 where
@@ -518,8 +518,8 @@ where
     Ok(())
 }
 
-pub(super) fn push_ids<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(super) fn push_ids<DB: Backend>(
+    statement: &mut Statement<DB>,
     ids: &[impl Copy + Into<u64>],
 ) -> Result<(), DbError>
 where
@@ -538,9 +538,15 @@ where
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use sqlx::{AssertSqlSafe, SqlSafeStr, SqlStr};
+
     use super::*;
     use crate::ids::UserId;
     use crate::{migrate, open_memory};
+
+    fn explained(sql: SqlStr) -> SqlStr {
+        AssertSqlSafe(format!("EXPLAIN QUERY PLAN {}", sql.as_str())).into_sql_str()
+    }
 
     /// The files of each item are read through the index on the item, for every caller.
     #[tokio::test]
@@ -556,8 +562,8 @@ mod tests {
                 first_media_statement::<Sqlite>(&[ItemId(1), ItemId(2)], visibility)
                     .unwrap()
                     .into_parts();
-            let sql = format!("EXPLAIN QUERY PLAN {sql}");
-            let rows = fetch_rows(&sql, arguments, &pool).await.unwrap();
+            let sql = explained(sql);
+            let rows = fetch_rows(sql, arguments, &pool).await.unwrap();
             let plan: Vec<String> = rows
                 .iter()
                 .map(|row| Sqlite::text(row, "detail").unwrap())
@@ -591,8 +597,8 @@ mod tests {
                 media_counts_statement::<Sqlite>(&[ItemId(1), ItemId(2)], visibility)
                     .unwrap()
                     .into_parts();
-            let sql = format!("EXPLAIN QUERY PLAN {sql}");
-            let rows = fetch_rows(&sql, arguments, &pool).await.unwrap();
+            let sql = explained(sql);
+            let rows = fetch_rows(sql, arguments, &pool).await.unwrap();
             let plan: Vec<String> = rows
                 .iter()
                 .map(|row| Sqlite::text(row, "detail").unwrap())
@@ -618,8 +624,8 @@ mod tests {
             )
             .unwrap()
             .into_parts();
-            let sql = format!("EXPLAIN QUERY PLAN {sql}");
-            let rows = fetch_rows(&sql, arguments, &pool).await.unwrap();
+            let sql = explained(sql);
+            let rows = fetch_rows(sql, arguments, &pool).await.unwrap();
             let plan: Vec<String> = rows
                 .iter()
                 .map(|row| Sqlite::text(row, "detail").unwrap())

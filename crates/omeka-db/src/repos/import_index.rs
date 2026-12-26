@@ -53,7 +53,7 @@ pub(super) type ReadValues = HashMap<ResourceId, Vec<ValueRow>>;
 impl<'t, DB: Backend> ImportWrites<'t, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -90,7 +90,7 @@ where
         push_ids(&mut statement, &own)?;
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        let media = sqlx::query_with::<DB, _>(&sql, arguments)
+        let media = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(&mut *self.conn)
             .await?;
         // A media can be one of `targets` beside its item; its values are read once.
@@ -192,7 +192,7 @@ where
         }
         let (sql, arguments) =
             hidden_titles_statement::<DB>(&[row.id], MediaVisibility::Actor(None))?.into_parts();
-        let hidden = sqlx::query_with::<DB, _>(&sql, arguments)
+        let hidden = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_optional(&mut *self.conn)
             .await?;
         match hidden {
@@ -239,7 +239,7 @@ where
         let mut titles = HashMap::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let (sql, arguments) = open_titles_statement::<DB>(chunk, readers)?.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(&mut *self.conn)
                 .await?;
             for row in &rows {
@@ -267,7 +267,7 @@ where
         push_row_visibility(&mut statement, readers, "resource")?;
         statement.push(" ORDER BY media.position, media.id");
         let (sql, arguments) = statement.into_parts();
-        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(&mut *self.conn)
             .await?;
         rows.iter()

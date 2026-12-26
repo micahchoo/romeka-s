@@ -53,8 +53,8 @@ pub(crate) fn push_value_visibility(
 }
 
 /// Append the condition to a [`Statement`].
-pub(crate) fn bind_value_visibility<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(crate) fn bind_value_visibility<DB: Backend>(
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
     alias: &str,
 ) -> Result<(), DbError>
@@ -88,8 +88,8 @@ pub(crate) fn title_property(resource: &str) -> String {
 
 /// Append ` AND <the resource alias's stored title may be shown to the caller>`: no value of the
 /// title property holds it (so it did not come from a value), or one the caller may see does.
-pub(crate) fn bind_title_visible<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(crate) fn bind_title_visible<DB: Backend>(
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
     resource: &str,
 ) -> Result<(), DbError>
@@ -122,8 +122,8 @@ where
 /// `held.resource_id` is never null, so `NOT IN` is never unknown. The joined template stands for
 /// [`title_property`], which here would be a subquery per value. The plus signs keep SQLite on
 /// `ix_value_resource_id` for `shown`, as in [`clause`].
-pub(crate) fn bind_title_visible_by_set<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(crate) fn bind_title_visible_by_set<DB: Backend>(
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
     resource: &str,
 ) -> Result<(), DbError>
@@ -178,7 +178,10 @@ mod tests {
         for rows in rows.chunks(500) {
             let rows = rows.join(", ");
             let sql = format!("INSERT INTO {table} ({columns}) VALUES {rows}");
-            sqlx::query(&sql).execute(pool).await.expect(&sql);
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .execute(pool)
+                .await
+                .expect(&sql);
         }
     }
 
@@ -270,12 +273,12 @@ mod tests {
         seen
     }
 
-    async fn ids(pool: &SqlitePool, statement: Statement<'_, Sqlite>) -> BTreeSet<i64> {
+    async fn ids(pool: &SqlitePool, statement: Statement<Sqlite>) -> BTreeSet<i64> {
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_scalar_with(&sql, arguments)
+        sqlx::query_scalar_with(sql, arguments)
             .fetch_all(pool)
             .await
-            .expect(&sql)
+            .unwrap()
             .into_iter()
             .collect()
     }
