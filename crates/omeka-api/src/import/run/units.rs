@@ -14,12 +14,10 @@ use std::sync::Arc;
 use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::{ItemId, ItemSetId, MediaId};
-use omeka_db::repos::{
-    BeforeImageRepo, ImportResourceRepo, ImportWrites, MediaFilter, MediaRepo, Paging, Runs,
-};
+use omeka_db::repos::{BeforeImageRepo, ImportResourceRepo, ImportWrites, Runs};
 use omeka_db::rows::{
-    BeforeImage, HistorySource, HistoryStamp, ImageMemberships, ImportChange, ImportResource,
-    ImportTarget, NewImportItem, NewImportItemSet, NewImportMedia, NewImportResource,
+    BeforeImage, HistorySource, HistoryStamp, ImportChange, ImportResource, ImportTarget,
+    NewImportItem, NewImportItemSet, NewImportMedia, NewImportResource,
 };
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Transaction, Type};
 
@@ -277,10 +275,6 @@ where
             (_, Fate::Act(raw)) if !self.written.holds(&record.origin.key()) => {
                 let item: ItemId = id(raw).ok_or(UnitError::Gone)?;
                 let image = self.before(tx, ImportResource::Item(item)).await?;
-                let held = match &image.memberships {
-                    ImageMemberships::Item { media_order, .. } => media_order.len() as i64,
-                    _ => 0,
-                };
                 let fields = named.changed(record, RecordKind::Item);
                 let slots = named.item_slots(record);
                 let mut writes = ImportWrites::<DB>::new(tx);
@@ -295,11 +289,11 @@ where
                     .await?;
                 self.ledger(tx, record, ImportTarget::Item(item)).await?;
                 wrote.push((record.id, record.origin.key(), ImportTarget::Item(item)));
-                (item, held)
+                (item, ImportWrites::<DB>::new(tx).last_position(item).await?)
             }
             (_, Fate::Act(raw)) => {
                 let item: ItemId = id(raw).ok_or(UnitError::Gone)?;
-                (item, self.media_count(item).await?)
+                (item, ImportWrites::<DB>::new(tx).last_position(item).await?)
             }
             _ => {
                 let new = NewImportItem {
@@ -450,13 +444,10 @@ where
             .unwrap_or_default();
         let one = Media { record, arrived };
         let media = [one];
-        let position = self.media_count(item).await?;
         let mut runs = Runs::default();
         let wrote = loop {
             let mut tx = self.pool.begin_with(DB::begin_write()).await?;
-            let wrote = self
-                .write_files(&mut tx, item, &media, position, record)
-                .await;
+            let wrote = self.write_loose(&mut tx, item, &media, record).await;
             if let Some(wrote) = finish(&mut runs, tx, wrote).await {
                 break wrote;
             }
@@ -464,15 +455,15 @@ where
         self.settle(wrote, stored, &key).await
     }
 
-    async fn media_count(&self, item: ItemId) -> Result<i64, DbError> {
-        let filter = MediaFilter {
-            item_id: Some(item),
-            ..MediaFilter::default()
-        };
-        let all = MediaRepo::<DB>::new(self.pool)
-            .list(&filter, &Paging::default())
-            .await?;
-        Ok(all.len() as i64)
+    async fn write_loose(
+        &self,
+        tx: &mut Transaction<'static, DB>,
+        item: ItemId,
+        media: &[Media<'_>],
+        record: &Record,
+    ) -> Result<Wrote, UnitError> {
+        let position = ImportWrites::<DB>::new(tx).last_position(item).await?;
+        self.write_files(tx, item, media, position, record).await
     }
 
     /// Store the before-image of a resource the record changes, and answer it.
