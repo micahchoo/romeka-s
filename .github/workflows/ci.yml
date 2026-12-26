@@ -1,6 +1,6 @@
-# The product's CI. Five jobs: the Rust workspace, the admin SPA, the browser suite that
-# drives the two together, the generated documentation, and the container image (not
-# on a push to main, where image.yml builds it).
+# The product's CI. Six jobs: the Rust workspace, its storage suite on MySQL and MariaDB,
+# the admin SPA, the browser suite that drives the two together, the generated
+# documentation, and the container image (not on a push to main, where image.yml builds it).
 name: ci
 
 on:
@@ -63,6 +63,48 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+
+  # `rust` runs the same suite on SQLite alone.
+  storage:
+    name: storage (${{ matrix.server }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: MySQL 8.0
+            image: mysql:8.0
+            ping: mysqladmin
+          - server: MariaDB 11.8
+            image: mariadb:11.8
+            ping: mariadb-admin
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+        ports:
+          - 3306:3306
+        # Data in memory: the suite creates a database for each test. The ping names the
+        # address, because the server that sets up the image answers on its socket alone.
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd "${{ matrix.ping }} ping -h 127.0.0.1"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+      # Without the variable the suite skips; with it, a server that does not answer fails.
+      - name: cargo test
+        run: cargo test -p omeka-db --features mysql
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          ROMEKA_MYSQL_URL: mysql://root:ci-only@127.0.0.1:3306
 
   admin:
     name: admin (typecheck, lint, unit tests, build)

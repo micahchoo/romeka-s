@@ -198,17 +198,11 @@ async fn sqlite_a_fresh_database_gets_the_v2_tables_and_keys() {
 mod mysql {
     use super::*;
 
-    /// A MySQL database migrated to 0005 only, or `None` when no server answers.
+    /// A MySQL database migrated to 0005 only, or `None` when no server is named.
     async fn at_0005() -> Option<(sqlx::MySqlPool, String, String)> {
         let base = common::mysql_url()?;
         let name = format!("romeka_upgrade_{}", std::process::id());
-        let admin = match omeka_db::open_mysql(&base).await {
-            Ok(pool) => pool,
-            Err(error) => {
-                eprintln!("SKIP: cannot reach {base}: {error}");
-                return None;
-            }
-        };
+        let admin = common::mysql_server(&base).await;
         sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
             .execute(&admin)
             .await
