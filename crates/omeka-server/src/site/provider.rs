@@ -26,7 +26,7 @@ use omeka_core::ids::{AssetId, BlockId, MediaId, PageId, SiteId};
 use omeka_core::resource::ResourceKind;
 use omeka_core::site::{BlockData, ListOfSitesData, SitePage};
 use omeka_db::ids as db;
-use omeka_db::repos::{AssetRepo, ItemRepo, MediaRepo, SiteBlockAttachmentRepo};
+use omeka_db::repos::{AssetRepo, MediaRepo, SiteBlockAttachmentRepo};
 use omeka_db::rows::AssetRow;
 use omeka_db::with_db;
 use omeka_site::blocks::romeka::ItemSelection;
@@ -259,12 +259,12 @@ async fn load_blocks_from(
                     Some(settings.attachment_link_type()),
                 );
                 let pending = source.for_block(loader, block.id).await?;
-                load_attachments(loader, block.id, &options, &mut loaded, pending).await?;
+                load_attachments(loader, block.id, &options, false, &mut loaded, pending).await?;
             }
             BlockData::ItemWithMetadata => {
                 let options = media_options(None, None);
                 let pending = source.for_block(loader, block.id).await?;
-                load_attachments(loader, block.id, &options, &mut loaded, pending).await?;
+                load_attachments(loader, block.id, &options, true, &mut loaded, pending).await?;
             }
             BlockData::Asset(attachments) => {
                 for attachment in attachments {
@@ -319,22 +319,12 @@ async fn load_selection(
 ) -> Result<(), DbError> {
     match selection {
         ItemSelection::Picked(ids) => {
-            let access = loader.access();
-            let items: Vec<db::ItemId> = ids.iter().map(|id| db::ItemId(id.get())).collect();
-            let resources: Vec<db::ResourceId> = items.iter().map(|id| id.as_resource()).collect();
-            loader.learn_list_titles(&resources, &items).await?;
+            let ids: Vec<db::ItemId> = ids.iter().map(|id| db::ItemId(id.get())).collect();
+            let items = loader.read_block_items(&ids, &[], false).await?;
+            let options = media_options(Some("large"), None);
             for id in ids {
-                let Some(row) = with_db!(loader.pool(), |dbp| ItemRepo::new(dbp)
-                    .get(db::ItemId(id.get()))
-                    .await)?
-                else {
-                    continue;
-                };
-                if access.sees_resource(row.resource.is_public, row.resource.owner_id) {
-                    let view = loader
-                        .block_item(&row, &media_options(Some("large"), None))
-                        .await?;
-                    push_resource(loaded, ResourceKind::Item, id.get(), &view);
+                if let Some(view) = loader.block_item(&items, id, &options).await? {
+                    keep_item(loaded, id, view);
                 }
             }
         }
@@ -442,43 +432,28 @@ async fn load_image(
 }
 
 /// Load one block's attachments: the item views and media refs they resolve to,
-/// and the attachment list the block reads.
+/// and the attachment list the block reads. `lists` says that the block prints
+/// the item sets and the files of each item.
 async fn load_attachments(
     loader: &Loader<'_>,
     block: BlockId,
     options: &omeka_media::render::RenderOptions,
+    lists: bool,
     loaded: &mut LoadedResources,
     pendings: Vec<Pending>,
 ) -> Result<(), DbError> {
-    let access = loader.access();
     let items: Vec<db::ItemId> = pendings.iter().filter_map(|pending| pending.item).collect();
-    let ids: Vec<db::ResourceId> = items
+    let media: Vec<db::MediaId> = pendings
         .iter()
-        .map(|id| id.as_resource())
-        .chain(
-            pendings
-                .iter()
-                .filter_map(|p| p.media.map(|id| id.as_resource())),
-        )
+        .filter_map(|pending| pending.media)
         .collect();
-    loader.learn_list_titles(&ids, &items).await?;
+    let items = loader.read_block_items(&items, &media, lists).await?;
     let mut refs = Vec::with_capacity(pendings.len());
     for pending in &pendings {
         // `ResourceVisibilityFilter` drops a `SiteBlockAttachment` whose item or
         // media the caller cannot see, so the whole attachment is skipped.
         let item_id = pending.item;
         let media_id = pending.media;
-        let item_row = match item_id {
-            Some(id) => match with_db!(loader.pool(), |db| ItemRepo::new(db).get(id).await)? {
-                Some(item)
-                    if access.sees_resource(item.resource.is_public, item.resource.owner_id) =>
-                {
-                    Some(item)
-                }
-                _ => continue,
-            },
-            None => None,
-        };
         let media_row = match media_id {
             Some(id) => match with_db!(loader.pool(), |db| MediaRepo::new(db)
                 .get_visible(id, loader.visibility())
@@ -489,19 +464,17 @@ async fn load_attachments(
             },
             None => None,
         };
-        let item_view = match &item_row {
-            Some(item_row) => {
-                let view = loader.block_item(item_row, options).await?;
-                push_resource(loaded, ResourceKind::Item, item_row.id().0, &view);
-                Some(view)
-            }
-            None => None,
-        };
+        let mut item_url = String::new();
+        if let Some(id) = item_id {
+            let Some(view) = loader.block_item(&items, id, options).await? else {
+                continue;
+            };
+            item_url.clone_from(&view.url);
+            // Another block of the page can have kept the item without its lists.
+            let kept = keep_item(loaded, id, view);
+            loader.show_block_lists(&items, id, kept);
+        }
         if let Some(media_row) = &media_row {
-            let item_url = item_view
-                .as_ref()
-                .map(|view| view.url.clone())
-                .unwrap_or_default();
             let item_is_public = loader.item_is_public(media_row.item_id).await?;
             let media_ref = loader
                 .media_ref(media_row, &item_url, item_is_public, options)
@@ -525,15 +498,22 @@ async fn load_attachments(
     Ok(())
 }
 
-/// Keep one item view in the snapshot unless it is already there.
-fn push_resource(loaded: &mut LoadedResources, kind: ResourceKind, id: u64, view: &ResourceView) {
-    if !loaded
+/// Keep one item view in the snapshot unless the item is already there, and
+/// answer the one kept.
+fn keep_item(
+    loaded: &mut LoadedResources,
+    id: db::ItemId,
+    view: ResourceView,
+) -> &mut ResourceView {
+    let kept = loaded
         .resources
         .iter()
-        .any(|(stored_kind, stored_id, _)| *stored_kind == kind && *stored_id == id)
-    {
-        loaded.resources.push((kind, id, view.clone()));
-    }
+        .position(|(kind, stored, _)| *kind == ResourceKind::Item && *stored == id.0);
+    let index = kept.unwrap_or_else(|| {
+        loaded.resources.push((ResourceKind::Item, id.0, view));
+        loaded.resources.len() - 1
+    });
+    &mut loaded.resources[index].2
 }
 
 /// The `SiteQuery` `crates/omeka-site/src/blocks/list_of_sites.rs::render_block`

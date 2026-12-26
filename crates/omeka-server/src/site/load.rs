@@ -259,8 +259,21 @@ pub(crate) struct Loader<'a> {
     links: Mutex<HashMap<u64, Option<(ResourceKind, ResourceRef)>>>,
 }
 
+/// The items a page block names that the caller may see, and the media each shows for itself.
+pub(crate) struct BlockItems {
+    rows: HashMap<db::ItemId, ItemRow>,
+    primary: HashMap<db::ItemId, MediaRow>,
+    /// `None` for a block that prints no lists.
+    lists: Option<ItemLists>,
+}
+
+/// The item sets and the media of items that the caller can see. An item without one is absent.
+struct ItemLists {
+    item_sets: HashMap<db::ItemId, Vec<ResourceRef>>,
+    media: HashMap<db::ItemId, Vec<MediaRow>>,
+}
+
 /// What the cards of a list show of their items' files.
-#[derive(Default)]
 struct ListFiles {
     /// The files the caller can see. An item without one is absent.
     counts: HashMap<db::ItemId, usize>,
@@ -288,14 +301,18 @@ fn kept<T>(rows: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     rows.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The ids of the loaded rows that are items.
-fn item_ids(rows: &[LoadedRow]) -> Vec<db::ItemId> {
+/// The loaded rows that are items.
+fn item_rows(rows: &[LoadedRow]) -> Vec<&ItemRow> {
     rows.iter()
         .filter_map(|row| match row {
-            LoadedRow::Item(row) => Some(row.id()),
+            LoadedRow::Item(row) => Some(row),
             _ => None,
         })
         .collect()
+}
+
+fn item_ids(rows: &[LoadedRow]) -> Vec<db::ItemId> {
+    item_rows(rows).into_iter().map(ItemRow::id).collect()
 }
 
 fn apply_title(replaced: &HashMap<u64, Option<String>>, row: &mut ResourceRow) {
@@ -444,30 +461,50 @@ impl<'a> Loader<'a> {
         Ok(())
     }
 
-    /// Learn the titles a list of resources prints, in a fixed number of queries whatever its
-    /// length: each resource's own, each item's media and item sets, and every resource a value of
-    /// one points at. No card and no page block names the records that link to a resource, so they
-    /// are not read. `items` are the listed resources that are items.
-    pub(crate) async fn learn_list_titles(
+    /// Read the items a page block names, their main media, and what the block prints of these and
+    /// of `media`, the media it names. `lists` asks for the item sets and the files of each item,
+    /// which one block prints. No block prints the records that link to a resource.
+    pub(crate) async fn read_block_items(
+        &self,
+        items: &[db::ItemId],
+        media: &[db::MediaId],
+        lists: bool,
+    ) -> Result<BlockItems, DbError> {
+        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db).items(items).await)?;
+        rows.retain(|row| self.sees_row(&row.resource));
+        let primary = self
+            .primary_media_of(&rows.iter().collect::<Vec<_>>())
+            .await?;
+        let lists = if lists {
+            let shown: Vec<db::ItemId> = rows.iter().map(ItemRow::id).collect();
+            Some(self.item_lists(&shown).await?)
+        } else {
+            None
+        };
+        let ids: Vec<db::ResourceId> = rows
+            .iter()
+            .map(|row| row.resource.id)
+            .chain(media.iter().map(|id| id.as_resource()))
+            .collect();
+        let named: Vec<db::ResourceId> = primary.values().map(|media| media.resource.id).collect();
+        self.learn_shown(&ids, &named).await?;
+        Ok(BlockItems {
+            rows: rows.into_iter().map(|row| (row.id(), row)).collect(),
+            primary,
+            lists,
+        })
+    }
+
+    /// Read together the values of the resources, the records these link to, and the title of
+    /// each. `named` are the resources of which only the title is shown.
+    async fn learn_shown(
         &self,
         ids: &[db::ResourceId],
-        items: &[db::ItemId],
+        named: &[db::ResourceId],
     ) -> Result<(), DbError> {
-        let media = with_db!(self.pool, |db| RelationRepo::new(db)
-            .media_of_items(items)
-            .await)?;
-        let item_sets = with_db!(self.pool, |db| RelationRepo::new(db)
-            .item_sets_of_items(items)
-            .await)?;
         let linked = self.learn_values(ids).await?;
-        self.learn_titles(
-            ids.iter()
-                .copied()
-                .chain(media.iter().map(|media| media.resource.id))
-                .chain(item_sets.iter().map(|(_, set)| set.as_resource()))
-                .chain(linked.iter().copied()),
-        )
-        .await?;
+        self.learn_titles(ids.iter().chain(&linked).chain(named).copied())
+            .await?;
         self.learn_links(linked).await
     }
 
@@ -476,23 +513,13 @@ impl<'a> Loader<'a> {
     /// database counts the files, because an album can hold thousands and a card shows one.
     async fn read_list(&self, rows: &[LoadedRow]) -> Result<ListFiles, DbError> {
         let ids: Vec<db::ResourceId> = rows.iter().map(|row| row.resource().id).collect();
-        let linked = self.learn_values(&ids).await?;
-        self.learn_titles(ids.into_iter().chain(linked.iter().copied()))
-            .await?;
-        self.learn_links(linked).await?;
-        let items: Vec<&ItemRow> = rows
-            .iter()
-            .filter_map(|row| match row {
-                LoadedRow::Item(row) => Some(row),
-                _ => None,
-            })
-            .collect();
+        self.learn_shown(&ids, &[]).await?;
         let counts = with_db!(self.pool, |db| RelationRepo::new(db)
             .media_counts_of_items(&item_ids(rows), self.visibility())
             .await)?;
         Ok(ListFiles {
             counts: counts.into_iter().collect(),
-            primary: self.primary_media_of(&items).await?,
+            primary: self.primary_media_of(&item_rows(rows)).await?,
         })
     }
 
@@ -849,9 +876,13 @@ impl<'a> Loader<'a> {
 
     /// An item as the item view shows it.
     pub(crate) async fn item_resource_view(&self, row: &ItemRow) -> Result<ShownResource, DbError> {
-        let (view, media) = self
-            .item_with_media(row, &media_options(None, None))
+        let primary = self.primary_media(row).await?;
+        let mut view = self
+            .item_with_primary(row, primary.as_ref(), &media_options(None, None))
             .await?;
+        let mut lists = self.item_lists(&[row.id()]).await?;
+        self.show_lists(row, &lists, &mut view);
+        let media = lists.media.remove(&row.id()).unwrap_or_default();
         let mut shown = ShownResource::from(view);
         let manifest = self.add_page_lists(row, &media, &mut shown).await?;
         let share = self.share_view(
@@ -867,35 +898,53 @@ impl<'a> Loader<'a> {
 
     /// An item as a page block shows it, with the primary media rendered under
     /// the given options, so an item-only attachment honours the media block's
-    /// `thumbnail_type` and link type. No block prints the other files, the
-    /// notes, the site pages or the linked records, so none is read here.
+    /// `thumbnail_type` and link type. `None` when the item is gone or the caller
+    /// cannot see it. The item sets and the files are left out:
+    /// [`Self::show_block_lists`] adds them.
     pub(crate) async fn block_item(
         &self,
-        row: &ItemRow,
+        items: &BlockItems,
+        id: db::ItemId,
         options: &RenderOptions,
-    ) -> Result<ResourceView, DbError> {
-        Ok(self.item_with_media(row, options).await?.0)
+    ) -> Result<Option<ResourceView>, DbError> {
+        let Some(row) = items.rows.get(&id) else {
+            return Ok(None);
+        };
+        let primary = items.primary.get(&id);
+        Ok(Some(self.item_with_primary(row, primary, options).await?))
     }
 
-    /// An item, and the rows of the media the caller can see.
-    async fn item_with_media(
+    /// Give an item's view the lists [`Self::read_block_items`] was asked for.
+    pub(crate) fn show_block_lists(
+        &self,
+        items: &BlockItems,
+        id: db::ItemId,
+        view: &mut ResourceView,
+    ) {
+        if let (Some(row), Some(lists)) = (items.rows.get(&id), &items.lists) {
+            self.show_lists(row, lists, view);
+        }
+    }
+
+    /// An item with the media it shows for itself.
+    async fn item_with_primary(
         &self,
         row: &ItemRow,
+        primary: Option<&MediaRow>,
         options: &RenderOptions,
-    ) -> Result<(ResourceView, Vec<MediaRow>), DbError> {
+    ) -> Result<ResourceView, DbError> {
         let mut view = self.base_view(ResourceKind::Item, &row.resource).await?;
-        if let Some(media_row) = self.primary_media(row).await? {
+        if let Some(media_row) = primary {
             let item_is_public = row.resource.is_public;
-            self.show_primary(&mut view, &media_row, item_is_public)
+            self.show_primary(&mut view, media_row, item_is_public)
                 .await?;
             let item_url = view.url.clone();
             view.primary_media = Some(
-                self.media_ref(&media_row, &item_url, item_is_public, options)
+                self.media_ref(media_row, &item_url, item_is_public, options)
                     .await?,
             );
         }
-        let media = self.add_item_lists(row, &mut view).await?;
-        Ok((view, media))
+        Ok(view)
     }
 
     /// A media as the media block shows it: the stored or fallback thumbnail
@@ -1835,37 +1884,38 @@ impl<'a> Loader<'a> {
         scope: BrowseScope,
     ) -> Result<(Vec<SearchHit>, usize), SiteError> {
         let (rows, total) = self.selected_page(kind, query, scope, skip, limit).await?;
-        let files = if kind == ResourceKind::Item {
+        let mut hits = Vec::with_capacity(rows.len());
+        if kind == ResourceKind::Item {
             // An item hit prints its own title only.
             self.learn_titles(rows.iter().map(|row| row.resource().id))
                 .await?;
-            ListFiles::default()
+            let items = item_rows(&rows);
+            let primary = self.primary_media_of(&items).await?;
+            for row in items {
+                hits.push(self.item_hit(row, primary.get(&row.id())).await?);
+            }
         } else {
-            self.read_list(&rows).await?
-        };
-        let mut hits = Vec::with_capacity(rows.len());
-        for row in &rows {
-            hits.push(self.hit_of(row, &files).await?);
+            let files = self.read_list(&rows).await?;
+            for row in &rows {
+                let view = self.view_of(row, &files).await?;
+                hits.push(SearchHit {
+                    title: view.title,
+                    url: view.url,
+                    thumbnail: view.thumbnail,
+                    site: None,
+                });
+            }
         }
         Ok((hits, total))
     }
 
-    /// One row as a search result: its title, its link and its thumbnail.
-    async fn hit_of(&self, row: &LoadedRow, files: &ListFiles) -> Result<SearchHit, DbError> {
-        if let LoadedRow::Item(row) = row {
-            return self.item_hit(row).await;
-        }
-        let view = self.view_of(row, files).await?;
-        Ok(SearchHit {
-            title: view.title,
-            url: view.url,
-            thumbnail: view.thumbnail,
-            site: None,
-        })
-    }
-
-    /// An item as a search result, without the values its card would read.
-    async fn item_hit(&self, row: &ItemRow) -> Result<SearchHit, DbError> {
+    /// An item as a search result, with the thumbnail of the media it shows for
+    /// itself, without the values its card would read.
+    async fn item_hit(
+        &self,
+        row: &ItemRow,
+        primary: Option<&MediaRow>,
+    ) -> Result<SearchHit, DbError> {
         let mut resource = row.resource.clone();
         self.show_public_titles([&mut resource]).await?;
         let mut thumbnail = match resource.thumbnail_id {
@@ -1873,10 +1923,8 @@ impl<'a> Loader<'a> {
             None => None,
         };
         if thumbnail.is_none() {
-            thumbnail = self
-                .primary_media(row)
-                .await?
-                .and_then(|media| media_thumbnail(self.files, &media, resource.is_public, ""));
+            thumbnail = primary
+                .and_then(|media| media_thumbnail(self.files, media, resource.is_public, ""));
         }
         Ok(SearchHit {
             title: display_title(&resource, self.messages()),
@@ -2242,56 +2290,46 @@ impl<'a> Loader<'a> {
         }))
     }
 
-    /// The item's item sets and media, for the resource page blocks and the
-    /// item-with-metadata block. A hidden item set or media row is dropped,
-    /// matching `ResourceVisibilityFilter`. Answers the media rows it kept, in
-    /// the order of the view's.
-    async fn add_item_lists(
-        &self,
-        row: &ItemRow,
-        view: &mut ResourceView,
-    ) -> Result<Vec<MediaRow>, DbError> {
-        view.item_sets = self
-            .item_set_refs(&[row.id()])
-            .await?
-            .remove(&row.id())
-            .unwrap_or_default();
-        let media = with_db!(self.pool, |db| MediaRepo::new(db)
-            .list(
-                &MediaFilter {
-                    item_id: Some(row.id()),
-                    ..MediaFilter::default()
-                },
-                &Paging::default()
-            )
+    /// The item sets and media of items the caller sees, for the resource page
+    /// blocks and the item-with-metadata block. A hidden item set or media row is
+    /// dropped, matching `ResourceVisibilityFilter`.
+    async fn item_lists(&self, items: &[db::ItemId]) -> Result<ItemLists, DbError> {
+        let item_sets = self.item_set_refs(items).await?;
+        let mut rows = with_db!(self.pool, |db| RelationRepo::new(db)
+            .media_of_items(items)
             .await)?;
-        let mut visible: Vec<MediaRow> = media
-            .into_iter()
-            .filter(|entry| {
-                self.access
-                    .sees_resource(entry.resource.is_public, entry.resource.owner_id)
-            })
-            .collect();
-        self.show_public_titles(visible.iter_mut().map(|entry| &mut entry.resource))
+        rows.retain(|row| self.sees_row(&row.resource));
+        self.show_public_titles(rows.iter_mut().map(|row| &mut row.resource))
             .await?;
-        for entry in &visible {
+        let mut media: HashMap<db::ItemId, Vec<MediaRow>> = HashMap::new();
+        for row in rows {
+            media.entry(row.item_id).or_default().push(row);
+        }
+        Ok(ItemLists { item_sets, media })
+    }
+
+    /// Give an item's view its item sets and its media, in the order of the rows.
+    fn show_lists(&self, row: &ItemRow, lists: &ItemLists, view: &mut ResourceView) {
+        view.item_sets = lists.item_sets.get(&row.id()).cloned().unwrap_or_default();
+        let media = lists.media.get(&row.id()).into_iter().flatten();
+        let shown = media.map(|entry| {
             let title = media_display_title(entry, self.messages());
-            view.media.push(ResourceRef {
+            ResourceRef {
                 url: resource_show_url(&self.site.slug, "media", entry.id().0),
-                title: title.clone(),
                 thumbnail: square_thumbnail(self.files, entry, row.resource.is_public, &title),
+                title,
                 media_kind: Some(media_kind_cue(media_kind(entry), self.messages())),
                 notes: 0,
-            });
-        }
+            }
+        });
+        view.media = shown.collect();
         view.file_count = view.media.len();
-        Ok(visible)
     }
 
     /// What only the item's own page prints: each file's markup and notes, the
     /// site pages that attach the item and the records that link to it. A hidden
     /// site page is dropped, matching `SitePageVisibilityFilter`. `visible` are
-    /// the rows [`Self::add_item_lists`] answered, so they stand in the order
+    /// the rows [`Self::item_lists`] answered, so they stand in the order
     /// of the view's files. Answers the address of the item's IIIF manifest,
     /// when a file paints a canvas.
     async fn add_page_lists(
@@ -2672,18 +2710,7 @@ impl<'a> Loader<'a> {
     /// falling through; with no primary media it takes the first media the
     /// caller can see (`ItemRepresentation::media`).
     async fn primary_media(&self, row: &ItemRow) -> Result<Option<MediaRow>, DbError> {
-        match row.primary_media_id {
-            // The stored primary media can belong to another item.
-            Some(id) => {
-                with_db!(self.pool, |db| MediaRepo::new(db)
-                    .get_visible(id, self.visibility())
-                    .await)
-            }
-            None => {
-                let media = self.media_of(row.id()).await?;
-                Ok(media.into_iter().find(|media| self.sees_media(media)))
-            }
-        }
+        Ok(self.primary_media_of(&[row]).await?.remove(&row.id()))
     }
 
     /// [`Self::primary_media`] of many items, by item. An item that shows none
@@ -2723,24 +2750,6 @@ impl<'a> Loader<'a> {
             }
         }
         Ok(shown)
-    }
-
-    /// Every media row of an item in position order, the hidden ones included.
-    async fn media_of(&self, item_id: db::ItemId) -> Result<Vec<MediaRow>, DbError> {
-        with_db!(self.pool, |db| MediaRepo::new(db)
-            .list(
-                &MediaFilter {
-                    item_id: Some(item_id),
-                    ..MediaFilter::default()
-                },
-                &Paging::default()
-            )
-            .await)
-    }
-
-    /// Whether the caller sees a media of an item they see.
-    fn sees_media(&self, media: &MediaRow) -> bool {
-        self.sees_row(&media.resource)
     }
 
     fn sees_row(&self, row: &ResourceRow) -> bool {
