@@ -34,6 +34,8 @@ semantic versioning.
   A session can so end up to five minutes before its 14 idle days are over.
 - `/health` and `/ready` are logged at `debug` when they answer 2xx, so the default log no longer shows them.
   `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
+- The question the proxy asks before each stored file (`GET /api/romeka/files/allow`) is logged at `debug` when the
+  answer is yes. A refusal, an unknown file and an error stay at `info`.
 - The office worker looks each minute for a file the server could not convert, so a Word file or a 16-bit TIFF has its
   copy about a minute after the upload, not up to an hour. `ROMEKA_OFFICE_INTERVAL_SECS` keeps its meaning: the time
   between two full passes, which also retry failed copies. A Portainer stack takes the new `command` of the service.

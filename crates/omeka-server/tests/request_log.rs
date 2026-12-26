@@ -13,8 +13,11 @@ mod common;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use common::{get, router, seeded_pool, send};
+use omeka_db::repos::AssetRepo;
+use omeka_db::rows::NewAsset;
 use tracing::level_filters::LevelFilter;
 use tracing::subscriber::DefaultGuard;
 
@@ -105,5 +108,51 @@ async fn any_other_request_is_logged_at_info() {
     assert_eq!(
         log.requests(),
         ["INFO request method=GET path=/api/items status=200"]
+    );
+}
+
+#[tokio::test]
+async fn a_file_check_is_logged_at_info_only_when_it_does_not_pass() {
+    let (log, _guard) = Captured::install();
+    let (pool, _) = seeded_pool().await;
+    AssetRepo::new(&pool)
+        .create(&NewAsset {
+            owner_id: None,
+            name: "logo.png".to_string(),
+            media_type: "image/png".to_string(),
+            storage_id: "logo".to_string(),
+            extension: Some("png".to_string()),
+            alt_text: None,
+        })
+        .await
+        .unwrap();
+    let app = router(pool.clone());
+    let ask = |file: &str| {
+        Request::get("/api/romeka/files/allow")
+            .header("X-Forwarded-Uri", file)
+            .body(Body::empty())
+            .unwrap()
+    };
+    for (file, status) in [
+        ("/files/asset/logo.png", StatusCode::NO_CONTENT),
+        ("/files/asset/gone.png", StatusCode::NOT_FOUND),
+        ("/files/../romeka.db", StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(send(app.clone(), ask(file)).await.status, status, "{file}");
+    }
+    pool.close().await;
+    let failed = send(app, ask("/files/asset/logo.png")).await.status;
+    assert!(failed.is_server_error(), "{failed}");
+    let line = |level: &str, status: u16| {
+        format!("{level} request method=GET path=/api/romeka/files/allow status={status}")
+    };
+    assert_eq!(
+        log.requests(),
+        [
+            line("DEBUG", 204),
+            line("INFO", 404),
+            line("INFO", 403),
+            line("INFO", failed.as_u16()),
+        ]
     );
 }
