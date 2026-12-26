@@ -221,14 +221,14 @@ pub async fn assert_foreign_key(
     );
 }
 
-/// One test's MySQL database, or `None` when no server answers.
+/// One test's MySQL database, or `None` when no server is named.
 ///
 /// The suite reads `ROMEKA_MYSQL_URL`, a server URL with no database
 /// (`mysql://root:secret@127.0.0.1:3306`). Each call creates its own database, named from the
 /// process id and a counter, so tests never share state. [`MysqlTest::cleanup`] drops it again.
-/// With no variable set, or a server that does not answer or refuses `CREATE DATABASE`, the helper
-/// prints why and returns `None`, and the test returns: the suite skips loudly. A migration that
-/// fails is a failed test.
+/// With no variable set the helper prints so and returns `None`, and the test returns: the suite
+/// skips loudly. A server that is named and does not answer, or refuses `CREATE DATABASE`, is a
+/// failed test, as is a migration that fails: CI must not pass because its server is missing.
 #[cfg(feature = "mysql")]
 pub struct MysqlTest {
     pub pool: sqlx::MySqlPool,
@@ -261,6 +261,14 @@ pub fn mysql_url() -> Option<String> {
     }
 }
 
+/// The server at `base`. Panics when it does not answer.
+#[cfg(feature = "mysql")]
+pub async fn mysql_server(base: &str) -> sqlx::MySqlPool {
+    omeka_db::open_mysql(base)
+        .await
+        .unwrap_or_else(|error| panic!("ROMEKA_MYSQL_URL does not answer: {error}"))
+}
+
 /// Replace a URL's database with `name`, keeping the authority and any query string.
 #[cfg(feature = "mysql")]
 pub fn with_database(base: &str, name: &str) -> String {
@@ -280,7 +288,7 @@ pub fn with_database(base: &str, name: &str) -> String {
     url
 }
 
-/// A migrated MySQL database, or `None` when the suite should skip. Panics when a migration fails.
+/// A migrated MySQL database, or `None` when no server is named. Panics when a migration fails.
 #[cfg(feature = "mysql")]
 pub async fn mysql() -> Option<MysqlTest> {
     let db = mysql_unmigrated().await?;
@@ -292,7 +300,7 @@ pub async fn mysql() -> Option<MysqlTest> {
     Some(db)
 }
 
-/// An empty MySQL database with no migration applied, or `None` when the suite should skip.
+/// An empty MySQL database with no migration applied, or `None` when no server is named.
 #[cfg(feature = "mysql")]
 pub async fn mysql_unmigrated() -> Option<MysqlTest> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -300,33 +308,19 @@ pub async fn mysql_unmigrated() -> Option<MysqlTest> {
     let seq = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("romeka_test_{}_{seq}", std::process::id());
 
-    let admin = match omeka_db::open_mysql(&base).await {
-        Ok(pool) => pool,
-        Err(error) => {
-            eprintln!("SKIP: cannot reach {base}: {error}");
-            return None;
-        }
-    };
+    let admin = mysql_server(&base).await;
     let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
         .execute(&admin)
         .await;
-    let create = sqlx::query(&format!(
+    sqlx::query(&format!(
         "CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
     ))
     .execute(&admin)
-    .await;
-    if let Err(error) = create {
-        eprintln!("SKIP: cannot create database {name}: {error}");
-        return None;
-    }
+    .await
+    .unwrap_or_else(|error| panic!("cannot create database {name}: {error}"));
 
-    let url = with_database(&base, &name);
-    let pool = match omeka_db::open_mysql(&url).await {
-        Ok(pool) => pool,
-        Err(error) => {
-            eprintln!("SKIP: cannot open {url}: {error}");
-            return None;
-        }
-    };
+    let pool = omeka_db::open_mysql(&with_database(&base, &name))
+        .await
+        .unwrap_or_else(|error| panic!("cannot open database {name}: {error}"));
     Some(MysqlTest { pool, base, name })
 }
