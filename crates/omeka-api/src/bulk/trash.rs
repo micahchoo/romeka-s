@@ -473,6 +473,12 @@ pub async fn purge(
     store: &Arc<dyn Store>,
     scope: PurgeScope,
 ) -> Result<Purged, BulkError> {
+    let runs = claim(pool, scope).await?;
+    empty_claimed(pool, store, runs).await
+}
+
+/// Claim the runs `scope` names, which ends their undo, and count them.
+async fn claim(pool: &DbPool, scope: PurgeScope) -> Result<usize, BulkError> {
     let before = match scope {
         PurgeScope::All => None,
         PurgeScope::Due => {
@@ -482,8 +488,17 @@ pub async fn purge(
         }
     };
     let runs = with_db!(pool, |db| BulkRepo::new(db).claim_purge(before).await)?;
+    Ok(runs.len())
+}
+
+/// Empty every claimed run, and say that `runs` of them were claimed for this purge.
+async fn empty_claimed(
+    pool: &DbPool,
+    store: &Arc<dyn Store>,
+    runs: usize,
+) -> Result<Purged, BulkError> {
     let mut purged = Purged {
-        runs: runs.len(),
+        runs,
         ..Purged::default()
     };
     let mut after = None;
@@ -588,8 +603,8 @@ async fn blocking<T: Send + 'static>(
 
 /// `POST /api/romeka/bulk/trash/purge`: an administrator empties every trash at rest now. It is
 /// a task of its own, which goes on to its end whoever waits for it: the runs are claimed, so
-/// there is no way back to offer. It begins when it has its `turn`, so two do not ask the store
-/// for the same files.
+/// there is no way back to offer. It claims them at once, so what goes to the trash later stays
+/// there, and deletes files when it has its `turn`, so two do not ask the store for the same ones.
 ///
 /// The task fails on a storage failure, and on records it had to leave, after it emptied the rest.
 ///
@@ -609,8 +624,9 @@ pub fn empty_trash(
         .ok_or_else(|| ApiError::internal("the trash cannot be emptied without a file store"))?;
     let (pool, store) = (api.pool().clone(), Arc::clone(store));
     Ok(tokio::spawn(async move {
+        let runs = claim(&pool, PurgeScope::All).await?;
         let _turn = turn.lock().await;
-        let purged = purge(&pool, &store, PurgeScope::All).await?;
+        let purged = empty_claimed(&pool, &store, runs).await?;
         match &purged.first_failure {
             Some(reason) => Err(ApiError::internal(format!(
                 "records the purge had to leave in the trash: {}. The first reason: {reason}",

@@ -112,8 +112,12 @@ fn store(site: &Site, trouble: Trouble) -> Arc<Troubled> {
 
 /// `count` items in the trash, one file each: `original/scan0.png` and so on. The run's id.
 async fn trashed(site: &Site, count: usize) -> u64 {
+    trashed_scans(site, 0..count).await
+}
+
+async fn trashed_scans(site: &Site, scans: std::ops::Range<usize>) -> u64 {
     let mut items = Vec::new();
-    for n in 0..count {
+    for n in scans {
         let item = item(site, &format!("Letter {n}"), &[]).await;
         site.store
             .put(PNG, &format!("original/scan{n}.png"), None)
@@ -495,6 +499,32 @@ async fn a_purge_that_takes_long_says_that_it_goes_on_and_works_alone() {
     assert_eq!(asked.iter().filter(|asked| **asked == file).count(), 1);
     let looked = ("Head", file.1);
     assert_eq!(asked.iter().filter(|asked| **asked == looked).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_purge_that_waits_for_its_turn_leaves_what_was_deleted_after_it_was_asked_for() {
+    let bucket = MadeS3::start();
+    let store = bucket.store();
+    let site = site_that_answers_within(Duration::from_secs(1), |_| Arc::new(store)).await;
+    trashed(&site, 1).await;
+    let going = (202, json!({ "stillEmptying": true }));
+    bucket.hold(Some(("Delete", "trash/original/scan0.png")));
+    assert_eq!(admin(&site, "POST", PURGE, None).await, going);
+
+    trashed_scans(&site, 1..2).await;
+    assert_eq!(admin(&site, "POST", PURGE, None).await, going);
+    let late = trashed_scans(&site, 2..3).await;
+    bucket.hold(None);
+    let began = Instant::now();
+    while left(&site).await.0 > 1 {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The second purge has its turn now, and nothing of its own is left.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(bucket.keys(), ["trash/original/scan2.png"]);
+    assert_eq!(undo(&site, late, false).await["status"], "undone");
+    assert_eq!(bucket.keys(), ["original/scan2.png"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
