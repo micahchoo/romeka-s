@@ -73,7 +73,12 @@ export type ThumbnailUrls = Readonly<Partial<Record<ThumbnailType, string>>>;
 
 export type ResourceName = 'items' | 'item_sets' | 'media';
 
-export interface ValueBase {
+/** The notes of a value (`@annotation`) as read. No screen shows them, so a write sends them back. */
+export interface ValueNotes {
+  readonly notes?: JsonValue;
+}
+
+export interface ValueBase extends ValueNotes {
   readonly type: string;
   readonly propertyId: PropertyId;
   readonly propertyLabel: string;
@@ -723,7 +728,7 @@ export interface SitePageWrite {
  * `type` is the data type name sent as is, so `resource:item` or a module's
  * type survives an edit.
  */
-export type ValueWrite =
+export type ValueWrite = ValueNotes & (
   | {
       readonly term: string;
       readonly propertyId: PropertyId;
@@ -750,7 +755,8 @@ export type ValueWrite =
       readonly type: string;
       readonly resourceId: ResourceId;
       readonly isPublic: boolean;
-    };
+    }
+);
 
 /**
  * The shared resource columns `AbstractResourceEntityAdapter::hydrate` writes.

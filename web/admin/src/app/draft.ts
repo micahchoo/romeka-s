@@ -16,13 +16,14 @@ import type {
   TemplateId,
   UserId,
   Value,
+  ValueNotes,
   ValueWrite,
 } from '../api/types';
 
 /** The editable shape of a value: which members its data type reads. */
 export type ValueKind = 'literal' | 'uri' | 'resource';
 
-export interface ValueDraft {
+export interface ValueDraft extends ValueNotes {
   /** Stable React key for one row. */
   readonly key: string;
   readonly propertyId: PropertyId;
@@ -93,6 +94,10 @@ const langOf = (value: Value): string => {
   }
 };
 
+/** The notes member of a value, when it has one. */
+export const notesOf = (value: ValueNotes): ValueNotes =>
+  value.notes === undefined ? {} : { notes: value.notes };
+
 const draftFromValue = (term: string, value: Value): ValueDraft | null => {
   const kind = kindOf(value);
   if (kind === null) {
@@ -108,6 +113,7 @@ const draftFromValue = (term: string, value: Value): ValueDraft | null => {
     label: value.kind === 'uri' ? (value.label ?? '') : '',
     lang: langOf(value),
     isPublic: value.isPublic,
+    ...notesOf(value),
   };
 };
 
@@ -159,7 +165,12 @@ export const toValueWrites = (values: readonly ValueDraft[]): readonly ValueWrit
     if (isBlank(value)) {
       return [];
     }
-    const common = { term: value.term, propertyId: value.propertyId, type: value.type };
+    const common = {
+      term: value.term,
+      propertyId: value.propertyId,
+      type: value.type,
+      ...notesOf(value),
+    };
     switch (value.kind) {
       case 'literal':
         return [
