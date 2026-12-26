@@ -11,7 +11,7 @@ use super::import_writes::ImportWrites;
 use super::{bind_id, bind_opt_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{ItemId, ResourceId};
+use crate::ids::{ItemId, ResourceId, SiteId};
 use crate::rows::item_history::{changes_json, diff, fold, value_changes};
 use crate::rows::{
     BeforeImage, FieldChange, HistoryEntryRow, HistoryStamp, ImportResource, ValueRow,
@@ -77,6 +77,21 @@ where
         let before = self.images_of(before).await?;
         let after = self.images_of(after).await?;
         self.record_changes(item, value_changes(&before, &after), stamp)
+            .await
+    }
+
+    /// [`Self::record_history`] for a write that changed only which sites `item` is on.
+    pub(super) async fn record_sites(
+        &mut self,
+        item: ItemId,
+        before: Vec<SiteId>,
+        after: Vec<SiteId>,
+        stamp: &HistoryStamp,
+    ) -> Result<bool, DbError> {
+        if before == after {
+            return Ok(false);
+        }
+        self.record_changes(item, vec![FieldChange::Sites { before, after }], stamp)
             .await
     }
 
