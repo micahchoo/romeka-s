@@ -170,7 +170,8 @@ export const useNotes = (media: Media): NotesController => {
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<Error | null>(null);
   const [panelError, setPanelError] = useState<Error | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  /** An object, so that a timer can tell its own message from one with the same words. */
+  const [status, setStatus] = useState<{ readonly text: string } | null>(null);
   const [focusedIri, setFocusedIri] = useState<string | null>(null);
   const [focusedHeading, setFocusedHeading] = useState(false);
   const [restored, setRestored] = useState<StoredDraft | null>(() =>
@@ -203,8 +204,10 @@ export const useNotes = (media: Media): NotesController => {
     if (status === null) {
       return;
     }
+    // The cleanup below runs in a later task than the commit, so this timer can
+    // come due once a newer message is drawn. It clears only its own.
     const timer = setTimeout(() => {
-      setStatus(null);
+      setStatus((current) => (current === status ? null : current));
     }, STATUS_MS);
     return () => {
       clearTimeout(timer);
@@ -387,7 +390,7 @@ export const useNotes = (media: Media): NotesController => {
       },
       (error: unknown) => {
         if (error instanceof NoteGone) {
-          setStatus(t('notes.alreadyDeleted'));
+          setStatus({ text: t('notes.alreadyDeleted') });
           dropLocal(note);
           return;
         }
@@ -455,7 +458,7 @@ export const useNotes = (media: Media): NotesController => {
         forgetDraft(newDraftKey(media.id));
         setRestored(null);
         keepNext(draft.selector);
-        setStatus(t('notes.saved'));
+        setStatus({ text: t('notes.saved') });
         close();
         upsertLocal(note);
         refresh();
@@ -475,7 +478,7 @@ export const useNotes = (media: Media): NotesController => {
         setBusy(false);
         forgetDraft(editDraftKey(note.iri));
         keepNext(draft.selector);
-        setStatus(t('notes.saved'));
+        setStatus({ text: t('notes.saved') });
         close();
         upsertLocal(saved);
         refresh();
@@ -505,7 +508,7 @@ export const useNotes = (media: Media): NotesController => {
       () => {
         setBusy(false);
         forgetDraft(editDraftKey(note.iri));
-        setStatus(t('notes.deleted'));
+        setStatus({ text: t('notes.deleted') });
         focusAfter(note);
         close();
         dropLocal(note);
@@ -525,7 +528,7 @@ export const useNotes = (media: Media): NotesController => {
           return;
         }
         if (error instanceof NoteGone) {
-          setStatus(t('notes.alreadyDeleted'));
+          setStatus({ text: t('notes.alreadyDeleted') });
           focusAfter(note);
           close();
           dropLocal(note);
@@ -548,7 +551,7 @@ export const useNotes = (media: Media): NotesController => {
         break;
       case 'edit':
         if (sameDraft(editing.draft, editing.note)) {
-          setStatus(t('notes.form.noChanges'));
+          setStatus({ text: t('notes.form.noChanges') });
           break;
         }
         put(editing.note, editing.draft);
@@ -560,7 +563,7 @@ export const useNotes = (media: Media): NotesController => {
 
   const keepTheirs = (theirs: Note): void => {
     forgetDraft(editDraftKey(theirs.iri));
-    setStatus(t('notes.keptTheirs'));
+    setStatus({ text: t('notes.keptTheirs') });
     close();
     upsertLocal(theirs);
   };
@@ -609,7 +612,7 @@ export const useNotes = (media: Media): NotesController => {
     busy,
     formError,
     panelError,
-    status,
+    status: status === null ? null : status.text,
     restored,
     advanced,
     slow,

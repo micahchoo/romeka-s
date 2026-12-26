@@ -120,6 +120,8 @@ semantic versioning.
 
 ### Fixed
 
+- A message under the notes of a media ("Saved.", "Deleted.") stays for its two seconds, also when it follows another
+  message.
 - The frame of an embedded media uses the title that the reader may see, as the API does.
 - The undo of a move to the trash puts back the links between the records it restores. When a link stays out, the run
   says why.
