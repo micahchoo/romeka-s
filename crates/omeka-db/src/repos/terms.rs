@@ -90,7 +90,10 @@ where
             TermScope::Referenced => format!("{PROPERTIES}{REFERENCED_PROPERTIES}"),
             TermScope::All => PROPERTIES.to_string(),
         };
-        let rows = sqlx::query::<DB>(&sql).fetch_all(self.pool).await?;
+        let rows = sqlx::query::<DB>(&sql)
+            .persistent(DB::keeps_term_lists())
+            .fetch_all(self.pool)
+            .await?;
         rows.iter()
             .map(|row| {
                 Ok(PropertyTerm {
@@ -109,7 +112,10 @@ where
             TermScope::Referenced => format!("{CLASSES}{REFERENCED_CLASSES}"),
             TermScope::All => CLASSES.to_string(),
         };
-        let rows = sqlx::query::<DB>(&sql).fetch_all(self.pool).await?;
+        let rows = sqlx::query::<DB>(&sql)
+            .persistent(DB::keeps_term_lists())
+            .fetch_all(self.pool)
+            .await?;
         rows.iter()
             .map(|row| {
                 Ok(ClassTerm {

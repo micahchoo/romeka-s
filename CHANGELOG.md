@@ -102,9 +102,14 @@ semantic versioning.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
   set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
   A pool applied before may have put other items on its site: apply it again with "Replace with these".
+- The advanced search of a public site finds what its fields say: the class, "In" and "Not in" for item sets, and the site's
+  own order. A stored list of classes or templates now applies, in a browse block, an item pool and a bulk change, and the
+  API takes such a list. Such a block or pool can now show fewer items.
 - `romeka install` finishes on MariaDB. It stopped at migration 11. Run it again with this version: it goes on
   from there and keeps the data.
 - The preview of a bulk delete works on MySQL and MariaDB. It answered an error there.
+- API requests on a large collection take milliseconds on MariaDB 11. They could take seconds where most values belong to
+  few properties. SQLite, MySQL and MariaDB 10 were not affected.
 - Pages stay quick on SQLite while a long save runs. A signed-in page or a request with an API key could wait five seconds,
   and some then failed.
 - A read that times out, or whose browser has gone, stops its query on SQLite and gives its database connection back.
