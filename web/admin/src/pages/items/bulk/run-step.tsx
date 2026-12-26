@@ -3,7 +3,7 @@
  * question. The words follow the run's status; the counts are read live from its items.
  */
 import type { ReactElement } from 'react';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { BulkCounts, BulkFailure, BulkRun, BulkUndoPreview } from '../../../api/bulk';
 import { isLive, mayRun, undoable } from '../../../api/bulk';
 import type { ItemId } from '../../../api/types';
@@ -154,6 +154,13 @@ export const WatchStep = ({
 }): ReactElement => {
   const { t, number } = useTranslator(bulk);
   const counts = run.counts ?? NO_COUNTS;
+  // The button that led here is gone, and the focus with it. Both states below are this one element.
+  const watch = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) {
+      watch.current?.focus();
+    }
+  }, []);
   if (isLive(run.status)) {
     const undoing = run.status === 'undoing' || run.status === 'undo_stopping';
     const [value, max] = undoing
@@ -161,7 +168,7 @@ export const WatchStep = ({
       : [run.total - counts.pending, run.total];
     const stopping = run.status === 'stopping' || run.status === 'undo_stopping';
     return (
-      <div className="bulk-watch">
+      <div ref={watch} tabIndex={-1} className="bulk-watch">
         <Progress
           label={t(undoing ? 'bulk.run.undoProgress' : run.kind === 'delete' ? 'bulk.run.deleteProgress' : 'bulk.run.progress', {
             done: number(value),
@@ -184,7 +191,7 @@ export const WatchStep = ({
     );
   }
   return (
-    <div className="bulk-watch">
+    <div ref={watch} tabIndex={-1} className="bulk-watch">
       <div role="status">
         <Ended run={run} />
       </div>

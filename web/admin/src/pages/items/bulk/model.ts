@@ -14,7 +14,7 @@
  *            watch -> resuming -> watch          (a stopped or failed run goes on)
  * ```
  *
- * The effects (requests, the 2 s poll) live in `panel.tsx`; this file is pure.
+ * The effects (requests, the poll) live in `panel.tsx`; this file is pure.
  */
 import type { BulkEdit, BulkPreview, BulkRefusal, BulkRun, BulkUndoPreview } from '../../../api/bulk';
 import { NO_EDIT, isLive } from '../../../api/bulk';
@@ -85,7 +85,7 @@ export const isBusy = (panel: Panel): boolean =>
   panel.step === 'undoStarting' ||
   (panel.step === 'recent' && panel.runs === null && panel.failure === null);
 
-/** Whether the panel reads its run again in 2 s. */
+/** Whether the panel reads its run again while the change runs. */
 export const isPolling = (panel: Panel): boolean => panel.step === 'watch' && isLive(panel.run.status);
 
 const refused = (panel: Panel, refusal: BulkRefusal): Panel => {

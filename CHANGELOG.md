@@ -76,6 +76,7 @@ semantic versioning.
 - Thumbnails are made faster: an import of 30 photos of 12 megapixels went from 5.1 seconds to 2.0. New thumbnails keep
   their size and look, but their bytes differ. Existing thumbnails stay as they are.
 - The admin shows each screen up to 0.3 seconds sooner on its first visit, and the first preview of a site's Theme page too.
+- The bulk change panel says that a small change is over as soon as it is, and no longer about 2 seconds later. Stop shows sooner too.
 - For theme and block code in Rust: `View::Item`, `View::ItemSet` and `View::Media` carry a `ShownResource`, and a page
   block's `ResourceView` no longer has `media_embeds`, `site_pages`, `linked_resources`, `share` or `iiif_manifest`.
 - A field has one name on every admin screen outside Standards: the item type's own name for it, else
