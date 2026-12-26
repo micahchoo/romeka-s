@@ -194,6 +194,37 @@ on_both!(a_created_media_names_its_stored_file, |pool| {
     );
 });
 
+on_both!(the_last_position_is_not_the_number_of_media, |pool| {
+    let w = world!(pool);
+    let mut tx = pool.begin().await.unwrap();
+    let mut writes = ImportWrites::<Db>::new(&mut tx);
+    let item = writes
+        .create_item(&NewImportItem {
+            fields: w.fields(Vec::new()),
+            item_sets: Vec::new(),
+            sites: Vec::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(writes.last_position(item).await.unwrap(), 0);
+    for position in [4, 5] {
+        writes
+            .create_media(&NewImportMedia {
+                item,
+                fields: w.fields(Vec::new()),
+                file: Some(stored(&format!("page-{position}"))),
+                ingester: "sideload".to_string(),
+                renderer: "file".to_string(),
+                data: None,
+                source: None,
+                position,
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(writes.last_position(item).await.unwrap(), 5);
+});
+
 on_both!(a_created_item_set_joins_its_sites, |pool| {
     let w = world!(pool);
     let mut tx = pool.begin().await.unwrap();

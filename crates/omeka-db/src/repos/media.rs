@@ -103,12 +103,23 @@ where
     /// no media or none of them names a position. A media created on an existing item takes it, so
     /// the new media comes after the ones already there.
     pub async fn next_position(&self, item: ItemId) -> Result<i64, DbError> {
+        let mut conn = self.pool.acquire().await?;
+        let last = Self::last_position(&mut conn, item).await?;
+        Ok(last.saturating_add(1))
+    }
+
+    /// The position of the item's last media, or 0 when none names one, read on the caller's
+    /// connection, so a transaction that adds media sees its own.
+    pub(crate) async fn last_position(
+        conn: &mut DB::Connection,
+        item: ItemId,
+    ) -> Result<i64, DbError> {
         let last: Option<i64> =
             sqlx::query_scalar("SELECT MAX(media.position) FROM media WHERE media.item_id = ?")
                 .bind(bind_id(item))
-                .fetch_one(self.pool)
+                .fetch_one(conn)
                 .await?;
-        Ok(last.map_or(1, |last| last.saturating_add(1)))
+        Ok(last.unwrap_or(0))
     }
 
     /// Insert a media on the caller's connection, so it can join a larger transaction.
