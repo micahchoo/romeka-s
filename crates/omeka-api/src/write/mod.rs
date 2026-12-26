@@ -43,25 +43,25 @@ pub mod vocab_member;
 use crate::errors::ApiError;
 use crate::read::{Api, ApiResponse};
 use crate::routes::Operation;
-use crate::write::multipart::UploadedFile;
 
 /// Dispatch a create to the resource handler.
 ///
-/// `file` carries the upload of a multipart `POST`. `assets` reads it for the
-/// asset's own bytes; `items` and `media` hand it to the ingester a media row
-/// names, so an inline `o:media` entry can ingest it. Every other create
-/// ignores it. `jobs` still has no arm: a job's required `class` comes from the
-/// dispatcher, not a body, so it stays a 501; see [`jobs`].
+/// `uploads` carries the files of a multipart `POST`. `assets` reads the plain
+/// one for the asset's own bytes; `items` and `media` hand the numbered ones to
+/// the ingester a media row names, so an inline `o:media` entry can ingest its
+/// file. Every other create ignores them. `jobs` still has no arm: a job's
+/// required `class` comes from the dispatcher, not a body, so it stays a 501;
+/// see [`jobs`].
 pub async fn create(
     api: &Api<'_>,
     resource: &str,
     payload: &body::Payload,
-    file: Option<UploadedFile>,
+    uploads: body::Uploads,
 ) -> Result<ApiResponse, ApiError> {
     match resource {
-        "items" => items::create(api, payload, file.as_ref()).await,
+        "items" => items::create(api, payload, &uploads.files).await,
         "item_sets" => item_sets::create(api, payload).await,
-        "media" => media::create(api, payload, file.as_ref()).await,
+        "media" => media::create(api, payload, &uploads.files).await,
         "sites" => sites::create(api, payload).await,
         "site_pages" => site_pages::create(api, payload).await,
         "users" => users::create(api, payload).await,
@@ -69,7 +69,7 @@ pub async fn create(
         "resource_classes" => vocab::create_class(api, payload).await,
         "properties" => vocab::create_property(api, payload).await,
         "resource_templates" => templates::create(api, payload).await,
-        "assets" => assets::create(api, payload, file).await,
+        "assets" => assets::create(api, payload, uploads.file.as_deref()).await,
         "custom_vocabs" => term_lists::create(api, payload).await,
         other => Err(not_implemented(other, Operation::Create)),
     }

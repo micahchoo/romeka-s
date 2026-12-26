@@ -115,11 +115,15 @@ impl UploadedFile {
     }
 }
 
+/// The files of one request, by the number `file_index` names. A map, because the client chooses
+/// the numbers, and shared, because each media of an item reads the same files.
+pub type UploadedFiles = Arc<BTreeMap<usize, Arc<UploadedFile>>>;
+
 /// An ingest or update request (`Api/Request.php`).
 #[derive(Debug, Clone, Default)]
 pub struct IngestRequest {
     content: Map<String, Value>,
-    files: Vec<UploadedFile>,
+    files: UploadedFiles,
 }
 
 impl IngestRequest {
@@ -128,7 +132,7 @@ impl IngestRequest {
     pub fn new(content: Map<String, Value>) -> Self {
         Self {
             content,
-            files: Vec::new(),
+            files: UploadedFiles::default(),
         }
     }
 
@@ -143,7 +147,14 @@ impl IngestRequest {
 
     /// Attach uploaded files, indexed like `$fileData['file']`.
     #[must_use]
-    pub fn with_files(mut self, files: Vec<UploadedFile>) -> Self {
+    pub fn with_files(self, files: Vec<UploadedFile>) -> Self {
+        let files = files.into_iter().map(Arc::new).enumerate().collect();
+        self.with_shared_files(Arc::new(files))
+    }
+
+    /// Attach the files of a request that other media read too.
+    #[must_use]
+    pub fn with_shared_files(mut self, files: UploadedFiles) -> Self {
         self.files = files;
         self
     }
@@ -156,7 +167,7 @@ impl IngestRequest {
 
     /// The uploaded files (`Request::getFileData()['file']`).
     #[must_use]
-    pub fn files(&self) -> &[UploadedFile] {
+    pub fn files(&self) -> &BTreeMap<usize, Arc<UploadedFile>> {
         &self.files
     }
 

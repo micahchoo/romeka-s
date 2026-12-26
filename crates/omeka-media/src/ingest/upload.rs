@@ -42,7 +42,7 @@ impl Ingester for Upload {
             return;
         }
         let index = request.value("file_index").and_then(index_value);
-        let Some(file) = index.and_then(|index| request.files().get(index)) else {
+        let Some(file) = index.and_then(|index| request.files().get(&index)) else {
             errors.add("error", "No file uploaded for the specified index");
             return;
         };
@@ -50,7 +50,7 @@ impl Ingester for Upload {
         if !request.has("o:source") {
             draft.row.source = Some(file.name.clone());
         }
-        let ingest = IngestFile::new(file.bytes.clone()).with_source_name(file.name.clone());
+        let ingest = IngestFile::new(file.bytes.as_slice()).with_source_name(file.name.clone());
         if let Err(error) = ingest_file(env, draft, ingest, IngestFlags::default()) {
             error.record(errors, "Error storing uploaded file");
         }

@@ -473,7 +473,8 @@ fn draft(ingester: &str, renderer: &str) -> MediaDraft {
     ))
 }
 
-fn stored_paths(draft: &MediaDraft) -> Vec<String> {
+/// The paths of what the ingest stored for `draft`.
+pub(crate) fn stored_paths(draft: &MediaDraft) -> Vec<String> {
     let Some(id) = draft.row.storage_id.as_deref() else {
         return Vec::new();
     };

@@ -16,6 +16,9 @@ semantic versioning.
 - The admin's own script and style files, whose names carry a hash of their content, are sent with a cache time of one
   year, so a second visit after a deploy asks the server for none of them again. A deployment with its own copy of
   `deploy/Caddyfile` takes the new file and restarts the container.
+- The API takes media files in the fields `file[0]`, `file[1]` and so on, as Omeka S documents, and several files in one
+  request. The field `file` still works. When one media of a new item is refused, the files already stored for its other
+  media are removed.
 
 ### Changed
 
@@ -73,6 +76,7 @@ semantic versioning.
 
 ### Fixed
 
+- A file sent to the API with a semicolon in its name keeps the whole name: `one;two.txt` was stored as `one`.
 - `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
   annotations from the search index. It now writes the rows a save writes.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the

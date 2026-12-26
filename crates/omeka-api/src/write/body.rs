@@ -11,27 +11,35 @@
 //! array into `[]` and a non-empty one into `{}`, so a stored `data` member
 //! that arrived as `{}` comes back as `[]`. [`php_json`] reproduces that.
 
+use std::sync::Arc;
+
+use omeka_media::ingest::{UploadedFile, UploadedFiles};
 use serde_json::{Map, Value, json};
 
 use crate::errors::ApiError;
 use crate::messages;
-use crate::write::multipart::{Multipart, UploadedFile};
+use crate::write::multipart::Multipart;
 
-/// A create body: JSON, or the `data` and `file` fields of a multipart
-/// request (`ApiController::processPostData`).
+/// A create body: JSON, or the `data` and file fields of a multipart request
+/// (`ApiController::processPostData`).
 ///
 /// Only `POST` reads a file, so only `Api::create` takes this shape; `update`
 /// keeps the JSON-only path.
 #[derive(Debug, Clone, PartialEq)]
-pub enum RequestBody {
-    /// A JSON body, the `application/json` path.
-    Json(Payload),
-    /// A `multipart/form-data` body, split into its `data` payload and its
-    /// optional upload.
-    Multipart {
-        payload: Payload,
-        file: Option<UploadedFile>,
-    },
+pub struct RequestBody {
+    /// The JSON body, or the JSON of the `data` field.
+    pub payload: Payload,
+    /// The files of a multipart body; none for JSON.
+    pub uploads: Uploads,
+}
+
+/// The files of one create.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Uploads {
+    /// The plain `file` field, which an asset reads.
+    pub file: Option<Arc<UploadedFile>>,
+    /// The files a media names with `file_index`.
+    pub files: UploadedFiles,
 }
 
 impl RequestBody {
@@ -42,12 +50,18 @@ impl RequestBody {
         match content_type {
             Some(value) if is_multipart(value) => {
                 let multipart = Multipart::parse(value, bytes);
-                Ok(Self::Multipart {
+                Ok(Self {
                     payload: multipart.payload()?,
-                    file: multipart.file,
+                    uploads: Uploads {
+                        file: multipart.file,
+                        files: Arc::new(multipart.files),
+                    },
                 })
             }
-            _ => Ok(Self::Json(Payload::parse(bytes)?)),
+            _ => Ok(Self {
+                payload: Payload::parse(bytes)?,
+                uploads: Uploads::default(),
+            }),
         }
     }
 }

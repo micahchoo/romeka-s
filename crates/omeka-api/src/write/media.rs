@@ -36,8 +36,7 @@ use omeka_db::with_db;
 use omeka_media::data::MediaData;
 use omeka_media::http_client::HttpClient;
 use omeka_media::ingest::{
-    ErrorStore, HtmlPurifier, IngestEnv, IngestRequest, IngesterRegistry, MediaDraft,
-    UploadedFile as IngestUpload,
+    ErrorStore, HtmlPurifier, IngestEnv, IngestRequest, IngesterRegistry, MediaDraft, UploadedFiles,
 };
 use omeka_media::oembed::{Oembed, OembedAllowList};
 use omeka_media::store::{Store, Thumbnailer};
@@ -52,7 +51,6 @@ use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::write::access;
 use crate::write::body::{Payload, php_json, ref_row};
 use crate::write::fulltext;
-use crate::write::multipart::UploadedFile;
 use crate::write::resource::{self, not_found as ref_not_found};
 use crate::write::values;
 
@@ -107,16 +105,24 @@ pub(crate) struct Prepared {
     position: Option<i64>,
     lang: Option<String>,
     alt_text: Option<String>,
-    /// The stored paths a staged upload's ingest made, so a create whose row
-    /// does not commit removes them. Empty on the ingester path, which cleans
-    /// up inside `omeka_media`.
+    /// The stored paths the ingest made, so a create whose row does not commit
+    /// removes them.
     stored: Vec<String>,
+}
+
+/// Remove the files of media that get no row.
+pub(crate) fn discard(api: &Api<'_>, prepared: &[Prepared]) {
+    if let Some(store) = api.store() {
+        for media in prepared {
+            crate::import::media_in::remove(store.as_ref(), &media.stored);
+        }
+    }
 }
 
 pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
-    file: Option<&UploadedFile>,
+    files: &UploadedFiles,
 ) -> Result<ApiResponse, ApiError> {
     let item = item(api, payload).await?;
     // Two creates naming one upload must not both ingest its bytes. The claim is
@@ -128,7 +134,7 @@ pub async fn create(
         (Some(upload), Some(user)) => Some(claim_upload(api, user, upload).await?),
         _ => None,
     };
-    let mut prepared = match prepare(api, payload, file, None, item.resource.owner_id).await {
+    let mut prepared = match prepare(api, payload, files, None, item.resource.owner_id).await {
         Ok(prepared) => prepared,
         Err(error) => {
             release_upload(api, claim.as_ref()).await;
@@ -143,14 +149,10 @@ pub async fn create(
             .map_err(db_error)?,
         );
     }
-    let stored = prepared.stored.clone();
     let store = api.store().cloned();
     let row = match insert(api, &item, prepared).await {
         Ok(row) => row,
         Err(error) => {
-            if let Some(store) = &store {
-                crate::import::media_in::remove(store.as_ref(), &stored);
-            }
             release_upload(api, claim.as_ref()).await;
             return Err(error);
         }
@@ -183,7 +185,7 @@ pub async fn create(
 pub(crate) async fn prepare(
     api: &Api<'_>,
     payload: &Payload,
-    file: Option<&UploadedFile>,
+    files: &UploadedFiles,
     position: Option<i64>,
     item_owner: Option<UserId>,
 ) -> Result<Prepared, ApiError> {
@@ -202,7 +204,7 @@ pub(crate) async fn prepare(
     let Some(store) = api.store().cloned() else {
         return Err(ApiError::internal("the media write reached no file store"));
     };
-    let request = ingest_request(payload, file);
+    let request = IngestRequest::new(payload.object().clone()).with_shared_files(Arc::clone(files));
     let defer = defers_derivatives(&ingester, payload);
     // `MediaAdapter::hydrate` sets `source` from `o:source` before the ingester
     // runs, and an ingester overwrites it only when the body named none.
@@ -225,7 +227,7 @@ pub(crate) async fn prepare(
         .map_err(db_error)?;
     let http = HttpClient::new().with_address_policy(policy);
     let (draft, errors) = ingest(
-        store,
+        Arc::clone(&store),
         ingester.clone(),
         request,
         source,
@@ -234,7 +236,9 @@ pub(crate) async fn prepare(
         defer,
     )
     .await?;
+    let stored = crate::import::media_in::stored_paths(&draft);
     if !errors.is_empty() {
+        crate::import::media_in::remove(store.as_ref(), &stored);
         return Err(ingest_errors(&errors));
     }
     Ok(Prepared {
@@ -253,7 +257,7 @@ pub(crate) async fn prepare(
         position: payload.int_member("position").or(position),
         lang: payload.str_member("o:lang").map(str::to_string),
         alt_text: payload.str_member("o:alt_text").map(str::to_string),
-        stored: Vec::new(),
+        stored,
     })
 }
 
@@ -420,13 +424,30 @@ fn ingester_name(payload: &Payload) -> Result<String, ApiError> {
     Ok(ingester)
 }
 
-/// Write a prepared media under `item`.
-pub(crate) async fn insert(
+/// Write the prepared media of a new item. When one fails, those after it get no row, so their
+/// files are removed. [`insert`] settles the files of the one that failed.
+pub(crate) async fn insert_all(
     api: &Api<'_>,
     item: &ItemRow,
-    prepared: Prepared,
-) -> Result<MediaRow, ApiError> {
-    let row = with_db!(api.pool(), |db| MediaRepo::new(db)
+    prepared: Vec<Prepared>,
+) -> Result<(), ApiError> {
+    let mut rest = prepared.into_iter();
+    while let Some(media) = rest.next() {
+        if let Err(error) = insert(api, item, media).await {
+            discard(api, rest.as_slice());
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Write a prepared media under `item`.
+///
+/// Its files are removed only when the database refused the row. Once the row is there, or may be,
+/// it names them: a later step that fails leaves both, and `romeka media sweep` finds a file that
+/// got no row after all.
+async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<MediaRow, ApiError> {
+    let created = with_db!(api.pool(), |db| MediaRepo::new(db)
         .create(&NewMedia {
             resource: prepared.hydrated.resource,
             item_id: item.id(),
@@ -445,8 +466,18 @@ pub(crate) async fn insert(
             lang: prepared.lang,
             alt_text: prepared.alt_text,
         })
-        .await)
-    .map_err(db_error)?;
+        .await);
+    let row = match created {
+        Ok(row) => row,
+        Err(error) => {
+            if error.stored_nothing()
+                && let Some(store) = api.store()
+            {
+                crate::import::media_in::remove(store.as_ref(), &prepared.stored);
+            }
+            return Err(db_error(error));
+        }
+    };
     resource::store_values(
         api,
         row.resource.id,
@@ -477,19 +508,6 @@ fn defers_derivatives(ingester: &str, payload: &Payload) -> bool {
         "upload" => true,
         "url" => !payload.has("store_original") || payload.truthy("store_original"),
         _ => false,
-    }
-}
-
-/// The request the ingester reads: the body as it arrived, plus the multipart
-/// upload when the caller sent one.
-fn ingest_request(payload: &Payload, file: Option<&UploadedFile>) -> IngestRequest {
-    let request = IngestRequest::new(payload.object().clone());
-    match file {
-        Some(file) => request.with_files(vec![IngestUpload::new(
-            file.filename.clone().unwrap_or_default(),
-            file.bytes.clone(),
-        )]),
-        None => request,
     }
 }
 
