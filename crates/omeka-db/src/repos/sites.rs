@@ -12,6 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use super::page_versions::{Snapshot, insert_created_version};
+use super::relations::push_ids;
 use super::resources::touch_modified;
 use super::run_again::Runs;
 use super::settings::SiteSettingRepo;
@@ -25,6 +26,9 @@ use crate::rows::{
     NewSite, NewSiteBlock, NewSitePage, NewWholeSite, SiteBlockRow, SitePageRow, SiteRow,
 };
 use crate::time;
+
+/// A site can have more pages than one statement may bind.
+pub(super) const PAGES_PER_STATEMENT: usize = 500;
 
 /// A list filter for `site`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -402,6 +406,23 @@ where
                 .fetch_all(self.pool)
                 .await?;
         rows.iter().map(SiteBlockRow::from_db_row::<DB>).collect()
+    }
+
+    /// [`Self::list_blocks`] of many pages, by page.
+    pub async fn blocks_of_pages(&self, pages: &[PageId]) -> Result<Vec<SiteBlockRow>, DbError> {
+        let mut blocks = Vec::new();
+        for pages in pages.chunks(PAGES_PER_STATEMENT) {
+            let mut statement =
+                Statement::<DB>::new("SELECT * FROM site_page_block WHERE page_id IN (");
+            push_ids(&mut statement, pages)?;
+            statement.push(") ORDER BY page_id, position, id");
+            let (sql, arguments) = statement.into_parts();
+            let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+            for row in &rows {
+                blocks.push(SiteBlockRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(blocks)
     }
 
     /// Attach an item set to a site. Attaching twice replaces the position.

@@ -25,6 +25,8 @@ semantic versioning.
 - Lists of items on a public site open faster, most of all when the items hold many files or when the database is on
   another machine. The pages do not change.
 - Search results and page blocks on a public site open faster when their items hold many files. The pages do not change.
+- `GET /api/site_pages` reads the blocks of all listed pages together: 10 questions to the database instead of 74 for 14
+  pages. The list comes much sooner when the database is on another machine. The answers do not change.
 - An import that lists more than 50 failed records stores that list once a second and at the end, not after each record.
 - The undo of an import stores a report that lists more than 50 records once a second and at the end, not after each
   record.

@@ -20,8 +20,8 @@ use omeka_api::auth::Actor;
 use omeka_api::read::response::ApiResponse;
 use omeka_api::read::{Api, Params};
 use omeka_db::migrate;
-use omeka_db::repos::MediaRepo;
-use omeka_db::rows::NewMedia;
+use omeka_db::repos::{MediaRepo, SiteBlockAttachmentRepo, SiteRepo};
+use omeka_db::rows::{NewMedia, NewSite, NewSiteBlock, NewSiteBlockAttachment, NewSitePage};
 use sqlx::ConnectOptions;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -220,6 +220,74 @@ async fn every_list_query_count_is_bounded() {
             small.status
         );
         eprintln!("{resource}: 1 row {small_count} queries, 10 rows {large_count} queries");
+    }
+    pool.close().await;
+}
+
+/// A list of pages reads its blocks and their attachments together, each in its own order.
+#[tokio::test]
+async fn more_pages_and_blocks_cost_a_page_list_no_query() {
+    let _gate = GATE.lock().await;
+    let pool = logged_pool().await;
+    let sites = SiteRepo::new(&pool);
+    let site = sites
+        .create(&NewSite {
+            slug: "museum".to_string(),
+            is_public: true,
+            ..NewSite::default()
+        })
+        .await
+        .unwrap();
+    for page in 1..=10 {
+        let new = NewSitePage {
+            site_id: site.id,
+            slug: format!("page-{page}"),
+            is_public: true,
+            ..NewSitePage::default()
+        };
+        let page_id = sites.add_page(&new).await.unwrap().id;
+        // The last block and attachment made come first.
+        for position in [2, 1] {
+            let new = NewSiteBlock {
+                page_id,
+                layout: format!("block {position}"),
+                data: serde_json::json!({}),
+                layout_data: None,
+                position,
+            };
+            let block_id = sites.add_block(&new).await.unwrap().id;
+            for order in [2, 1] {
+                let new = NewSiteBlockAttachment {
+                    block_id,
+                    item_id: None,
+                    media_id: None,
+                    caption: format!("{page}.{position}.{order}"),
+                    position: order,
+                };
+                SiteBlockAttachmentRepo::new(&pool)
+                    .create(&new)
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    let db = omeka_db::DbPool::from(pool.clone());
+    let api = Api::load(&db, base(), Actor::anonymous()).await.unwrap();
+
+    let (_, few) = counted_search(&api, "site_pages", "per_page=2").await;
+    let (answer, many) = counted_search(&api, "site_pages", "per_page=10").await;
+    assert_eq!(few, many, "queries for 2 and for 10 pages");
+    let pages = documents(&answer.body);
+    assert_eq!(pages.len(), 10);
+    for (page, number) in pages.iter().zip(1..) {
+        let blocks = page["o:block"].as_array().unwrap();
+        let captions: Vec<&str> = blocks
+            .iter()
+            .flat_map(|block| block["o:attachment"].as_array().unwrap())
+            .map(|attachment| attachment["o:caption"].as_str().unwrap())
+            .collect();
+        let expected = ["1.1", "1.2", "2.1", "2.2"].map(|place| format!("{number}.{place}"));
+        assert_eq!(captions, expected);
     }
     pool.close().await;
 }

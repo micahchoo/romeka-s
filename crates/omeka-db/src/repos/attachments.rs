@@ -10,10 +10,12 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
-use super::{bind_id, bind_opt_id, insert_id};
+use super::relations::push_ids;
+use super::sites::PAGES_PER_STATEMENT;
+use super::{Statement, bind_id, bind_opt_id, fetch_rows, insert_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{AttachmentId, BlockId};
+use crate::ids::{AttachmentId, BlockId, PageId};
 use crate::rows::{NewSiteBlockAttachment, SiteBlockAttachmentRow};
 
 /// `site_block_attachment` rows.
@@ -86,6 +88,28 @@ where
         rows.iter()
             .map(SiteBlockAttachmentRow::from_db_row::<DB>)
             .collect()
+    }
+
+    /// [`Self::list_for_block`] of every block of many pages, by block.
+    pub async fn list_for_pages(
+        &self,
+        pages: &[PageId],
+    ) -> Result<Vec<SiteBlockAttachmentRow>, DbError> {
+        let mut attachments = Vec::new();
+        for pages in pages.chunks(PAGES_PER_STATEMENT) {
+            let mut statement = Statement::<DB>::new(
+                "SELECT a.* FROM site_page_block b
+                 JOIN site_block_attachment a ON a.block_id = b.id WHERE b.page_id IN (",
+            );
+            push_ids(&mut statement, pages)?;
+            statement.push(") ORDER BY a.block_id, a.position, a.id");
+            let (sql, arguments) = statement.into_parts();
+            let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+            for row in &rows {
+                attachments.push(SiteBlockAttachmentRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(attachments)
     }
 
     /// Write an attachment's columns. A block layout uses this to reorder or recaption a slot.
