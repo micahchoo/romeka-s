@@ -23,7 +23,7 @@ use omeka_api::import::undo::{
     ApiRemoval, Force, Removal, Removed, UNDO_JOB, UndoEnd, undo_import,
 };
 use omeka_db::ids::ImportId;
-use omeka_db::repos::{ImportRepo, JobRepo, StartOutcome};
+use omeka_db::repos::{ImportRepo, JobRepo, Seen, StartOutcome};
 use omeka_db::rows::{ImportStatus, ImportTarget, NewJob};
 use serde_json::{Map, Value, json};
 
@@ -227,6 +227,7 @@ impl Removal for Interfering<'_> {
     fn remove<'a>(
         &'a self,
         target: ImportTarget,
+        seen: Option<&'a Seen>,
     ) -> Pin<Box<dyn Future<Output = Result<Removed, String>> + Send + 'a>> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         if Some(call) == self.fail_at {
@@ -241,10 +242,10 @@ impl Removal for Interfering<'_> {
                     .execute(self.pool)
                     .await
                     .map_err(|error| error.to_string())?;
-                self.inner.remove(target).await
+                self.inner.remove(target, seen).await
             });
         }
-        self.inner.remove(target)
+        self.inner.remove(target, seen)
     }
 }
 

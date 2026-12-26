@@ -40,7 +40,7 @@ pub struct PropertyUsers {
 
 /// The reads of the touched test.
 pub struct ImportTouchRepo<'a, DB: Backend = Sqlite> {
-    pool: &'a Pool<DB>,
+    pub(super) pool: &'a Pool<DB>,
 }
 
 impl<'a, DB: Backend> ImportTouchRepo<'a, DB>
@@ -137,6 +137,16 @@ where
             .fetch_all(self.pool)
             .await?;
         rows.iter().map(|row| DB::id(row, "id")).collect()
+    }
+
+    /// Whether somebody wrote a note or a caption on the media.
+    pub async fn has_notes(&self, media: MediaId) -> Result<bool, DbError> {
+        let found =
+            sqlx::query("SELECT id FROM romeka_media_annotation WHERE media_id = ? LIMIT 1")
+                .bind(bind_id(media))
+                .fetch_optional(self.pool)
+                .await?;
+        Ok(found.is_some())
     }
 
     /// The other imports whose ledger holds `target` with a written time after `after`.

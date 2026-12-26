@@ -30,8 +30,8 @@ use omeka_core::ids::{ItemId as CoreItemId, MediaId as CoreMediaId};
 use omeka_core::permissions::SubjectKind;
 use omeka_core::resource::{Media as CoreMedia, Timestamp};
 use omeka_db::ids::{ItemId, MediaId, ResourceId, UserId};
-use omeka_db::repos::{ItemRepo, MediaRepo, UserUploadRepo};
-use omeka_db::rows::{AsRead, ItemRow, MediaRow, NewMedia};
+use omeka_db::repos::{Deletion, ImportTouchRepo, ItemRepo, MediaRepo, Seen, UserUploadRepo};
+use omeka_db::rows::{AsRead, ImportTarget, ItemRow, MediaRow, NewMedia};
 use omeka_db::with_db;
 use omeka_media::data::MediaData;
 use omeka_media::http_client::HttpClient;
@@ -695,6 +695,33 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     Ok(answer)
 }
 
+/// Delete a media that still is as `seen`: its rows, then its stored bytes. Here the rows go first,
+/// because only their transaction can say that nobody changed the media meanwhile. Bytes the store
+/// refuses to delete are an error, and `romeka media sweep` finds them.
+pub(crate) async fn delete_as_seen(
+    api: &Api<'_>,
+    id: MediaId,
+    seen: &Seen,
+) -> Result<Deletion, ApiError> {
+    let row = writable(api, &id.0.to_string(), |owner| {
+        access::resource_entity(api.actor(), MEDIA_CLASS, owner)
+    })
+    .await?;
+    let stamp = super::items::edit_stamp(api);
+    let done = with_db!(api.pool(), |db| ImportTouchRepo::new(db)
+        .delete_as_seen(ImportTarget::Media(id), seen, &stamp)
+        .await)
+    .map_err(db_error)?;
+    if done == Deletion::Deleted {
+        drop_made_files(api, &row);
+        let files =
+            crate::write::files::delete_media_files(api.store().map(|store| store.as_ref()), &row);
+        fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
+        files?;
+    }
+    Ok(done)
+}
+
 /// [`remove_with_item`], then the index row of the item, which stays.
 pub(crate) async fn remove(api: &Api<'_>, row: &MediaRow) -> Result<(), ApiError> {
     remove_with_item(api, row).await?;
@@ -714,17 +741,21 @@ pub(crate) async fn remove_with_item(api: &Api<'_>, row: &MediaRow) -> Result<()
     crate::write::files::delete_media_files(api.store().map(|store| store.as_ref()), row)?;
     values::clear(api, row.resource.id).await?;
     with_db!(api.pool(), |db| MediaRepo::new(db).delete(row.id()).await).map_err(db_error)?;
+    drop_made_files(api, row);
+    fulltext::remove(api, "media", row.resource.id).await
+}
+
+/// Drop the tiles of a media whose row is gone, and the captions an undo would bring back.
+fn drop_made_files(api: &Api<'_>, row: &MediaRow) {
     // After the row: a request that still makes a tile looks for the row once
     // the tile is stored, so either this or that request drops it.
     if let (Some(store), Some(storage_id)) = (api.store(), row.storage_id.as_deref()) {
         crate::write::files::drop_tiles(store.as_ref(), storage_id);
     }
-    // The captions an undo would bring back. A folder the store keeps is found
-    // by `romeka media sweep`, as with the tiles.
+    // A folder the store keeps is found by `romeka media sweep`, as with the tiles.
     if let Some(store) = api.store() {
         let _ = store.delete_folder(&crate::annotation::kept_folder(row.id()));
     }
-    fulltext::remove(api, "media", row.resource.id).await
 }
 
 /// The item a create names. `MediaAdapter::validateEntity` rejects a media with

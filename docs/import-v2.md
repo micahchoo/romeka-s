@@ -575,9 +575,13 @@ the folders left out, and the lists no folder uses. The mode switch keeps the se
 
 ### Undo details (settled from P5-undo, 2026-10-20)
 
-- Touched reasons: `edited`, `linked`, `mediaAdded`, `membersAdded`, `laterImport{import}`,
+- Touched reasons: `edited` (for a media also a note on it), `linked`, `mediaAdded`, `membersAdded`, `laterImport{import}`,
   `inUse` (a template or field used outside the import), `itemKept` (the media's item is kept),
-  `memberKept` (the set holds a kept item).
+  `memberKept` (the set holds a kept item). An item with a kept media is kept for the same reasons.
+- A delete looks again at what the undo judged by, in its own transaction, with the record locked.
+  When something changed, nothing is deleted and the record is judged again. The stored files of a
+  media go after that transaction; a stop between the two leaves bytes that `romeka media sweep`
+  finds. A forced delete does not look.
 - An undo that keeps anything ends **`partly_undone`** (a new status), not `undo_failed`; a later
   undo with `force` can finish it. `undo_failed` means an error.
 - The before-image also holds the resource's `modified`, and a restore puts it back, so undoing a

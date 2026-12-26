@@ -124,6 +124,14 @@ pub async fn update(
 /// and loses the reference (`resource.resource_template_id` is
 /// `ON DELETE SET NULL`).
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+    let row = deletable(api, raw_id).await?;
+    let answer = api.read_member("resource_templates", raw_id).await?;
+    with_db!(api.pool(), |db| TemplateRepo::new(db).delete(row.id).await).map_err(db_error)?;
+    Ok(answer)
+}
+
+/// The template a delete names, once the actor may delete it.
+pub(crate) async fn deletable(api: &Api<'_>, raw_id: &str) -> Result<TemplateRow, ApiError> {
     let id = parse_id(TEMPLATE_CLASS, raw_id)?;
     let Some(row) = with_db!(api.pool(), |db| TemplateRepo::new(db)
         .get(TemplateId(id))
@@ -133,9 +141,7 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
         return Err(not_found(TEMPLATE_CLASS, raw_id));
     };
     access::resource_entity(api.actor(), TEMPLATE_CLASS, row.owner_id)?;
-    let answer = api.read_member("resource_templates", raw_id).await?;
-    with_db!(api.pool(), |db| TemplateRepo::new(db).delete(row.id).await).map_err(db_error)?;
-    Ok(answer)
+    Ok(row)
 }
 
 /// `ResourceTemplateAdapter::validateRequest`: one property may appear once.
