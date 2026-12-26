@@ -105,6 +105,13 @@ semantic versioning.
   no longer stores an empty one.
 - A file uploaded as the derivative worker ends gets its preview at once, not at the next upload or pass.
 - An account deleted while its edit is saved answers 404, also when the edit held a user setting.
+- Long MP4 and QuickTime films are now read correctly. A film that browsers play is shown at once, without a needless
+  copy. A long film whose sound browsers do not play now gets a copy. The fault began at a length of 14 to 30 minutes.
+  Films over 2 GiB are read too. This is for new files. A film that has a copy keeps it, and a film already marked as
+  playable is not looked at again. `romeka media derivatives -d DB --store DIR --redo video` decides the films with a
+  copy again: a film that browsers play is then shown as it is, and its old copy stays in the file store, unused. All
+  other film copies are made again, which takes as long as the first time, and a film has no copy to play until its new
+  one is ready. Add `--media ID` for one film.
 - `romeka media derivatives --redo` keeps the old access copy when it is stopped, or an import interrupts it, before the
   new one is ready. The old copy was deleted.
 - Two containers that write the same file at the same moment no longer share a temporary file.
