@@ -3490,9 +3490,14 @@ a.pdf-card:focus-visible {
   flex-direction: column;
 }
 
-.joiner,
-.item-set-select-type {
+.joiner {
   flex: 0 0 auto;
+}
+
+.item-set-condition {
+  display: inline-block;
+  margin-inline-end: var(--space-2);
+  min-width: 5rem;
 }
 
 .query-property,

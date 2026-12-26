@@ -88,7 +88,12 @@ async fn rows_the_search_drops_and_the_plain_search_do_not_count() {
 async fn a_visitor_with_too_many_conditions_gets_a_page_that_says_so() {
     let (pool, _) = site_pool().await;
     let app = router(pool);
-    for path in ["item", "item-set"] {
+    for path in [
+        "item",
+        "item-set",
+        "cross-site-search/items",
+        "cross-site-search/item-sets",
+    ] {
         let most = send(
             app.clone(),
             get(&format!("/s/museum/{path}?{}", conditions(40)), false),

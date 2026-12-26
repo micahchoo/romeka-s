@@ -138,7 +138,7 @@ def split_fields(body: str) -> list[str]:
 
 FN_RE = re.compile(r"\bfn\s+([a-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)")
 PARAM_RE = re.compile(
-    r'params\s*\.\s*(get|int|id|bool|list|rows)\s*(?:::<[^>]*>)?\s*\(\s*"([^"]+)"'
+    r'params\s*\.\s*(get|int|id|bool|list|array|rows)\s*(?:::<[^>]*>)?\s*\(\s*"([^"]+)"'
 )
 CALL_RE = re.compile(r"(?:([A-Za-z_][A-Za-z0-9_]*)\s*::\s*)?([a-z_][A-Za-z0-9_]*)\s*\(")
 
@@ -148,6 +148,7 @@ PARAM_KINDS = {
     "id": "table id",
     "bool": "boolean",
     "list": "list",
+    "array": "list",
     "rows": "table rows",
 }
 

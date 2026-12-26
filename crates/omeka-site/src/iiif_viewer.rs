@@ -87,6 +87,10 @@ pub fn viewer_src(viewer_url: &str, manifest: &str, settings: &SiteSettings) -> 
 }
 
 /// `view/omeka/iiif-viewer/index.phtml`: the document for one configuration.
+///
+/// The script is large and stands after the sign that it is on its way, because a script in the head
+/// keeps the page blank until it is here. Mirador replaces what is in its element. The words are
+/// English like the rest of this page: it belongs to no site, and Mirador gets no language.
 /// `asset_base` is where the theme's files are served, e.g. `/assets`.
 #[must_use]
 pub fn viewer_page(config: &Value, asset_base: &str) -> String {
@@ -95,12 +99,19 @@ pub fn viewer_page(config: &Value, asset_base: &str) -> String {
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <title>Mirador</title>\n\
-         <style>html, body {{ margin: 0; height: 100%; }} #viewer {{ position: relative; height: 100%; }}</style>\n\
-         {mirador}\n\
+         <style>html {{ color-scheme: {scheme}; }} html, body {{ margin: 0; height: 100%; }} #viewer {{ position: relative; height: 100%; }}</style>\n\
          </head>\n<body>\n\
-         <div id=\"viewer\" data-mirador-config=\"{config}\"></div>\n\
+         <div id=\"viewer\" data-mirador-config=\"{config}\"><p style=\"margin: 0; padding: 2rem; font-family: sans-serif\">\
+         <noscript>This viewer needs JavaScript. <style>#loading {{ display: none; }}</style></noscript>\
+         <span id=\"loading\">Loading\u{2026}</span></p></div>\n\
+         {mirador}\n\
          {init}\n\
          </body>\n</html>\n",
+        scheme = if config["selectedTheme"] == "dark" {
+            "dark"
+        } else {
+            "light"
+        },
         mirador = library_script(asset_base, "vendor/mirador/mirador.min.js"),
         init = library_script(asset_base, "js/iiif-viewer.js"),
         config = escape_html(&config.to_string()),
@@ -181,6 +192,11 @@ mod tests {
             "{page}"
         );
         assert!(page.contains("data-mirador-config=\"{&quot;"), "{page}");
+        // Something is drawn before the large script is there.
+        assert!(
+            page.find("Loading").unwrap() < page.find("<script").unwrap(),
+            "{page}"
+        );
         assert!(!page.contains("<script>x"), "{page}");
         assert_eq!(
             page.matches("<script").count(),

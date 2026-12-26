@@ -235,3 +235,125 @@ async fn a_browse_costs_the_same_however_many_files_an_item_has() {
         "a browse ran {few} queries at 2 files and {many} at 8"
     );
 }
+
+/// The value of `name="..."` in one tag.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    tag[start..].split('"').next()
+}
+
+/// What a browser sends for the advanced form in `body`: each named control with its value, where a
+/// select with no chosen option sends its first. `chosen` replaces the values of the controls it
+/// names.
+fn submission(body: &str, chosen: &[(&str, String)]) -> String {
+    let form = body.split("<form id=\"advanced-search\"").nth(1).unwrap();
+    let form = form.split("</form>").next().unwrap();
+    let mut pairs = Vec::new();
+    for part in form.split('<').skip(1) {
+        let Some(name) = attribute(part, "name") else {
+            continue;
+        };
+        let own = if part.starts_with("select") {
+            let options = form.split(part).nth(1).unwrap();
+            let options = options.split("</select>").next().unwrap();
+            let option = options
+                .split("<option")
+                .skip(1)
+                .find(|option| option.contains("selected"))
+                .or_else(|| options.split("<option").nth(1));
+            option.and_then(|option| attribute(option, "value"))
+        } else {
+            attribute(part, "value")
+        };
+        let value = chosen
+            .iter()
+            .find(|(wanted, _)| *wanted == name)
+            .map_or(own.unwrap_or(""), |(_, value)| value);
+        pairs.push(format!("{name}={value}"));
+    }
+    for (name, _) in chosen {
+        assert!(
+            pairs
+                .iter()
+                .any(|pair| pair.starts_with(&format!("{name}="))),
+            "no {name}: {form}"
+        );
+    }
+    pairs.join("&")
+}
+
+/// The form works as it is sent, with no script: an untouched form is the whole list in the site's
+/// order, and each choice narrows it, on the site and across sites.
+#[tokio::test]
+async fn the_advanced_form_finds_what_its_fields_say() {
+    let _gate = GATE.lock().await;
+    let (pool, seed) = site_pool().await;
+    plates(&pool, 1, 4).await;
+    let app = router(pool);
+    let read = |uri: String| {
+        let app = app.clone();
+        async move { send(app, get(&uri, false)).await }
+    };
+    let plates = ["Plate 04", "Plate 03", "Plate 02", "Plate 01"];
+    let cat = ["A picture of a cat"];
+    let all: Vec<&str> = plates.iter().chain(&cat).copied().collect();
+    let (class, set) = (seed.class.0.to_string(), seed.item_set.0.to_string());
+    for (form, list) in [
+        ("/s/museum/item/search", "/s/museum/item"),
+        (
+            "/s/museum/cross-site-search/items-advanced",
+            "/s/museum/cross-site-search/items",
+        ),
+    ] {
+        let blank = read(form.to_string()).await.body;
+        for (chosen, wanted) in [
+            (vec![], &all[..]),
+            (vec![("resource_class_id[]", class.clone())], &cat[..]),
+            (vec![("item_set_id[]", set.clone())], &cat[..]),
+            (vec![("not_item_set_id[]", set.clone())], &plates[..]),
+            (vec![("has_media", "1".to_string())], &cat[..]),
+            (
+                vec![
+                    ("property[0][type]", "sw".to_string()),
+                    ("property[0][text]", "A pic".to_string()),
+                ],
+                &cat[..],
+            ),
+        ] {
+            let query = submission(&blank, &chosen).replace(' ', "%20");
+            let answer = read(format!("{list}?{query}")).await;
+            let found: Vec<&str> = all
+                .iter()
+                .copied()
+                .filter(|title| answer.body.contains(&format!(">{title}<")))
+                .collect();
+            assert_eq!(found, wanted, "{list}?{query}");
+            let places: Vec<_> = wanted
+                .iter()
+                .map(|title| answer.body.find(&format!(">{title}<")))
+                .collect();
+            assert!(places.is_sorted(), "{list}?{query}: the site's own order");
+            // The way back to the form keeps the choices, and adds none.
+            let again = read(format!("{form}?{query}")).await.body;
+            assert_eq!(submission(&again, &[]).replace(' ', "%20"), query, "{form}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_browse_page_always_searches_its_own_site() {
+    let _gate = GATE.lock().await;
+    let (pool, _seed) = site_pool().await;
+    plates(&pool, 1, 2).await;
+    let app = router(pool);
+    for query in ["site_id=999", "in_sites=0"] {
+        for list in ["item", "cross-site-search/items"] {
+            let answer = send(
+                app.clone(),
+                get(&format!("/s/museum/{list}?{query}"), false),
+            )
+            .await;
+            assert!(answer.body.contains("Plate 01"), "{list}?{query}");
+        }
+    }
+}

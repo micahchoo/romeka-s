@@ -11,7 +11,7 @@ use omeka_db::ids::ItemId;
 use omeka_db::rows::BulkKind;
 use serde_json::{Map, Value};
 
-use crate::errors::ApiError;
+use crate::errors::{ApiError, ValidationErrors};
 use crate::read::params::Params;
 use crate::read::{Api, matching_item_ids};
 use crate::site_items::query_pairs;
@@ -24,6 +24,30 @@ const WINDOW: [&str; 6] = [
     "sort_order",
     "limit",
     "offset",
+];
+
+/// The members that choose items: the filters `GET /api/items` reads (its table in `docs/api.md`,
+/// which a test compares).
+const FILTERS: [&str; 19] = [
+    "fulltext_search",
+    "has_media",
+    "has_media_kind",
+    "id",
+    "in_sites",
+    "is_public",
+    "item_set_id",
+    "not_item_set_id",
+    "owner_id",
+    "property",
+    "resource_class_id",
+    "resource_template_id",
+    "romeka_changed_by_others_since",
+    "romeka_has_resource_class",
+    "romeka_no_item_set",
+    "romeka_no_resource_template",
+    "search",
+    "site_attachments_only",
+    "site_id",
 ];
 
 /// The items a query selects.
@@ -65,6 +89,33 @@ impl Scope {
             (Self::Ticked(_), BulkKind::Delete) => Action::BatchDelete,
             (Self::Matching, BulkKind::Delete) => Action::BatchDeleteAll,
         }
+    }
+}
+
+/// Refuse a member the items list does not read: it would drop out as a filter, and a change meant
+/// for some items would take every one. A member may be written as a parameter (`item_set_id[]`).
+///
+/// # Errors
+/// A 422 that names each such member.
+pub(super) fn check_members(query: &Value) -> Result<(), ApiError> {
+    let unknown: ValidationErrors = query
+        .as_object()
+        .into_iter()
+        .flat_map(Map::keys)
+        .filter(|key| {
+            let name = key.split('[').next().unwrap_or_default();
+            !WINDOW.contains(&name) && !FILTERS.contains(&name)
+        })
+        .map(|key| {
+            let reason = format!("the items list has no filter \"{key}\"");
+            let message = crate::messages::import_request_unreadable(reason);
+            (key.clone(), vec![message])
+        })
+        .collect();
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(unknown))
     }
 }
 
@@ -135,5 +186,41 @@ mod tests {
         ] {
             assert!(Scope::of(&query).is_err(), "{query}");
         }
+    }
+
+    /// A filter added to the items list and not to `FILTERS` would be refused here.
+    #[test]
+    fn the_members_are_the_parameters_the_items_list_reads() {
+        let api = include_str!("../../../../docs/api.md");
+        let table = api
+            .split("List parameters (`GET /api/items`).")
+            .nth(1)
+            .and_then(|rest| rest.split("Request body").next())
+            .unwrap();
+        let mut read: Vec<&str> = table
+            .lines()
+            .filter_map(|line| line.strip_prefix("| `")?.split('`').next())
+            .filter(|name| !WINDOW.contains(name))
+            .collect();
+        // Every list reads `id`, and the generated table leaves it out.
+        read.push("id");
+        read.sort_unstable();
+        assert_eq!(read, FILTERS);
+    }
+
+    #[test]
+    fn a_member_the_items_list_does_not_read_is_refused_by_name() {
+        for query in [
+            json!({ "id": [3], "sort_by": "title", "page": 2 }),
+            json!({ "resource_class_id[]": 3, "property[0][type]": "ex" }),
+        ] {
+            assert!(check_members(&query).is_ok(), "{query}");
+        }
+        let refused = check_members(&json!({ "search": "letter", "itemSetId": 2 })).unwrap_err();
+        assert_eq!(refused.status(), 422);
+        let ApiError::Validation(errors) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(errors.keys().collect::<Vec<_>>(), ["itemSetId"]);
     }
 }

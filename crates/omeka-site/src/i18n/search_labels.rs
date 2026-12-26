@@ -50,11 +50,15 @@ pub struct SearchLabels {
     pub any_property: &'static str,
     /// `advanced-search/resource-class.phtml`.
     pub search_by_class: &'static str,
+    /// `resourceClassSelect`: the select's empty option.
+    pub select_class: &'static str,
     /// `advanced-search/item-sets.phtml`.
     pub search_by_item_set: &'static str,
-    /// `advanced-search/item-sets.phtml`: the `in` condition option.
+    /// `itemSetSelect`: the select's empty option.
+    pub select_item_set: &'static str,
+    /// `advanced-search/item-sets.phtml`: the `in` condition.
     pub in_set: &'static str,
-    /// `advanced-search/item-sets.phtml`: the `not_in` condition option.
+    /// `advanced-search/item-sets.phtml`: the `not_in` condition.
     pub not_in_set: &'static str,
     /// `advanced-search/has-media.phtml`.
     pub search_by_media_presence: &'static str,
@@ -147,7 +151,9 @@ pub static EN_SEARCH: SearchLabels = SearchLabels {
     or: "OR",
     any_property: "[Any Property]",
     search_by_class: "Search by class",
+    select_class: "Select class…",
     search_by_item_set: "Search by item set",
+    select_item_set: "Select item set…",
     in_set: "In",
     not_in_set: "Not in",
     search_by_media_presence: "Search by media presence",
@@ -210,7 +216,9 @@ pub static ES_SEARCH: SearchLabels = SearchLabels {
     or: "O",
     any_property: "[Any Property]",
     search_by_class: "Buscar por clase",
+    select_class: "Seleccionar clase…",
     search_by_item_set: "Buscar por conjunto de fichas",
+    select_item_set: "Seleccionar conjunto de fichas…",
     in_set: "En",
     not_in_set: "No en",
     search_by_media_presence: "Buscar por presencia de medios",
