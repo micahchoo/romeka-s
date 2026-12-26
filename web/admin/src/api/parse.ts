@@ -373,6 +373,9 @@ const parseValue = (raw: unknown, path: Path = []): Value => {
     ),
     propertyLabel: asString(field(object, 'property_label', path), [...path, 'property_label']),
     isPublic: asBoolean(field(object, 'is_public', path), [...path, 'is_public']),
+    ...(object['@annotation'] === undefined
+      ? {}
+      : { notes: asJsonValue(object['@annotation'], [...path, '@annotation']) }),
   };
 
   const shape = valueShape(base.type, object);

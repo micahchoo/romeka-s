@@ -15,6 +15,7 @@ import { updateMedia } from '../../../api/media';
 import { StagedUploads, createMedia } from '../../../api/staged-uploads';
 import type { LimitsState } from '../../../api/staged-uploads';
 import type { Item, ItemId, Media, MediaWrite, ValueWrite, Value } from '../../../api/types';
+import { notesOf } from '../../../app/draft';
 import { UploadSession } from '../../../app/upload/session';
 import type { UploadSnapshot } from '../../../app/upload/session';
 import type { Picked, PickedFile } from '../../../app/upload/pick';
@@ -78,11 +79,11 @@ const valueWrites = (values: ReadonlyMap<string, readonly Value[]>): readonly Va
     list.flatMap((value): ValueWrite[] => {
       switch (value.kind) {
         case 'literal':
-          return [{ term, propertyId: value.propertyId, kind: 'literal', type: value.type, text: value.text, lang: value.lang, isPublic: value.isPublic }];
+          return [{ term, propertyId: value.propertyId, kind: 'literal', type: value.type, text: value.text, lang: value.lang, isPublic: value.isPublic, ...notesOf(value) }];
         case 'uri':
-          return [{ term, propertyId: value.propertyId, kind: 'uri', type: value.type, uri: value.uri, label: value.label, lang: value.lang, isPublic: value.isPublic }];
+          return [{ term, propertyId: value.propertyId, kind: 'uri', type: value.type, uri: value.uri, label: value.label, lang: value.lang, isPublic: value.isPublic, ...notesOf(value) }];
         case 'resource':
-          return [{ term, propertyId: value.propertyId, kind: 'resource', type: value.type, resourceId: value.resourceId, isPublic: value.isPublic }];
+          return [{ term, propertyId: value.propertyId, kind: 'resource', type: value.type, resourceId: value.resourceId, isPublic: value.isPublic, ...notesOf(value) }];
         case 'other':
           // A module data type this build cannot re-encode. A media created by
           // the panel carries none, so this only guards another caller.

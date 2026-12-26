@@ -57,6 +57,7 @@ const ownerMember = (owner: UserId | null, mode: WriteMode): Record<string, unkn
  * member each one's `getJsonLd` writes.
  */
 const encodeValue = (value: ValueWrite): Record<string, unknown> => {
+  const notes = value.notes === undefined ? {} : { '@annotation': value.notes };
   switch (value.kind) {
     case 'literal':
       return {
@@ -65,6 +66,7 @@ const encodeValue = (value: ValueWrite): Record<string, unknown> => {
         '@value': value.text,
         ...(value.lang === null ? {} : { '@language': value.lang }),
         is_public: value.isPublic,
+        ...notes,
       };
     case 'uri':
       return {
@@ -74,6 +76,7 @@ const encodeValue = (value: ValueWrite): Record<string, unknown> => {
         ...(value.label === null ? {} : { 'o:label': value.label }),
         ...(value.lang === null ? {} : { 'o:lang': value.lang }),
         is_public: value.isPublic,
+        ...notes,
       };
     case 'resource':
       return {
@@ -81,6 +84,7 @@ const encodeValue = (value: ValueWrite): Record<string, unknown> => {
         type: value.type,
         value_resource_id: value.resourceId,
         is_public: value.isPublic,
+        ...notes,
       };
   }
 };
