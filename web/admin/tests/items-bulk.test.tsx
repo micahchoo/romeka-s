@@ -299,7 +299,9 @@ describe('watching a bulk change', () => {
     const panel = await screen.findByRole('region', { name: 'Change items' });
     fireEvent.change(within(panel).getByRole('combobox', { name: 'Visibility' }), { target: { value: 'private' } });
     fireEvent.click(within(panel).getByRole('button', { name: 'Preview' }));
-    fireEvent.click(await within(panel).findByRole('button', { name: 'Apply' }));
+    const apply = await within(panel).findByRole('button', { name: 'Apply' });
+    apply.focus();
+    fireEvent.click(apply);
     await within(panel).findByRole('button', { name: 'Stop' });
     return { panel, sent };
   };
@@ -329,6 +331,17 @@ describe('watching a bulk change', () => {
     expect(await within(panel).findByText('Stopping…')).toBeInTheDocument();
     await pass(100);
     expect(within(panel).getByRole('button', { name: 'Go on' })).toBeInTheDocument();
+  });
+
+  it('keeps the focus in the panel when Apply goes, and when the change ends', async () => {
+    const { panel } = await start([running, done]);
+    const here = document.activeElement;
+    expect(panel.contains(here)).toBe(true);
+    expect(here).toHaveTextContent('Changing items: 1 of 3');
+    await pass(100);
+    expect(within(panel).getByText('2 items changed.')).toBeInTheDocument();
+    expect(document.activeElement).toBe(here);
+    expect(here).toHaveTextContent('2 items changed.');
   });
 
   it('goes on reading after a read that failed', async () => {
