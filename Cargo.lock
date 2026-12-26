@@ -2139,7 +2139,7 @@ dependencies = [
  "jpeg-decoder",
  "kamadak-exif",
  "omeka-core",
- "quick-xml 0.37.5",
+ "quick-xml 0.42.0",
  "resvg",
  "rusty-s3",
  "serde",
