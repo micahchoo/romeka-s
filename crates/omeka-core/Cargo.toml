@@ -13,7 +13,7 @@ workspace = true
 # The HTML sanitizer behind `purify`. Upstream calls `ezyang/htmlpurifier`
 # through `Stdlib/HtmlPurifier.php`; `ammonia` is the maintained Rust equivalent
 # (MIT OR Apache-2.0, GPL-3.0 compatible).
-ammonia = "4"
+ammonia = "4.2.7"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
