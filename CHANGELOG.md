@@ -64,6 +64,9 @@ semantic versioning.
   site's item list now takes about 15 ms. This covers the site's lists, search results and page blocks, the
   Items and Media pages, the page of an item that many records link to, IIIF manifests and collections, and
   the counts on the Item types, Classes, item picker and file check screens.
+- The dashboard's "Files last checked" and the Jobs list no longer read the stored result and log of every past job. With
+  a year of weekly file checks in an archive of 47,000 files, the dashboard answers in 31 ms instead of 109 ms. One old
+  job with unreadable arguments no longer fails every page of the list.
 - SQLite connections no longer wait for each other while they read, so pages are faster when several people read at the
   same time. If you build the binary yourself, run `cargo` inside the repository (README, "Run it on your machine").
 - Searches are faster. With 20,000 items, most searches on one property now take less than 0.1 seconds on SQLite, and

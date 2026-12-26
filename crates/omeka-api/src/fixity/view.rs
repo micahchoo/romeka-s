@@ -7,8 +7,8 @@
 //! from the media filter, the same answer a check that does not exist gets.
 
 use omeka_db::ids::JobId;
-use omeka_db::repos::{JobFilter, JobRepo, MediaRepo, Paging};
-use omeka_db::rows::{JobRow, NewJob};
+use omeka_db::repos::{JobRepo, MediaRepo};
+use omeka_db::rows::{JobOutline, JobRow, NewJob};
 use omeka_db::with_db;
 use serde::Serialize;
 
@@ -114,7 +114,7 @@ pub async fn latest(api: &Api<'_>) -> Result<Latest, ApiError> {
         .rev()
         .find(|row| is_active(row))
         .map(|row| row.id.0);
-    let check = match ended_check(rows) {
+    let check = match ended_check(api, &rows).await? {
         Some((row, record)) => Some(view_of(api, &row, &record).await?),
         None => None,
     };
@@ -191,34 +191,37 @@ async fn view_of(api: &Api<'_>, row: &JobRow, record: &CheckRecord) -> Result<Ch
     Ok(view)
 }
 
-fn is_active(row: &JobRow) -> bool {
+fn is_active(row: &JobOutline) -> bool {
     matches!(
         row.status.as_deref(),
         Some("starting" | "in_progress" | "stopping")
     )
 }
 
-/// Every check job, oldest first.
-async fn check_rows(api: &Api<'_>) -> Result<Vec<JobRow>, ApiError> {
-    let filter = JobFilter {
-        class: Some(CHECK_JOB.to_string()),
-        ..JobFilter::default()
-    };
-    with_db!(api.pool(), |db| JobRepo::new(db)
-        .list(&filter, &Paging::default())
-        .await)
-    .map_err(db_error)
+/// Every check job, oldest first, without its result: one result can hold a run of ids per item.
+async fn check_rows(api: &Api<'_>) -> Result<Vec<JobOutline>, ApiError> {
+    let mut rows =
+        with_db!(api.pool(), |db| JobRepo::new(db).outlines().await).map_err(db_error)?;
+    rows.retain(|row| row.class == CHECK_JOB);
+    Ok(rows)
 }
 
-fn ended_check(rows: Vec<JobRow>) -> Option<(JobRow, CheckRecord)> {
-    rows.into_iter().rev().find_map(|row| {
-        let record = CheckRecord::from_args(row.args.as_ref())?;
-        Some((row, record))
-    })
+/// The newest of `checks` that has a result. Reads the checks one by one from the newest, which
+/// is nearly always the one.
+async fn ended_check(
+    api: &Api<'_>,
+    checks: &[JobOutline],
+) -> Result<Option<(JobRow, CheckRecord)>, ApiError> {
+    for check in checks.iter().rev() {
+        if let Some(found) = check_row(api, check.id).await? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 async fn latest_ended(api: &Api<'_>) -> Result<Option<(JobRow, CheckRecord)>, ApiError> {
-    Ok(ended_check(check_rows(api).await?))
+    ended_check(api, &check_rows(api).await?).await
 }
 
 async fn check_row(api: &Api<'_>, job: JobId) -> Result<Option<(JobRow, CheckRecord)>, ApiError> {

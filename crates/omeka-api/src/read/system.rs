@@ -13,10 +13,10 @@ use std::cmp::Ordering;
 use omeka_db::DbPool;
 use omeka_db::ids::{AssetId, JobId, UserId};
 use omeka_db::repos::{
-    AssetFilter, AssetRepo, JobFilter, JobRepo, ModuleRepo, Paging, ResourceRepo, SiteRepo,
+    AssetFilter, AssetRepo, JobRepo, ModuleRepo, Paging, ResourceRepo, SiteRepo,
     compare_opt_text_ci, compare_text_ci,
 };
-use omeka_db::rows::{AssetRow, JobRow, ModuleRow, ResourceRow, SitePageRow, resource_type};
+use omeka_db::rows::{AssetRow, JobOutline, ModuleRow, ResourceRow, SitePageRow, resource_type};
 use omeka_db::with_db;
 use omeka_media::store::FileKind;
 
@@ -138,21 +138,30 @@ pub async fn search_jobs(api: &Api<'_>, params: &Params) -> Result<ApiResponse, 
     let window = Window::from_params(params);
     let limit = Limit::from_params(params);
     let ids = id_filter(params);
-    let rows = job_rows(api.pool()).await?;
-    let rows: Vec<JobRow> = rows
+    let rows = job_outlines(api.pool()).await?;
+    let rows: Vec<JobOutline> = rows
         .into_iter()
         .filter(|row| class_matches(&row.class, params))
         .filter(|row| status_matches(row.status.as_deref(), params))
         .filter(|row| id_matches(&ids, row.id.0))
         .collect();
     let sort_by = params.get("sort_by").unwrap_or("id");
+    // Sorted here and not in SQL: SQLite and MySQL order the same `status` and `class` text
+    // differently, and `compare_text_ci` gives one order on both.
     let (total, page) = ordered_page(
         rows,
         Sort::from_params(params).descending,
         &limit,
         cmp_job(sort_by),
     );
-    let documents: Vec<_> = page.iter().map(|row| job_doc(api, row)).collect();
+    let shown: Vec<JobId> = page.iter().map(|job| job.id).collect();
+    let mut args =
+        with_db!(api.pool(), |db| JobRepo::new(db).args_of(&shown).await).map_err(db_error)?;
+    // A job deleted since the outlines were read has no entry and is left out.
+    let documents: Vec<_> = page
+        .iter()
+        .filter_map(|job| Some(job_doc(api, job, args.remove(&job.id)?)))
+        .collect();
     let body = serialize(&documents)?;
     Ok(ApiResponse::listing(
         body,
@@ -163,14 +172,22 @@ pub async fn search_jobs(api: &Api<'_>, params: &Params) -> Result<ApiResponse, 
 
 pub async fn read_job(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
     let id = parse_id(JOB_CLASS, raw_id)?;
-    let Some(row) = job_row(api.pool(), JobId(id)).await? else {
+    let row = with_db!(api.pool(), |db| JobRepo::new(db).get(JobId(id)).await).map_err(db_error)?;
+    let Some(row) = row else {
         return Err(not_found(JOB_CLASS, raw_id));
     };
-    Ok(ApiResponse::document(serialize(&job_doc(api, &row))?))
+    let job = JobOutline::from(&row);
+    Ok(ApiResponse::document(serialize(&job_doc(
+        api, &job, row.args,
+    ))?))
 }
 
 /// `JobRepresentation::getJsonLd`.
-fn job_doc(api: &Api<'_>, row: &JobRow) -> crate::wire::job::Job {
+fn job_doc(
+    api: &Api<'_>,
+    row: &JobOutline,
+    args: Option<serde_json::Value>,
+) -> crate::wire::job::Job {
     let base = api.base();
     crate::wire::job::Job {
         context: base.api_context(),
@@ -179,7 +196,7 @@ fn job_doc(api: &Api<'_>, row: &JobRow) -> crate::wire::job::Job {
         o_id: row.id.0,
         status: row.status.clone(),
         job_class: row.class.clone(),
-        args: row.args.clone().unwrap_or(serde_json::Value::Null),
+        args: args.unwrap_or(serde_json::Value::Null),
         owner: resource_ref_opt(base, "users", row.owner_id.map(|id| id.0)),
         started: Some(super::jsonld_date(row.started)),
         ended: row.ended.map(super::jsonld_date),
@@ -201,7 +218,7 @@ fn status_matches(status: Option<&str>, params: &Params) -> bool {
 /// `AbstractEntityAdapter::search` always appends. `owner_email` sorts through
 /// the owner's email upstream; the port keeps `id`, which is the fallback
 /// `AbstractEntityAdapter::sortQuery` uses for an unmapped field.
-fn cmp_job(field: &str) -> impl Fn(&JobRow, &JobRow) -> Ordering + '_ {
+fn cmp_job(field: &str) -> impl Fn(&JobOutline, &JobOutline) -> Ordering + '_ {
     move |a, b| match field {
         "status" => {
             compare_opt_text_ci(a.status.as_deref(), b.status.as_deref()).then(a.id.cmp(&b.id))
@@ -213,15 +230,8 @@ fn cmp_job(field: &str) -> impl Fn(&JobRow, &JobRow) -> Ordering + '_ {
     }
 }
 
-async fn job_rows(pool: &DbPool) -> Result<Vec<JobRow>, ApiError> {
-    with_db!(pool, |db| JobRepo::new(db)
-        .list(&JobFilter::default(), &Paging::default())
-        .await)
-    .map_err(db_error)
-}
-
-async fn job_row(pool: &DbPool, id: JobId) -> Result<Option<JobRow>, ApiError> {
-    with_db!(pool, |db| JobRepo::new(db).get(id).await).map_err(db_error)
+async fn job_outlines(pool: &DbPool) -> Result<Vec<JobOutline>, ApiError> {
+    with_db!(pool, |db| JobRepo::new(db).outlines().await).map_err(db_error)
 }
 
 // ---------------------------------------------------------------- modules

@@ -65,8 +65,8 @@ pub use sites::{
     SitePermissionRow, SiteRow, SiteSettingRow,
 };
 pub use system::{
-    AssetRow, FulltextSearchRow, ItemItemSetRow, ItemSiteRow, JobRow, MigrationRow, ModuleRow,
-    NewAsset, NewJob, SessionRow, SettingRow,
+    AssetRow, FulltextSearchRow, ItemItemSetRow, ItemSiteRow, JobOutline, JobRow, MigrationRow,
+    ModuleRow, NewAsset, NewJob, SessionRow, SettingRow,
 };
 pub use templates::{NewTemplate, NewTemplateProperty, TemplatePropertyRow, TemplateRow};
 pub use trash::{Emptied, IncomingLink, Pointer, TrashImage, TrashKind, TrashRow, TrashedMedia};
@@ -116,6 +116,7 @@ sqlite_row_parser!(
     ItemRow,
     ItemSetRow,
     ItemSiteRow,
+    JobOutline,
     JobRow,
     MediaRow,
     MigrationRow,

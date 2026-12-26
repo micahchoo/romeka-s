@@ -73,6 +73,44 @@ impl JobRow {
     }
 }
 
+/// A [`JobRow`] without `args` and `log`. Both hold what the run left behind, up to megabytes a
+/// row, and choosing or ordering jobs needs neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobOutline {
+    pub id: JobId,
+    pub owner_id: Option<UserId>,
+    pub status: Option<String>,
+    pub class: String,
+    pub started: NaiveDateTime,
+    pub ended: Option<NaiveDateTime>,
+}
+
+impl JobOutline {
+    pub fn from_db_row<DB: Backend>(row: &DB::Row) -> Result<Self, DbError> {
+        Ok(Self {
+            id: DB::id(row, "id")?,
+            owner_id: DB::opt_id(row, "owner_id")?,
+            status: DB::opt_text(row, "status")?,
+            class: DB::text(row, "class")?,
+            started: DB::datetime(row, "started")?,
+            ended: DB::opt_datetime(row, "ended")?,
+        })
+    }
+}
+
+impl From<&JobRow> for JobOutline {
+    fn from(row: &JobRow) -> Self {
+        Self {
+            id: row.id,
+            owner_id: row.owner_id,
+            status: row.status.clone(),
+            class: row.class.clone(),
+            started: row.started,
+            ended: row.ended,
+        }
+    }
+}
+
 /// Insert input for a `job`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewJob {

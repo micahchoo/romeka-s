@@ -24,10 +24,10 @@ use omeka_db::repos::{
     ValueRepo, VocabularyRepo,
 };
 use omeka_db::rows::{
-    DerivativeKind, DerivativeState, FulltextSearchRow, NewClass, NewCustomVocab, NewDerivative,
-    NewFirstPage, NewFirstPageBlock, NewItem, NewItemSet, NewJob, NewMedia, NewPasswordCreation,
-    NewProperty, NewResource, NewSite, NewSiteBlock, NewSitePage, NewUser, NewValue, NewVocabulary,
-    NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
+    DerivativeKind, DerivativeState, FulltextSearchRow, JobOutline, NewClass, NewCustomVocab,
+    NewDerivative, NewFirstPage, NewFirstPageBlock, NewItem, NewItemSet, NewJob, NewMedia,
+    NewPasswordCreation, NewProperty, NewResource, NewSite, NewSiteBlock, NewSitePage, NewUser,
+    NewValue, NewVocabulary, NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
 };
 use serde_json::json;
 use sqlx::{Connection, MySql};
@@ -1091,6 +1091,27 @@ async fn a_session_upsert_and_a_job_log_use_the_mysql_spelling() {
             .as_deref(),
         Some("first\nsecond\n"),
         "CONCAT appends each line and a newline"
+    );
+    let written = jobs.get(job.id).await.expect("read job").unwrap();
+    assert_eq!(
+        jobs.outlines().await.expect("outlines"),
+        [JobOutline::from(&written)]
+    );
+    let with_args = jobs
+        .create(&NewJob {
+            owner_id: None,
+            pid: None,
+            status: Some("completed".to_string()),
+            class: "Omeka\\Job\\BatchDelete".to_string(),
+            args: Some(json!({"n": 1})),
+            log: None,
+            started: None,
+        })
+        .await
+        .expect("create job");
+    assert_eq!(
+        jobs.args_of(&[job.id, with_args.id]).await.expect("args"),
+        [(job.id, None), (with_args.id, Some(json!({"n": 1})))].into()
     );
 
     let modules = ModuleRepo::<MySql>::new(&db.pool);
