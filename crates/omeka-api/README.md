@@ -132,6 +132,11 @@ media in one request. The ingesters are synchronous, so each runs on
 `tokio::task::spawn_blocking`: a `url` or `iiif` create waits for its fetch
 without holding the async worker that carries every other request.
 
+An `upload` media names its file with `file_index`: the number N of the form field `file[N]`. One
+request can carry several files, and the plain field `file` is index 0. The media of an item are
+all resolved before the item row is written, so when one is refused the files stored for the
+others are removed.
+
 ## Read endpoints
 
 `src/read/` holds one module per resource group: `resources` (items, item_sets,

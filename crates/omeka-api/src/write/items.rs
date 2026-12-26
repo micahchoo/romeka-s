@@ -36,6 +36,7 @@ use omeka_db::rows::{
     HistorySource, HistoryStamp, ItemRow, ItemSetRow, MediaRow, NewItem, SiteRow,
 };
 use omeka_db::with_db;
+use omeka_media::ingest::UploadedFiles;
 use serde_json::Value;
 
 use crate::errors::{ApiError, NestedError, ValidationErrors};
@@ -46,7 +47,6 @@ use crate::write::access::{self, SiteRole};
 use crate::write::body::{self, Payload, array_key, ref_row};
 use crate::write::fulltext;
 use crate::write::media;
-use crate::write::multipart::UploadedFile;
 use crate::write::resource::{self, not_found as ref_not_found};
 use crate::write::values;
 
@@ -70,7 +70,7 @@ const CONTROL: &[&str] = &[
 pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
-    file: Option<&UploadedFile>,
+    files: &UploadedFiles,
 ) -> Result<crate::read::ApiResponse, ApiError> {
     validate_request(payload)?;
     let hydrated = resource::hydrate(api, payload, CONTROL, OWNED, None, false).await?;
@@ -84,7 +84,7 @@ pub async fn create(
     let syncs = payload.get("o:site").and_then(Value::as_array).is_none();
     // Every inline entry is resolved before the item row is written, so a body
     // whose media cannot ingest leaves no item behind.
-    let inline = inline_media(api, payload, file, hydrated.resource.owner_id).await?;
+    let inline = inline_media(api, payload, files, hydrated.resource.owner_id).await?;
     let new = NewItem {
         resource: hydrated.resource,
         primary_media_id: primary,
@@ -100,12 +100,17 @@ pub async fn create(
         sites: site_membership(sites),
         stamp: edit_stamp(api),
     };
-    let row = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await)
-        .map_err(db_error)?
-        .ok_or_else(|| ApiError::internal("a created item has no row"))?;
-    for prepared in inline {
-        media::insert(api, &row, prepared).await?;
-    }
+    let saved = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await)
+        .map_err(db_error)
+        .and_then(|row| row.ok_or_else(|| ApiError::internal("a created item has no row")));
+    let row = match saved {
+        Ok(row) => row,
+        Err(error) => {
+            media::discard(api, &inline);
+            return Err(error);
+        }
+    };
+    media::insert_all(api, &row, inline).await?;
     fulltext::reindex(api, "items", row.resource.id).await?;
     if syncs {
         site_items::attach_on_create(api, row.id()).await?;
@@ -258,7 +263,7 @@ fn validate_request(payload: &Payload) -> Result<(), ApiError> {
 async fn inline_media(
     api: &Api<'_>,
     payload: &Payload,
-    file: Option<&UploadedFile>,
+    files: &UploadedFiles,
     item_owner: Option<UserId>,
 ) -> Result<Vec<media::Prepared>, ApiError> {
     let Some(array) = payload.get("o:media").and_then(Value::as_array) else {
@@ -288,10 +293,13 @@ async fn inline_media(
                 messages::MEDIA_UPLOAD_INLINE.to_string(),
             ));
         } else {
-            match media::prepare(api, &entry, file, Some(position), item_owner).await {
+            match media::prepare(api, &entry, files, Some(position), item_owner).await {
                 Ok(media) => prepared.push(media),
                 Err(ApiError::Validation(sub)) => errors.push(NestedError::Errors(sub)),
-                Err(other) => return Err(other),
+                Err(other) => {
+                    media::discard(api, &prepared);
+                    return Err(other);
+                }
             }
         }
         position += 1;
@@ -299,6 +307,7 @@ async fn inline_media(
     if errors.is_empty() {
         Ok(prepared)
     } else {
+        media::discard(api, &prepared);
         Err(ApiError::MergedValidation {
             key: "o:media".to_string(),
             errors,

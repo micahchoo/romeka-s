@@ -1,5 +1,7 @@
 //! Storing one file for a media row, the port of `TempFile::mediaIngestFile`.
 
+use std::borrow::Cow;
+
 use crate::ingest::{ErrorStore, IngestEnv, MediaDraft};
 use crate::media_type::{detected_media_type_of, extension_for_media_type};
 use crate::store::{
@@ -33,9 +35,9 @@ impl Default for IngestFlags {
 
 /// A file handed to the store, the port's shape for a `TempFile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IngestFile {
-    /// The file bytes.
-    pub bytes: Vec<u8>,
+pub struct IngestFile<'a> {
+    /// The file bytes, borrowed when the request keeps them for its other media.
+    pub bytes: Cow<'a, [u8]>,
     /// The source name, used for the extension and stored as `media.source`.
     pub source_name: Option<String>,
     /// A fixed storage id, or `None` to generate one.
@@ -44,10 +46,10 @@ pub struct IngestFile {
     pub media_type: Option<String>,
 }
 
-impl IngestFile {
+impl<'a> IngestFile<'a> {
     /// A file with only bytes; the storage id is generated.
     #[must_use]
-    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
+    pub fn new(bytes: impl Into<Cow<'a, [u8]>>) -> Self {
         Self {
             bytes: bytes.into(),
             source_name: None,
@@ -126,7 +128,7 @@ impl IngestFileError {
 pub fn ingest_file(
     env: &IngestEnv<'_>,
     draft: &mut MediaDraft,
-    file: IngestFile,
+    file: IngestFile<'_>,
     flags: IngestFlags,
 ) -> Result<(), IngestFileError> {
     // `TempFile::getExtension`: the source name's, else the media type's.
@@ -147,7 +149,7 @@ pub fn ingest_file(
     // An SVG is a document: only the filtered bytes are stored, so no reader
     // can reach the script the upload carried.
     let bytes = if media_type == "image/svg+xml" {
-        crate::svg::sanitize(&file.bytes)?
+        Cow::Owned(crate::svg::sanitize(&file.bytes)?)
     } else {
         file.bytes
     };

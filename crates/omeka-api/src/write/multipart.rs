@@ -1,36 +1,35 @@
 //! `multipart/form-data` request bodies (`ApiController::processPostData`).
 //!
 //! Upstream reads a multipart POST through the PSR-7 request: the `data` form
-//! field carries the JSON content (`$request->getPost('data')`) and the `file`
-//! field carries the upload (`$request->getFiles()`). [`Multipart`] is the port
-//! of that split: the raw body plus the request's `Content-Type` in, the `data`
-//! bytes and an optional upload out.
+//! field carries the JSON content (`$request->getPost('data')`) and the file
+//! fields carry the uploads (`$request->getFiles()`): `file` for an asset, and
+//! `file[0]`, `file[1]` and so on for the media of an item, each named by the
+//! media's `file_index`. This API also takes `file` alone as the file of index
+//! 0 (`docs/compat.md`). [`Multipart`] is the port of that split: the raw body
+//! plus the request's `Content-Type` in, the `data` bytes and the uploads out.
 //!
-//! Only the framing the two callers need is parsed. There may be several
-//! `data` or `file` parts; the last of each wins, as PSR-7's array assignment
-//! does. A body with no boundary, or a part the parser cannot delimit, yields
-//! no `data`, which the caller then refuses as invalid JSON exactly as
-//! `jsonDecode(null)` does.
+//! Only the framing the callers need is parsed. There may be several parts of
+//! one name; the last of each wins, as PSR-7's array assignment does. A body
+//! with no boundary, or a part the parser cannot delimit, yields no `data`,
+//! which the caller then refuses as invalid JSON exactly as `jsonDecode(null)`
+//! does.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use omeka_media::ingest::UploadedFile;
 
 use crate::errors::ApiError;
 
-/// The two fields a multipart asset create reads.
+/// The fields a multipart create reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Multipart {
     /// The bytes of the `data` field, absent when the body carries none.
     pub data: Option<Vec<u8>>,
-    /// The upload from the `file` field, absent when the body carries none.
-    pub file: Option<UploadedFile>,
-}
-
-/// One uploaded file: the client file name and the bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UploadedFile {
-    /// The `filename` of the `Content-Disposition` header, absent when the
-    /// header carries none.
-    pub filename: Option<String>,
-    /// The part body.
-    pub bytes: Vec<u8>,
+    /// The upload from the plain `file` field, the one an asset reads.
+    pub file: Option<Arc<UploadedFile>>,
+    /// The uploads a media can name, by index: `file[N]`, and `file` as 0.
+    pub files: BTreeMap<usize, Arc<UploadedFile>>,
 }
 
 impl Multipart {
@@ -47,15 +46,20 @@ impl Multipart {
             let Some(part) = Part::parse(part) else {
                 continue;
             };
-            match part.name.as_deref() {
-                Some("data") => parsed.data = Some(part.body),
-                Some("file") => {
-                    parsed.file = Some(UploadedFile {
-                        filename: part.filename,
-                        bytes: part.body,
-                    });
+            let Some(name) = part.name else {
+                continue;
+            };
+            if name == "data" {
+                parsed.data = Some(part.body);
+            } else if let Some(index) = file_index(&name, &parsed.files) {
+                let file = Arc::new(UploadedFile::new(
+                    part.filename.unwrap_or_default(),
+                    part.body,
+                ));
+                if name == "file" {
+                    parsed.file = Some(Arc::clone(&file));
                 }
-                _ => {}
+                parsed.files.insert(index, file);
             }
         }
         parsed
@@ -65,6 +69,22 @@ impl Multipart {
     pub fn payload(&self) -> Result<crate::write::body::Payload, ApiError> {
         crate::write::body::Payload::parse(self.data.as_deref().unwrap_or_default())
     }
+}
+
+/// The index a file field names, as PHP reads the name: digits with no sign and no leading zero,
+/// and for `file[]` the number after the largest so far.
+fn file_index<T>(name: &str, files: &BTreeMap<usize, T>) -> Option<usize> {
+    if name == "file" {
+        return Some(0);
+    }
+    let key = name.strip_prefix("file[")?.strip_suffix(']')?;
+    if key.is_empty() {
+        return files
+            .last_key_value()
+            .map_or(Some(0), |(last, _)| last.checked_add(1));
+    }
+    let index = key.parse::<usize>().ok()?;
+    (index.to_string() == key).then_some(index)
 }
 
 /// The `boundary` parameter of a `multipart/form-data` content type.
@@ -209,7 +229,7 @@ mod tests {
             Some(br#"{"o:name":"logo.png"}"#.as_slice())
         );
         let file = parsed.file.as_ref().expect("file");
-        assert_eq!(file.filename.as_deref(), Some("logo.png"));
+        assert_eq!(file.name, "logo.png");
         assert_eq!(file.bytes, b"PNGBYTES");
         assert_eq!(
             parsed.payload().expect("payload").str_member("o:name"),

@@ -28,6 +28,7 @@ use omeka_db::ids::AssetId;
 use omeka_db::repos::AssetRepo;
 use omeka_db::rows::{AssetRow, NewAsset};
 use omeka_db::with_db;
+use omeka_media::ingest::UploadedFile;
 use omeka_media::media_type::{detected_media_type_of, extension_for_media_type};
 use omeka_media::store::{
     Store, StorePrefix, extension_from_source_name, new_storage_id, storage_path,
@@ -40,7 +41,6 @@ use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::write::access;
 use crate::write::body::Payload;
-use crate::write::multipart::UploadedFile;
 use crate::write::resource;
 use crate::write::vocab_member;
 
@@ -53,12 +53,12 @@ const ASSET_CLASS: &str = "Omeka\\Entity\\Asset";
 pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
-    file: Option<UploadedFile>,
+    file: Option<&UploadedFile>,
 ) -> Result<ApiResponse, ApiError> {
     let Some(file) = file else {
         return Err(errors("file", vec![messages::NO_FILE_UPLOADED.to_string()]));
     };
-    let source_name = file.filename.clone().unwrap_or_default();
+    let source_name = file.name.clone();
     let source_extension = extension_from_source_name(&source_name);
     let media_type = detected_media_type_of(&file.bytes, source_extension.as_deref());
     let extension =
@@ -79,10 +79,10 @@ pub async fn create(
     // read is refused rather than stored unfiltered, as the media ingest
     // refuses it.
     let bytes = if media_type == "image/svg+xml" {
-        omeka_media::svg::sanitize(&file.bytes)
+        &omeka_media::svg::sanitize(&file.bytes)
             .map_err(|error| errors("file", vec![error.to_string()]))?
     } else {
-        file.bytes
+        &file.bytes
     };
 
     // `hydrateOwner`, then the name: `$request->getValue('o:name', $fileData['file']['name'])`.
@@ -109,7 +109,7 @@ pub async fn create(
     let storage_id = new_storage_id().map_err(ApiError::internal)?;
     let path = storage_path(StorePrefix::Asset, &storage_id, extension.as_deref());
     store
-        .put(&bytes, &path, Some(&media_type))
+        .put(bytes, &path, Some(&media_type))
         .map_err(ApiError::internal)?;
     let row = with_db!(api.pool(), |db| AssetRepo::new(db)
         .create(&NewAsset {

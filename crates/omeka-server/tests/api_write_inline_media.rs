@@ -330,6 +330,36 @@ async fn an_inline_upload_entry_stores_the_multipart_file() {
     assert_eq!(stored, BYTES);
 }
 
+/// A fetched file and the form's file leave the store again when an entry after them is refused:
+/// no media row holds them.
+#[tokio::test]
+async fn a_refused_entry_takes_the_files_before_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, _seed) = router_in(dir.path()).await;
+    let url = serve_once(b"a fetched body", "text/plain");
+    let data = json!({
+        "o:media": [
+            {"o:ingester": "url", "ingest_url": url},
+            {"o:ingester": "upload", "file_index": 0},
+            {"o:ingester": "url"},
+        ],
+    })
+    .to_string();
+    let refused = send(
+        app,
+        multipart_asset_request(&keyed("/api/items"), "notes.txt", b"sent", &data),
+    )
+    .await;
+    assert_eq!(
+        refused.json()["errors"],
+        json!({"o:media": [{"error": ["No ingest URL specified"]}]})
+    );
+    let left = std::fs::read_dir(dir.path().join("original"))
+        .map(|files| files.count())
+        .unwrap_or_default();
+    assert_eq!(left, 0, "files that no media holds");
+}
+
 /// Every failing entry answers under `o:media`, one entry per failure: a plain
 /// message for an entry naming an `o:id`, the entry's own error store for one
 /// the ingester refused.

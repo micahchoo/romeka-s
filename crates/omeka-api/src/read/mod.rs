@@ -253,14 +253,7 @@ impl<'a> Api<'a> {
         let body = crate::write::body::RequestBody::parse(content_type, bytes)?;
         self.allow_write(resource, Operation::Create)?;
         self.fill_catalog().await?;
-        match body {
-            crate::write::body::RequestBody::Json(payload) => {
-                crate::write::create(self, resource, &payload, None).await
-            }
-            crate::write::body::RequestBody::Multipart { payload, file } => {
-                crate::write::create(self, resource, &payload, file).await
-            }
-        }
+        crate::write::create(self, resource, &body.payload, body.uploads).await
     }
 
     /// `ApiController::update` and `::patch`: parse the body, check access, and
