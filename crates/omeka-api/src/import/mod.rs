@@ -41,6 +41,7 @@ pub mod left;
 mod matching;
 pub mod media_in;
 pub mod model;
+mod pace;
 pub mod person;
 pub mod placement;
 #[cfg(test)]

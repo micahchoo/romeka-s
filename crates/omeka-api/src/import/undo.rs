@@ -47,7 +47,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use omeka_db::Backend;
 use omeka_db::DbError;
@@ -69,6 +69,7 @@ pub use report::{Counts, Force, Kept, Named, Progress, Reason, Stopped, UndoRepo
 
 use self::judge::{Judge, Verdict};
 use self::units::{Unit, units};
+use super::pace::Pace;
 use super::person::{Behind, Lapsed};
 use super::touched::Touch;
 use crate::messages::{self, ServerMessage};
@@ -79,17 +80,8 @@ pub const UNDO_JOB: &str = "Romeka\\Job\\ImportUndo";
 /// The summary member that holds the undo's report, beside the run's.
 pub const UNDO_MEMBER: &str = "undo";
 
-/// How often a working undo stores a report that lists more than
-/// [`SHORT_REPORT`] resources: to store it after each resource writes the whole
-/// list again for each. A killed undo leaves such a report at most this old; the
-/// ledger, which a new undo goes on from, is exact.
-const REPORT_EVERY: Duration = Duration::from_secs(1);
-
 /// How often the job says that it is alive while one delete goes on.
 const ALIVE_EVERY: Duration = Duration::from_secs(10);
-
-/// The most resources a report lists that is stored after each one.
-const SHORT_REPORT: usize = 50;
 
 /// The states an undo may start from, as `ImportRepo::start_undo` reads them.
 #[must_use]
@@ -193,7 +185,7 @@ where
         },
         judge: Judge::new(pool, import, force, &rows, images),
         base,
-        stored: None,
+        pace: Pace::default(),
         report: UndoReport {
             progress: Progress {
                 done: 0,
@@ -284,8 +276,8 @@ struct Undo<'u, DB: Backend> {
     /// The summary as the run left it.
     base: Map<String, Value>,
     report: UndoReport,
-    /// When the report was last stored.
-    stored: Option<Instant>,
+    /// When the report is stored.
+    pace: Pace,
 }
 
 impl<DB> Undo<'_, DB>
@@ -519,14 +511,11 @@ where
 
     async fn pulse(&mut self) -> Result<Next, UndoError> {
         let imports = ImportRepo::<DB>::new(self.pool);
-        if self.report.listed() <= SHORT_REPORT
-            || self.stored.is_none_or(|at| at.elapsed() >= REPORT_EVERY)
-        {
+        if self.pace.due(self.report.listed()) {
             if !imports.heartbeat(self.import, self.job).await? {
                 return Ok(Next::Lost);
             }
             imports.set_summary(self.import, &self.summary()).await?;
-            self.stored = Some(Instant::now());
         }
         let watched = imports.watch(self.import).await?;
         if watched.worker != Some(self.job) {
