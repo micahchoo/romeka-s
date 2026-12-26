@@ -28,6 +28,9 @@ semantic versioning.
   A session can so end up to five minutes before its 14 idle days are over.
 - `/health` and `/ready` are logged at `debug` when they answer 2xx, so the default log no longer shows them.
   `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
+- The office worker looks each minute for a file the server could not convert, so a Word file or a 16-bit TIFF has its
+  copy about a minute after the upload, not up to an hour. `ROMEKA_OFFICE_INTERVAL_SECS` keeps its meaning: the time
+  between two full passes, which also retry failed copies. A Portainer stack takes the new `command` of the service.
 - `romeka media derivatives` prints the media it worked on and those with a row that waits or failed, then the totals,
   not every media. `--media ID` always prints the rows of that media. A pass with nothing to do no longer reads
   the originals: 1.4 MB instead of 1 GB on a collection of 996 media.
