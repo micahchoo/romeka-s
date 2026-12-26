@@ -45,9 +45,12 @@ struct Source {
 impl Source {
     async fn cleanup(&self) {
         if let Ok(admin) = omeka_db::open_mysql(&self.base).await {
-            let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS `{}`", self.name))
-                .execute(&admin)
-                .await;
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS `{}`",
+                self.name
+            )))
+            .execute(&admin)
+            .await;
         }
     }
 }
@@ -89,7 +92,7 @@ async fn source() -> Option<Source> {
             return None;
         }
     };
-    if let Err(error) = sqlx::query(&format!("CREATE DATABASE `{name}`"))
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE `{name}`")))
         .execute(&admin)
         .await
     {

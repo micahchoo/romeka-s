@@ -49,7 +49,7 @@ pub struct UploadRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> UploadRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -202,7 +202,7 @@ pub struct EntryRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> EntryRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -228,7 +228,7 @@ where
             "SELECT status FROM romeka_import WHERE id = ?{}",
             DB::for_update()
         );
-        let busy = sqlx::query(&status)
+        let busy = sqlx::query(sqlx::AssertSqlSafe(status))
             .bind(bind_id(import))
             .fetch_optional(&mut *tx)
             .await?
@@ -278,7 +278,7 @@ where
                 statement.bind(json_text(&entry.flags)?)?.push(")");
             }
             let (sql, arguments) = statement.into_parts();
-            sqlx::query_with::<DB, _>(&sql, arguments)
+            sqlx::query_with::<DB, _>(sql, arguments)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -295,7 +295,7 @@ where
             .push(" ORDER BY source, path");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(EntryRow::from_db_row::<DB>).collect()
     }
 

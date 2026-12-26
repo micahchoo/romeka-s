@@ -28,7 +28,7 @@ pub struct MediaDerivativeRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> MediaDerivativeRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -211,7 +211,7 @@ where
         }
         statement.push(") ORDER BY media_id, kind");
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = super::fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = super::fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(DerivativeRow::from_db_row::<DB>).collect()
     }
 
@@ -235,7 +235,7 @@ where
         push_claimable(&mut statement, commands)?;
         statement.push(" ORDER BY queued, media_id, kind LIMIT 8");
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = super::fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = super::fetch_rows(sql, arguments, self.pool).await?;
         for row in &rows {
             let candidate = DerivativeRow::from_db_row::<DB>(row)?;
             if let Some(claimed) = self.claim(&candidate).await? {
@@ -343,7 +343,7 @@ where
             super::Statement::<DB>::new("SELECT count(*) FROM romeka_media_derivative WHERE ");
         push_claimable(&mut statement, commands)?;
         let (sql, arguments) = statement.into_parts();
-        let count: i64 = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+        let count: i64 = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
             .fetch_one(self.pool)
             .await?;
         Ok(count.max(0) as u64)
@@ -370,7 +370,7 @@ where
             statement.push(")");
         }
         let (sql, arguments) = statement.into_parts();
-        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+        let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done) > 0)
@@ -394,7 +394,7 @@ where
         push_lacked(&mut statement, commands, attempts)?;
         statement.push(")) LIMIT 1");
         let (sql, arguments) = statement.into_parts();
-        let found: Option<i64> = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+        let found: Option<i64> = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
             .fetch_optional(self.pool)
             .await?;
         Ok(found.is_some())
@@ -416,7 +416,7 @@ where
         statement.push(" WHERE ");
         push_lacked(&mut statement, commands, attempts)?;
         let (sql, arguments) = statement.into_parts();
-        let done = sqlx::query_with::<DB, _>(&sql, arguments)
+        let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(self.pool)
             .await?;
         Ok(DB::rows_affected(&done))
@@ -475,8 +475,8 @@ where
 
 /// The `WHERE` a derivative worker claims by: every preview row, and an
 /// `access_copy` row whose command is one of `commands`.
-fn push_claimable<'q, DB: Backend>(
-    statement: &mut super::Statement<'q, DB>,
+fn push_claimable<DB: Backend>(
+    statement: &mut super::Statement<DB>,
     commands: &[&str],
 ) -> Result<(), DbError>
 where
@@ -489,8 +489,8 @@ where
 }
 
 /// The access copies settled `none` for want of one of `commands`, in fewer than `attempts` runs.
-fn push_lacked<'q, DB: Backend>(
-    statement: &mut super::Statement<'q, DB>,
+fn push_lacked<DB: Backend>(
+    statement: &mut super::Statement<DB>,
     commands: &[&str],
     attempts: u32,
 ) -> Result<(), DbError>
@@ -506,8 +506,8 @@ where
     Ok(())
 }
 
-fn push_commands<'q, DB: Backend>(
-    statement: &mut super::Statement<'q, DB>,
+fn push_commands<DB: Backend>(
+    statement: &mut super::Statement<DB>,
     commands: &[&str],
 ) -> Result<(), DbError>
 where

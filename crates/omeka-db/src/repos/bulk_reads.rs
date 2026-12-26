@@ -20,7 +20,7 @@ const CHUNK: usize = 500;
 impl<DB: Backend> BulkRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -92,7 +92,7 @@ where
         }
         for chunk in items.chunks(CHUNK) {
             let (sql, arguments) = values_statement::<DB>(chunk, properties)?.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(self.pool)
                 .await?;
             for row in &rows {
@@ -127,7 +127,7 @@ where
             push_ids(&mut statement, " WHERE r.id IN (", chunk)?;
             statement.push(" ORDER BY r.id");
             let (sql, arguments) = statement.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(self.pool)
                 .await?;
             let sets = self.members(chunk, "item_item_set", "item_set_id").await?;
@@ -161,7 +161,7 @@ where
             );
             push_ids(&mut statement, " WHERE item_id IN (", chunk)?;
             let (sql, arguments) = statement.into_parts();
-            let row = sqlx::query_with::<DB, _>(&sql, arguments)
+            let row = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_one(self.pool)
                 .await?;
             count += DB::int(&row, "n")?.max(0) as u64;
@@ -181,7 +181,7 @@ where
             Statement::<DB>::new(&format!("SELECT item_id, {member} AS member FROM {table}"));
         push_ids(&mut statement, " WHERE item_id IN (", items)?;
         let (sql, arguments) = statement.into_parts();
-        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(self.pool)
             .await?;
         let mut members: BTreeMap<ItemId, Vec<u64>> = BTreeMap::new();
@@ -198,10 +198,10 @@ where
 /// The statement [`BulkRepo::values`] runs for one chunk of items. The plus sign keeps SQLite on
 /// the index of the resource: without `ANALYZE` it takes the index of the property, and reads the
 /// whole archive's values of these properties once per chunk.
-pub(super) fn values_statement<'q, DB: Backend>(
+pub(super) fn values_statement<DB: Backend>(
     items: &[ItemId],
     properties: &[PropertyId],
-) -> Result<Statement<'q, DB>, DbError>
+) -> Result<Statement<DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {

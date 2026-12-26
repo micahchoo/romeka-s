@@ -231,8 +231,12 @@ async fn deleting_an_item_does_not_index_it_for_each_of_its_files() {
 
     write(&app, "DELETE", &format!("/api/items/{item}"), json!({})).await;
 
-    let count =
-        async |sql: &str| -> i64 { sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap() };
+    let count = async |sql: &str| -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
     assert_eq!(
         count("SELECT COUNT(*) FROM seen").await,
         0,
@@ -303,10 +307,10 @@ async fn a_delete_that_stops_at_the_item_leaves_the_index_row_of_what_is_left() 
     });
     let item = id(&write(&app, "POST", "/api/items", body).await);
     assert_eq!(indexed(&pool, "items", item).await.unwrap().3, "Box\ngone");
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER stay BEFORE DELETE ON resource WHEN old.id = {item}
          BEGIN SELECT RAISE(ABORT, 'the item stays'); END"
-    ))
+    )))
     .execute(&pool)
     .await
     .unwrap();

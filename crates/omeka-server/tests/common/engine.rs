@@ -53,13 +53,15 @@ async fn mysql(base: &str) -> DbPool {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
-    sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS `{name}`"
+    )))
+    .execute(&admin)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-    ))
+    )))
     .execute(&admin)
     .await
     .unwrap();
@@ -85,9 +87,11 @@ async fn sweep(admin: &sqlx::MySqlPool) {
     for name in names {
         let pid = name[PREFIX.len()..].split('_').next().unwrap_or_default();
         if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
-            let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
-                .execute(admin)
-                .await;
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS `{name}`"
+            )))
+            .execute(admin)
+            .await;
         }
     }
 }

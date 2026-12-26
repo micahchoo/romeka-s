@@ -17,11 +17,11 @@ use crate::backend::Backend;
 pub(crate) async fn execute_or_skip<DB: Backend>(
     pool: &Pool<DB>,
     sql: &'static str,
-    bind: impl FnOnce(&mut DB::Arguments<'static>) -> Result<(), BoxDynError>,
+    bind: impl FnOnce(&mut DB::Arguments) -> Result<(), BoxDynError>,
 ) -> Result<Option<u64>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
 {
     let mut arguments = DB::Arguments::default();
     bind(&mut arguments).map_err(|error| DbError::Bind {
@@ -38,11 +38,16 @@ where
     // waits for no lock, and a later save on it would fail at once.
     let work = tokio::spawn(async move {
         let mut conn = pool.acquire().await?;
-        sqlx::query::<DB>(&at_once).execute(&mut *conn).await?;
+        sqlx::query::<DB>(sqlx::AssertSqlSafe(at_once))
+            .execute(&mut *conn)
+            .await?;
         let done = sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *conn)
             .await;
-        if let Err(error) = sqlx::query::<DB>(&as_before).execute(&mut *conn).await {
+        if let Err(error) = sqlx::query::<DB>(sqlx::AssertSqlSafe(as_before))
+            .execute(&mut *conn)
+            .await
+        {
             // Its wait is unknown now, so no other caller may get it.
             let _ = conn.close().await;
             return Err(error);

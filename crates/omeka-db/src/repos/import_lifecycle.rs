@@ -201,7 +201,7 @@ impl Claim {
 impl<DB: Backend> ImportRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -320,11 +320,14 @@ where
 async fn lock_imports<DB: Backend>(tx: &mut Transaction<'static, DB>) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
 {
-    sqlx::query(&format!("SELECT id FROM romeka_import{}", DB::for_update()))
-        .fetch_all(&mut **tx)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM romeka_import{}",
+        DB::for_update()
+    )))
+    .fetch_all(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -332,14 +335,14 @@ async fn claims<'e, DB, E>(executor: E, lock: &str) -> Result<Vec<Claim>, DbErro
 where
     DB: Backend,
     E: Executor<'e, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
 {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT i.id, i.status, i.job_id, i.summary, j.status AS job_status,
                 j.started AS job_started
          FROM romeka_import i LEFT JOIN job j ON j.id = i.job_id
          WHERE i.status IN ('running', 'undoing'){lock}"
-    ))
+    )))
     .fetch_all(executor)
     .await?;
     rows.iter()
@@ -366,7 +369,7 @@ async fn settle<DB: Backend>(
 ) -> Result<Vec<ImportId>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
@@ -422,14 +425,14 @@ async fn decide<DB: Backend>(
 ) -> Result<StartOutcome, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
 {
     let lock = DB::for_update();
-    let Some(row) = sqlx::query(&format!(
+    let Some(row) = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT status, revision, summary, stop_requested FROM romeka_import WHERE id = ?{lock}"
-    ))
+    )))
     .bind(bind_id(id))
     .fetch_optional(&mut **tx)
     .await?
@@ -454,9 +457,9 @@ where
             return Ok(StartOutcome::Changed { revision: stored });
         }
     }
-    let busy = sqlx::query(&format!(
+    let busy = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM romeka_import WHERE status IN ('running', 'undoing') AND id <> ?{lock}"
-    ))
+    )))
     .bind(bind_id(id))
     .fetch_optional(&mut **tx)
     .await?;
@@ -487,7 +490,7 @@ async fn deleted_any<DB: Backend>(
 ) -> Result<bool, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     let found = sqlx::query(

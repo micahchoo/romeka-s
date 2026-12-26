@@ -24,6 +24,8 @@ use std::borrow::Cow;
 use sqlx::migrate::Migrator;
 #[cfg(feature = "mysql")]
 use sqlx::migrate::{MigrateError, Migration};
+#[cfg(feature = "mysql")]
+use sqlx::{AssertSqlSafe, SqlSafeStr};
 use sqlx::{Connection, SqlitePool};
 
 use crate::DbPool;
@@ -90,11 +92,11 @@ fn reword_for_mariadb(migrations: &mut [Migration]) -> Result<(), DbError> {
     const MARIADB: &str = "DROP CONSTRAINT CK_ROMEKA_MEDIA_ANNOTATION_SHAPE;";
     let migration = migrations
         .iter_mut()
-        .find(|one| one.version == 11 && one.sql.contains(MYSQL))
+        .find(|one| one.version == 11 && one.sql.as_str().contains(MYSQL))
         .ok_or_else(|| {
             MigrateError::Source(format!("MySQL migration 11 does not hold `{MYSQL}`").into())
         })?;
-    migration.sql = Cow::Owned(migration.sql.replace(MYSQL, MARIADB));
+    migration.sql = AssertSqlSafe(migration.sql.as_str().replace(MYSQL, MARIADB)).into_sql_str();
     Ok(())
 }
 
@@ -142,7 +144,11 @@ mod tests {
         for (new, file) in reworded.iter().zip(MYSQL_MIGRATOR.iter()) {
             assert_eq!(new.version, file.version);
             assert_eq!(new.checksum, file.checksum, "version {}", file.version);
-            assert!(!new.sql.contains("DROP CHECK"), "version {}", file.version);
+            assert!(
+                !new.sql.as_str().contains("DROP CHECK"),
+                "version {}",
+                file.version
+            );
             assert_eq!(new.sql != file.sql, file.version == 11);
         }
     }

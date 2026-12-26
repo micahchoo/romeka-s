@@ -36,7 +36,7 @@ use crate::time;
 impl<DB: Backend> BulkRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -154,10 +154,10 @@ where
         }
         // A locking read, because a plain one before the item is locked would hide a save that
         // this turn waits for.
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT image, written FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?{}",
             DB::for_update()
-        ))
+        )))
         .bind(bind_id(id))
         .bind(bind_id(item))
         .fetch_one(&mut *tx)
@@ -207,7 +207,7 @@ async fn write_values<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -285,7 +285,7 @@ pub(super) async fn lock_target<DB: Backend>(
 ) -> Result<Option<TargetState>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Type<DB>,
@@ -300,7 +300,7 @@ where
             .join(", "),
         DB::for_update()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(bind_id(id))
         .bind(bind_id(item))
         .fetch_optional(&mut **tx)
@@ -318,7 +318,7 @@ async fn settle<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
@@ -349,7 +349,7 @@ pub(super) async fn set_state<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {
@@ -373,7 +373,7 @@ async fn refuse<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {
@@ -394,7 +394,7 @@ pub(super) async fn fail<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {

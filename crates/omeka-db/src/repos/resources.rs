@@ -76,7 +76,7 @@ pub struct ResourceRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ResourceRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -186,7 +186,7 @@ pub(crate) async fn insert_resource<DB: Backend>(
 ) -> Result<ResourceRow, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -236,7 +236,7 @@ pub(crate) async fn update_resource_columns<DB: Backend>(
 ) -> Result<bool, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -279,7 +279,7 @@ pub struct ItemRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ItemRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -348,7 +348,7 @@ where
 
     pub async fn get(&self, id: ItemId) -> Result<Option<ItemRow>, DbError> {
         let sql = format!("{ITEM_PROJECTION}{ITEM_FROM} WHERE item.id = ?");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(id))
             .fetch_optional(self.pool)
             .await?;
@@ -407,7 +407,7 @@ where
         statement.push(" ORDER BY resource.id");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(ItemRow::from_db_row::<DB>).collect()
     }
 
@@ -423,7 +423,7 @@ where
         push_item_filter(&mut statement, filter, query)?;
         push_row_visibility(&mut statement, visibility, "resource")?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         let row = rows.first().ok_or(DbError::Column {
             column: "total",
             reason: "a count answered no row".to_string(),
@@ -475,7 +475,7 @@ where
     /// Attaching twice is a no-op.
     pub async fn add_to_site(&self, item_id: ItemId, site_id: SiteId) -> Result<(), DbError> {
         let sql = format!("{}(?, ?)", DB::insert_item_site());
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(item_id))
             .bind(bind_id(site_id))
             .execute(self.pool)
@@ -534,7 +534,7 @@ pub struct ItemSetRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ItemSetRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -576,7 +576,7 @@ where
 
     pub async fn get(&self, id: ItemSetId) -> Result<Option<ItemSetRow>, DbError> {
         let sql = format!("{ITEM_SET_COLUMNS} WHERE item_set.id = ?");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(id))
             .fetch_optional(self.pool)
             .await?;
@@ -707,7 +707,7 @@ where
         statement.push(" ORDER BY resource.id");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(ItemSetRow::from_db_row::<DB>).collect()
     }
 }
@@ -719,7 +719,7 @@ pub(super) async fn touch_modified<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
 {
@@ -737,8 +737,8 @@ where
 /// One id column of `resource` a list narrows by: any of `ids`, as
 /// `AbstractResourceEntityAdapter::buildQuery` reads `resource_class_id` and
 /// `resource_template_id`. No id adds nothing.
-pub(super) fn push_any<'q, DB: Backend, T: Copy + Into<u64>>(
-    statement: &mut Statement<'q, DB>,
+pub(super) fn push_any<DB: Backend, T: Copy + Into<u64>>(
+    statement: &mut Statement<DB>,
     column: &str,
     ids: &[T],
 ) -> Result<(), DbError>
@@ -760,8 +760,8 @@ where
 }
 
 /// The `WHERE` of an item query: the [`ItemFilter`] columns, then the [`QueryFilter`].
-pub(super) fn push_item_filter<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(super) fn push_item_filter<DB: Backend>(
+    statement: &mut Statement<DB>,
     filter: &ItemFilter,
     query: &QueryFilter,
 ) -> Result<(), DbError>

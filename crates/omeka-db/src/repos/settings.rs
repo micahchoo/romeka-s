@@ -26,7 +26,7 @@ pub struct SettingRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> SettingRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -85,7 +85,7 @@ pub struct SiteSettingRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> SiteSettingRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -149,7 +149,7 @@ where
         statement.bind(bind_id(site_id))?;
         statement.push(" ORDER BY id");
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(SiteSettingRow::from_db_row::<DB>).collect()
     }
 }
@@ -162,7 +162,7 @@ pub struct UserSettingRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> UserSettingRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -215,7 +215,7 @@ where
         statement.bind(bind_id(user_id))?;
         statement.push(" ORDER BY id");
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(UserSettingRow::from_db_row::<DB>).collect()
     }
 }

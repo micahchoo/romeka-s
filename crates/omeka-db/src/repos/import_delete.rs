@@ -94,7 +94,7 @@ pub enum Deletion {
 impl<DB: Backend> ImportTouchRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -197,7 +197,7 @@ where
 async fn read<DB: Backend>(conn: &mut DB::Connection, target: ImportTarget) -> Result<Seen, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     let sql = match target {
@@ -237,7 +237,7 @@ async fn lock<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     let rows: Vec<(&str, u64)> = match target {
@@ -263,24 +263,26 @@ where
     if matches!(target, ImportTarget::Item(_) | ImportTarget::Media(_)) {
         // The place where the next block goes: this waits for a save of a page, and the next save
         // waits for this. It comes first, because such a save waits for the items it shows.
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM site_page_block ORDER BY id DESC LIMIT 1{update}"
-        ))
+        )))
         .fetch_optional(&mut *conn)
         .await?;
     }
     for (table, id) in rows {
-        sqlx::query(&format!("SELECT id FROM {table} WHERE id = ?{update}"))
-            .bind(bind_id(id))
-            .fetch_optional(&mut *conn)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM {table} WHERE id = ?{update}"
+        )))
+        .bind(bind_id(id))
+        .fetch_optional(&mut *conn)
+        .await?;
     }
     if let ImportTarget::Item(id) = target {
         let files: Vec<ResourceId> = seen.ids("media").map(ResourceId).collect();
         lock_resources::<DB>(&mut *conn, files.iter()).await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM media WHERE item_id = ? ORDER BY id{update}"
-        ))
+        )))
         .bind(bind_id(id))
         .fetch_all(&mut *conn)
         .await?;
@@ -296,7 +298,7 @@ async fn delete_resource<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,

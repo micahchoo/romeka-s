@@ -109,9 +109,10 @@ pub async fn open_file(path: impl AsRef<Path>) -> Result<SqlitePool, DbError> {
 /// Whether a connection coming back to the pool may be used again: `false` closes it, which rolls
 /// back what it had open.
 ///
-/// sqlx 0.8 can leave a transaction open when the caller of `begin_with` is dropped (a browser
-/// that disconnects, a request that times out). The write lock would then stay taken, and a later
-/// write on the connection would be answered as saved but never committed.
+/// A transaction left open keeps the write lock, and a later write on the connection would be
+/// answered as saved but never committed. sqlx 0.9 rolls back when the caller of `begin_with` is
+/// dropped (a browser that disconnects, a request that times out), which 0.8 did not. This check
+/// holds whatever sqlx does.
 ///
 /// The common release reads one counter in memory. A `Transaction` dropped in the ordinary way
 /// has only queued its rollback, so the ping lets the queue run before the second look.
@@ -141,10 +142,18 @@ pub async fn open_mysql(url: &str) -> Result<sqlx::MySqlPool, DbError> {
     use sqlx::Executor;
     use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 
-    let options = MySqlConnectOptions::from_str(url)?;
+    let mut options = MySqlConnectOptions::from_str(url)?;
+    // The collation of upstream's tables. Without a name each server takes its own default for text
+    // that comes from no column, and those of MySQL and MariaDB differ.
+    let names_one = url
+        .split_once('?')
+        .is_some_and(|(_, query)| query.contains("collation="));
+    if !names_one && options.get_charset() == "utf8mb4" {
+        options = options.collation("utf8mb4_unicode_ci");
+    }
     let pool = MySqlPoolOptions::new()
         .max_connections(MYSQL_POOL_CONNECTIONS)
-        // sqlx 0.8 does not know of a transaction whose `BEGIN` was sent for a caller that then
+        // sqlx does not know of a transaction whose `BEGIN` was sent for a caller that then
         // went away, so [`outside_transaction`] cannot see it. A rollback proves the connection
         // is alive as well as the default ping does, for the same one round trip, and ends what
         // was left open. `BEGIN` alone holds no lock, so the next use is soon enough.

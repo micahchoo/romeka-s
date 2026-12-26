@@ -76,7 +76,7 @@ pub struct MediaRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> MediaRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -180,7 +180,7 @@ where
 
     pub async fn get(&self, id: MediaId) -> Result<Option<MediaRow>, DbError> {
         let sql = format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id = ?");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(id))
             .fetch_optional(self.pool)
             .await?;
@@ -200,7 +200,7 @@ where
         push_row_visibility(&mut statement, visibility, "resource")?;
         bind_item_seen(&mut statement, visibility, "resource", Rows::Named)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.first().map(MediaRow::from_db_row::<DB>).transpose()
     }
 
@@ -359,7 +359,7 @@ where
         statement.push(MEDIA_ORDER);
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(MediaRow::from_db_row::<DB>).collect()
     }
 
@@ -375,7 +375,7 @@ where
         push_matching(&mut statement, &filter, &query)?;
         statement.push(" ORDER BY media.id");
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(|row| DB::id(row, "id")).collect()
     }
 
@@ -408,7 +408,7 @@ where
         });
         push_paging(&mut statement, &Paging::new(limit, offset))?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         let total = match rows.first() {
             Some(row) => DB::int(row, "total")?,
             None if offset == 0 && limit > 0 => 0,
@@ -416,7 +416,7 @@ where
                 let mut statement = Statement::<DB>::new("SELECT COUNT(*) AS total");
                 push_matching(&mut statement, filter, query)?;
                 let (sql, arguments) = statement.into_parts();
-                let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+                let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
                 rows.first().map_or(Ok(0), |row| DB::int(row, "total"))?
             }
         };
@@ -429,9 +429,9 @@ where
 }
 
 /// The `FROM` and `WHERE` of the media a window's caller may see.
-fn push_matching<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
-    filter: &'q MediaFilter,
+fn push_matching<DB: Backend>(
+    statement: &mut Statement<DB>,
+    filter: &MediaFilter,
     query: &QueryFilter,
 ) -> Result<(), DbError>
 where
@@ -455,7 +455,7 @@ const MEDIA_ORDER: &str = " ORDER BY media.item_id, media.position, media.id";
 /// public archive and gives up the list's own order. It changes no result, and MySQL drops it when
 /// it parses.
 fn push_seen<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
 ) -> Result<(), DbError>
 where
@@ -466,9 +466,9 @@ where
 }
 
 /// The clauses of a media list's filter, each led by its `AND`.
-fn push_filter<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
-    filter: &'q MediaFilter,
+fn push_filter<DB: Backend>(
+    statement: &mut Statement<DB>,
+    filter: &MediaFilter,
     query: &QueryFilter,
 ) -> Result<(), DbError>
 where
@@ -546,7 +546,7 @@ mod tests {
             push_seen(&mut statement, MediaVisibility::Actor(user)).unwrap();
             statement.push(MEDIA_ORDER);
             let (sql, arguments) = statement.into_parts();
-            let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(&sql, arguments)
+            let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(sql, arguments)
                 .fetch_all(&pool)
                 .await
                 .unwrap();

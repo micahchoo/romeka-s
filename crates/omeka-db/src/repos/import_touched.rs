@@ -56,7 +56,7 @@ pub struct ImportTouchRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ImportTouchRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -93,10 +93,12 @@ where
     }
 
     async fn row_presence(&self, table: &'static str, id: u64) -> Result<Presence, DbError> {
-        let found = sqlx::query(&format!("SELECT 1 FROM {table} WHERE id = ?"))
-            .bind(bind_id(id))
-            .fetch_optional(self.pool)
-            .await?;
+        let found = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT 1 FROM {table} WHERE id = ?"
+        )))
+        .bind(bind_id(id))
+        .fetch_optional(self.pool)
+        .await?;
         Ok(match found {
             Some(_) => Presence::Here { modified: None },
             None => Presence::Gone,
@@ -294,13 +296,15 @@ mod tests {
     async fn later_imports_reads_one_ledger_row_of_each_import() {
         let pool = open_memory().await.expect("open in-memory database");
         migrate(&pool).await.expect("apply migrations");
-        let plan: Vec<String> = sqlx::query(&format!("EXPLAIN QUERY PLAN {LATER_IMPORTS}"))
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| Sqlite::text(row, "detail").unwrap())
-            .collect();
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {LATER_IMPORTS}"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| Sqlite::text(row, "detail").unwrap())
+        .collect();
         assert!(
             plan.iter().any(|step| step.starts_with("SEARCH ledger")
                 && step.ends_with("(import_id=? AND kind=? AND target_id=?)")),

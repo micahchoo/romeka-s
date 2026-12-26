@@ -322,7 +322,7 @@ async fn list_cost_split() {
             "SELECT resource.*, item.primary_media_id FROM item JOIN resource ON resource.id = item.id\
              {predicate} ORDER BY resource.id LIMIT ? OFFSET ?"
         );
-        let rows: Vec<sqlx::sqlite::SqliteRow> = sqlx::query(&sql)
+        let rows: Vec<sqlx::sqlite::SqliteRow> = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(set.0 as i64)
             .bind(PER_PAGE as i64)
             .bind(0i64)
@@ -344,7 +344,7 @@ async fn list_cost_split() {
         let start = Instant::now();
         let sql =
             format!("SELECT COUNT(*) FROM item JOIN resource ON resource.id = item.id{predicate}");
-        let total: i64 = sqlx::query_scalar(&sql)
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(set.0 as i64)
             .fetch_one(&pool)
             .await

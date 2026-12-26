@@ -24,7 +24,7 @@ pub struct PasswordCreationRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> PasswordCreationRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -120,7 +120,7 @@ where
             columns.push_str(", is_active = ?");
         }
         let sql = format!("UPDATE user SET {columns} WHERE id = ?");
-        let mut query = sqlx::query(&sql).bind(time::format(time::now()));
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(time::format(time::now()));
         if let Some(password) = &password {
             query = query.bind(password.hash);
         }

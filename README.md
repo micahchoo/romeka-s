@@ -24,7 +24,7 @@ The changes are in what runs behind the API:
 
 ## Run it on your machine
 
-You need Rust 1.93 or newer (the workspace is edition 2024) and Node 22 or newer. The container
+You need Rust 1.94 or newer (the workspace is edition 2024) and Node 22 or newer. The container
 image builds with these versions (`packaging/Dockerfile`).
 
 1. Build the binary, then create a database and its first administrator:

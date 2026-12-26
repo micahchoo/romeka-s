@@ -81,7 +81,7 @@ impl World {
     }
 
     async fn one(&self, sql: &str) -> i64 {
-        sqlx::query_scalar(sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .fetch_one(&self.site.pool)
             .await
             .unwrap()
@@ -96,7 +96,7 @@ impl World {
     }
 
     async fn run(&self, sql: &str) -> i64 {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(&self.site.pool)
             .await
             .unwrap()
@@ -246,9 +246,9 @@ impl World {
                 _ => {}
             }
         }
-        let stored: Vec<(i64, String)> = sqlx::query_as(&format!(
+        let stored: Vec<(i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL"
-        ))
+        )))
         .fetch_all(&self.site.pool)
         .await
         .unwrap();
@@ -256,12 +256,14 @@ impl World {
         for (row, text) in stored {
             let mut value: Value = serde_json::from_str(&text).unwrap();
             strip(&mut value);
-            sqlx::query(&format!("UPDATE {table} SET {column} = ? WHERE rowid = ?"))
-                .bind(value.to_string())
-                .bind(row)
-                .execute(&self.site.pool)
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table} SET {column} = ? WHERE rowid = ?"
+            )))
+            .bind(value.to_string())
+            .bind(row)
+            .execute(&self.site.pool)
+            .await
+            .unwrap();
         }
     }
 

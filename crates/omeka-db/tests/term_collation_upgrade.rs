@@ -73,17 +73,19 @@ async fn contents(pool: &SqlitePool) -> Vec<(String, Vec<String>)> {
     .unwrap();
     let mut dump = Vec::new();
     for table in tables {
-        let columns: Vec<String> = sqlx::query(&format!("PRAGMA table_info(\"{table}\")"))
-            .fetch_all(pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| format!("quote(\"{}\")", row.get::<String, _>("name")))
-            .collect();
-        let mut rows: Vec<String> = sqlx::query_scalar(&format!(
+        let columns: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA table_info(\"{table}\")"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| format!("quote(\"{}\")", row.get::<String, _>("name")))
+        .collect();
+        let mut rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM \"{table}\"",
             columns.join(" || ',' || ")
-        ))
+        )))
         .fetch_all(pool)
         .await
         .unwrap();

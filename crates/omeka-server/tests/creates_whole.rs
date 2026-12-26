@@ -52,7 +52,10 @@ async fn a_create_that_cannot_store_its_values_leaves_no_record() {
         let answer = match &pool {
             DbPool::Sqlite(pool) => {
                 let mut other = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-                sqlx::query(&delete).execute(&mut *other).await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(delete))
+                    .execute(&mut *other)
+                    .await
+                    .unwrap();
                 let create = tokio::spawn(create);
                 tokio::time::sleep(CHECKED).await;
                 other.commit().await.unwrap();
@@ -60,7 +63,10 @@ async fn a_create_that_cannot_store_its_values_leaves_no_record() {
             }
             DbPool::MySql(pool) => {
                 let mut other = pool.begin().await.unwrap();
-                sqlx::query(&delete).execute(&mut *other).await.unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(delete))
+                    .execute(&mut *other)
+                    .await
+                    .unwrap();
                 let create = tokio::spawn(create);
                 tokio::time::sleep(CHECKED).await;
                 other.commit().await.unwrap();

@@ -44,7 +44,7 @@ pub struct ValueRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ValueRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -146,7 +146,7 @@ where
     ) -> Result<(), DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let lock = format!("SELECT id FROM resource WHERE id = ?{}", DB::for_update());
-        sqlx::query(&lock)
+        sqlx::query(sqlx::AssertSqlSafe(lock))
             .bind(bind_id(resource_id))
             .fetch_optional(&mut *tx)
             .await?;
@@ -275,7 +275,7 @@ where
         statement.push(" ORDER BY id");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(ValueRow::from_db_row::<DB>).collect()
     }
 }
@@ -287,7 +287,7 @@ pub(crate) async fn insert_value<DB: Backend>(
 ) -> Result<ValueId, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
     for<'x> bool: Encode<'x, DB> + Type<DB>,
@@ -302,7 +302,7 @@ where
               value, uri, is_public)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
-    let query = sqlx::query(&sql)
+    let query = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(bind_id(new.resource_id))
         .bind(bind_id(new.property_id))
         .bind(bind_opt_id(new.value_resource_id))
@@ -324,7 +324,7 @@ pub(crate) async fn insert_value_at<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
     for<'x> bool: Encode<'x, DB> + Type<DB>,
@@ -355,7 +355,7 @@ async fn clear_values<DB: Backend>(
 ) -> Result<Vec<ResourceId>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
@@ -374,7 +374,7 @@ where
             push_ids(&mut statement, ids)?;
             statement.push(") ORDER BY id");
             let (sql, arguments) = statement.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(&mut *conn)
                 .await?;
             for row in &rows {
@@ -392,7 +392,7 @@ where
         push_ids(&mut statement, ids)?;
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *conn)
             .await?;
     }
@@ -406,7 +406,7 @@ async fn delete_annotations<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     for annotation in annotations {
@@ -427,7 +427,7 @@ pub(crate) async fn replace_values<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -495,26 +495,26 @@ mod tests {
                 "delete_values",
                 delete_values_statement::<Sqlite>(ResourceId(1), Some(&[title]))
                     .unwrap()
-                    .into_parts()
-                    .0,
+                    .sql()
+                    .to_string(),
             ),
             (
                 "bulk values, one property",
                 values_statement::<Sqlite>(&items, &[title])
                     .unwrap()
-                    .into_parts()
-                    .0,
+                    .sql()
+                    .to_string(),
             ),
             (
                 "bulk values, three properties",
                 values_statement::<Sqlite>(&items, &[title, PropertyId(2), PropertyId(3)])
                     .unwrap()
-                    .into_parts()
-                    .0,
+                    .sql()
+                    .to_string(),
             ),
         ] {
             // The plan does not depend on what is bound, so nothing is.
-            let rows = sqlx::query(&format!("EXPLAIN QUERY PLAN {sql}"))
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .fetch_all(&pool)
                 .await
                 .unwrap();

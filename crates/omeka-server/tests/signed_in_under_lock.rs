@@ -34,7 +34,10 @@ async fn hold_the_lock(pool: &SqlitePool) -> Transaction<'static, Sqlite> {
 }
 
 async fn sql(pool: &SqlitePool, statement: &str) {
-    sqlx::query(statement).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(statement))
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 /// A session row with this `data`, last used `idle` seconds ago.

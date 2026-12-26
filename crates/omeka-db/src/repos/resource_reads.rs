@@ -67,7 +67,7 @@ pub struct ItemPage {
 impl<DB: Backend> ItemRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -106,7 +106,7 @@ where
         statement.push(&format!("resource.id {direction}"));
         push_paging(&mut statement, &Paging::new(limit, offset))?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         let total = match rows.first() {
             Some(row) => DB::int(row, "total")?,
             None if offset == 0 && limit > 0 => 0,
@@ -114,7 +114,7 @@ where
                 let mut statement = Statement::<DB>::new("SELECT COUNT(*) AS total");
                 push_matching(&mut statement, window)?;
                 let (sql, arguments) = statement.into_parts();
-                let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+                let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
                 rows.first().map_or(Ok(0), |row| DB::int(row, "total"))?
             }
         };
@@ -129,7 +129,7 @@ where
 impl<DB: Backend> ResourceRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -152,8 +152,8 @@ where
 }
 
 /// The `FROM` and `WHERE` of the items a window's caller may see.
-fn push_matching<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+fn push_matching<DB: Backend>(
+    statement: &mut Statement<DB>,
     window: &ItemWindow,
 ) -> Result<(), DbError>
 where
@@ -216,7 +216,7 @@ mod tests {
     fn matching(window: &ItemWindow) -> String {
         let mut statement = Statement::<Sqlite>::new("");
         push_matching(&mut statement, window).unwrap();
-        statement.into_parts().0
+        statement.sql().to_string()
     }
 
     #[test]

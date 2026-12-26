@@ -130,7 +130,10 @@ impl World {
     }
 
     async fn run(&self, sql: &str) {
-        sqlx::query(sql).execute(&self.pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&self.pool)
+            .await
+            .unwrap();
     }
 
     async fn resource(&self, kind: &str, owner: i64, public: bool) -> i64 {

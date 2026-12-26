@@ -13,7 +13,7 @@ impl<DB> Undo<'_, DB>
 where
     DB: Backend,
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> f64: Decode<'x, DB> + Type<DB>,

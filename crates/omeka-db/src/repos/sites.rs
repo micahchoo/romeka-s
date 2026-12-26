@@ -44,7 +44,7 @@ pub struct SiteRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> SiteRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -267,7 +267,7 @@ where
         statement.push(" ORDER BY id");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(SiteRow::from_db_row::<DB>).collect()
     }
 
@@ -467,7 +467,7 @@ where
     ) -> Result<(), DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let lock = format!("SELECT id FROM site WHERE id = ?{}", DB::for_update());
-        sqlx::query(&lock)
+        sqlx::query(sqlx::AssertSqlSafe(lock))
             .bind(bind_id(site_id))
             .fetch_optional(&mut *tx)
             .await?;
@@ -602,7 +602,7 @@ pub(crate) async fn insert_page<DB: Backend>(
 ) -> Result<SitePageRow, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> bool: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,

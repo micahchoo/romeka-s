@@ -41,10 +41,7 @@ pub enum OthersChanges {
 }
 
 impl WorkFilters {
-    pub(crate) fn push<'q, DB: Backend>(
-        &self,
-        statement: &mut Statement<'q, DB>,
-    ) -> Result<(), DbError>
+    pub(crate) fn push<DB: Backend>(&self, statement: &mut Statement<DB>) -> Result<(), DbError>
     where
         for<'x> i64: Encode<'x, DB> + Type<DB>,
         for<'x> String: Encode<'x, DB> + Type<DB>,

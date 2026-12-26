@@ -25,7 +25,7 @@ type StoredName = (String, Option<String>);
 impl<DB: Backend> BulkRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -120,7 +120,7 @@ where
         }
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(self.pool)
             .await?;
         let mut names = Vec::new();

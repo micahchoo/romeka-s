@@ -13,14 +13,15 @@ workspace = true
 default = []
 # The MySQL backend. Off by default so a default workspace build does not compile the MySQL
 # driver; `cargo test -p omeka-db --features mysql` turns it on.
-mysql = ["sqlx/mysql"]
+# `mysql-rsa` sends the password to a MySQL 8 server on a connection without TLS.
+mysql = ["sqlx/mysql", "sqlx/mysql-rsa"]
 
 [dependencies]
 chrono.workspace = true
 serde_json.workspace = true
 # The evidence index keys an entry by the SHA-256 of its path (`romeka_import_entry.path_hash`).
 sha2 = "0.10"
-sqlx = { version = "0.8.6", default-features = false, features = [
+sqlx = { version = "0.9.1", default-features = false, features = [
     "runtime-tokio",
     "sqlite",
     "migrate",

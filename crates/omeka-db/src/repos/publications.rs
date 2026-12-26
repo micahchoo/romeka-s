@@ -33,7 +33,7 @@ pub struct NewPublicationVersion<'a> {
 impl<'a, DB: Backend> PublicationRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -51,7 +51,7 @@ where
             "SELECT * FROM romeka_publication WHERE {} = ?",
             target.column()
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(target.raw_id())
             .fetch_optional(self.pool)
             .await?;
@@ -208,7 +208,7 @@ async fn record_id<DB: Backend>(
 ) -> Result<Option<i64>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     usize: ColumnIndex<DB::Row>,
 {
@@ -217,7 +217,7 @@ where
         target.column(),
         DB::for_update()
     );
-    let id: Option<i64> = sqlx::query_scalar(&sql)
+    let id: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(target.raw_id())
         .fetch_optional(&mut *conn)
         .await?;
@@ -231,7 +231,7 @@ async fn insert_record<DB: Backend>(
 ) -> Result<i64, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {
@@ -239,7 +239,9 @@ where
         "INSERT INTO romeka_publication ({}, terms) VALUES (?, ?)",
         target.column()
     );
-    let query = sqlx::query(&sql).bind(target.raw_id()).bind(terms);
+    let query = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(target.raw_id())
+        .bind(terms);
     let id = insert_id(query, &mut *conn).await?;
     i64::try_from(id).map_err(|_| DbError::Column {
         column: "id",

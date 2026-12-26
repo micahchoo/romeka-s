@@ -76,7 +76,7 @@ fn is_as_read(read: &AsRead<ItemRow>, now: &ResourceRow, before: &BeforeImage) -
 impl<DB: Backend> ItemRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -154,7 +154,7 @@ where
         }
         let insert_site = format!("{}(?, ?)", DB::insert_item_site());
         for site in &save.sites.add {
-            sqlx::query(&insert_site)
+            sqlx::query(sqlx::AssertSqlSafe(insert_site.as_str()))
                 .bind(bind_id(item))
                 .bind(bind_id(*site))
                 .execute(&mut *tx)

@@ -56,7 +56,7 @@ const TARGET: i64 = 900;
 const FILES: i64 = 1_000_000;
 
 async fn run(pool: &SqlitePool, sql: &str) {
-    sqlx::raw_sql(sql)
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .execute(pool)
         .await
         .unwrap_or_else(|error| panic!("{sql}: {error}"));

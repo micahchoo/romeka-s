@@ -153,9 +153,9 @@ impl QueryFilter {
     }
 
     /// The additions for `ItemAdapter::buildQuery`.
-    pub(crate) fn push_item<'q, DB: Backend>(
+    pub(crate) fn push_item<DB: Backend>(
         &self,
-        statement: &mut Statement<'q, DB>,
+        statement: &mut Statement<DB>,
     ) -> Result<(), DbError>
     where
         for<'x> i64: Encode<'x, DB> + Type<DB>,
@@ -221,9 +221,9 @@ impl QueryFilter {
     }
 
     /// The additions for `ItemSetAdapter::buildQuery`.
-    pub(crate) fn push_item_set<'q, DB: Backend>(
+    pub(crate) fn push_item_set<DB: Backend>(
         &self,
-        statement: &mut Statement<'q, DB>,
+        statement: &mut Statement<DB>,
     ) -> Result<(), DbError>
     where
         for<'x> i64: Encode<'x, DB> + Type<DB>,
@@ -253,9 +253,9 @@ impl QueryFilter {
     /// The additions for `MediaAdapter::buildQuery`. Media carries no property
     /// rows of its own, but `AbstractResourceEntityAdapter::buildQuery` gives
     /// media the same `search` and property handling its parent has.
-    pub(crate) fn push_media<'q, DB: Backend>(
+    pub(crate) fn push_media<DB: Backend>(
         &self,
-        statement: &mut Statement<'q, DB>,
+        statement: &mut Statement<DB>,
     ) -> Result<(), DbError>
     where
         for<'x> i64: Encode<'x, DB> + Type<DB>,
@@ -277,7 +277,7 @@ impl QueryFilter {
     }
 
     /// The `value` table clause from the property rows.
-    fn push_value<'q, DB: Backend>(&self, statement: &mut Statement<'q, DB>) -> Result<(), DbError>
+    fn push_value<DB: Backend>(&self, statement: &mut Statement<DB>) -> Result<(), DbError>
     where
         for<'x> i64: Encode<'x, DB> + Type<DB>,
         for<'x> String: Encode<'x, DB> + Type<DB>,
@@ -343,7 +343,7 @@ impl QueryFilter {
 /// One half of a property row's subquery, written as `test` says. MySQL runs the text in
 /// `/*!50700 */` and MariaDB the text in `/*M! */`, so the text need not know the server.
 fn push_row_test<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     test: RowTest,
     in_set: &str,
     one_by_one: &str,
@@ -361,8 +361,8 @@ fn push_row_test<DB: Backend>(
 }
 
 /// `resource.id` is one of `ids`.
-pub(super) fn push_ids<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(super) fn push_ids<DB: Backend>(
+    statement: &mut Statement<DB>,
     ids: &[i64],
 ) -> Result<(), DbError>
 where
@@ -380,8 +380,8 @@ where
 
 /// `Actor::sees_resource` as SQL on the alias that carries a resource's `is_public` and
 /// `owner_id`.
-pub(super) fn push_row_visibility<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(super) fn push_row_visibility<DB: Backend>(
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
     alias: &str,
 ) -> Result<(), DbError>
@@ -424,8 +424,8 @@ pub struct MediaKindFilter {
 /// `crates/omeka-server/tests/kind_on_wire.rs` reads every corpus file through
 /// the API and asserts the filter finds exactly the documents whose `o:kind`
 /// names it, so the mirror cannot drift unseen.
-pub(crate) fn push_media_kind<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(crate) fn push_media_kind<DB: Backend>(
+    statement: &mut Statement<DB>,
     filter: &MediaKindFilter,
 ) -> Result<(), DbError>
 where
@@ -507,7 +507,7 @@ where
 /// the index on `is_public`, which nearly every record matches. The lists pass their alias without it
 /// and keep their plans.
 fn push_linked_seen<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     visibility: MediaVisibility,
 ) -> Result<(), DbError>
 where
@@ -518,8 +518,8 @@ where
 }
 
 /// The predicate of one property row, inside its `IN` subquery.
-fn push_predicate<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+fn push_predicate<DB: Backend>(
+    statement: &mut Statement<DB>,
     row: &ValueQuery,
     visibility: MediaVisibility,
 ) -> Result<(), DbError>
@@ -593,8 +593,8 @@ fn like_pattern(kind: MatchKind, text: &str) -> String {
 }
 
 /// The `item_set_id` and `not_item_set_id` membership clauses for items.
-fn push_item_sets<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+fn push_item_sets<DB: Backend>(
+    statement: &mut Statement<DB>,
     join: &str,
     filter: &QueryFilter,
 ) -> Result<(), DbError>
@@ -861,7 +861,7 @@ mod tests {
                 );
                 filter.push_item(&mut statement).unwrap();
                 let (sql, arguments) = statement.into_parts();
-                let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(&sql, arguments)
+                let steps: Vec<(i64, i64, i64, String)> = sqlx::query_as_with(sql, arguments)
                     .fetch_all(&pool)
                     .await
                     .unwrap();

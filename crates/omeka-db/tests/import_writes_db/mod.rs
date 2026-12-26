@@ -40,7 +40,7 @@ impl World {
     where
         DB: omeka_db::Backend,
         for<'c> &'c mut DB::Connection: sqlx::Executor<'c, Database = DB>,
-        for<'q> DB::Arguments<'q>: sqlx::IntoArguments<'q, DB>,
+        DB::Arguments: sqlx::IntoArguments<DB>,
         usize: sqlx::ColumnIndex<DB::Row>,
         for<'x> i64: sqlx::Decode<'x, DB> + sqlx::Encode<'x, DB> + sqlx::Type<DB>,
         for<'x> Option<i64>: sqlx::Decode<'x, DB> + sqlx::Encode<'x, DB> + sqlx::Type<DB>,

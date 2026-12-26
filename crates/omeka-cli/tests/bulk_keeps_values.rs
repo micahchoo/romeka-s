@@ -63,7 +63,7 @@ impl World {
     }
 
     async fn run(&self, sql: &str) -> i64 {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(&self.site.pool)
             .await
             .unwrap()

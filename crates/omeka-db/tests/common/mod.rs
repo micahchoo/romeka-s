@@ -98,7 +98,7 @@ pub struct PortForeignKey {
 /// A single `INTEGER PRIMARY KEY` is the rowid alias and gets no index entry, so this reads
 /// `PRAGMA table_info` rather than `PRAGMA index_list`.
 pub async fn primary_key(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let info = sqlx::query(&format!("PRAGMA table_info({table})"))
+    let info = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(pool)
         .await
         .expect("read table_info");
@@ -119,7 +119,7 @@ pub async fn primary_key(pool: &SqlitePool, table: &str) -> Vec<String> {
 
 /// Every index sqlite reports for a table, with its columns in order.
 pub async fn indexes(pool: &SqlitePool, table: &str) -> Vec<PortIndex> {
-    let list = sqlx::query(&format!("PRAGMA index_list({table})"))
+    let list = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA index_list({table})")))
         .fetch_all(pool)
         .await
         .expect("read index_list");
@@ -127,7 +127,7 @@ pub async fn indexes(pool: &SqlitePool, table: &str) -> Vec<PortIndex> {
     for entry in &list {
         let name: String = entry.get("name");
         let unique: i64 = entry.get("unique");
-        let info = sqlx::query(&format!("PRAGMA index_info({name})"))
+        let info = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA index_info({name})")))
             .fetch_all(pool)
             .await
             .expect("read index_info");
@@ -147,10 +147,12 @@ pub async fn indexes(pool: &SqlitePool, table: &str) -> Vec<PortIndex> {
 
 /// Every foreign key sqlite reports for a table.
 pub async fn foreign_keys(pool: &SqlitePool, table: &str) -> Vec<PortForeignKey> {
-    let rows = sqlx::query(&format!("PRAGMA foreign_key_list({table})"))
-        .fetch_all(pool)
-        .await
-        .expect("read foreign_key_list");
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA foreign_key_list({table})"
+    )))
+    .fetch_all(pool)
+    .await
+    .expect("read foreign_key_list");
     rows.iter()
         .map(|row| {
             let to: Option<String> = row.get("to");
@@ -242,9 +244,12 @@ impl MysqlTest {
     /// name carries the process id and a counter, so the next run never collides with it.
     pub async fn cleanup(&self) {
         if let Ok(admin) = omeka_db::open_mysql(&self.base).await {
-            let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS `{}`", self.name))
-                .execute(&admin)
-                .await;
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS `{}`",
+                self.name
+            )))
+            .execute(&admin)
+            .await;
         }
     }
 }
@@ -309,12 +314,14 @@ pub async fn mysql_unmigrated() -> Option<MysqlTest> {
     let name = format!("romeka_test_{}_{seq}", std::process::id());
 
     let admin = mysql_server(&base).await;
-    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
-        .execute(&admin)
-        .await;
-    sqlx::query(&format!(
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS `{name}`"
+    )))
+    .execute(&admin)
+    .await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-    ))
+    )))
     .execute(&admin)
     .await
     .unwrap_or_else(|error| panic!("cannot create database {name}: {error}"));

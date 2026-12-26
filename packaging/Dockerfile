@@ -33,7 +33,7 @@ COPY web/admin/ ./
 RUN npm run build
 
 # Stage 2: the Rust release binary.
-FROM rust:1.93-bookworm AS build
+FROM rust:1.94-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 # The flags the bundled SQLite is built with.

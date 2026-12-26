@@ -20,7 +20,7 @@ pub struct IdentifierRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> IdentifierRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Type<DB>,
@@ -65,7 +65,7 @@ where
         statement.push(" ORDER BY v.resource_id");
         let (sql, arguments) = statement.into_parts();
         let mut found = BTreeMap::new();
-        for row in fetch_rows(&sql, arguments, self.pool).await? {
+        for row in fetch_rows(sql, arguments, self.pool).await? {
             let identifier = DB::text(&row, "identifier")?;
             let identifier = identifier.trim();
             if !identifier.is_empty() {

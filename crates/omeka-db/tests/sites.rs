@@ -326,12 +326,13 @@ async fn deleting_a_site_removes_every_child_row() {
         ("site_permission", "site_id", 0),
         ("site_setting", "site_id", 0),
     ] {
-        let count: i64 =
-            sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE {column} = ?"))
-                .bind(site.id.0 as i64)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {table} WHERE {column} = ?"
+        )))
+        .bind(site.id.0 as i64)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(count, expected, "{table} left rows behind");
     }
     let attachments: i64 = sqlx::query_scalar("SELECT count(*) FROM site_block_attachment")
@@ -428,7 +429,7 @@ fn whole_site(slug: &str, permissions: Vec<(UserId, String)>) -> NewWholeSite {
 }
 
 async fn count(pool: &SqlitePool, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
         .fetch_one(pool)
         .await
         .unwrap()

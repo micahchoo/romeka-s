@@ -23,7 +23,7 @@ pub(super) async fn own_notes<DB: Backend>(
 ) -> Result<Vec<ResourceId>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
@@ -42,7 +42,7 @@ where
         push_ids(&mut statement, chunk)?;
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+        let rows = sqlx::query_with::<DB, _>(sql, arguments)
             .fetch_all(&mut *conn)
             .await?;
         for row in &rows {

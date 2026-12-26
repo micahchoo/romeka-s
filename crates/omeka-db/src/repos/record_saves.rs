@@ -21,7 +21,7 @@ macro_rules! save_record {
         impl<DB: Backend> $repo<'_, DB>
         where
             for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-            for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+            DB::Arguments: IntoArguments<DB>,
             usize: ColumnIndex<DB::Row>,
             for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
             for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -88,12 +88,12 @@ macro_rules! save_record {
                 let mut tx = self.pool.begin_with(DB::begin_write()).await?;
                 // The lock is on the row every write of a record locks first, and on no other.
                 let lock = format!("SELECT id FROM resource WHERE id = ?{}", DB::for_update());
-                sqlx::query(&lock)
+                sqlx::query(sqlx::AssertSqlSafe(lock))
                     .bind(bind_id(id))
                     .fetch_optional(&mut *tx)
                     .await?;
                 let select = format!("{} WHERE resource.id = ?", $select);
-                let now = sqlx::query(&select)
+                let now = sqlx::query(sqlx::AssertSqlSafe(select))
                     .bind(bind_id(id))
                     .fetch_optional(&mut *tx)
                     .await?;

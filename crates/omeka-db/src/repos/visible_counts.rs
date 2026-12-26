@@ -87,7 +87,7 @@ pub struct FieldCount {
 impl<DB: Backend> ItemRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: ColumnIndex<DB::Row>,
@@ -106,7 +106,7 @@ where
             format!("SELECT COUNT(*) AS total{ITEM_FROM} WHERE resource.resource_template_id = ?");
         let mut binds = vec![template.0 as i64];
         push_visibility(&mut sql, &mut binds, visibility, "resource");
-        let mut query = sqlx::query::<DB>(&sql);
+        let mut query = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql));
         for bind in &binds {
             query = query.bind(*bind);
         }
@@ -123,7 +123,7 @@ where
         push_visibility(&mut sql, &mut binds, visibility, "resource");
         push_value_visibility(&mut sql, &mut binds, visibility, "v");
         sql.push_str(" GROUP BY v.property_id ORDER BY v.property_id");
-        let mut query = sqlx::query::<DB>(&sql);
+        let mut query = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql));
         for bind in &binds {
             query = query.bind(*bind);
         }
@@ -145,7 +145,7 @@ where
 impl<DB: Backend> ResourceRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Type<DB>,
@@ -182,7 +182,7 @@ where
              INNER JOIN vocabulary ON vocabulary.id = resource_class.vocabulary_id \
              ORDER BY resource_class.id",
         );
-        let mut query = sqlx::query::<DB>(&sql);
+        let mut query = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql));
         for bind in &binds {
             query = query.bind(*bind);
         }
@@ -208,7 +208,7 @@ where
 impl<DB: Backend> ItemSetRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: ColumnIndex<DB::Row>,
@@ -236,7 +236,7 @@ where
         sql.push(')');
         push_visibility(&mut sql, &mut binds, sets, "set_resource");
         sql.push_str(" ORDER BY item_set.id");
-        let mut query = sqlx::query::<DB>(&sql);
+        let mut query = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql));
         for bind in &binds {
             query = query.bind(*bind);
         }
@@ -255,7 +255,7 @@ where
 impl<DB: Backend> ValueRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Type<DB>,
@@ -285,7 +285,7 @@ where
             " GROUP BY resource.resource_type, v.property_id \
              ORDER BY resource.resource_type, v.property_id",
         );
-        let mut query = sqlx::query::<DB>(&sql);
+        let mut query = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql));
         for bind in &binds {
             query = query.bind(*bind);
         }

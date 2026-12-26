@@ -2021,10 +2021,10 @@ async fn at_the_summary(harness: &Harness, statement: &str) {
     let DbPool::Sqlite(sqlite) = &harness.pool else {
         unreachable!("the harness is SQLite");
     };
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER at_the_summary AFTER UPDATE OF log ON job
          WHEN NEW.log LIKE '%Derivatives:%' BEGIN {statement}; END"
-    ))
+    )))
     .execute(sqlite)
     .await
     .expect("trigger");

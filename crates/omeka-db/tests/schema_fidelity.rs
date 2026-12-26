@@ -429,7 +429,7 @@ const ROMEKA_TABLES: &[(&str, &[&str])] = &[
 ];
 
 async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(pool)
         .await
         .unwrap();
@@ -481,7 +481,7 @@ async fn no_table_beyond_the_upstream_set_and_the_port_infrastructure() {
 async fn column_types_are_integer_text_or_blob() {
     let pool = common::memory().await;
     for (table, _) in TABLES {
-        let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
             .fetch_all(&pool)
             .await
             .unwrap();

@@ -38,7 +38,7 @@ pub struct JobRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> JobRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -107,7 +107,7 @@ where
             push_ids(&mut statement, chunk)?;
             statement.push(")");
             let (sql, arguments) = statement.into_parts();
-            let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+            let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
             for row in &rows {
                 found.insert(DB::id(row, "id")?, DB::opt_json(row, "args")?);
             }
@@ -132,7 +132,7 @@ where
         statement.push(" ORDER BY id");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(JobRow::from_db_row::<DB>).collect()
     }
 
@@ -238,7 +238,7 @@ where
         }
         statement.push(" ORDER BY id");
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(JobRow::from_db_row::<DB>).collect()
     }
 
@@ -251,7 +251,7 @@ where
         let ended = time::format(time::now());
         let done = match pid {
             Some(pid) => {
-                sqlx::query(&format!("{SETTLE}pid = ?"))
+                sqlx::query(sqlx::AssertSqlSafe(format!("{SETTLE}pid = ?")))
                     .bind(ended)
                     .bind(bind_id(id))
                     .bind(pid)
@@ -259,7 +259,7 @@ where
                     .await?
             }
             None => {
-                sqlx::query(&format!("{SETTLE}pid IS NULL"))
+                sqlx::query(sqlx::AssertSqlSafe(format!("{SETTLE}pid IS NULL")))
                     .bind(ended)
                     .bind(bind_id(id))
                     .execute(self.pool)
@@ -291,7 +291,7 @@ async fn create<'e, DB, E>(executor: E, new: &NewJob) -> Result<JobRow, DbError>
 where
     DB: Backend,
     E: Executor<'e, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
     for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
@@ -325,7 +325,7 @@ async fn active_of_class<'e, DB, E>(executor: E, class: &str) -> Result<bool, Db
 where
     DB: Backend,
     E: Executor<'e, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,

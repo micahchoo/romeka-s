@@ -76,7 +76,10 @@ impl Site {
             panic!("ROMEKA_MYSQL_URL must be a mysql:// URL");
         };
         let made = format!("CREATE DATABASE `{name}` CHARACTER SET utf8mb4");
-        sqlx::query(&made).execute(&admin).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(made))
+            .execute(&admin)
+            .await
+            .unwrap();
         let (address, query) = base.split_once('?').unwrap_or((base.as_str(), ""));
         let url = format!("{}/{name}?{query}", address.trim_end_matches('/'));
         let database = Location::parse(&url);
@@ -135,7 +138,10 @@ impl Site {
         let gone = format!("DROP DATABASE `{}`", self.name);
         self.pool.close().await;
         self.served.close().await;
-        sqlx::query(&gone).execute(&self.admin).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(gone))
+            .execute(&self.admin)
+            .await
+            .unwrap();
     }
 
     /// The status, the text and the cookie of an answer.

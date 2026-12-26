@@ -411,7 +411,7 @@ async fn class_counts_at_40000_resources_of_each_type() {
              i % 3 <> 0, '2026-10-29T00:00:00', ? FROM n",
             classes.len()
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(ROWS)
             .bind(first + offset)
             .bind(seed.user.0 as i64)
@@ -430,7 +430,7 @@ async fn class_counts_at_40000_resources_of_each_type() {
             }
         };
         let sql = format!("INSERT INTO {table} {columns} FROM resource WHERE id >= ? AND id < ?");
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         if table == "media" {
             query = query.bind(2 * ROWS);
         }

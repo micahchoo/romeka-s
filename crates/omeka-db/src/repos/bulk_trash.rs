@@ -70,7 +70,7 @@ const RESTING: &str = "('done', 'stopped', 'failed', 'partly_undone')";
 impl<DB: Backend> BulkRepo<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -195,7 +195,7 @@ where
                AND t.state IN ('done', 'kept') AND t.item_id IN ({marks})
              ORDER BY t.bulk_id"
         );
-        let mut query = sqlx::query::<DB>(&sql);
+        let mut query = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql));
         for record in records {
             query = query.bind(i64::try_from(*record).unwrap_or(i64::MAX));
         }
@@ -241,10 +241,10 @@ where
             return Ok(Untrashed::Settled);
         }
         // A locking read: the first plain one comes after the locks below.
-        let stored = sqlx::query(&format!(
+        let stored = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT image FROM romeka_bulk_target WHERE bulk_id = ? AND item_id = ?{}",
             DB::for_update()
-        ))
+        )))
         .bind(bind_id(id))
         .bind(bind_id(item))
         .fetch_one(&mut *tx)
@@ -297,10 +297,10 @@ where
         &self,
         ended_before: Option<NaiveDateTime>,
     ) -> Result<Vec<BulkId>, DbError> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT id, ended FROM romeka_bulk
              WHERE kind = 'delete' AND purged IS NULL AND status IN {RESTING}"
-        ))
+        )))
         .fetch_all(self.pool)
         .await?;
         let now = time::format(time::now());
@@ -315,10 +315,10 @@ where
                 continue;
             }
             let run: BulkId = DB::id(row, "id")?;
-            let done = sqlx::query(&format!(
+            let done = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE romeka_bulk SET purged = ?
                  WHERE id = ? AND purged IS NULL AND status IN {RESTING}"
-            ))
+            )))
             .bind(now.clone())
             .bind(bind_id(run))
             .execute(self.pool)
@@ -419,7 +419,7 @@ async fn blocked<DB: Backend>(
 ) -> Result<Option<FailReason>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -462,7 +462,7 @@ async fn put_back<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -498,9 +498,9 @@ where
     }
     for emptied in &image.emptied {
         let (table, column) = (emptied.pointer.table, emptied.pointer.column);
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET {column} = ? WHERE id = ? AND {column} IS NULL"
-        ))
+        )))
         .bind(emptied.target as i64)
         .bind(emptied.row as i64)
         .execute(&mut *rows.conn)
@@ -519,7 +519,7 @@ async fn fitted<DB: Backend>(
 ) -> Result<Vec<(&'static str, Vec<TrashRow>)>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -613,7 +613,7 @@ async fn relink<DB: Backend>(
 ) -> Result<Vec<u64>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -666,7 +666,7 @@ async fn keep<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {

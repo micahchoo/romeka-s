@@ -153,7 +153,10 @@ fn mysql_admin(statement: &str) -> Option<()> {
         let omeka_db::DbPool::MySql(admin) = admin else {
             unreachable!("a mysql:// URL opens MySQL");
         };
-        sqlx::query(statement).execute(&admin).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&admin)
+            .await
+            .unwrap();
         Some(())
     })
 }

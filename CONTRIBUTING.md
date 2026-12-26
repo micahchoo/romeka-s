@@ -6,7 +6,7 @@ Audience: anyone about to change this repository. An agent working here follows
 ## Set up
 
 ```
-cargo build --workspace          # Rust 1.93 or newer, edition 2024
+cargo build --workspace          # Rust 1.94 or newer, edition 2024
 cd web/admin && npm ci           # Node 22 or newer, installs from package-lock.json
 ```
 

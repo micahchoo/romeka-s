@@ -37,7 +37,7 @@ pub(super) struct TrashRows<'t, DB: Backend> {
 impl<DB: Backend> TrashRows<'_, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -153,7 +153,7 @@ where
                 statement.bind(resource.to_string())?;
                 push_in(&mut statement, " AND id", chunk)?;
                 let (sql, arguments) = statement.into_parts();
-                sqlx::query_with::<DB, _>(&sql, arguments)
+                sqlx::query_with::<DB, _>(sql, arguments)
                     .execute(&mut *self.conn)
                     .await?;
             }
@@ -184,7 +184,7 @@ where
             push_in(&mut statement, &format!(" AND {key}"), chunk)?;
             statement.push(&format!(" ORDER BY {}", columns[0]));
             let (sql, arguments) = statement.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(&mut *self.conn)
                 .await?;
             for row in &rows {
@@ -225,7 +225,7 @@ where
         }
         statement.push(")");
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *self.conn)
             .await?;
         Ok(())
@@ -247,7 +247,7 @@ where
             ));
             push_in(&mut statement, &format!(" AND {column}"), chunk)?;
             let (sql, arguments) = statement.into_parts();
-            let raw: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+            let raw: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
                 .fetch_all(&mut *self.conn)
                 .await?;
             found.extend(raw.into_iter().filter_map(|id| u64::try_from(id).ok()));
@@ -303,7 +303,7 @@ where
                 push_in(&mut statement, &format!(" AND {}", pointer.column), chunk)?;
                 statement.push(" ORDER BY id");
                 let (sql, arguments) = statement.into_parts();
-                let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+                let rows = sqlx::query_with::<DB, _>(sql, arguments)
                     .fetch_all(&mut *self.conn)
                     .await?;
                 for row in &rows {
@@ -332,7 +332,7 @@ where
             let mut statement = Statement::<DB>::new(&format!("DELETE FROM {table} WHERE 1 = 1"));
             push_in(&mut statement, &format!(" AND {column}"), chunk)?;
             let (sql, arguments) = statement.into_parts();
-            sqlx::query_with::<DB, _>(&sql, arguments)
+            sqlx::query_with::<DB, _>(sql, arguments)
                 .execute(&mut *self.conn)
                 .await?;
         }
@@ -342,7 +342,7 @@ where
 
 /// `{column} IN (?, ?)` after `open`; `{column} IN (NULL)` for no ids, which matches nothing.
 fn push_in<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     open: &str,
     ids: &[u64],
 ) -> Result<(), DbError>

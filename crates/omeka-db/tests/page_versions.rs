@@ -533,10 +533,11 @@ async fn a_create_whose_attachment_fails_leaves_no_page_block_or_version() {
         "site_block_attachment",
         "romeka_site_page_version",
     ] {
-        let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let count: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(count, 0, "{table} keeps no row");
     }
 }

@@ -178,7 +178,7 @@ pub struct MediaAnnotationRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> MediaAnnotationRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -231,7 +231,7 @@ where
             self.authored,
         )?;
         let (sql, arguments) = statement.into_parts();
-        fetch_rows(&sql, arguments, self.pool)
+        fetch_rows(sql, arguments, self.pool)
             .await?
             .iter()
             .map(row_from::<DB>)
@@ -249,7 +249,7 @@ where
         push_motivations(&mut statement, motivations)?;
         push_authored(&mut statement, self.authored, "");
         let (sql, arguments) = statement.into_parts();
-        let raw: i64 = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+        let raw: i64 = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
             .fetch_one(self.pool)
             .await?;
         count_of(raw)
@@ -283,7 +283,7 @@ where
         statement.bind(i64::from(per_media))?;
         statement.push(" ORDER BY ranked.media_id, ranked.position");
         let (sql, arguments) = statement.into_parts();
-        fetch_rows(&sql, arguments, self.pool)
+        fetch_rows(sql, arguments, self.pool)
             .await?
             .iter()
             .map(row_from::<DB>)
@@ -308,7 +308,7 @@ where
         push_authored(&mut statement, self.authored, "");
         statement.push(" GROUP BY media_id");
         let (sql, arguments) = statement.into_parts();
-        let rows = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter()
             .map(|row| Ok((DB::id(row, "media_id")?, count_of(DB::int(row, "total")?)?)))
             .collect()
@@ -316,7 +316,7 @@ where
 
     pub async fn get(&self, id: i64) -> Result<Option<MediaAnnotationRow>, DbError> {
         let sql = format!("SELECT {ROW_COLUMNS} FROM romeka_media_annotation a WHERE a.id = ?");
-        let row = sqlx::query::<DB>(&sql)
+        let row = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(self.pool)
             .await?;
@@ -568,7 +568,7 @@ where
         push_lang(&mut statement, lang)?;
         statement.push(" ORDER BY a.t_start_ms, a.id");
         let (sql, arguments) = statement.into_parts();
-        fetch_rows(&sql, arguments, self.pool)
+        fetch_rows(sql, arguments, self.pool)
             .await?
             .iter()
             .map(row_from::<DB>)
@@ -590,7 +590,7 @@ where
         push_ids(&mut statement, media)?;
         statement.push(") GROUP BY media_id, lang ORDER BY media_id, lang");
         let (sql, arguments) = statement.into_parts();
-        let rows = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter()
             .map(|row| {
                 Ok((
@@ -651,7 +651,7 @@ where
         statement.push(" ORDER BY a.id LIMIT ");
         statement.bind(i64::from(limit) + 1)?;
         let (sql, arguments) = statement.into_parts();
-        fetch_rows(&sql, arguments, self.pool)
+        fetch_rows(sql, arguments, self.pool)
             .await?
             .iter()
             .map(row_from::<DB>)
@@ -668,7 +668,7 @@ where
             "SELECT {ROW_COLUMNS} FROM romeka_media_annotation a
              WHERE a.media_id = ? AND a.client_key = ?"
         );
-        let row = sqlx::query::<DB>(&sql)
+        let row = sqlx::query::<DB>(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(media))
             .bind(client_key)
             .fetch_optional(self.pool)
@@ -687,7 +687,7 @@ const PAGE_COLUMNS: &str = "SELECT a.id, a.media_id, a.owner_id, a.revision, a.c
 /// test reads this statement's text, so the property that makes page 30 cost what page 0 costs is
 /// measured on the statement [`MediaAnnotationRepo::page`] runs.
 fn push_page<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+    statement: &mut Statement<DB>,
     media: MediaId,
     after: i64,
     limit: u32,
@@ -709,14 +709,14 @@ where
 }
 
 /// `origin = 'author'`, or nothing, under the alias the query uses.
-fn push_authored<DB: Backend>(statement: &mut Statement<'_, DB>, authored: bool, alias: &str) {
+fn push_authored<DB: Backend>(statement: &mut Statement<DB>, authored: bool, alias: &str) {
     if authored {
         statement.push(&format!(" AND {alias}origin = 'author'"));
     }
 }
 
 /// Append one `(?, ?)` per id, inside an `IN (` the caller opened.
-fn push_ids<DB: Backend>(statement: &mut Statement<'_, DB>, ids: &[MediaId]) -> Result<(), DbError>
+fn push_ids<DB: Backend>(statement: &mut Statement<DB>, ids: &[MediaId]) -> Result<(), DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -731,7 +731,7 @@ where
 
 /// A motivation filter, or nothing. An empty list selects no row rather than every row.
 fn push_motivations<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+    statement: &mut Statement<DB>,
     motivations: Option<&[&'q str]>,
 ) -> Result<(), DbError>
 where
@@ -758,7 +758,7 @@ where
 /// `lang = ?`, or `lang IS NULL`. Spelled in the SQL rather than with MySQL's `<=>` so one
 /// statement serves both engines.
 fn push_lang<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+    statement: &mut Statement<DB>,
     lang: Option<&'q str>,
 ) -> Result<(), DbError>
 where
@@ -779,7 +779,7 @@ where
 /// Append a predicate whose `?` marks one value of `values`, in order. The backend writes the
 /// predicate this way because [`Statement::bind`] appends a placeholder itself.
 fn push_with_values<DB: Backend>(
-    statement: &mut Statement<'_, DB>,
+    statement: &mut Statement<DB>,
     predicate: &str,
     values: Vec<String>,
 ) -> Result<(), DbError>
@@ -806,7 +806,7 @@ async fn track_rows<DB: Backend>(
 ) -> Result<Vec<MediaAnnotationRow>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -826,7 +826,7 @@ where
     statement.push(" ORDER BY a.id");
     statement.push(lock);
     let (sql, arguments) = statement.into_parts();
-    let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+    let rows = sqlx::query_with::<DB, _>(sql, arguments)
         .fetch_all(&mut **tx)
         .await?;
     rows.iter().map(row_from::<DB>).collect()
@@ -840,7 +840,7 @@ async fn delete_track<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {
@@ -849,7 +849,7 @@ where
     delete.push(" AND motivation = 'supplementing' AND origin = 'track' AND ");
     push_lang(&mut delete, lang)?;
     let (sql, arguments) = delete.into_parts();
-    sqlx::query_with::<DB, _>(&sql, arguments)
+    sqlx::query_with::<DB, _>(sql, arguments)
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -864,7 +864,7 @@ async fn ids_are_free<DB: Backend>(
 ) -> Result<bool, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
 {
@@ -879,7 +879,7 @@ where
     statement.push(" AND id <= ");
     statement.bind(last)?;
     let (sql, arguments) = statement.into_parts();
-    let taken: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(&sql, arguments)
+    let taken: Vec<i64> = sqlx::query_scalar_with::<DB, i64, _>(sql, arguments)
         .fetch_all(&mut **tx)
         .await?;
     Ok(!kept.iter().any(|row| taken.contains(&row.id)))

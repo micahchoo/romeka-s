@@ -31,8 +31,18 @@ enum Held {
 impl Held {
     async fn run(&mut self, sql: &str) {
         match self {
-            Self::Sqlite(tx) => drop(sqlx::query(sql).execute(&mut **tx).await.unwrap()),
-            Self::MySql(tx) => drop(sqlx::query(sql).execute(&mut **tx).await.unwrap()),
+            Self::Sqlite(tx) => drop(
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(&mut **tx)
+                    .await
+                    .unwrap(),
+            ),
+            Self::MySql(tx) => drop(
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(&mut **tx)
+                    .await
+                    .unwrap(),
+            ),
         }
     }
 
