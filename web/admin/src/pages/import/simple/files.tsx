@@ -25,6 +25,11 @@ export const YourFiles = (): ReactElement => {
   const draft = useDraft();
   const { look: again, lookAgain: look } = useLookAgain();
   const read = usePreview(['histogram'], {});
+  const lookButton = (
+    <button type="button" disabled={again.at === 'looking' || again.at === 'working'} onClick={look}>
+      {again.at === 'looking' || again.at === 'working' ? t('guided.files.looking') : t('guided.files.again')}
+    </button>
+  );
   if (draft.plan.sources.length === 0) {
     return (
       <>
@@ -48,6 +53,7 @@ export const YourFiles = (): ReactElement => {
     return (
       <>
         <ErrorNotice error={read.error} />
+        <p>{lookButton}</p>
         <ComputerFiles key="computer" lookAgain={look} />
       </>
     );
@@ -63,9 +69,7 @@ export const YourFiles = (): ReactElement => {
         <span>
           {t('guided.files.from')} <b>{whereWords(draft.plan.sources, t, sources)}</b>
         </span>
-        <button type="button" disabled={again.at === 'looking' || again.at === 'working'} onClick={look}>
-          {again.at === 'looking' || again.at === 'working' ? t('guided.files.looking') : t('guided.files.again')}
-        </button>
+        {lookButton}
         <a className="button-link import-primary" href={placeHref(draft.id, { mode: 'simple', screen: 'structure' })}>
           {t('guided.files.next')}
         </a>

@@ -294,6 +294,25 @@ describe('a count that cannot be read', () => {
     await arrived(3);
     await waitFor(() => { expect(looks(server.calls)).toBe(3); });
     await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull(); });
-    expect(screen.getByRole('button', { name: 'Look at the files again' })).toBeTruthy();
+  });
+
+  it('can be asked for again when no file is on its way', async () => {
+    const server = manyUploads();
+    let dropped = 0;
+    await opened({
+      calls: server.calls,
+      handler: (url, init) => {
+        if (url.pathname === `${PATH}/preview` && looks(server.calls) === 2 && dropped < 2) {
+          dropped += 1;
+          throw new TypeError('Failed to fetch');
+        }
+        return server.handler(url, init);
+      },
+    });
+    choose(files(1));
+    await screen.findByRole('alert', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Look at the files again' }));
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull(); });
+    expect(looks(server.calls)).toBe(3);
   });
 });
