@@ -5,9 +5,10 @@
  * the canvas, the fields and the shell load separately.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useState } from 'react';
+import { useState } from 'react';
 import { parseJsonObjectOrArrayText } from '../../../../api/parse';
 import type { SiteId } from '../../../../api/types';
+import { lazyPart } from '../../../../app/lazy-part';
 import { useTranslator } from '../../../../i18n';
 import { blockLayoutOptions } from '../../blockRegistry';
 import type { BlockKey, DraftAction, BlockDraft, PageDraft, ValidationIssue } from '../draft';
@@ -23,21 +24,13 @@ import { isJsonArray, isJsonObject, layoutDataObject } from '../values';
 import { EDITOR_NAMESPACES } from '../messages';
 import { sites } from '../../../../i18n/namespaces/sites';
 
-const BlockForm = lazy(() =>
-  import('../fields').then((module) => ({ default: module.BlockForm })),
-);
+const BlockForm = lazyPart(() => import('../fields').then((module) => module.BlockForm));
 
-const RomkaForm = lazy(() =>
-  import('../fields').then((module) => ({ default: module.RomkaForm })),
-);
+const RomkaForm = lazyPart(() => import('../fields').then((module) => module.RomkaForm));
 
-const LayoutDataForm = lazy(() =>
-  import('../fields').then((module) => ({ default: module.LayoutDataForm })),
-);
+const LayoutDataForm = lazyPart(() => import('../fields').then((module) => module.LayoutDataForm));
 
-const SectionForm = lazy(() =>
-  import('../fields').then((module) => ({ default: module.SectionForm })),
-);
+const SectionForm = lazyPart(() => import('../fields').then((module) => module.SectionForm));
 
 export interface InspectorProps {
   readonly draft: PageDraft;
@@ -119,6 +112,7 @@ export const Inspector = ({
   const position = draft.blocks.findIndex((entry) => entry.key === block.key) + 1;
   const label = layoutLabel(draft.registry, block, t);
   const group = groupNodeOf(draft.blocks, block.key);
+  const loading = <p role="status">{t('editor.loading')}</p>;
 
   return (
     <div className="block-inspector">
@@ -141,57 +135,59 @@ export const Inspector = ({
           </select>
         </Labelled>
       ) : null}
-      <Suspense fallback={<p role="status">{t('editor.loading')}</p>}>
-        {group !== null ? (
-          <SectionForm
-            block={block}
-            members={group.members}
-            registry={draft.registry}
-            issues={issues}
-            siteId={siteId}
-            dispatch={dispatch}
-            onSelect={onSelect}
-            options={options}
-          />
-        ) : romka === undefined ? (
-          schema === undefined ? (
-            <UnknownData block={block} dispatch={dispatch} />
-          ) : (
-            <BlockForm
-              block={block}
-              schema={schema}
-              issues={issues}
-              siteId={siteId}
-              dispatch={dispatch}
-              options={options}
-            />
-          )
-        ) : (
-          <RomkaForm
-            block={block}
-            romka={romka}
-            issues={issues}
-            siteId={siteId}
-            dispatch={dispatch}
-            options={options}
-          />
-        )}
-        <LayoutDataForm
-          idPrefix={`block-${block.key}-layout`}
-          owner="block"
-          schema={layoutData}
-          values={formValues(layoutDataObject(block), layoutData.fields)}
-          grid={draft.layout === 'grid'}
-          siteId={siteId}
-          options={options}
+      {group !== null ? (
+        <SectionForm
+          fallback={loading}
+          block={block}
+          members={group.members}
+          registry={draft.registry}
           issues={issues}
-          blockKey={block.key}
-          omit={group === null ? [] : ['background']}
-          onChange={(values) => {
-            dispatch({ type: 'setLayoutDataValues', blockKey: block.key, values });
-          }}
+          siteId={siteId}
+          dispatch={dispatch}
+          onSelect={onSelect}
+          options={options}
         />
-      </Suspense>
+      ) : romka === undefined ? (
+        schema === undefined ? (
+          <UnknownData block={block} dispatch={dispatch} />
+        ) : (
+          <BlockForm
+            fallback={loading}
+            block={block}
+            schema={schema}
+            issues={issues}
+            siteId={siteId}
+            dispatch={dispatch}
+            options={options}
+          />
+        )
+      ) : (
+        <RomkaForm
+          fallback={loading}
+          block={block}
+          romka={romka}
+          issues={issues}
+          siteId={siteId}
+          dispatch={dispatch}
+          options={options}
+        />
+      )}
+      <LayoutDataForm
+        fallback={null}
+        idPrefix={`block-${block.key}-layout`}
+        owner="block"
+        schema={layoutData}
+        values={formValues(layoutDataObject(block), layoutData.fields)}
+        grid={draft.layout === 'grid'}
+        siteId={siteId}
+        options={options}
+        issues={issues}
+        blockKey={block.key}
+        omit={group === null ? [] : ['background']}
+        onChange={(values) => {
+          dispatch({ type: 'setLayoutDataValues', blockKey: block.key, values });
+        }}
+      />
     </div>
   );
 };

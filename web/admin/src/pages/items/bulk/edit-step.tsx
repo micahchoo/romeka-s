@@ -4,9 +4,10 @@
  * the person chose.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { Assign, BulkEdit, Membership } from '../../../api/bulk';
 import { namesSomething } from '../../../api/bulk';
+import { lazyPart } from '../../../app/lazy-part';
 import { useTranslator } from '../../../i18n';
 import { bulk } from '../../../i18n/namespaces/bulk';
 import { useClassNamesOf } from '../browse-options';
@@ -19,7 +20,7 @@ import type { Composer } from './values-model';
 import { classNameOf } from './words';
 
 /** The Values section is its own chunk, so the panel stays inside its budget (`perf/budget.json`). */
-const ValuesSection = lazy(() => import('./values-section').then((module) => ({ default: module.ValuesSection })));
+const ValuesSection = lazyPart(() => import('./values-section').then((module) => module.ValuesSection));
 
 interface Choice {
   readonly value: string;
@@ -216,16 +217,15 @@ export const EditStep = ({
           }}
         />
       </div>
-      <Suspense fallback={<p className="bulk-note">{t('bulk.values.loading')}</p>}>
-        <ValuesSection
-          ops={edit.values}
-          onOps={(values) => {
-            set({ values });
-          }}
-          composer={composer}
-          onComposer={setComposer}
-        />
-      </Suspense>
+      <ValuesSection
+        fallback={<p className="bulk-note">{t('bulk.values.loading')}</p>}
+        ops={edit.values}
+        onOps={(values) => {
+          set({ values });
+        }}
+        composer={composer}
+        onComposer={setComposer}
+      />
       {ready ? null : <p className="bulk-note">{t(writing ? 'bulk.edit.unadded' : 'bulk.edit.nothing')}</p>}
       <p className="bulk-actions">
         <button type="submit" disabled={!ready || busy} aria-busy={busy}>

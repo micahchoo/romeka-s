@@ -8,7 +8,7 @@
  * media page, which owns the panel.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Media, MediaId } from '../../../api/types';
 import { useTranslator } from '../../../i18n';
 import { annotations } from '../../../i18n/namespaces/annotations';
@@ -16,14 +16,13 @@ import { common } from '../../../i18n/namespaces/common';
 import type { TrackSummary } from '../../media/annotations/client';
 import { notesClient } from '../../media/annotations/client';
 import { annotateHref, mediaHref } from '../../media/annotations/link';
+import { lazyPart } from '../../../app/lazy-part';
 import { mediaName } from '../../../app/media';
 import { stageView } from '../../media/stage/view';
 import './viewer.css';
 
 /** The stage is the media page's chunk, so the viewer fetches it rather than copies it. */
-const MediaStage = lazy(() =>
-  import('../../media/stage/stage').then((module) => ({ default: module.MediaStage })),
-);
+const MediaStage = lazyPart(() => import('../../media/stage/stage').then((module) => module.MediaStage));
 
 /** A control the stage owns: its own keys are the browser's, not the viewer's. */
 const isMediaControl = (target: EventTarget | null): boolean =>
@@ -155,9 +154,7 @@ export const MediaViewer = ({
       </header>
 
       <div className="media-viewer-stage">
-        <Suspense fallback={<p role="status">{t('preview.loading')}</p>}>
-          <MediaStage media={media} tracks={tracks} />
-        </Suspense>
+        <MediaStage fallback={<p role="status">{t('preview.loading')}</p>} media={media} tracks={tracks} />
       </div>
 
       <footer className="media-viewer-actions">
