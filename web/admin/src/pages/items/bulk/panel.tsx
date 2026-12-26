@@ -1,14 +1,15 @@
 /**
  * The Items list's bulk change panel: one change to the ticked items or to every item the list
  * matches, its preview, its progress, and its undo. The steps are `model.ts`; this file sends the
- * requests each step asks for and reads a running change again every 2 seconds.
+ * requests each step asks for and reads a running change again, soon at first and then every 2
+ * seconds.
  *
  * It is its own chunk, loaded when the person opens it, with its own message namespace.
  */
 import type { ReactElement } from 'react';
 import { Suspense, lazy, useEffect, useReducer, useRef } from 'react';
 import type { BulkQuery, BulkRefusal, BulkRun } from '../../../api/bulk';
-import { bulkApi, bulkRefusal, isLive, matchingQuery, tickedQuery } from '../../../api/bulk';
+import { bulkApi, bulkRefusal, isLive, matchingQuery, tickedQuery, waitToLook } from '../../../api/bulk';
 import type { ResourceQuery } from '../../../api/client';
 import type { ItemId } from '../../../api/types';
 import { ErrorNotice } from '../../../app/errors';
@@ -55,6 +56,8 @@ const useBulkPanel = (props: BulkPanelProps) => {
   const [panel, dispatch] = useReducer(reduce, props, firstStep);
   /** Set when this panel starts a run or an undo, so its end refreshes the list once. */
   const started = useRef(false);
+  /** How often the panel has read the run it watches, since the run or its stop began. */
+  const looks = useRef(0);
   const onChanged = useRef(props.onChanged);
   onChanged.current = props.onChanged;
 
@@ -92,10 +95,12 @@ const useBulkPanel = (props: BulkPanelProps) => {
       onChanged.current();
     }
     if (!isPolling(panel) || panel.step !== 'watch') {
+      looks.current = 0;
       return undefined;
     }
     const id = panel.run.id;
     const timer = window.setTimeout(() => {
+      looks.current += 1;
       bulkApi.get(id).then(
         (run) => {
           dispatch({ type: 'run', run });
@@ -104,7 +109,7 @@ const useBulkPanel = (props: BulkPanelProps) => {
           dispatch({ type: 'refused', refusal: bulkRefusal(toError(error)) });
         },
       );
-    }, POLL_MS);
+    }, waitToLook(looks.current, POLL_MS));
     return () => {
       window.clearTimeout(timer);
     };
@@ -132,6 +137,7 @@ const useBulkPanel = (props: BulkPanelProps) => {
       attempt({ type: 'resumeSent' }, () => startThen(id, () => bulkApi.run(id)));
     },
     stop: (id: BulkRun['id']): void => {
+      looks.current = 0;
       bulkApi.stop(id).then(
         () => bulkApi.get(id).then((run) => {
           dispatch({ type: 'run', run });

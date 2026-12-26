@@ -2,7 +2,7 @@
  * The Items list's bulk change panel, through the real typed client and parsers: a stubbed fetch
  * plays the bulk routes with the answers `crates/omeka-cli/tests/bulk_wire.rs` recorded.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brandId } from '../src/api/parse';
 import { setSession } from '../src/api/session';
@@ -32,6 +32,9 @@ const asObject = (value: unknown): Record<string, unknown> => {
 const done = asObject(loadFixture('bulk/run-done.json'));
 const running = { ...done, status: 'running', counts: { ...asObject(done['counts']), pending: 2, done: 1 } };
 
+/** A read of the run that the server does not answer. */
+const OFFLINE = 'offline';
+
 interface Sent {
   readonly method: string;
   readonly path: string;
@@ -59,13 +62,16 @@ const installServer = (reads: readonly unknown[], previewFixture = 'bulk/preview
     if (path === '/api/romeka/bulk/1/run' || path === '/api/romeka/bulk/1/undo') {
       return json({ jobId: 1 });
     }
+    if (path === '/api/romeka/bulk/1/stop') {
+      return json({});
+    }
     if (path === '/api/romeka/bulk/1/undo/preview') {
       return json(loadFixture('bulk/undo-preview.json'));
     }
     if (path === '/api/romeka/bulk/1') {
       const answer = reads[Math.min(read, reads.length - 1)];
       read += 1;
-      return json(answer);
+      return answer === OFFLINE ? json({ errors: { error: 'offline' } }, 503) : json(answer);
     }
     return json({ errors: { error: `Unexpected request to ${path}` } }, 404);
   };
@@ -260,5 +266,74 @@ describe('items bulk change', () => {
     installServer([]);
     await openList();
     expect(screen.queryByRole('button', { name: 'Change items…' })).not.toBeInTheDocument();
+  });
+});
+
+describe('watching a bulk change', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setSession(editor);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    setSession(null);
+  });
+
+  /** In steps, because `act` holds each render, and so the next wait, until its step ends. */
+  const pass = async (ms: number): Promise<void> => {
+    for (let passed = 0; passed < ms; passed += 50) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    }
+  };
+  const runReads = (sent: readonly Sent[]): number => sent.filter((entry) => entry.path === '/api/romeka/bulk/1').length;
+
+  /** Makes every item private, up to the first look at the run, which `reads` answers. */
+  const start = async (reads: readonly unknown[]): Promise<{ readonly panel: HTMLElement; readonly sent: Sent[] }> => {
+    const sent = installServer(reads);
+    await openList();
+    fireEvent.click(screen.getByRole('button', { name: 'Change items…' }));
+    const panel = await screen.findByRole('region', { name: 'Change items' });
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Visibility' }), { target: { value: 'private' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Preview' }));
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Apply' }));
+    await within(panel).findByRole('button', { name: 'Stop' });
+    return { panel, sent };
+  };
+
+  it('shows the end of a small change as soon as it is over', async () => {
+    const { panel } = await start([running, done]);
+    await pass(100);
+    expect(within(panel).getByText('2 items changed.')).toBeInTheDocument();
+  });
+
+  it('reads a long change every 2 seconds', async () => {
+    const { sent } = await start([running]);
+    await pass(10_000);
+    const before = runReads(sent);
+    expect(before).toBeLessThan(12);
+    await pass(10_000);
+    expect(runReads(sent) - before).toBe(5);
+  });
+
+  it('shows soon that a long change has stopped', async () => {
+    const reads: unknown[] = [running];
+    const { panel, sent } = await start(reads);
+    await pass(10_000);
+    const read = runReads(sent);
+    reads.push(...Array.from({ length: read - 1 }, () => running), { ...running, status: 'stopping' }, { ...done, status: 'stopped' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Stop' }));
+    expect(await within(panel).findByText('Stopping…')).toBeInTheDocument();
+    await pass(100);
+    expect(within(panel).getByRole('button', { name: 'Go on' })).toBeInTheDocument();
+  });
+
+  it('goes on reading after a read that failed', async () => {
+    const { panel } = await start([running, OFFLINE, done]);
+    await pass(400);
+    expect(within(panel).getByText('2 items changed.')).toBeInTheDocument();
   });
 });

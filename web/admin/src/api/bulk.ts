@@ -35,6 +35,12 @@ export type BulkStatus = (typeof BULK_STATUSES)[number];
 export const isLive = (status: BulkStatus): boolean =>
   status === 'running' || status === 'stopping' || status === 'undoing' || status === 'undo_stopping';
 
+/**
+ * The wait before a watched run is read again, after `looks` reads. A small run ends in tens of
+ * milliseconds, so the first reads come soon; each wait is twice the last, up to `longest`.
+ */
+export const waitToLook = (looks: number, longest: number): number => Math.min(longest, 50 * 2 ** looks);
+
 /** `BulkStatus::may_undo`. */
 export const mayUndo = (status: BulkStatus): boolean =>
   status === 'done' || status === 'stopped' || status === 'failed' || status === 'partly_undone';

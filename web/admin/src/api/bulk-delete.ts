@@ -6,7 +6,7 @@
  * panel's first chunk does not carry it.
  */
 import { api } from './client';
-import { BULK, bulkApi, isLive } from './bulk';
+import { BULK, bulkApi, isLive, waitToLook } from './bulk';
 import type { BulkId, BulkQuery, BulkRun, TrashOf } from './bulk';
 import { asCount, list, member, nullable, oneOf, strict } from './import-read';
 import { asIdNumber, asString, brandId } from './parse';
@@ -74,11 +74,7 @@ export const parseEmptied: Parser<Emptied> = (raw, path = []) => {
   };
 };
 
-/**
- * The waits before each read of a run someone waits on. A one-item run ends in tens of
- * milliseconds on a debug build, so the first reads come soon; a slow one is read each second.
- */
-const SETTLE_WAITS_MS = [50, 100, 200, 400, 800] as const;
+/** A delete that is slow to end is read each second. */
 const SETTLE_WAIT_LAST_MS = 1000;
 
 const wait = (ms: number): Promise<void> =>
@@ -90,7 +86,7 @@ export const bulkDeleteApi = {
   /** Read the run until no job works on it, and answer it. */
   async settled(id: BulkId): Promise<BulkRun> {
     for (let attempt = 0; ; attempt += 1) {
-      await wait(SETTLE_WAITS_MS[attempt] ?? SETTLE_WAIT_LAST_MS);
+      await wait(waitToLook(attempt, SETTLE_WAIT_LAST_MS));
       const run = await bulkApi.get(id);
       if (!isLive(run.status)) {
         return run;
