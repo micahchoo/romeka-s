@@ -76,6 +76,8 @@ semantic versioning.
 
 ### Fixed
 
+- An item, item set or media read from the API can be changed and sent back with `PUT` or `PATCH`. The API refused members
+  it had written itself, such as the thumbnail addresses. A misspelt term is still refused.
 - A file sent to the API with a semicolon in its name keeps the whole name: `one;two.txt` was stored as `one`.
 - `Omeka\Job\IndexFulltextSearch` dropped the site pages, the text of html media and the values of
   annotations from the search index. It now writes the rows a save writes.
