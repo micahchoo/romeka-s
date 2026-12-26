@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use bulk_site::*;
 use omeka_db::repos::FulltextRepo;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_search_query_touches_only_the_items_it_matches() {
@@ -477,6 +477,137 @@ async fn a_selection_by_a_name_the_server_does_not_know_is_refused() {
                 .keys()
                 .find(|key| *key != "search");
             assert!(refused.to_string().contains(name.unwrap()), "{refused}");
+        }
+    }
+}
+
+/// A filter that is named and gives the items list nothing to narrow by would leave every item
+/// selected. Each case is alone, or beside a filter that works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_by_a_filter_with_no_usable_value_is_refused() {
+    let site = site().await;
+    let letter = class(&site, "bibo:Letter").await;
+    item(&site, "A letter", &[]).await;
+    let row = |property: Value, kind: &str, text: Value| json!({ "property": property, "type": kind, "text": text });
+    let works = row(json!(1), "eq", json!("A letter"));
+    for (query, named) in [
+        (json!({ "resource_class_id": [] }), "resource_class_id"),
+        (json!({ "resource_class_id": null }), "resource_class_id"),
+        (json!({ "resource_class_id": "" }), "resource_class_id"),
+        (
+            json!({ "resource_class_id": "letter" }),
+            "resource_class_id",
+        ),
+        (json!({ "resource_class_id": -1 }), "resource_class_id"),
+        (
+            json!({ "resource_template_id": ["x"] }),
+            "resource_template_id[0]",
+        ),
+        // One bad value in a list: it would widen "not in", so every list refuses it.
+        (
+            json!({ "resource_class_id": [letter, "x"] }),
+            "resource_class_id[1]",
+        ),
+        (
+            json!({ "not_item_set_id": [1, null] }),
+            "not_item_set_id[1]",
+        ),
+        (json!({ "item_set_id[]": "" }), "item_set_id[]"),
+        (json!({ "owner_id": -1 }), "owner_id"),
+        (json!({ "site_id": "museum" }), "site_id"),
+        (json!({ "is_public": "maybe" }), "is_public"),
+        (json!({ "has_media": null }), "has_media"),
+        (json!({ "has_media_kind": [] }), "has_media_kind"),
+        (json!({ "search": " " }), "search"),
+        // The items list reads a lone "0" as no text, as PHP does.
+        (json!({ "search": "0" }), "search"),
+        (json!({ "fulltext_search": "" }), "fulltext_search"),
+        (json!({ "id": [1], "search": "" }), "search"),
+        (json!({ "romeka_no_item_set": 0 }), "romeka_no_item_set"),
+        (
+            json!({ "site_attachments_only": 1 }),
+            "site_attachments_only",
+        ),
+        (json!({ "property": [] }), "property"),
+        (
+            json!({ "property": [works, row(json!(1), "eq", json!(""))] }),
+            "property[1]",
+        ),
+        (
+            json!({ "property": [row(json!(1), "like", json!("a"))] }),
+            "property[0]",
+        ),
+        (
+            json!({ "property": [{ "type": "eq", "text": "a" }] }),
+            "property[0]",
+        ),
+        // No such field, so "has no value" would be true of every item.
+        (
+            json!({ "property": [row(json!("dcterms:titel"), "nex", json!(null))] }),
+            "property[0]",
+        ),
+        (
+            json!({ "property[3][property]": 1, "property[3][type]": "eq" }),
+            "property[3]",
+        ),
+    ] {
+        for change in [
+            json!({ "kind": "edit", "isPublic": false }),
+            json!({ "kind": "delete" }),
+        ] {
+            let body = json!({ "query": query, "change": change });
+            let (status, refused) = admin(&site, "POST", "/api/romeka/bulk", Some(body)).await;
+            assert_eq!(status, 422, "{query}: {refused}");
+            let names: Vec<_> = refused["errors"].as_object().unwrap().keys().collect();
+            assert_eq!(names, [named], "{query}");
+        }
+    }
+}
+
+/// What the admin sends: no filter for every item, and the filters of its items list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_selection_takes_every_filter_the_admin_sends() {
+    let site = site().await;
+    let set = item_set(&site, "Letters").await;
+    item(&site, "A letter", &[set]).await;
+    let linked = item(&site, "A book", &[]).await;
+    for (query, total) in [
+        (json!({}), 2),
+        (json!({ "sort_by": "title", "page": 3 }), 2),
+        (json!({ "id": [linked] }), 1),
+        (
+            json!({ "search": "letter", "is_public": 1, "in_sites": 0, "has_media": 0 }),
+            1,
+        ),
+        (json!({ "item_set_id": set, "owner_id": 1 }), 1),
+        (
+            json!({ "romeka_no_item_set": 1, "romeka_no_resource_template": 1 }),
+            1,
+        ),
+        (json!({ "romeka_changed_by_others_since": "2026-01-01" }), 0),
+        (json!({ "has_media_kind": ["audio", "video"] }), 0),
+        // The links of a record through any field: an empty field is a choice here.
+        (
+            json!({ "property[0][property]": "", "property[0][type]": "res", "property[0][text]": linked.to_string() }),
+            0,
+        ),
+        (
+            json!({ "property[1][property]": "1", "property[1][type]": "ex" }),
+            2,
+        ),
+        (
+            json!({ "property[1][property]": "1", "property[1][type]": "eq", "property[1][text]": "A book" }),
+            1,
+        ),
+        // A class nobody uses selects nothing, which is no danger.
+        (json!({ "resource_class_id": 999_999 }), 0),
+    ] {
+        for change in [
+            json!({ "kind": "edit", "isPublic": false }),
+            json!({ "kind": "delete" }),
+        ] {
+            let previewed = preview(&site, query.clone(), change).await;
+            assert_eq!(previewed["total"], total, "{query}: {previewed}");
         }
     }
 }

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use omeka_db::ids::{AssetId, ClassId, ItemId, ItemSetId, MediaId, ResourceId};
 use omeka_db::repos::{
     ItemFilter, ItemRepo, ItemSetRepo, MediaRepo, MediaVisibility, Paging, RelationRepo,
-    ResourceRepo,
+    ResourceRepo, ValueQuery,
 };
 use omeka_db::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ValueAnnotationRow, resource_type};
 use omeka_db::with_db;
@@ -249,6 +249,19 @@ pub(crate) async fn matching_item_ids(
     ids.sort_unstable();
     ids.dedup();
     Ok(ids)
+}
+
+/// Whether an item query reads as a filter at all: a query whose values all drop out selects what
+/// no query selects. A field nobody knows counts as dropped, because "has no value" is true of
+/// every item for it.
+pub(crate) async fn narrows_items(api: &Api<'_>, params: &Params) -> Result<bool, ApiError> {
+    let search = item_search(api, params).await?;
+    let unknown_field = |row: &ValueQuery| row.property == Some(omeka_db::ids::PropertyId(0));
+    if search.filter.value.iter().any(unknown_field) {
+        return Ok(false);
+    }
+    let nothing = Params::default();
+    Ok(search != item_search(api, &nothing).await? || item_filter(params) != item_filter(&nothing))
 }
 
 /// How many items an item query selects for this caller: the length of [`matching_item_ids`]

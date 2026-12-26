@@ -92,6 +92,30 @@ test('every item that matches goes Private, the list follows, and undo puts it b
   await expectClean(diagnostics, 'bulk undo');
 });
 
+test('a list with several filters changes its own items and no other', async ({ page, diagnostics, baseURL }) => {
+  const title = 'Bulk e2e filtered';
+  await makeItems(page, title);
+  await makeItems(page, 'Bulk e2e outside');
+  await signIn(page, baseURL);
+
+  // Each filter goes to the server as the list sends it, with the fields left alone.
+  const filters = new URLSearchParams({ q: title, field: '4:empty', visibility: 'public', set: 'none', site: 'none', media: 'none' });
+  await page.goto(`/#/items?${filters.toString()}`);
+  await expect(page.locator('.items-results tbody tr')).toHaveCount(COUNT);
+  await page.getByRole('button', { name: 'Change items…' }).click();
+  const panel = page.getByRole('region', { name: 'Change items' });
+  await panel.getByRole('combobox', { name: 'Visibility' }).selectOption('private');
+  await panel.getByRole('button', { name: 'Preview' }).click();
+  await expect(panel.getByText(`${String(COUNT)} items will change.`)).toBeVisible();
+  await panel.getByRole('button', { name: 'Apply' }).click();
+  await expect(panel.getByText(`${String(COUNT)} items changed.`)).toBeVisible({ timeout: 15_000 });
+
+  await page.goto(`/#/items?q=${encodeURIComponent('Bulk e2e outside')}`);
+  await expect(page.locator('.items-results tbody tr')).toHaveCount(COUNT);
+  await expect(privateCues(page)).toHaveCount(0);
+  await expectClean(diagnostics, 'bulk change of a filtered list');
+});
+
 test('a value added to every item that matches shows on the item, and undo takes it away', async ({ page, diagnostics, baseURL }) => {
   const title = 'Bulk e2e value';
   const subject = 'Harbour maps';
