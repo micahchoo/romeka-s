@@ -1,6 +1,7 @@
 //! The purge of the trash against a store that refuses a file, a store that does not answer, and a
-//! purge that is killed: it empties what it can, and keeps the snapshot of what it cannot. And the
-//! runs that move files to and from a bucket, whose every answer takes time.
+//! purge that is killed: it empties what it can, and keeps the snapshot of what it cannot. On a
+//! bucket, whose every answer takes time, the purge and the runs ask for some files at once, and the
+//! purge does not hold up the server or stop with its request.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bulk_site::*;
-use import_site::{PNG, site_with};
+use import_site::{PNG, site_that_answers_within, site_with};
 use made_s3::MadeS3;
 use omeka_api::bulk::{PurgeScope, Purged, purge};
 use omeka_db::DbPool;
@@ -101,18 +102,22 @@ fn broken(path: &str) -> StoreError {
     }
 }
 
-fn store(site: &Site, trouble: Trouble) -> Troubled {
-    Troubled {
+fn store(site: &Site, trouble: Trouble) -> Arc<Troubled> {
+    Arc::new(Troubled {
         inner: FileStore::new(&site.files, omeka_server::FILES_URI),
         trouble,
         asked: AtomicUsize::new(0),
-    }
+    })
 }
 
 /// `count` items in the trash, one file each: `original/scan0.png` and so on. The run's id.
 async fn trashed(site: &Site, count: usize) -> u64 {
+    trashed_scans(site, 0..count).await
+}
+
+async fn trashed_scans(site: &Site, scans: std::ops::Range<usize>) -> u64 {
     let mut items = Vec::new();
-    for n in 0..count {
+    for n in scans {
         let item = item(site, &format!("Letter {n}"), &[]).await;
         site.store
             .put(PNG, &format!("original/scan{n}.png"), None)
@@ -155,7 +160,8 @@ async fn left(site: &Site) -> (i64, usize) {
 
 async fn purge_all(site: &Site, trouble: Trouble) -> Result<Purged, omeka_api::bulk::BulkError> {
     let pool = DbPool::from(site.pool.clone());
-    purge(&pool, &store(site, trouble), PurgeScope::All).await
+    let store: Arc<dyn Store> = store(site, trouble);
+    purge(&pool, &store, PurgeScope::All).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -206,7 +212,8 @@ async fn a_store_that_does_not_answer_is_asked_about_one_record_and_loses_nothin
     trashed(&site, 3).await;
     let down = store(&site, Trouble::Down);
     let pool = DbPool::from(site.pool.clone());
-    assert!(purge(&pool, &down, PurgeScope::All).await.is_err());
+    let store: Arc<dyn Store> = down.clone();
+    assert!(purge(&pool, &store, PurgeScope::All).await.is_err());
     assert_eq!(down.asked.load(Ordering::SeqCst), 1);
     assert_eq!(left(&site).await, (3, 3));
     let purged = purge_all(&site, Trouble::Refuses("")).await.unwrap();
@@ -221,13 +228,9 @@ async fn a_purge_killed_at_any_delete_goes_on_at_the_next_one() {
     // Each record is ten deletes: its original and four access copies, in the trash and in place.
     for at in [1, 2, 9, 12] {
         let pool = DbPool::from(site.pool.clone());
-        let store = Arc::new(store(&site, Trouble::Kills(at)));
-        let killed = tokio::spawn(async move {
-            purge(&pool, store.as_ref(), PurgeScope::All)
-                .await
-                .map(drop)
-                .ok()
-        });
+        let store: Arc<dyn Store> = store(&site, Trouble::Kills(at));
+        let killed =
+            tokio::spawn(async move { purge(&pool, &store, PurgeScope::All).await.map(drop).ok() });
         assert!(killed.await.unwrap_err().is_panic());
         let (snapshots, files) = left(&site).await;
         assert!(files as i64 <= snapshots, "a file without a snapshot");
@@ -261,9 +264,8 @@ async fn a_failed_purge_leaves_trash_that_is_not_due_and_the_button_says_it_fail
     std::fs::create_dir_all(stuck.join("inside")).unwrap();
 
     let pool = DbPool::from(site.pool.clone());
-    let purged = purge(&pool, site.store.as_ref(), PurgeScope::Due)
-        .await
-        .unwrap();
+    let store: Arc<dyn Store> = site.store.clone();
+    let purged = purge(&pool, &store, PurgeScope::Due).await.unwrap();
     assert_eq!((purged.runs, purged.items, purged.failed), (1, 0, 1));
     assert_eq!(undo(&site, young, false).await["status"], "undone");
 
@@ -289,6 +291,7 @@ async fn trashed_on_a_bucket(count: usize) -> (Site, MadeS3, u64) {
     let store = bucket.store();
     let site = site_with(|_| Arc::new(store)).await;
     let run = trashed(&site, count).await;
+    bucket.taken();
     (site, bucket, run)
 }
 
@@ -353,4 +356,242 @@ async fn an_undo_whose_work_was_closed_puts_no_more_records_back() {
         bucket.keys(),
         [0, 1, 2, 3].map(|n| format!("original/scan{n}.png"))
     );
+}
+
+const PURGE: &str = "/api/romeka/bulk/trash/purge";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_is_asked_for_some_files_at_once_and_only_to_delete_what_is_there() {
+    let (site, bucket, _) = trashed_on_a_bucket(3).await;
+    bucket.wait(Duration::from_millis(20));
+    let (status, purged) = admin(&site, "POST", PURGE, None).await;
+    assert_eq!((status, &purged["items"]), (200, &json!(3)), "{purged}");
+    assert_eq!(left(&site).await, (0, 0));
+    assert_eq!(bucket.keys(), [""; 0]);
+    let (asked, most) = bucket.taken();
+    assert!((2..=8).contains(&most), "{most} requests at once");
+    // A delete of a key that is not there writes a marker in a bucket with versions.
+    let mut deleted: Vec<_> = asked
+        .into_iter()
+        .filter_map(|(what, key)| (what == "Delete").then_some(key))
+        .collect();
+    deleted.sort();
+    assert_eq!(
+        deleted,
+        [0, 1, 2].map(|n| format!("trash/original/scan{n}.png"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_a_bucket_refuses_to_delete_holds_back_its_own_record_only() {
+    let (site, bucket, _) = trashed_on_a_bucket(3).await;
+    let stuck = "trash/original/scan1.png";
+    bucket.refuse(Some(("Delete", stuck)));
+    let (status, refused) = admin(&site, "POST", PURGE, None).await;
+    assert_eq!(status, 500);
+    assert!(refused.to_string().contains("SlowDown"), "{refused}");
+    assert_eq!(left(&site).await, (1, 1));
+    assert_eq!(bucket.keys(), [stuck]);
+
+    bucket.refuse(None);
+    let (status, purged) = admin(&site, "POST", PURGE, None).await;
+    assert_eq!((status, &purged["items"]), (200, &json!(1)), "{purged}");
+    assert_eq!(left(&site).await, (0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_purge_goes_on_when_its_request_has_ended() {
+    let (site, bucket, _) = trashed_on_a_bucket(5).await;
+    bucket.wait(Duration::from_millis(20));
+    let gone = tokio::time::timeout(
+        Duration::from_millis(100),
+        admin(&site, "POST", PURGE, None),
+    );
+    assert!(gone.await.is_err(), "the request ended before the purge");
+    assert!(left(&site).await.0 > 0);
+    let began = Instant::now();
+    while left(&site).await != (0, 0) {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "{:?} left",
+            left(&site).await
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// One thread serves everything here, as on a small server.
+#[tokio::test]
+async fn a_purge_that_waits_for_a_bucket_does_not_hold_the_server() {
+    let (site, bucket, _) = trashed_on_a_bucket(1).await;
+    bucket.wait(Duration::from_millis(100));
+    let turns = async {
+        let mut turns = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            turns += 1;
+            if turns == 20 {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        // The purge waits 100 ms for each of several rounds.
+        (status, purged) = admin(&site, "POST", PURGE, None) => {
+            panic!("the purge held the thread to its end: {status} {purged}");
+        }
+        () = turns => {}
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_moves_the_files_of_a_record_side_by_side_and_brings_them_back() {
+    let bucket = MadeS3::start();
+    let store = bucket.store();
+    let site = site_with(|_| Arc::new(store)).await;
+    bucket.wait(Duration::from_millis(20));
+    let id = trashed(&site, 2).await;
+    let (asked, most) = bucket.taken();
+    assert!(asked.iter().any(|(what, _)| *what == "Copy"));
+    assert!((2..=8).contains(&most), "{most} requests at once");
+    assert_eq!(
+        bucket.keys(),
+        [0, 1].map(|n| format!("trash/original/scan{n}.png"))
+    );
+
+    let stuck = "original/scan1.png";
+    bucket.refuse(Some(("Copy", stuck)));
+    assert_eq!(undo(&site, id, false).await["status"], "partly_undone");
+    assert_eq!(
+        bucket.keys(),
+        ["original/scan0.png", "trash/original/scan1.png"],
+        "a file that cannot move stays where it is"
+    );
+    bucket.refuse(None);
+    assert_eq!(undo(&site, id, false).await["status"], "undone");
+    assert_eq!(site.store.read(stuck).unwrap(), PNG);
+    assert_eq!(left(&site).await, (0, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_purge_that_takes_long_says_that_it_goes_on_and_works_alone() {
+    let bucket = MadeS3::start();
+    let store = bucket.store();
+    let site = site_that_answers_within(Duration::from_secs(1), |_| Arc::new(store)).await;
+    let run = trashed(&site, 5).await;
+    bucket.taken();
+    bucket.wait(Duration::from_millis(100));
+    let (status, answer) = admin(&site, "POST", PURGE, None).await;
+    assert_eq!((status, answer), (202, json!({ "stillEmptying": true })));
+    assert!(left(&site).await.0 > 0);
+
+    // The list shows the run as emptied, so the admin offers neither its undo nor another purge.
+    let (_, runs) = admin(&site, "GET", "/api/romeka/bulk", None).await;
+    assert_eq!(runs[0]["id"], run);
+    assert!(runs[0]["purged"].is_string(), "{runs}");
+    let began = Instant::now();
+    while left(&site).await != (0, 0) {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let file = ("Delete", "trash/original/scan4.png".to_string());
+    let asked = bucket.taken().0;
+    assert_eq!(asked.iter().filter(|asked| **asked == file).count(), 1);
+    let looked = ("Head", file.1);
+    assert_eq!(asked.iter().filter(|asked| **asked == looked).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_purge_that_waits_for_its_turn_leaves_what_was_deleted_after_it_was_asked_for() {
+    let bucket = MadeS3::start();
+    let store = bucket.store();
+    let site = site_that_answers_within(Duration::from_secs(1), |_| Arc::new(store)).await;
+    trashed(&site, 1).await;
+    let going = (202, json!({ "stillEmptying": true }));
+    bucket.hold(Some(("Delete", "trash/original/scan0.png")));
+    assert_eq!(admin(&site, "POST", PURGE, None).await, going);
+
+    trashed_scans(&site, 1..2).await;
+    assert_eq!(admin(&site, "POST", PURGE, None).await, going);
+    let late = trashed_scans(&site, 2..3).await;
+    bucket.hold(None);
+    let began = Instant::now();
+    while left(&site).await.0 > 1 {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The second purge has its turn now, and nothing of its own is left.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(bucket.keys(), ["trash/original/scan2.png"]);
+    assert_eq!(undo(&site, late, false).await["status"], "undone");
+    assert_eq!(bucket.keys(), ["original/scan2.png"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_whose_run_was_closed_leaves_the_files_where_the_undo_wants_them() {
+    // Before the copy to the trash, and between the copy and the delete.
+    a_delete_closed_at("Copy", "trash/original/scan0.png").await;
+    a_delete_closed_at("Delete", "original/scan0.png").await;
+}
+
+async fn a_delete_closed_at(what: &'static str, key: &str) {
+    let bucket = MadeS3::start();
+    let store = bucket.store();
+    let site = site_with(|_| Arc::new(store)).await;
+    let first = trashed(&site, 1).await;
+    assert_eq!(undo(&site, first, false).await["status"], "undone");
+    let item: i64 = sqlx::query_scalar("SELECT id FROM item")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap();
+
+    bucket.taken();
+    bucket.hold(Some((what, key)));
+    let previewed = preview(&site, json!({ "id": [item] }), json!({ "kind": "delete" })).await;
+    let run = previewed["id"].as_u64().unwrap();
+    start(&site, run).await;
+    let began = Instant::now();
+    let held = |asked: &made_s3::Asked| asked.0 == what && asked.1 == key;
+    while !bucket.taken().0.iter().any(held) {
+        assert!(began.elapsed() < Duration::from_secs(30));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00' WHERE id = ?")
+        .bind(run as i64)
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    assert_eq!(settled(&site, run).await["status"], "stopped");
+    assert_eq!(undo(&site, run, false).await["status"], "undone");
+
+    bucket.hold(None);
+    let workers = std::mem::take(&mut *site.jobs.tasks.lock().unwrap());
+    for worker in workers {
+        worker.await.unwrap();
+    }
+    assert_eq!(site.store.read("original/scan0.png").unwrap(), PNG);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_that_cannot_come_back_leaves_the_file_of_another_media() {
+    let site = site().await;
+    let run = trashed(&site, 1).await;
+    // Another media holds the storage id now, so the record stays in the trash.
+    let other = item(&site, "Another letter", &[]).await;
+    site.store.put(PNG, "original/scan0.png", None).unwrap();
+    MediaRepo::new(&site.pool)
+        .create(&NewMedia {
+            resource: NewResource::default(),
+            item_id: ItemId(other),
+            ingester: "upload".to_string(),
+            renderer: "file".to_string(),
+            storage_id: Some("scan0".to_string()),
+            extension: Some("png".to_string()),
+            has_original: true,
+            ..NewMedia::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(undo(&site, run, false).await["status"], "partly_undone");
+    assert_eq!(site.store.read("original/scan0.png").unwrap(), PNG);
 }

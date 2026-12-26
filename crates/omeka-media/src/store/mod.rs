@@ -118,6 +118,49 @@ pub trait Store: Send + Sync + std::fmt::Debug {
     /// [`StoreError`] when the path is illegal or the delete fails.
     fn delete(&self, storage_path: &str) -> Result<bool, StoreError>;
 
+    /// [`Store::delete`] each of `paths`; one that is gone already is no error.
+    /// The default goes in order and ends at the first refusal. A store that
+    /// waits for a network works on some at once, so it can have deleted later
+    /// paths by the time it answers a refusal.
+    ///
+    /// # Errors
+    /// The first refusal in the order of `paths`.
+    fn delete_all(&self, paths: &[String]) -> Result<(), StoreError> {
+        paths
+            .iter()
+            .try_for_each(|path| self.delete(path).map(drop))
+    }
+
+    /// Move each `from` to its `to`, unless `to` already holds the file. Storage
+    /// ids are unique, so a file at `to` is this one, left by a move cut short
+    /// between its copy and its delete, and `spare` says what becomes of `from`.
+    /// In order or some at once, as [`Store::delete_all`].
+    ///
+    /// # Errors
+    /// The first refusal in the order of `moves`. Each file is then where a
+    /// failed [`Store::rename`] leaves it, so a caller converges by retrying.
+    fn move_all(&self, moves: &[(String, String)], spare: Spare) -> Result<(), StoreError> {
+        moves
+            .iter()
+            .try_for_each(|(from, to)| settle_move(self, from, to, spare))
+    }
+
+    /// Copy the file at `from` to `to`, replacing any file there, with its
+    /// type. `from` stays. Answers `false` when nothing is at `from`.
+    ///
+    /// The default reads the whole file and writes it without a type, which
+    /// suits a test double.
+    ///
+    /// # Errors
+    /// [`StoreError`] when either path is illegal or a step fails.
+    fn copy(&self, from: &str, to: &str) -> Result<bool, StoreError> {
+        if !self.exists(from)? {
+            return Ok(false);
+        }
+        self.put(&self.read(from)?, to, None)?;
+        Ok(true)
+    }
+
     /// Move the file at `from` to `to`, replacing any file there, with its
     /// type. Answers `false` when nothing is at `from`, which a retried move
     /// meets once the first one landed, so a caller converges by retrying.
@@ -131,11 +174,9 @@ pub trait Store: Send + Sync + std::fmt::Debug {
     /// [`StoreError`] when either path is illegal or a step fails. The file is
     /// then at `from`, or at both paths, never at neither.
     fn rename(&self, from: &str, to: &str) -> Result<bool, StoreError> {
-        if !self.exists(from)? {
+        if !self.copy(from, to)? {
             return Ok(false);
         }
-        let bytes = self.read(from)?;
-        self.put(&bytes, to, None)?;
         self.delete(from)?;
         Ok(true)
     }
@@ -196,6 +237,30 @@ pub trait Store: Send + Sync + std::fmt::Debug {
     fn url_ttl(&self) -> Duration {
         DEFAULT_URL_TTL
     }
+}
+
+/// What [`Store::move_all`] does with a `from` whose file is already at `to`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spare {
+    Drop,
+    /// Leave it: another worker can still be between the copy and the delete of
+    /// the opposite move, and then this is the file that remains.
+    Keep,
+}
+
+/// One move of [`Store::move_all`].
+fn settle_move<S: Store + ?Sized>(
+    store: &S,
+    from: &str,
+    to: &str,
+    spare: Spare,
+) -> Result<(), StoreError> {
+    if !store.exists(to)? {
+        store.rename(from, to)?;
+    } else if spare == Spare::Drop {
+        store.delete(from)?;
+    }
+    Ok(())
 }
 
 /// Who may fetch a URL from [`Store::url`].

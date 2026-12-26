@@ -39,6 +39,8 @@ export const kn: BulkDeleteMessages = {
   'bulkDelete.empty.setsOne': '1 ಐಟಂ ಸೆಟ್ ಅನ್ನು ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಲಾಗಿದೆ.',
   'bulkDelete.empty.setsMany': '{count} ಐಟಂ ಸೆಟ್‌ಗಳನ್ನು ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಲಾಗಿದೆ.',
   'bulkDelete.empty.nothing': 'ಕಸದ ಬುಟ್ಟಿ ಈಗಾಗಲೇ ಖಾಲಿ ಇದೆ.',
+  'bulkDelete.empty.going':
+    'ಕಸದ ಬುಟ್ಟಿಯನ್ನು ಇನ್ನೂ ಖಾಲಿ ಮಾಡಲಾಗುತ್ತಿದೆ. ಇದು ತಾನಾಗಿಯೇ ಮುಂದುವರಿಯುತ್ತದೆ, ಆದ್ದರಿಂದ ನೀವು ಈ ಪುಟವನ್ನು ಬಿಡಬಹುದು.',
   'bulkDelete.item.checking': 'ಈ ಅಂಶದೊಂದಿಗೆ ಏನು ಹೋಗುತ್ತದೆ ಎಂದು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…',
   'bulkDelete.item.cannotCheck':
     'ಈ ಅಂಶದೊಂದಿಗೆ ಏನು ಹೋಗುತ್ತದೆ ಎಂದು ಪರಿಶೀಲಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ, ಆದ್ದರಿಂದ ಇದನ್ನು ಈಗ ಕಸದ ಬುಟ್ಟಿಗೆ ಸರಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.',

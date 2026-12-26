@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::{Access, Store, StoreError};
+use super::{Access, Spare, Store, StoreError};
 
 /// Run every check except [`check_put_stream_memory`].
 pub fn check_store(store: &dyn Store) {
@@ -21,6 +21,8 @@ pub fn check_store(store: &dyn Store) {
     typed_put_keeps_the_bytes(store);
     exists_and_delete_report_presence(store);
     rename_moves_the_file_once(store);
+    copy_leaves_its_source(store);
+    some_files_move_and_go_together(store);
     read_range_clips_to_the_file(store);
     list_names_the_files_directly_in_a_folder(store);
     a_folder_goes_with_all_it_holds(store);
@@ -91,6 +93,46 @@ pub fn rename_moves_the_file_once(store: &dyn Store) {
     assert_eq!(ok(store.read(to), "read after the second rename"), b"photo");
     assert!(store.rename("../a.jpg", to).is_err(), "an illegal source");
     assert!(store.rename(to, "../a.jpg").is_err(), "an illegal target");
+}
+
+/// `copy` puts the bytes in another folder and leaves its source.
+pub fn copy_leaves_its_source(store: &dyn Store) {
+    let (from, to) = ("conformance-copy/a.jpg", "conformance-copy/b/a.jpg");
+    ok(store.put(b"photo", from, Some("image/jpeg")), "put");
+    assert!(ok(store.copy(from, to), "copy"));
+    assert_eq!(ok(store.read(from), "read the source"), b"photo");
+    assert_eq!(ok(store.read(to), "read the copy"), b"photo");
+    assert!(!ok(
+        store.copy("conformance-copy/none", to),
+        "copy of nothing"
+    ));
+    assert_eq!(ok(store.read(to), "read after a copy of nothing"), b"photo");
+}
+
+/// `move_all` moves what is there, leaves a file already at its target, and
+/// does with the spare one as told; `delete_all` takes paths with no file too.
+pub fn some_files_move_and_go_together(store: &dyn Store) {
+    let at = |folder: &str, n: usize| format!("conformance-many/{folder}/{n}");
+    let moves: Vec<_> = (0..12).map(|n| (at("from", n), at("to", n))).collect();
+    for n in 0..11 {
+        ok(store.put(b"photo", &at("from", n), None), "put");
+    }
+    ok(store.put(b"there", &at("to", 0), None), "put at a target");
+    ok(store.move_all(&moves, Spare::Keep), "move");
+    assert_eq!(ok(store.read(&at("to", 0)), "read"), b"there");
+    assert_eq!(ok(store.read(&at("to", 10)), "read"), b"photo");
+    assert!(!ok(store.exists(&at("from", 10)), "exists"));
+    assert!(ok(store.exists(&at("from", 0)), "the spare one"));
+    ok(store.move_all(&moves, Spare::Drop), "move again");
+    assert!(!ok(store.exists(&at("from", 0)), "the spare one"));
+    assert_eq!(ok(store.read(&at("to", 0)), "read"), b"there");
+
+    let paths: Vec<_> = moves.into_iter().map(|(_, to)| to).collect();
+    ok(store.delete_all(&paths), "delete");
+    ok(store.delete_all(&paths), "delete again");
+    for path in &paths {
+        assert!(!ok(store.exists(path), "exists after the delete"));
+    }
 }
 
 /// `read_range` answers the bytes in the range, clipped at the end of the

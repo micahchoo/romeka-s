@@ -45,6 +45,7 @@ mod media_derivatives;
 mod media_extents;
 mod media_item;
 mod modules;
+mod own_notes;
 mod page_versions;
 mod passwords;
 mod publications;

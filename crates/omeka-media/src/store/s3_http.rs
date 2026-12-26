@@ -46,6 +46,8 @@ impl Http {
             // The endpoint is configured; a proxy from the environment is not.
             .proxy(None)
             .user_agent(USER_AGENT)
+            // As many as `Store::delete_all` opens; ureq keeps 3 of them.
+            .max_idle_connections_per_host(8)
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(RESPONSE_TIMEOUT))
             .timeout_recv_body(Some(BODY_TIMEOUT))

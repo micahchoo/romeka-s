@@ -60,6 +60,10 @@ export const parseDeletePreview: Parser<BulkDeletePreview> = (raw, path = []) =>
   };
 };
 
+/** The answer of an emptying that takes long: the server goes on with it by itself. */
+const isStillEmptying = (raw: unknown): boolean =>
+  typeof raw === 'object' && raw !== null && 'stillEmptying' in raw && raw.stillEmptying === true;
+
 export const parseEmptied: Parser<Emptied> = (raw, path = []) => {
   const object = strict(raw, path, ['runs', 'items', 'media', 'itemSets']);
   return {
@@ -98,7 +102,9 @@ export const bulkDeleteApi = {
     const change = of === 'items' ? { kind: 'delete' } : { kind: 'delete', of };
     return parseDeletePreview(await api.writeJson('POST', BULK, { query, change }));
   },
-  async emptyTrash(): Promise<Emptied> {
-    return parseEmptied(await api.writeJson('POST', `${BULK}/trash/purge`, {}));
+  /** Empty the trash; `null` when the server is still at it. */
+  async emptyTrash(): Promise<Emptied | null> {
+    const raw = await api.writeJson('POST', `${BULK}/trash/purge`, {});
+    return isStillEmptying(raw) ? null : parseEmptied(raw);
   },
 };

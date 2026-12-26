@@ -22,6 +22,9 @@ semantic versioning.
 
 ### Changed
 
+- With files in an S3 store, emptying the trash works on 8 files at once, no longer holds up other pages, and goes on when
+  the request ends. After 10 seconds `POST /api/romeka/bulk/trash/purge` answers 202 with `{"stillEmptying": true}`, and
+  the admin says that it goes on by itself. A bulk delete and its undo move the files of a record at the same time.
 - A search takes at most 40 property conditions. A request with more answers 400 with a message that says so: `/api/items`,
   `/api/item_sets`, `/api/media`, the items CSV, and a site's browse pages. Rows with no type or no text do not count.
   A query stored in a page block or an item pool runs whatever its length.
@@ -116,6 +119,8 @@ semantic versioning.
   several people save the same record. The last save still wins for what its author sent.
 - On MySQL and MariaDB, a bulk change, a bulk delete, an import and their undos no longer stop, or
   leave a record out, when somebody saves one of the same records at that moment.
+- A save, an import, a bulk change, a delete and an undo remove a note only when the stored row is a note, and only of the
+  record they change. Marking the thumbnails of a media changes only that mark.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
   set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
   A pool applied before may have put other items on its site: apply it again with "Replace with these".

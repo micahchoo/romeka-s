@@ -179,9 +179,10 @@ async fn mark_has_thumbnails(pool: &DbPool, row: &MediaRow) -> Result<(), CliErr
     if row.has_thumbnails {
         return Ok(());
     }
-    let mut updated = row.clone();
-    updated.has_thumbnails = true;
-    if with_db!(pool, |db| MediaRepo::new(db).update(&updated).await)? {
+    if with_db!(pool, |db| MediaRepo::new(db)
+        .mark_thumbnails(row.id())
+        .await)?
+    {
         Ok(())
     } else {
         Err(CliError::message(

@@ -427,8 +427,8 @@ async fn save_as_read(app: &Router, uri: &str, methods: [&str; 2]) -> Vec<String
     refused
 }
 
-#[tokio::test]
-async fn an_odd_record_is_saved_as_often_as_it_is_sent() {
+/// A seeded installation whose schema lets two values name one note.
+async fn damaged_site() -> (DbPool, common::Seed, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let pool: DbPool = if engine::is_mysql() {
         engine::pool().await
@@ -440,14 +440,24 @@ async fn an_odd_record_is_saved_as_often_as_it_is_sent() {
         pool.into()
     };
     let seed = common::seed(&pool).await;
-    let author = common::author(&pool).await;
     drop_the_unique_key(&pool).await;
+    (pool, seed, dir)
+}
+
+fn admin() -> String {
+    let (identity, credential) = (common::KEY_IDENTITY, common::KEY_CREDENTIAL);
+    format!("key_identity={identity}&key_credential={credential}")
+}
+
+#[tokio::test]
+async fn an_odd_record_is_saved_as_often_as_it_is_sent() {
+    let (pool, seed, _dir) = damaged_site().await;
+    let author = common::author(&pool).await;
     let closed = 900_000;
     let private = format!("UPDATE resource SET is_public = 0 WHERE id = {closed}");
     let item = format!("INSERT INTO item (id) VALUES ({closed})");
     plant(&pool, &[resource(closed, "Item"), item, private]).await;
-    let (identity, credential) = (common::KEY_IDENTITY, common::KEY_CREDENTIAL);
-    let admin = format!("key_identity={identity}&key_credential={credential}");
+    let admin = admin();
     let app = router(pool.clone());
     let known = get(&format!("/api/items/{}?{admin}", seed.item.0), false);
     let known = send(app.clone(), known).await.json();
@@ -481,4 +491,45 @@ async fn an_odd_record_is_saved_as_often_as_it_is_sent() {
         }
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// A record whose values name, as their notes, a record of its kind and the note of another record.
+/// Whatever is done with it, both stay whole.
+#[tokio::test]
+async fn a_damaged_note_takes_no_other_record_with_it() {
+    let (pool, seed, _dir) = damaged_site().await;
+    let app = router(pool.clone());
+    let author = common::author(&pool).await;
+    let known = get(&format!("/api/items/{}?{}", seed.item.0, admin()), false);
+    let known = send(app.clone(), known).await.json();
+    let property = known["dcterms:title"][0]["property_id"].as_i64().unwrap();
+    let mut next = 1_000_000;
+    for kind in ["items", "item_sets", "media"] {
+        for method in ["PATCH", "PUT", "DELETE"] {
+            let ids = |record| Ids {
+                record,
+                property,
+                closed: 0,
+                note: record + 1,
+            };
+            let (whole, broken) = (ids(next), ids(next + 100));
+            next += 1000;
+            let mut rows = record(kind, &whole, author.0, seed.item.0);
+            rows.extend(whole.note(whole.note));
+            rows.push(whole.noted(whole.record, whole.note));
+            rows.extend(record(kind, &broken, author.0, seed.item.0));
+            rows.push(broken.noted(broken.record, whole.record));
+            rows.push(broken.noted(broken.record, whole.note));
+            plant(&pool, &rows).await;
+            let uri = |ids: &Ids| format!("/api/{kind}/{}?{}", ids.record, admin());
+            let before = send(app.clone(), get(&uri(&whole), false)).await;
+            assert_eq!(before.status, 200, "{}", before.body);
+            let title = json!([{ "type": "literal", "property_id": "auto", "@value": "new" }]);
+            let body = json!({ "dcterms:title": title }).to_string();
+            let done = send(app.clone(), json_request(method, &uri(&broken), &body)).await;
+            assert_eq!(done.status, 200, "{method} {kind}: {}", done.body);
+            let after = send(app.clone(), get(&uri(&whole), false)).await;
+            assert_eq!(after.body, before.body, "{method} {kind}");
+        }
+    }
 }

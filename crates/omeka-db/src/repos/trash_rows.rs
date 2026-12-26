@@ -8,15 +8,17 @@
 //! `item_set` row, its items' memberships and the sites' rows that show it. The pointers others
 //! hold (`rows::trash::POINTERS`) empty.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::NaiveDateTime;
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
+use super::own_notes::own_notes;
 use super::{Statement, bind_id};
 use crate::DbError;
 use crate::backend::Backend;
+use crate::ids::ResourceId;
 use crate::rows::trash::{
     Cell, ITEM_ITEM_SET, ITEM_SITE, MEDIA, POINTERS, RESOURCE, SITE_ITEM_SET, TABLES, Table, VALUE,
     VALUE_ANNOTATION, int,
@@ -68,10 +70,13 @@ where
             }
         };
         let mut values = self.select(&VALUE, "resource_id", &owners).await?;
-        let annotations: Vec<u64> = values
+        let named: Vec<ResourceId> = values
             .iter()
-            .filter_map(|row| int(row, "value_annotation_id"))
+            .filter_map(|row| int(row, "value_annotation_id").map(ResourceId))
             .collect();
+        let by: HashSet<ResourceId> = owners.iter().copied().map(ResourceId).collect();
+        let annotations = own_notes::<DB>(self.conn, &by, &named).await?;
+        let annotations: Vec<u64> = annotations.into_iter().map(|id| id.0).collect();
         values.extend(self.select(&VALUE, "resource_id", &annotations).await?);
         let linkable = owners.clone();
         owners.extend(&annotations);

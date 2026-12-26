@@ -39,6 +39,8 @@ export const hi: BulkDeleteMessages = {
   'bulkDelete.empty.setsOne': '1 आइटम सेट को हमेशा के लिए हटा दिया गया।',
   'bulkDelete.empty.setsMany': '{count} आइटम सेट को हमेशा के लिए हटा दिया गया।',
   'bulkDelete.empty.nothing': 'ट्रैश पहले से ही खाली है।',
+  'bulkDelete.empty.going':
+    'ट्रैश अभी खाली किया जा रहा है। यह अपने आप चलता रहेगा, इसलिए आप यह पेज छोड़ सकते हैं।',
   'bulkDelete.item.checking': 'इस आइटम के साथ क्या जाता है इसकी जाँच की जा रही है…',
   'bulkDelete.item.cannotCheck':
     'इस आइटम के साथ क्या जाता है, इसकी जाँच नहीं की जा सकती, इसलिए इसे अभी ट्रैश में नहीं ले जाया जा सकता।',

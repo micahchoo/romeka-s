@@ -934,20 +934,8 @@ pub async fn drain(pool: &DbPool, store: &Arc<dyn Store>) -> Result<DrainStats, 
 
 /// Set `media.has_thumbnails` once the files are in the store.
 async fn mark_thumbnails(pool: &DbPool, media: omeka_db::ids::MediaId) -> Result<(), ApiError> {
-    let Some(row) = with_db!(pool, |db| omeka_db::repos::MediaRepo::new(db)
-        .get(media)
-        .await)
-    .map_err(db_error)?
-    else {
-        return Ok(());
-    };
-    if row.has_thumbnails {
-        return Ok(());
-    }
-    let mut updated = row;
-    updated.has_thumbnails = true;
     with_db!(pool, |db| omeka_db::repos::MediaRepo::new(db)
-        .update(&updated)
+        .mark_thumbnails(media)
         .await)
     .map_err(db_error)?;
     Ok(())

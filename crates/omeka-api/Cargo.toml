@@ -36,10 +36,10 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 thiserror = { workspace = true }
 # `write::media::prepare` runs the media ingester, which does blocking network
 # and file I/O, on `spawn_blocking`, so a fetch never holds an async worker. The
-# `rt` feature is the minimum the blocking pool needs, and `time` lets a file check
-# write its log while it waits for a slow file; every other tokio feature this
-# crate tests with is a dev-dependency.
-tokio = { version = "1", features = ["rt", "time"] }
+# `rt` feature is the minimum the blocking pool needs, `time` lets a file check
+# write its log while it waits for a slow file, and `sync` keeps two purges of the
+# trash apart; every other tokio feature this crate tests with is a dev-dependency.
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 # Import v2 stores paths and row keys NFC (`import/plan/path.rs`), so a name
 # typed on macOS and one read from Linux are one entry. Already in the lock.
 unicode-normalization = "0.1"

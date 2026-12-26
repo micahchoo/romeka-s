@@ -38,6 +38,7 @@ export const en = {
   'bulkDelete.empty.setsOne': '1 item set was deleted for good.',
   'bulkDelete.empty.setsMany': '{count} item sets were deleted for good.',
   'bulkDelete.empty.nothing': 'The trash was already empty.',
+  'bulkDelete.empty.going': 'The trash is still being emptied. This goes on by itself, so you can leave this page.',
   'bulkDelete.item.checking': 'Checking what goes with this item…',
   'bulkDelete.item.cannotCheck': 'Cannot check what goes with this item, so it cannot move to the trash now.',
   'bulkDelete.item.checkAgain': 'Check again',
