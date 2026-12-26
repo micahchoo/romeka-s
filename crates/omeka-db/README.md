@@ -219,9 +219,9 @@ export CARGO_TARGET_DIR=/mnt/Ghar/2TA/DevStuff/notebook/omeka-research/cargo-s2/
 cargo test -p omeka-db
 ```
 
-The MySQL suite is gated on the `mysql` feature and on a reachable server. It reads
-`ROMEKA_MYSQL_URL`, which names a server and not a database. Each test creates its own database and
-drops it again, so tests never share state.
+The MySQL suite is gated on the `mysql` feature and on `ROMEKA_MYSQL_URL`, which names a server and
+not a database. CI runs it on MySQL 8.0 and on MariaDB 11.8 for every pull request. Each test
+creates its own database and drops it again, so tests never share state.
 
 ```sh
 docker run -d --name omeka-mysqlbackend-mysql \
@@ -249,8 +249,8 @@ A container that already exists starts again with
 `docker start omeka-mysqlbackend-mysql`, and is removed with
 `docker rm -f omeka-mysqlbackend-mysql`.
 
-With no variable set, or a server that does not answer, each test prints `SKIP` with the reason and
-returns. The suite skips loudly rather than failing.
+With no variable set, each test prints `SKIP` and returns. A named server that does not answer fails
+the suite.
 
 ## Known differences
 
