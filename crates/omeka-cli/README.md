@@ -432,6 +432,10 @@ beside the store, re-computes the database and every store checksum against the
 manifest, and only then writes the target. The database lands through a temporary
 sibling renamed over the target. Stale `<db>-wal` and `<db>-shm` files are
 removed, because SQLite would replay a stale log over the restored database.
+The store files are moved into place, and copied where the store is on another
+file system than its parent folder. A moved file belongs to the user who ran the
+restore and keeps the group and the access list it got beside the store: it does
+not take those of a store folder with a setgid bit or a default access list.
 `--force` also mirrors the store, removing a file the archive does not hold.
 After writing, restore opens the restored database, warns about each file a media
 row names and the store does not hold, and counts the rows, so the summary line
