@@ -4,6 +4,7 @@ import type { DataType, Item, ResourceTemplate } from '../../api/types';
 import { ValuesList } from '../../app/values';
 import { useTranslator } from '../../i18n';
 import { ItemEditForm } from './form';
+import type { ItemOptionsState } from './form';
 import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
 
@@ -13,6 +14,8 @@ interface ItemValuesProps {
   readonly dataTypes: readonly DataType[];
   /** The form shows in place of the read list. */
   readonly editing: boolean;
+  /** The form's lists, asked for while `editing`. */
+  readonly options: ItemOptionsState;
   /** The last edit saved, so the read list says so until the next edit. */
   readonly justSaved: boolean;
   /** The page was opened to edit (`?edit=1`), so the form scrolls into view on arrival. */
@@ -31,6 +34,7 @@ export const ItemValues = ({
   template,
   dataTypes,
   editing,
+  options,
   justSaved,
   openedToEdit,
   onSaved,
@@ -48,7 +52,7 @@ export const ItemValues = ({
     <section className="item-values" ref={section}>
       <h2>{t('items.valuesHeading')}</h2>
       {editing ? (
-        <ItemEditForm item={item} onSaved={onSaved} onCancel={onCancel} saveNext={saveNext} />
+        <ItemEditForm item={item} options={options} onSaved={onSaved} onCancel={onCancel} saveNext={saveNext} />
       ) : (
         <>
           {justSaved ? <p role="status">{t('field.saved')}</p> : null}
