@@ -218,7 +218,7 @@ async fn save_own_account_during(
             .await
             .unwrap();
         let mut writer = db.begin().await.unwrap();
-        sqlx::query(other)
+        sqlx::query(sqlx::AssertSqlSafe(other))
             .bind(value)
             .execute(&mut *writer)
             .await

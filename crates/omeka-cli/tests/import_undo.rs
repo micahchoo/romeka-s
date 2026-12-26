@@ -218,7 +218,7 @@ async fn an_undo_puts_back_the_note_of_a_value_the_import_replaced() {
     let first = site.draft(bhc_plan).await;
     assert_eq!(site.run(first).await.status, ImportStatus::Done);
     let run = async |sql: &str| {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(&site.pool)
             .await
             .unwrap()

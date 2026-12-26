@@ -33,7 +33,7 @@ fn keyed(uri: &str) -> String {
 }
 
 async fn count(pool: &SqlitePool, sql: &str, id: u64) -> i64 {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(id as i64)
         .fetch_one(pool)
         .await
@@ -41,7 +41,7 @@ async fn count(pool: &SqlitePool, sql: &str, id: u64) -> i64 {
 }
 
 async fn count_all(pool: &SqlitePool, sql: &str) -> i64 {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_one(pool)
         .await
         .expect("count query")

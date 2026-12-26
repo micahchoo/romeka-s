@@ -262,15 +262,16 @@ async fn a_date_order_breaks_its_ties_by_the_id_in_the_same_direction() {
         .await
         .unwrap();
     for column in ["created", "modified"] {
-        let mut expected: Vec<(Option<String>, u64)> = sqlx::query_as::<_, (Option<String>, i64)>(
-            &format!("SELECT {column}, id FROM resource WHERE id IN (SELECT id FROM item)"),
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|(at, id)| (at, u64::try_from(id).unwrap()))
-        .collect();
+        let mut expected: Vec<(Option<String>, u64)> =
+            sqlx::query_as::<_, (Option<String>, i64)>(sqlx::AssertSqlSafe(format!(
+                "SELECT {column}, id FROM resource WHERE id IN (SELECT id FROM item)"
+            )))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(at, id)| (at, u64::try_from(id).unwrap()))
+            .collect();
         expected.sort();
         let mut expected: Vec<u64> = expected.into_iter().map(|(_, id)| id).collect();
         for order in ["asc", "desc"] {

@@ -16,7 +16,7 @@ pub struct DatabaseRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> DatabaseRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
@@ -37,7 +37,7 @@ where
     /// from a request, and the backend quotes it (MariaDB reserves `value`).
     pub async fn count_rows(&self, table: &'static str) -> Result<i64, DbError> {
         let sql = format!("SELECT COUNT(*) FROM {}", DB::quote_identifier(table));
-        let count = sqlx::query_scalar::<DB, i64>(&sql)
+        let count = sqlx::query_scalar::<DB, i64>(sqlx::AssertSqlSafe(sql))
             .fetch_one(self.pool)
             .await?;
         Ok(count)

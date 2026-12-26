@@ -130,7 +130,9 @@ pub use work_filters::{OthersChanges, WorkFilters};
 
 use serde_json::Value;
 use sqlx::query::Query;
-use sqlx::{Arguments, Encode, Executor, IntoArguments, Pool, Type};
+use sqlx::{
+    Arguments, AssertSqlSafe, Encode, Executor, IntoArguments, Pool, SqlSafeStr, SqlStr, Type,
+};
 
 use crate::DbError;
 use crate::backend::Backend;
@@ -153,16 +155,13 @@ impl Paging {
 
 /// A statement under construction: the SQL text plus the values bound so far.
 ///
-/// This replaces `sqlx::QueryBuilder`, which cannot run when the database is a type parameter:
-/// `build()` ties the query's argument lifetime to the borrow of the builder, and for a projection
-/// such as `DB::Arguments` the borrow checker rejects that. The text here is owned by the caller's
-/// local, so the query borrows that local and nothing else.
-pub(crate) struct Statement<'q, DB: Backend> {
+/// `sqlx::QueryBuilder` panics on a value it cannot encode; here that is a [`DbError`].
+pub(crate) struct Statement<DB: Backend> {
     sql: String,
-    arguments: DB::Arguments<'q>,
+    arguments: DB::Arguments,
 }
 
-impl<'q, DB: Backend> Statement<'q, DB> {
+impl<DB: Backend> Statement<DB> {
     pub(crate) fn new(sql: &str) -> Self {
         Self {
             sql: sql.to_string(),
@@ -177,7 +176,7 @@ impl<'q, DB: Backend> Statement<'q, DB> {
     }
 
     /// Append a `?` placeholder and the value it stands for.
-    pub(crate) fn bind<T>(&mut self, value: T) -> Result<&mut Self, DbError>
+    pub(crate) fn bind<'q, T>(&mut self, value: T) -> Result<&mut Self, DbError>
     where
         T: 'q + Encode<'q, DB> + Type<DB>,
     {
@@ -195,8 +194,11 @@ impl<'q, DB: Backend> Statement<'q, DB> {
     }
 
     /// The finished statement, ready for [`fetch_all`].
-    pub(crate) fn into_parts(self) -> (String, DB::Arguments<'q>) {
-        (self.sql, self.arguments)
+    ///
+    /// It vouches for the text, so what a person typed must come through [`Self::bind`] and never
+    /// through [`Self::push`].
+    pub(crate) fn into_parts(self) -> (SqlStr, DB::Arguments) {
+        (AssertSqlSafe(self.sql).into_sql_str(), self.arguments)
     }
 }
 
@@ -204,8 +206,8 @@ impl<'q, DB: Backend> Statement<'q, DB> {
 ///
 /// An absent limit becomes the backend's "no limit" value: SQLite reads `-1`, MySQL has no such
 /// value and gets a very large number.
-pub(crate) fn push_paging<'q, DB: Backend>(
-    statement: &mut Statement<'q, DB>,
+pub(crate) fn push_paging<DB: Backend>(
+    statement: &mut Statement<DB>,
     paging: &Paging,
 ) -> Result<(), DbError>
 where
@@ -221,14 +223,14 @@ where
 /// Run a finished statement and return its raw rows.
 ///
 /// The caller maps each row with the row struct's own `from_db_row`, which is the storage boundary.
-pub(crate) async fn fetch_rows<'q, DB>(
-    sql: &'q str,
-    arguments: DB::Arguments<'q>,
+pub(crate) async fn fetch_rows<DB>(
+    sql: SqlStr,
+    arguments: DB::Arguments,
     pool: &Pool<DB>,
 ) -> Result<Vec<DB::Row>, DbError>
 where
     DB: Backend,
-    for<'a> DB::Arguments<'a>: IntoArguments<'a, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
 {
     let rows = sqlx::query_with::<DB, _>(sql, arguments)
@@ -269,12 +271,12 @@ pub(crate) fn new_id(raw: i64) -> Result<u64, DbError> {
 /// Both engines report the id on the statement result, so no statement in this crate needs
 /// `RETURNING` (SQLite only) or a second `SELECT LAST_INSERT_ID()` (MySQL only).
 pub(crate) async fn insert_id<'q, DB, E>(
-    query: Query<'q, DB, DB::Arguments<'q>>,
+    query: Query<'q, DB, DB::Arguments>,
     executor: E,
 ) -> Result<u64, DbError>
 where
     DB: Backend,
-    for<'a> DB::Arguments<'a>: IntoArguments<'a, DB>,
+    DB::Arguments: IntoArguments<DB>,
     E: Executor<'q, Database = DB>,
 {
     let result = query.execute(executor).await?;

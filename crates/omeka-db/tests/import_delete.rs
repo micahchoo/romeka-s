@@ -175,7 +175,10 @@ macro_rules! each_write {
 
 on_both!(a_record_changed_after_it_was_seen_stays, |pool| {
     let (w, item, file) = each_write!(pool, |sql, delete| {
-        sqlx::query(&sql).execute(pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(pool)
+            .await
+            .unwrap();
         delete.await.unwrap()
     });
 
@@ -204,7 +207,10 @@ on_both!(a_record_changed_after_it_was_seen_stays, |pool| {
 on_both!(a_delete_waits_for_a_write_that_is_not_ended, |pool| {
     each_write!(pool, |sql, delete| {
         let mut other = pool.begin_with(Db::begin_write()).await.unwrap();
-        sqlx::query(&sql).execute(&mut *other).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .execute(&mut *other)
+            .await
+            .unwrap();
         let delete = tokio::spawn(delete);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(!delete.is_finished(), "{sql}");

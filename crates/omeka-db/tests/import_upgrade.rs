@@ -78,17 +78,19 @@ async fn sqlite_contents(pool: &SqlitePool) -> Vec<(String, Vec<String>)> {
     .unwrap();
     let mut dump = Vec::new();
     for table in tables {
-        let columns: Vec<String> = sqlx::query(&format!("PRAGMA table_info(\"{table}\")"))
-            .fetch_all(pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| format!("quote(\"{}\")", row.get::<String, _>("name")))
-            .collect();
-        let mut rows: Vec<String> = sqlx::query_scalar(&format!(
+        let columns: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA table_info(\"{table}\")"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| format!("quote(\"{}\")", row.get::<String, _>("name")))
+        .collect();
+        let mut rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM \"{table}\"",
             columns.join(" || ',' || ")
-        ))
+        )))
         .fetch_all(pool)
         .await
         .unwrap();
@@ -203,13 +205,15 @@ mod mysql {
         let base = common::mysql_url()?;
         let name = format!("romeka_upgrade_{}", std::process::id());
         let admin = common::mysql_server(&base).await;
-        sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
-            .execute(&admin)
-            .await
-            .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS `{name}`"
+        )))
+        .execute(&admin)
+        .await
+        .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-        ))
+        )))
         .execute(&admin)
         .await
         .unwrap();
@@ -254,7 +258,7 @@ mod mysql {
         };
         for statement in V1_ROWS {
             let statement = statement.replace("INSERT INTO value ", "INSERT INTO `value` ");
-            let query = sqlx::query(&statement);
+            let query = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()));
             let query = if statement.contains('?') {
                 query.bind(ITEM_TYPE)
             } else {
@@ -291,10 +295,12 @@ mod mysql {
 
         pool.close().await;
         let admin = omeka_db::open_mysql(&base).await.unwrap();
-        sqlx::query(&format!("DROP DATABASE IF EXISTS `{name}`"))
-            .execute(&admin)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS `{name}`"
+        )))
+        .execute(&admin)
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

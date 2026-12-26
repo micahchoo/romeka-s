@@ -206,7 +206,10 @@ impl Store for Meanwhile {
                 runtime.block_on(async {
                     let pool = omeka_db::open_file(&database).await.unwrap();
                     for statement in sql {
-                        sqlx::query(statement).execute(&pool).await.unwrap();
+                        sqlx::query(sqlx::AssertSqlSafe(*statement))
+                            .execute(&pool)
+                            .await
+                            .unwrap();
                     }
                     pool.close().await;
                 });
@@ -243,7 +246,10 @@ async fn sweep_while(
     let mut reports = Vec::new();
     for delete in [false, true] {
         for statement in before {
-            sqlx::query(statement).execute(&site.pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(*statement))
+                .execute(&site.pool)
+                .await
+                .unwrap();
         }
         reports.push(sweep::sweep(&pool, &store, delete, MIN_AGE).await.unwrap());
     }

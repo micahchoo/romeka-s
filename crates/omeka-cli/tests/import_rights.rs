@@ -61,7 +61,10 @@ async fn site_and(role: &str) -> (Site, UserId) {
 }
 
 async fn execute(site: &Site, sql: &str) {
-    sqlx::raw_sql(sql).execute(&site.pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&site.pool)
+        .await
+        .unwrap();
 }
 
 /// Apply `change` to the accounts as soon as the job in work has dealt with two records.

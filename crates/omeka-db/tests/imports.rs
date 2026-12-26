@@ -362,7 +362,9 @@ on_both!(
             async move {
                 exec_id!(
                     pool,
-                    &format!("UPDATE romeka_import SET status = '{status}' WHERE id = ?"),
+                    sqlx::AssertSqlSafe(format!(
+                        "UPDATE romeka_import SET status = '{status}' WHERE id = ?"
+                    )),
                     id.0
                 );
                 imports.set_job(id, job).await.unwrap();

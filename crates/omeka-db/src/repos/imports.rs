@@ -55,7 +55,7 @@ pub struct ImportRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ImportRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -112,7 +112,7 @@ where
         let mut statement = Statement::<DB>::new("SELECT * FROM romeka_import ORDER BY id DESC");
         push_paging(&mut statement, paging)?;
         let (sql, arguments) = statement.into_parts();
-        let rows = fetch_rows(&sql, arguments, self.pool).await?;
+        let rows = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(ImportRow::from_db_row::<DB>).collect()
     }
 

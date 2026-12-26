@@ -39,7 +39,7 @@ pub struct ValueRewriteRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> ValueRewriteRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -78,7 +78,7 @@ where
         push_item_seen(&mut sql, &mut binds, visibility, "r", Rows::List);
         sql.push_str(" ORDER BY v.id");
         let property = bind_opt_id(property);
-        let mut query = sqlx::query(&sql)
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(of_type)
             .bind(property)
             .bind(property)
@@ -131,7 +131,7 @@ where
             DB::quote_identifier("value")
         );
         for value in &write.values {
-            sqlx::query(&retype)
+            sqlx::query(sqlx::AssertSqlSafe(retype.as_str()))
                 .bind(&name)
                 .bind(bind_id(*value))
                 .bind(&write.from_type)
@@ -178,7 +178,7 @@ where
         }
         let rewrite = format!("UPDATE {table} SET value = ? WHERE id = ? AND type = ?");
         for value in &write.rewrite {
-            sqlx::query(&rewrite)
+            sqlx::query(sqlx::AssertSqlSafe(rewrite.as_str()))
                 .bind(&write.to)
                 .bind(bind_id(*value))
                 .bind(&write.of_type)
@@ -187,7 +187,7 @@ where
         }
         let delete = format!("DELETE FROM {table} WHERE id = ? AND type = ?");
         for value in &write.delete {
-            sqlx::query(&delete)
+            sqlx::query(sqlx::AssertSqlSafe(delete.as_str()))
                 .bind(bind_id(*value))
                 .bind(&write.of_type)
                 .execute(&mut *tx)
@@ -198,9 +198,9 @@ where
         }
         if let Some((list, states)) = &write.list_states {
             let column = PublicationTarget::TermList(*list).column();
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE romeka_publication SET terms = ? WHERE {column} = ?"
-            ))
+            )))
             .bind(json_text(states)?)
             .bind(bind_id(*list))
             .execute(&mut *tx)
@@ -274,7 +274,7 @@ pub(super) async fn lock_resources<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     if DB::for_update().is_empty() {
@@ -282,7 +282,7 @@ where
     }
     let sql = format!("SELECT id FROM resource WHERE id = ?{}", DB::for_update());
     for resource in resources {
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(bind_id(*resource))
             .fetch_optional(&mut *conn)
             .await?;
@@ -309,14 +309,14 @@ pub(super) async fn lock_item_set<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
     if DB::for_update().is_empty() {
         return Ok(());
     }
     let sql = format!("SELECT id FROM item_set WHERE id = ?{}", DB::for_update());
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(bind_id(set))
         .fetch_optional(&mut *conn)
         .await?;
@@ -333,7 +333,7 @@ async fn retitle<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
@@ -341,7 +341,7 @@ where
     let sql = retitle_statement::<DB>();
     let now = time::format(time::now());
     for resource in resources {
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(bind_opt_id(default_title_property))
             .bind(now.clone())
             .bind(bind_id(*resource))
@@ -377,7 +377,7 @@ async fn check_terms<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -385,7 +385,7 @@ where
         "SELECT terms FROM custom_vocab WHERE id = ?{}",
         DB::for_update()
     );
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(bind_id(list))
         .fetch_optional(&mut *conn)
         .await?
@@ -403,7 +403,7 @@ async fn set_terms<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
 {
@@ -426,7 +426,7 @@ async fn offer_on_row<DB: Backend>(
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,

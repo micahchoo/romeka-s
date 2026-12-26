@@ -30,10 +30,10 @@ use crate::rows::{
 
 /// The delete [`ImportWrites::delete_values`] runs. The plus sign keeps SQLite on the index of the
 /// resource: without `ANALYZE`, and with one term, it takes the index of the property.
-pub(super) fn delete_values_statement<'q, DB: Backend>(
+pub(super) fn delete_values_statement<DB: Backend>(
     id: ResourceId,
     terms: Option<&[PropertyId]>,
-) -> Result<Statement<'q, DB>, DbError>
+) -> Result<Statement<DB>, DbError>
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
@@ -60,7 +60,7 @@ pub struct ImportWrites<'t, DB: Backend = Sqlite> {
 impl<'t, DB: Backend> ImportWrites<'t, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -321,7 +321,7 @@ where
         id: ResourceId,
     ) -> Result<Option<ResourceRow>, DbError> {
         let sql = format!("SELECT * FROM resource WHERE id = ?{}", DB::for_update());
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(bind_id(id))
             .fetch_optional(&mut *self.conn)
             .await?;
@@ -347,7 +347,7 @@ where
             push_ids(&mut statement, chunk)?;
             statement.push(") ORDER BY resource_id, id");
             let (sql, arguments) = statement.into_parts();
-            let rows = sqlx::query_with::<DB, _>(&sql, arguments)
+            let rows = sqlx::query_with::<DB, _>(sql, arguments)
                 .fetch_all(&mut *self.conn)
                 .await?;
             for row in &rows {
@@ -386,7 +386,7 @@ where
             .filter_map(|value| value.value_annotation_id.map(|id| id.as_resource()))
             .collect();
         let (sql, arguments) = delete_values_statement::<DB>(id, terms)?.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *self.conn)
             .await?;
         for annotation in annotations {
@@ -435,7 +435,7 @@ where
     ) -> Result<(), DbError> {
         let sql = format!("{}(?, ?)", DB::insert_item_site());
         for site in sites {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(bind_id(item))
                 .bind(bind_id(*site))
                 .execute(&mut *self.conn)
@@ -506,7 +506,7 @@ where
             statement.push(")");
         }
         let (sql, arguments) = statement.into_parts();
-        sqlx::query_with::<DB, _>(&sql, arguments)
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut *self.conn)
             .await?;
         Ok(())

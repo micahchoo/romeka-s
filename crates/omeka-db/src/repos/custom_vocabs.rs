@@ -24,7 +24,7 @@ pub struct CustomVocabRepo<'a, DB: Backend = Sqlite> {
 impl<'a, DB: Backend> CustomVocabRepo<'a, DB>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
-    for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
+    DB::Arguments: IntoArguments<DB>,
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
@@ -124,7 +124,10 @@ where
             "UPDATE {} SET type = 'literal' WHERE type = ?",
             DB::quote_identifier("value")
         );
-        sqlx::query(&sql).bind(&name).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(&name)
+            .execute(&mut *tx)
+            .await?;
         let rows = sqlx::query(
             "SELECT id, data_type FROM resource_template_property WHERE data_type LIKE ?",
         )

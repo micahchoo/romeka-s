@@ -25,7 +25,7 @@ const PRIVATE_FILE: &str = "ffffffff";
 const PUBLIC_FILE: &str = "eeeeeeee";
 
 async fn run(pool: &SqlitePool, sql: &str, binds: &[u64]) {
-    let mut query = sqlx::query(sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
     for bind in binds {
         query = query.bind(i64::try_from(*bind).unwrap());
     }
