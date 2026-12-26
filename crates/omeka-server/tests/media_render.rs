@@ -14,7 +14,8 @@ mod common;
 
 use axum::http::{HeaderMap, StatusCode};
 use common::{
-    KEY_CREDENTIAL, KEY_IDENTITY, Seed, get, get_keyed, router, seeded_engine_pool, send,
+    KEY_CREDENTIAL, KEY_IDENTITY, Seed, caller, get, get_keyed, router, seeded_engine_pool,
+    seeded_pool, send,
 };
 use omeka_db::DbPool;
 use omeka_db::repos::MediaRepo;
@@ -443,5 +444,98 @@ async fn an_unknown_media_is_a_404() {
             "{id}: {}",
             answer.body
         );
+    }
+}
+
+/// The frame names the media as its API document does to the same reader: by the first title value
+/// the reader may see, else by its source, else as untitled.
+#[tokio::test]
+async fn the_frame_of_an_embedded_media_uses_the_title_that_the_reader_may_see() {
+    let (pool, seed) = seeded_pool().await;
+    let title: i64 = sqlx::query_scalar(
+        "SELECT p.id FROM property p JOIN vocabulary v ON v.id = p.vocabulary_id \
+         WHERE v.prefix = 'dcterms' AND p.local_name = 'title'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let owner = caller(&pool, "author").await;
+    let owner_id = i64::try_from(owner.id.0).unwrap();
+    let readers = [
+        ("visitor", None, false),
+        ("researcher", Some(caller(&pool, "researcher").await), false),
+        ("reviewer", Some(caller(&pool, "reviewer").await), true),
+        ("owner", Some(owner), true),
+    ];
+    const SOURCE: &str = "https://example.org/talk";
+    let two: &[(&str, bool)] = &[("First name", false), ("Second name", true)];
+    let one: &[(&str, bool)] = &[("First name", false)];
+    let open: &[(&str, bool)] = &[("First name", true)];
+    // The titles in order, the source, and the name for the first two readers and for the others.
+    let cases = [
+        (two, None, "Second name", "First name"),
+        (one, None, "[Untitled]", "First name"),
+        (one, Some(SOURCE), SOURCE, "First name"),
+        (open, Some(SOURCE), "First name", "First name"),
+        (&[], None, "[Untitled]", "[Untitled]"),
+        (&[], Some(SOURCE), SOURCE, SOURCE),
+    ];
+    for renderer in ["html", "oembed"] {
+        for (titles, source, some, others) in cases {
+            let media = store(
+                &DbPool::from(pool.clone()),
+                &seed,
+                Fields {
+                    source,
+                    data: Some(json!({"html": "<p>Hello</p>"})),
+                    ..Fields::plain(renderer, renderer)
+                },
+            )
+            .await;
+            let id = i64::try_from(media).unwrap();
+            for (text, is_public) in titles {
+                sqlx::query(
+                    "INSERT INTO value (resource_id, property_id, type, value, is_public) \
+                     VALUES (?, ?, 'literal', ?, ?)",
+                )
+                .bind(id)
+                .bind(title)
+                .bind(text)
+                .bind(is_public)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            sqlx::query("UPDATE resource SET title = ?, owner_id = ? WHERE id = ?")
+                .bind(titles.first().map(|(text, _)| *text))
+                .bind(owner_id)
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            for (who, caller, sees_every_value) in &readers {
+                let uri = |path: String| match caller {
+                    Some(caller) => caller.uri(&path),
+                    None => path,
+                };
+                let case = format!("{renderer}, {titles:?}, {source:?}, {who}");
+                let shown = if *sees_every_value { others } else { some };
+                let frame = uri(format!("/api/romeka/media/{media}/render"));
+                let answer = send(router(pool.clone()), get(&frame, false)).await;
+                assert_eq!(answer.status, StatusCode::OK, "{case}: {}", answer.body);
+                assert!(
+                    answer.body.contains(&format!("<title>{shown}</title>")),
+                    "{case}: {}",
+                    answer.body
+                );
+                let document = uri(format!("/api/media/{media}"));
+                let document = send(router(pool.clone()), get(&document, false)).await;
+                let document = document.json();
+                let named = document["o:title"]
+                    .as_str()
+                    .or(document["o:source"].as_str());
+                assert_eq!(named.unwrap_or("[Untitled]"), shown, "{case}: {document}");
+            }
+        }
     }
 }

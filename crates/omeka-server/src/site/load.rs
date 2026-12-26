@@ -326,9 +326,18 @@ pub(crate) async fn show_public_titles<'r>(
     pool: &DbPool,
     rows: impl IntoIterator<Item = &'r mut ResourceRow>,
 ) -> Result<(), DbError> {
+    show_titles(pool, MediaVisibility::Actor(None), rows).await
+}
+
+/// Give each row the title `visibility` is shown, in one query.
+pub(crate) async fn show_titles<'r>(
+    pool: &DbPool,
+    visibility: MediaVisibility,
+    rows: impl IntoIterator<Item = &'r mut ResourceRow>,
+) -> Result<(), DbError> {
     let mut rows: Vec<&mut ResourceRow> = rows.into_iter().collect();
     let ids: Vec<db::ResourceId> = rows.iter().map(|row| row.id).collect();
-    let replaced = replaced_titles(pool, &ids).await?;
+    let replaced = replaced_titles(pool, visibility, &ids).await?;
     for row in &mut rows {
         apply_title(&replaced, row);
     }
@@ -337,10 +346,11 @@ pub(crate) async fn show_public_titles<'r>(
 
 async fn replaced_titles(
     pool: &DbPool,
+    visibility: MediaVisibility,
     ids: &[db::ResourceId],
 ) -> Result<HashMap<u64, Option<String>>, DbError> {
     Ok(with_db!(pool, |db| RelationRepo::new(db)
-        .hidden_titles(ids, MediaVisibility::Actor(None))
+        .hidden_titles(ids, visibility)
         .await)?
     .into_iter()
     .map(|(id, shown)| (id.0, shown))
@@ -440,7 +450,7 @@ impl<'a> Loader<'a> {
         if ids.is_empty() {
             return Ok(());
         }
-        let replaced = replaced_titles(self.pool, &ids).await?;
+        let replaced = replaced_titles(self.pool, MediaVisibility::Actor(None), &ids).await?;
         let mut learned = kept(&self.titles);
         learned.asked.extend(ids.iter().map(|id| id.0));
         learned.replaced.extend(replaced);

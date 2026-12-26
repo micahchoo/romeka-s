@@ -120,6 +120,7 @@ semantic versioning.
 
 ### Fixed
 
+- The frame of an embedded media uses the title that the reader may see, as the API does.
 - The undo of a move to the trash puts back the links between the records it restores. When a link stays out, the run
   says why.
 - The undo of a move to the trash writes the search entry of a record together with the record. On MySQL such an undo is
