@@ -9,8 +9,10 @@ mod import_db;
 
 use import_db::{draft, exec_id, new_import, on_both};
 use omeka_db::ids::{ImportId, JobId};
-use omeka_db::repos::{DIED, HEARTBEAT, ImportRepo, JobRepo, Paging, PlanSave, StartOutcome};
-use omeka_db::rows::{ImportEnding, ImportStatus, NewImport, NewJob};
+use omeka_db::repos::{
+    DIED, HEARTBEAT, ImportRepo, JobRepo, Paging, PlanSave, Standing, StartOutcome, UserRepo, Watch,
+};
+use omeka_db::rows::{ImportEnding, ImportStatus, NewImport, NewJob, NewUser, UserChange};
 use serde_json::json;
 
 fn job(status: &str) -> NewJob {
@@ -560,6 +562,62 @@ on_both!(
         assert!(
             !imports.stop_requested(id).await.unwrap(),
             "a new attempt starts without the old request"
+        );
+    }
+);
+
+on_both!(
+    a_worker_reads_the_stop_request_and_the_account_of_its_job,
+    |pool| {
+        let imports = ImportRepo::<Db>::new(pool);
+        let users = UserRepo::<Db>::new(pool);
+        let id = draft!(pool, "a");
+        let person = users
+            .create(&NewUser {
+                email: "person@example.org".into(),
+                name: "Person".into(),
+                password_hash: None,
+                role: "site_admin".into(),
+                is_active: true,
+                created: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        assert_eq!(imports.watch(id).await.unwrap(), Watch::default());
+        let owned = NewJob {
+            owner_id: Some(person),
+            ..job("in_progress")
+        };
+        let owned = JobRepo::<Db>::new(pool).create(&owned).await.unwrap();
+        imports.start_run(id, 0).await.unwrap();
+        imports.set_job(id, owned.id).await.unwrap();
+        let standing = |role: &str, is_active| {
+            Some(Standing {
+                role: role.into(),
+                is_active,
+            })
+        };
+        let watched = imports.watch(id).await.unwrap();
+        assert_eq!(watched.account, standing("site_admin", true));
+        assert!(!watched.stop_requested);
+
+        let change = UserChange {
+            role: Some("editor".into()),
+            is_active: Some(false),
+            ..UserChange::default()
+        };
+        users.update(person, &change).await.unwrap();
+        imports.request_stop(id).await.unwrap();
+        let watched = imports.watch(id).await.unwrap();
+        assert_eq!(watched.account, standing("editor", false));
+        assert!(watched.stop_requested);
+
+        users.delete(person).await.unwrap();
+        assert_eq!(imports.watch(id).await.unwrap().account, None);
+        assert_eq!(
+            imports.watch(ImportId(999)).await.unwrap(),
+            Watch::default()
         );
     }
 );

@@ -30,7 +30,8 @@
 //! After each record the job proves it is alive and reads the stop request;
 //! a stop ends the run `run_failed` after the record in hand. A TERM to the
 //! worker ends it the same way, marked `interrupted`, so the server resumes
-//! it when it boots again.
+//! it when it boots again. The run stops too, and is not resumed, when the
+//! person who pressed Run may no longer import (`super::person`).
 
 mod delete;
 mod fields;
@@ -47,7 +48,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::{ImportId, ItemId, JobId, UserId};
-use omeka_db::repos::{ImportRepo, ImportResourceRepo};
+use omeka_db::repos::{ImportRepo, ImportResourceRepo, JobRepo};
 use omeka_db::rows::{ImportAction, ImportEnding, ImportStatus, ImportTarget};
 use omeka_media::HttpClient;
 use omeka_media::store::Store;
@@ -58,6 +59,7 @@ use super::archive::{ArchiveRoots, SourceDir};
 use super::catalog_load::Owners;
 use super::ledger::{Failure, Summary, Written};
 use super::model::{Fate, Model, Parent, RecordId};
+use super::person::{Behind, Lapsed};
 use super::plan::{Action, ImportPlan, Owner, PlanError, RecordKind, SourceId};
 use super::preview::{Caches, Derived, PreviewError, derive_import};
 use super::undo::Removal;
@@ -120,7 +122,7 @@ impl Runner {
 pub enum RunEnd {
     /// At least one record is in the ledger.
     Done(Summary),
-    /// Nothing committed, or a stop was asked for.
+    /// Nothing committed, a stop was asked for, or the person may no longer import.
     Failed(Summary),
     /// Another worker owns the import now (a reader found this one dead).
     Lost,
@@ -151,7 +153,6 @@ pub async fn run_import<DB>(
     env: &RunEnv<'_>,
     import: ImportId,
     job: JobId,
-    runner: Runner,
 ) -> Result<RunEnd, RunError>
 where
     DB: Backend,
@@ -181,6 +182,24 @@ where
             job.0
         )));
     }
+    let behind = Behind::of(JobRepo::<DB>::new(pool).get(job).await?.as_ref());
+    let owners = match behind.standing(pool).await? {
+        Ok(owners) => owners,
+        Err(lapsed) => {
+            // Nothing is derived yet, so the stored summary keeps what an earlier attempt did.
+            if !imports.finish(import, ImportEnding::RunFailed).await? {
+                return Ok(RunEnd::Lost);
+            }
+            return Ok(RunEnd::Failed(Summary {
+                lapsed: Some(lapsed),
+                ..Summary::default()
+            }));
+        }
+    };
+    let runner = Runner {
+        user: behind.user(),
+        owners,
+    };
     let frozen = row.ran_plan.as_ref().unwrap_or(&row.plan);
     let plan = ImportPlan::from_json(&frozen.to_string())?;
     // A delete writes no record, so the value it gets here is never read.
@@ -213,6 +232,7 @@ where
         env,
         import,
         job,
+        behind,
         runner,
         action,
         derived: &derived,
@@ -245,6 +265,8 @@ struct Run<'r, DB: Backend> {
     env: &'r RunEnv<'r>,
     import: ImportId,
     job: JobId,
+    behind: Behind,
+    /// As [`Behind::standing`] last read it.
     runner: Runner,
     /// What a matched record does; a created record ignores it.
     action: ImportAction,
@@ -291,6 +313,10 @@ where
     }
 
     async fn go(&mut self) -> Result<RunEnd, RunError> {
+        // The derive before this can take minutes.
+        if self.lapsed().await? {
+            return self.end().await;
+        }
         if self.derived.plan.action.action == Action::Delete {
             return self.delete_all().await;
         }
@@ -299,6 +325,9 @@ where
         self.rejoin().await;
         if let Next::Lost = self.pulse().await? {
             return Ok(RunEnd::Lost);
+        }
+        if self.summary.lapsed.is_some() {
+            return self.end().await;
         }
         let derived: &'r Derived = self.derived;
         let model = &derived.model;
@@ -341,17 +370,22 @@ where
     }
 
     /// Prove the worker is alive, store the summary, and read the stop
-    /// request and the TERM. Either is recorded in the summary.
+    /// request, the TERM and the person's rights. What ends the run is
+    /// recorded in the summary.
     async fn pulse(&mut self) -> Result<Next, RunError> {
         let imports = ImportRepo::<DB>::new(self.pool);
         if !imports.heartbeat(self.import, self.job).await? {
             return Ok(Next::Lost);
         }
+        let watched = imports.watch(self.import).await?;
+        let standing = self.behind.judge(watched.account);
         let next = if self.env.interrupt.load(Ordering::SeqCst) {
             self.summary.interrupted = Some(omeka_db::repos::stamp_now());
             Next::Interrupt
-        } else if imports.stop_requested(self.import).await? {
+        } else if watched.stop_requested {
             self.summary.stopped = true;
+            Next::Stop
+        } else if self.lapses(standing) {
             Next::Stop
         } else {
             Next::Go
@@ -360,6 +394,21 @@ where
             .set_summary(self.import, &self.summary.to_json())
             .await?;
         Ok(next)
+    }
+
+    /// Read again what the person behind the job may do. True, and noted in
+    /// the summary, when they may no longer import.
+    async fn lapsed(&mut self) -> Result<bool, RunError> {
+        let standing = self.behind.standing(self.pool).await?;
+        Ok(self.lapses(standing))
+    }
+
+    fn lapses(&mut self, standing: Result<Owners, Lapsed>) -> bool {
+        match standing {
+            Ok(owners) => self.runner.owners = owners,
+            Err(lapsed) => self.summary.lapsed = Some(lapsed),
+        }
+        self.summary.lapsed.is_some()
     }
 
     /// Join each item an earlier attempt created to the sites whose pool

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use omeka_api::auth::Actor;
 use omeka_api::import::catalog_load::Owners;
+use omeka_api::import::person::OPERATOR;
 use omeka_api::messages;
 use omeka_db::DbPool;
 use omeka_db::Location;
@@ -44,6 +45,7 @@ pub enum Format {
 
 /// One job a command runs for an import.
 pub(super) struct Work<'a> {
+    /// `None` for a job the operator starts for nobody.
     pub owner: Option<UserId>,
     pub class: &'a str,
     pub import: ImportId,
@@ -114,6 +116,9 @@ impl Session {
         let mut args = json!({ "importId": import.0 });
         if let Some(force) = force {
             args["force"] = force;
+        }
+        if owner.is_none() {
+            args[OPERATOR] = json!(true);
         }
         let job = with_db!(&self.pool, |db| JobRepo::new(db)
             .create(&NewJob {

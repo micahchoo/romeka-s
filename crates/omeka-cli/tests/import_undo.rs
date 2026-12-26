@@ -441,7 +441,7 @@ async fn an_interrupted_undo_converges_on_rerun() {
             pid: None,
             status: Some("in_progress".to_string()),
             class: UNDO_JOB.to_string(),
-            args: Some(json!({ "importId": id })),
+            args: Some(json!({ "importId": id, "operator": true })),
             log: None,
             started: None,
         })

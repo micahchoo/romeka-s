@@ -7,8 +7,8 @@
 //! `omeka_api::import::undo::undo_import` with the API's delete paths, which
 //! remove a media's files from the store. This module supplies what the run reads
 //! outside the database: the store, the archive roots, the install's file
-//! settings and URL guard, who pressed Run (the job's owner), the site
-//! sync of a created item, and the API's delete paths for a `delete` run. [`refuse_live_hand_run`] keeps a second worker
+//! settings and URL guard, the site sync of a created item, and the API's
+//! delete paths for a `delete` run. [`refuse_live_hand_run`] keeps a second worker
 //! off an import whose worker is still alive.
 
 use std::future::Future;
@@ -18,16 +18,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use omeka_api::import::access_copies;
-use omeka_api::import::catalog_load::Owners;
 use omeka_api::import::preview::Caches;
-use omeka_api::import::run::{RUN_JOB, RunEnd, RunEnv, Runner, SiteSync, run_import};
+use omeka_api::import::run::{RUN_JOB, RunEnd, RunEnv, SiteSync, run_import};
 use omeka_api::import::scan::{SCAN_JOB, scan_import};
 use omeka_api::import::undo::{ApiRemoval, Force, UNDO_JOB, UndoEnd, undo_import};
 use omeka_api::messages;
 use omeka_api::read::Api;
 use omeka_db::DbPool;
 use omeka_db::ids::{ImportId, ItemId, JobId};
-use omeka_db::repos::{ImportRepo, UserRepo};
+use omeka_db::repos::{ImportRepo, JobRepo};
 use omeka_db::rows::ImportEnding;
 use omeka_db::with_db;
 use omeka_media::HttpClient;
@@ -68,6 +67,16 @@ impl Job for ImportRun {
                 .await);
         }
         let end = outcome?;
+        if let RunEnd::Failed(summary) = &end
+            && let Some(lapsed) = summary.lapsed
+        {
+            // What the run wrote stays, so its media get their copies all the same.
+            playable_copies(context, import).await?;
+            return Err(JobError::Runtime(format!(
+                "Import {} stopped: {lapsed}. An administrator can run it again.",
+                import.0
+            )));
+        }
         let line = match &end {
             RunEnd::Done(summary) => format!(
                 "Import {} done: {} of {} records, {} failed.",
@@ -148,7 +157,10 @@ async fn playable_copies(context: &JobContext<'_>, import: ImportId) -> Result<(
     let Some(command) = &context.env.jobs else {
         return Ok(());
     };
-    let owner = runner(context.pool, context.job_id).await?.user;
+    let owner = with_db!(context.pool, |db| JobRepo::new(db)
+        .get(context.job_id)
+        .await)?
+    .and_then(|job| job.owner_id);
     omeka_server::jobs::start_derivatives(
         context.pool,
         &ProcessDispatch::new(command.clone()),
@@ -164,7 +176,6 @@ async fn run(
     interrupt: &AtomicBool,
 ) -> Result<RunEnd, JobError> {
     let pool = context.pool;
-    let runner = runner(pool, context.job_id).await?;
     let validation = omeka_api::settings::file_validation(pool).await?;
     let policy = omeka_api::settings::address_policy(pool).await?;
     let max_file = omeka_api::settings::upload_settings(pool).await?.max_file;
@@ -186,14 +197,8 @@ async fn run(
         removal: &removal,
         interrupt,
     };
-    with_db!(pool, |db| run_import(
-        db,
-        &env,
-        import,
-        context.job_id,
-        runner
-    )
-    .await)
+    with_db!(pool, |db| run_import(db, &env, import, context.job_id)
+        .await)
     .map_err(|error| JobError::Runtime(error.to_string()))
 }
 
@@ -268,24 +273,6 @@ async fn undo(
     .map_err(|error| JobError::Runtime(error.to_string()))
 }
 
-/// The job's owner pressed Run: they are the plan's `runner`, and a site
-/// admin may name only themself as an owner, as the route derived.
-async fn runner(pool: &DbPool, job: JobId) -> Result<Runner, JobError> {
-    let owner = with_db!(pool, |db| omeka_db::repos::JobRepo::new(db).get(job).await)?
-        .and_then(|row| row.owner_id);
-    let Some(user) = owner else {
-        return Ok(Runner {
-            user: None,
-            owners: Owners::Anyone,
-        });
-    };
-    let role = with_db!(pool, |db| UserRepo::new(db).get(user).await)?.map(|row| row.role);
-    Ok(Runner {
-        user: Some(user),
-        owners: Owners::of(role.as_deref(), Some(user)),
-    })
-}
-
 /// A created item joins the sites whose item pool takes it.
 struct Sites<'p> {
     api: Api<'p>,
@@ -338,7 +325,7 @@ impl Job for ImportScan {
 /// # Errors
 /// [`JobError::Runtime`] naming the live import; a database error.
 pub async fn refuse_live_hand_run(pool: &DbPool, job: JobId) -> Result<(), JobError> {
-    let Some(row) = with_db!(pool, |db| omeka_db::repos::JobRepo::new(db).get(job).await)? else {
+    let Some(row) = with_db!(pool, |db| JobRepo::new(db).get(job).await)? else {
         return Ok(());
     };
     if row.class != RUN_JOB && row.class != UNDO_JOB {

@@ -293,6 +293,10 @@ These rules hold for every import job.
   written and `run_failed` when none was.
 - **Stop** (`POST …/stop`) asks the job to stop after the record in hand. The import ends
   `run_failed`, or `undo_failed` for an undo, so it can be run again or undone.
+- A run or undo has the rights of the person who started it, as they are now. When that person is no longer
+  an administrator, or the account is deactivated or deleted, the job stops after the record in hand and its
+  log says why. The import ends as for a stop: an administrator can run it again or undo it. The server does
+  not go on with it by itself. `romeka import undo` acts for the operator, not for an account.
 - A job that stops working (killed, crashed, or its container restarted) leaves its import on
   `running` or `undoing`. The job writes a heartbeat every 10 seconds. Two minutes after the last
   heartbeat, the next read of the import records it as `run_failed` or `undo_failed` and its job as

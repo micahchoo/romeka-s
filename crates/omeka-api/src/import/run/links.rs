@@ -27,6 +27,9 @@ use crate::import::model::{Link, Record};
 use crate::import::plan::SlotName;
 use crate::messages;
 
+/// Records linked between two looks at the person's rights: no pulse reads them here.
+const LINKS_PER_LOOK: usize = 50;
+
 fn resource(target: ImportTarget) -> ResourceId {
     match target {
         ImportTarget::Item(id) => id.as_resource(),
@@ -55,11 +58,16 @@ where
 {
     pub(super) async fn links(&mut self) -> Result<(), RunError> {
         let derived: &'r crate::import::preview::Derived = self.derived;
+        let mut linked = 0_usize;
         for record in derived.model.kept() {
             let values = self.link_values(record);
             if values.is_empty() {
                 continue;
             }
+            if linked.is_multiple_of(LINKS_PER_LOOK) && self.lapsed().await? {
+                return Ok(());
+            }
+            linked += 1;
             let Some(target) = self.target_of(record.id) else {
                 continue;
             };

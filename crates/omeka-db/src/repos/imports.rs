@@ -29,6 +29,21 @@ pub enum PlanSave {
     Missing,
 }
 
+/// What an account may do now: its role, and whether it is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Standing {
+    pub role: String,
+    pub is_active: bool,
+}
+
+/// What the worker of an import reads after each record.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Watch {
+    pub stop_requested: bool,
+    /// The account the import's job belongs to; `None` when the job has none, or it is deleted.
+    pub account: Option<Standing>,
+}
+
 /// `romeka_import` rows.
 pub struct ImportRepo<'a, DB: Backend = Sqlite> {
     pub(super) pool: &'a Pool<DB>,
@@ -189,14 +204,43 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
-    /// Whether a stop was asked for since the run started: what the worker reads after each
-    /// record. False for a missing import.
+    /// Whether a stop was asked for since the run started. False for a missing import.
     pub async fn stop_requested(&self, id: ImportId) -> Result<bool, DbError> {
         let row = sqlx::query("SELECT stop_requested FROM romeka_import WHERE id = ?")
             .bind(bind_id(id))
             .fetch_optional(self.pool)
             .await?;
         row.map_or(Ok(false), |row| DB::boolean(&row, "stop_requested"))
+    }
+
+    /// What the worker reads after each record: whether a stop was asked for since the run started,
+    /// and the account its job belongs to as it is now. One statement, because it runs once for
+    /// each record of an import.
+    pub async fn watch(&self, id: ImportId) -> Result<Watch, DbError> {
+        let row = sqlx::query(
+            "SELECT i.stop_requested, u.role, u.is_active
+             FROM romeka_import i
+             LEFT JOIN job j ON j.id = i.job_id
+             LEFT JOIN user u ON u.id = j.owner_id
+             WHERE i.id = ?",
+        )
+        .bind(bind_id(id))
+        .fetch_optional(self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(Watch::default());
+        };
+        let account = match DB::opt_text(&row, "role")? {
+            Some(role) => Some(Standing {
+                role,
+                is_active: DB::boolean(&row, "is_active")?,
+            }),
+            None => None,
+        };
+        Ok(Watch {
+            stop_requested: DB::boolean(&row, "stop_requested")?,
+            account,
+        })
     }
 
     /// Replace the summary. Only a working job writes it, so the write is also its heartbeat

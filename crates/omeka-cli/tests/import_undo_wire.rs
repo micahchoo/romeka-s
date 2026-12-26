@@ -262,7 +262,7 @@ async fn undo_by_hand(site: &Site, id: u64, fail_at: Option<usize>, stop_at: Opt
             pid: None,
             status: Some("in_progress".to_string()),
             class: UNDO_JOB.to_string(),
-            args: Some(json!({ "importId": id })),
+            args: Some(json!({ "importId": id, "operator": true })),
             log: None,
             started: None,
         })

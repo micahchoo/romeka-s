@@ -460,7 +460,7 @@ async fn the_stop_route_stops_an_undo() {
             pid: None,
             status: Some("in_progress".to_string()),
             class: UNDO_JOB.to_string(),
-            args: Some(json!({ "importId": id })),
+            args: Some(json!({ "importId": id, "operator": true })),
             log: None,
             started: None,
         })
