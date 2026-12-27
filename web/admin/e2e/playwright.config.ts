@@ -27,8 +27,14 @@ export default defineConfig({
     // Traces are off by default. Recording one for every test wrote files that
     // were still being closed when the run ended, which failed a spec with
     // `browserContext.close: ENOENT` and made the gate flaky. Set PW_TRACE=1 to
-    // record them while debugging a failure locally.
-    trace: process.env.PW_TRACE ? 'retain-on-failure' : 'off',
+    // record them while debugging a failure locally. PW_TRACE=light leaves out
+    // the page snapshots, and the requests with them: taking them runs a script
+    // in every frame, and a sandboxed one answers with a console error that four
+    // specs fail on. The failed requests are in `failed-requests.txt`.
+    trace: {
+      mode: process.env.PW_TRACE ? 'retain-on-failure' : 'off',
+      snapshots: process.env.PW_TRACE !== 'light',
+    },
     screenshot: 'only-on-failure',
   },
 });

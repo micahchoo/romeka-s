@@ -275,7 +275,12 @@ test('a click on a shape opens its entry, and the keyboard moves it into the sav
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('.region-shapes g.is-selected .region-shape')).toHaveAttribute('x', '21');
 
+  // "Saved." can still be the message of the first save, so this one's answer is awaited.
+  const answer = page.waitForResponse(
+    (response) => response.request().method() === 'PUT' && response.url().includes('/annotations/'),
+  );
   await page.locator('.note-form').getByRole('button', { name: 'Save' }).click();
+  expect((await answer).status()).toBe(200);
   await expect(page.locator('.media-notes-status')).toHaveText('Saved.');
 
   const shapes = await shapesOf(page.request, media);

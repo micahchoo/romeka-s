@@ -88,10 +88,13 @@ async fn container_get(
     );
     let body = document.to_string();
     let tag = page_tag(ANNO_TYPE, &body);
-    if if_none_match(header_str(headers, header::IF_NONE_MATCH), &tag) {
-        return not_modified(&tag);
-    }
-    let mut response = super::document(StatusCode::OK, body);
+    // The surface and the rights can change while the document does not. A browser keeps the
+    // headers of its copy unless the 304 names them, so both answers carry the same ones.
+    let mut response = if if_none_match(header_str(headers, header::IF_NONE_MATCH), &tag) {
+        not_modified(&tag)
+    } else {
+        super::document(StatusCode::OK, body)
+    };
     {
         let out = response.headers_mut();
         set(out, header::ETAG, &tag);

@@ -142,6 +142,12 @@ const fromContainer = (container: Container): Notes => ({
   stale: false,
 });
 
+/** A read that failed: what the panel shows stays, said to be behind. */
+const unread = (current: Load, error: Error): Load =>
+  current.status === 'ready'
+    ? { status: 'ready', data: { ...current.data, stale: true } }
+    : { status: 'error', error };
+
 /** True once `waiting` has lasted longer than `milliseconds`. */
 const useSlow = (waiting: boolean, milliseconds: number): boolean => {
   const [slow, setSlow] = useState(false);
@@ -180,9 +186,12 @@ export const useNotes = (media: Media): NotesController => {
   /** Where the time editor's next range starts before any draft is open. */
   const [nextRange, setNextRange] = useState<TimeRange | null>(null);
 
+  /** The server draws on a picture once its preview is made, so its surface changes then. */
+  const previewPending = media.preview?.state === 'pending';
   useEffect(() => {
     let live = true;
-    setLoad({ status: 'loading' });
+    // A panel that shows its notes keeps them, and an open draft, while it reads again.
+    setLoad((current) => (current.status === 'ready' ? current : { status: 'loading' }));
     notesClient.container(media.id).then(
       (container) => {
         if (live) {
@@ -191,14 +200,14 @@ export const useNotes = (media: Media): NotesController => {
       },
       (error: unknown) => {
         if (live) {
-          setLoad({ status: 'error', error: toError(error) });
+          setLoad((current) => unread(current, toError(error)));
         }
       },
     );
     return () => {
       live = false;
     };
-  }, [media.id, attempt]);
+  }, [media.id, attempt, previewPending]);
 
   useEffect(() => {
     if (status === null) {
@@ -251,12 +260,8 @@ export const useNotes = (media: Media): NotesController => {
       (container) => {
         setLoad({ status: 'ready', data: fromContainer(container) });
       },
-      () => {
-        setLoad((current) =>
-          current.status === 'ready'
-            ? { status: 'ready', data: { ...current.data, stale: true } }
-            : current,
-        );
+      (error: unknown) => {
+        setLoad((current) => unread(current, toError(error)));
       },
     );
   }, [media.id]);

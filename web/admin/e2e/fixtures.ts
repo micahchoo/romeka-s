@@ -6,6 +6,8 @@
  * `diagnostics` collects what the browser reported while the spec drove the app,
  * which is what the page-load spec asserts on.
  */
+import { writeFileSync } from 'node:fs';
+
 import { expect, test as base } from '@playwright/test';
 import type { ConsoleMessage, Frame, Request, Response } from '@playwright/test';
 
@@ -68,6 +70,22 @@ interface Fixtures {
 export const test = base.extend<Fixtures>({
   baseURL: async ({}, use) => {
     await use(readHarness().baseUrl);
+  },
+  // A screenshot shows that a part is missing, not that the browser lost its file.
+  page: async ({ page }, use, testInfo) => {
+    const lost: string[] = [];
+    page.on('requestfailed', (request) => {
+      lost.push(`${request.failure()?.errorText ?? 'failed'} ${request.method()} ${request.url()}`);
+    });
+    page.on('response', (response) => {
+      if (response.status() >= 400) {
+        lost.push(`${String(response.status())} ${response.request().method()} ${response.url()}`);
+      }
+    });
+    await use(page);
+    if (testInfo.status !== testInfo.expectedStatus) {
+      writeFileSync(testInfo.outputPath('failed-requests.txt'), `${lost.join('\n')}\n`);
+    }
   },
   diagnostics: async ({ page }, use) => {
     const consoleErrors: string[] = [];
