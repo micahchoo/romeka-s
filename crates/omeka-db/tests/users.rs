@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use chrono::NaiveDate;
 use omeka_db::repos::{ApiKeyRepo, Paging, SiteRepo, UserFilter, UserRepo};

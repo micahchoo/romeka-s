@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# The test targets are at the end of this file.
+autotests = false
 description = "The Romeka S command line and job runner."
 
 [lib]
@@ -61,3 +63,28 @@ flate2 = "1"
 axum = "0.8"
 # `tests/media_derivatives.rs` drives the router in-process with `oneshot`.
 tower = { version = "0.5", features = ["util"] }
+
+[[test]]
+name = "suite"
+
+# These read the memory of the process or count its statements, so each is alone in one.
+[[test]]
+name = "import_added_files"
+
+[[test]]
+name = "import_run_cost"
+
+[[test]]
+name = "import_run_large_thumbnail"
+
+[[test]]
+name = "import_run_stream"
+
+[[test]]
+name = "import_undo_cost"
+
+[[test]]
+name = "import_url_stream"
+
+[[test]]
+name = "thumbnails_bounded_memory"

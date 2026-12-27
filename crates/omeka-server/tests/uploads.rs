@@ -8,8 +8,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod imports_fixture;
+use crate::common;
+use crate::imports_fixture;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

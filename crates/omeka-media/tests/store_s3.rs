@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-mod s3_fixture;
+use crate::s3_fixture;
 
 use std::time::Duration;
 

@@ -4,9 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-#[path = "common/watched_store.rs"]
-mod watched_store;
+use crate::common;
+use crate::watched_store;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

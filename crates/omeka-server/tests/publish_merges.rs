@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod tag_fixtures;
+use crate::common;
+use crate::tag_fixtures;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

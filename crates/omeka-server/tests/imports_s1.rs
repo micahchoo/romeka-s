@@ -4,8 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod imports_fixture;
+use crate::imports_fixture;
 
 use std::time::{Duration, Instant};
 
@@ -101,7 +100,7 @@ fn count(check: &Value, kind: &str, does: &str) -> u64 {
 }
 
 /// The contract's preview budget, release build, median of 7, warm index.
-/// Run with `cargo test --release -p omeka-server --test imports_s1 -- --ignored --nocapture`.
+/// Run with `cargo test --release -p omeka-server --test suite imports_s1 -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "release-mode timing; run by hand"]
 async fn a_preview_of_10000_and_40000_entries_fits_the_budget() {

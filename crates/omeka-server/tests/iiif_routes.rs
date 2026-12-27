@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod iiif_fixture;
+use crate::common;
+use crate::iiif_fixture;
 
 use axum::http::StatusCode;
 use iiif_fixture::{

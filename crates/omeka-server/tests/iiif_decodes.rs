@@ -3,10 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod iiif_fixture;
-#[path = "common/watched_store.rs"]
-mod watched_store;
+use crate::common;
+use crate::iiif_fixture;
+use crate::watched_store;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};

@@ -71,7 +71,7 @@ on a fresh MySQL or MariaDB database instead of SQLite:
 
 ```sh
 ROMEKA_MYSQL_URL=mysql://root:secret@127.0.0.1:13306 \
-  cargo test -p omeka-server --test api_read --test files_allow --test 'imports*'
+  cargo test -p omeka-server --test suite -- api_read files_allow imports
 ```
 
 A test's database is named `romeka_srv_<pid>_<n>` and is dropped by a later run once its process

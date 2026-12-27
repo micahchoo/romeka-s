@@ -4,8 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod import_db;
+use crate::common;
+use crate::import_db;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Utc};
 use import_db::{draft, on_both};
@@ -359,7 +359,7 @@ on_both!(
 // `page` with and without an index on the path, and `all`.
 // 40,001 rows, the median of 7 reads. It does nothing unless `ROMEKA_MEASURE` is set. Run by
 // hand, in release mode: `ROMEKA_MEASURE=1 ROMEKA_MYSQL_URL=... cargo test --release -p omeka-db
-// --features mysql --test import_evidence measure_the_page -- --nocapture`.
+// --features mysql --test suite measure_the_page -- --nocapture`.
 on_both!(measure_the_page_read_with_and_without_an_index, |pool| {
     use std::time::{Duration, Instant};
 

@@ -8,8 +8,8 @@
 #![cfg(feature = "mysql")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod import_writes_db;
+use crate::common;
+use crate::import_writes_db;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};

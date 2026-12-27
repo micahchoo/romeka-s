@@ -5,8 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod bulk_site;
-mod import_site;
+use crate::bulk_site;
+use crate::import_site;
 
 use bulk_site::*;
 use omeka_db::repos::JobRepo;
@@ -716,7 +716,7 @@ async fn a_set_deleted_for_good_is_named_only_to_a_caller_from_whom_nothing_is_h
 
 /// What one item save costs over HTTP, entry included, for scale beside the repository
 /// measurement (`omeka-db/tests/item_history.rs`). Run with `cargo test -p omeka-cli --release
-/// --test item_history -- --ignored --nocapture`.
+/// --test suite item_history -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement, not a check"]
 async fn measure_a_save_over_http() {
@@ -737,7 +737,7 @@ async fn measure_a_save_over_http() {
 }
 
 /// What trashing a set of 5000 items costs, one history entry per member included, and its
-/// undo. Run with `cargo test -p omeka-cli --release --test item_history measure_trashing --
+/// undo. Run with `cargo test -p omeka-cli --release --test suite measure_trashing --
 /// --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement, not a check"]

@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod imports_fixture;
+use crate::common;
+use crate::imports_fixture;
 
 use axum::http::StatusCode;
 use imports_fixture::{Fixture, JPEG, fixture};

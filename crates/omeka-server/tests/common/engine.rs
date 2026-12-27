@@ -2,7 +2,7 @@
 //! `ROMEKA_MYSQL_URL` names a server (`mysql://root:secret@127.0.0.1:13306`, no database).
 //!
 //! The same test bodies then run on either engine, so a MySQL run is
-//! `ROMEKA_MYSQL_URL=... cargo test -p omeka-server --test api_read`. Each test gets its own
+//! `ROMEKA_MYSQL_URL=... cargo test -p omeka-server --test suite api_read`. Each test gets its own
 //! database, named `romeka_srv_<pid>_<n>`. A database outlives its test, because a test has no
 //! async teardown; the first test of a later run drops every such database whose process is gone.
 

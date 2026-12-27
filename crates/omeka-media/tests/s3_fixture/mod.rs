@@ -5,7 +5,7 @@
 //! docker run -d --name romeka-minio -p 127.0.0.1:19000:9000 \
 //!   -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
 //!   quay.io/minio/minio server /data
-//! ROMEKA_S3_TEST_ENDPOINT=http://127.0.0.1:19000 cargo test -p omeka-media --test store_s3
+//! ROMEKA_S3_TEST_ENDPOINT=http://127.0.0.1:19000 cargo test -p omeka-media --test suite store_s3
 //! ```
 //!
 //! `ROMEKA_S3_TEST_ACCESS_KEY` and `ROMEKA_S3_TEST_SECRET_KEY` default to

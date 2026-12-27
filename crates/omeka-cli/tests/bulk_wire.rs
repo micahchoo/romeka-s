@@ -2,12 +2,12 @@
 //! run, edited behind its back, and undone, and each answer is the fixture
 //! `web/admin/tests/fixtures/bulk/<name>.json` that `tests/bulk-api.test.ts` parses.
 //!
-//! `UPDATE_FIXTURES=1 cargo test -p omeka-cli --test bulk_wire` rewrites them; without it a file
+//! `UPDATE_FIXTURES=1 cargo test -p omeka-cli --test suite bulk_wire` rewrites them; without it a file
 //! that differs fails the test.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod import_site;
+use crate::import_site;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

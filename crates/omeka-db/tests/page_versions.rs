@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use omeka_db::DbError;
 use omeka_db::ids::{ItemId, PageId, UserId};
