@@ -32,6 +32,18 @@ pub fn init_logging(level: LevelFilter) {
         .try_init();
 }
 
+/// [`init_logging`] for a `romeka` command that works through jobs: the lines go to stderr, because
+/// stdout holds the answer of the command. The level is the server's, `ROMEKA_LOG`.
+pub fn init_job_logging() {
+    let level = crate::Config::load().map_or(LevelFilter::INFO, |config| config.log_level);
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(level)
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
+
 /// Why the server could not answer, carried by the response to [`log_request`].
 #[derive(Debug, Clone)]
 struct Reason(String);

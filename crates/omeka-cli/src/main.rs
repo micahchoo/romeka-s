@@ -923,6 +923,7 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(("derivatives", m)) = args.subcommand() {
+        omeka_server::init_job_logging();
         if m.get_flag("waiting") {
             let database = location(m)?;
             let store = value_of(m, "store").map(PathBuf::from);
@@ -1154,10 +1155,13 @@ async fn run_job(args: &ArgMatches) -> Result<ExitCode, CliError> {
                 base_url: value_of(m, "base-url").map(str::to_string),
                 archive_root: value_of(m, "archive-root").map(PathBuf::from),
             };
+            omeka_server::init_job_logging();
             match job_cmd::run(&options).await {
                 Ok(status) => println!("job {} {}", id, status.as_str()),
                 Err(CliError::Job(error)) => {
-                    eprintln!("job {id} error: {error}");
+                    // The server's log takes this line; `job show` has the whole reason.
+                    let reason = omeka_server::without_values(&error.to_string());
+                    eprintln!("job {id} error: {reason}");
                     return Ok(ExitCode::from(1));
                 }
                 Err(other) => return Err(other),

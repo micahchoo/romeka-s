@@ -168,6 +168,7 @@ semantic versioning.
   deployment with its own copy of `deploy/Caddyfile` takes the new file and restarts the container.
 - A part of a page that does not load says so in its place, with "Try again", and what you typed stays.
 - A request that fails on the server is logged as an error with its reason. What the reason has in quotes is left out.
+- Warnings of background jobs are in the server's log.
 
 ### Fixed
 

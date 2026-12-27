@@ -38,7 +38,7 @@ async fn waiting(site: &Site, storage_id: &str, kind: DerivativeKind) -> MediaId
         .await
         .unwrap()
         .id();
-    let film = kind == DerivativeKind::AccessCopy;
+    let film = kind != DerivativeKind::Thumbnail;
     let (extension, media_type) = if film {
         ("avi", "video/x-msvideo")
     } else {
@@ -67,7 +67,7 @@ async fn waiting(site: &Site, storage_id: &str, kind: DerivativeKind) -> MediaId
         media_id: media,
         kind,
     };
-    let tool = film.then_some("ffmpeg");
+    let tool = (kind == DerivativeKind::AccessCopy).then_some("ffmpeg");
     MediaDerivativeRepo::new(&site.pool)
         .plan(&new, DerivativeState::Pending, None, tool)
         .await
@@ -359,4 +359,35 @@ async fn a_file_queued_as_a_worker_ends_is_made() {
     let LockAttempt::Taken(_) = worker_lock(&pool(&site), DERIVATIVES_JOB).unwrap() else {
         panic!("a worker that ended holds nothing");
     };
+}
+
+/// A worker is started with no terminal, so what a tool says reaches a person only through the log of
+/// the server, which is the worker's stderr.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_says_on_stderr_which_tool_failed() {
+    let site = site().await;
+    waiting(&site, "film", DerivativeKind::Poster).await;
+    let job = next_worker(&site).await.expect("a worker");
+    let tools = tempfile::tempdir().unwrap();
+    for name in ["ffmpeg", "ffprobe"] {
+        omeka_media::testing::write_script(&tools.path().join(name), "#!/bin/sh\nexit 1\n")
+            .unwrap();
+    }
+
+    let ended = Command::new(env!("CARGO_BIN_EXE_romeka"))
+        .args(["job", "run", &job.0.to_string(), "--database"])
+        .arg(site.dir.path().join("romeka.db"))
+        .arg("--store")
+        .arg(&site.files)
+        .env("PATH", tools.path())
+        .output()
+        .unwrap();
+
+    let said = String::from_utf8(ended.stderr).unwrap();
+    assert!(said.contains("tool=\"ffmpeg\""), "{said}");
+    assert_eq!(
+        String::from_utf8(ended.stdout).unwrap(),
+        format!("job {} completed\n", job.0),
+        "the answer of the command stays alone on stdout"
+    );
 }

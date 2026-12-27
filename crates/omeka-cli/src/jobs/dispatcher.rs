@@ -365,7 +365,9 @@ impl Shared {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            // Its warnings, and why it ended when it could not write that to its row, belong in
+            // the log of the server that started it.
+            .stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| DispatchError(format!("cannot start job {}: {error}", job.0)))?;
         let pid = child.id();

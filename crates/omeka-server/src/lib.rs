@@ -81,7 +81,7 @@ pub use imports::{ResumeEnv, resume_imports};
 pub use jobs::{
     DispatchError, JobDispatch, NoDispatch, end_job, settle_dead_jobs, settle_dead_jobs_later,
 };
-pub use logging::init_logging;
+pub use logging::{init_job_logging, init_logging, without_values};
 pub use serve::{serve, serve_with_config, serve_with_services, shutdown_signal};
 
 /// The `/api` JSON-LD media type (`ApiJsonStrategy::$formats['jsonld']`).
