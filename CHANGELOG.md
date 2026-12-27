@@ -152,6 +152,8 @@ semantic versioning.
 - The public page of an item reads its files together and measures the first one, not each alone. The first visit to an item
   with many new recordings, and the page of an item with many photos, open sooner. Which files a visitor may see does not
   change.
+- The IIIF manifest of an item and the search inside it measure up to 8 files side by side, in the same order. The first
+  manifest of an item with many recordings, or with files in an S3 store, comes sooner. The answers do not change.
 
 ### Fixed
 

@@ -48,6 +48,10 @@ const REMEMBERED_HEADERS: usize = 100_000;
 /// How many `ffprobe` runs may be in flight at once.
 const PROBES: usize = 4;
 
+/// How many short reads of the store may be in flight at once. A manifest starts
+/// several together, and a crowd of them must leave threads for the tiles.
+const READS: usize = 64;
+
 /// The extents of stored media, shared by every request.
 pub(crate) struct Extents {
     /// Image headers by storage path, read once.
@@ -56,6 +60,7 @@ pub(crate) struct Extents {
     store: Arc<dyn Store>,
     tools: Tools,
     probing: Semaphore,
+    reading: Semaphore,
 }
 
 impl Extents {
@@ -66,6 +71,7 @@ impl Extents {
             store,
             tools: Tools::on_path().clone(),
             probing: Semaphore::new(PROBES),
+            reading: Semaphore::new(READS),
         }
     }
 
@@ -81,11 +87,10 @@ impl Extents {
         if let Some(header) = self.remembered(storage_path) {
             return Some(header);
         }
-        let store = Arc::clone(&self.store);
         let path = storage_path.to_string();
-        let header = tokio::task::spawn_blocking(move || read_header(store.as_ref(), &path))
+        let header = self
+            .with_store(move |store| read_header(store, &path))
             .await
-            .ok()
             .flatten();
         if let Some(header) = header
             && let Ok(mut known) = self.headers.lock()
@@ -96,6 +101,18 @@ impl Extents {
             known.insert(storage_path.to_string(), header);
         }
         header
+    }
+
+    /// What `read` answers from the store, which blocks, on a thread of its own.
+    pub(crate) async fn with_store<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&dyn Store) -> T + Send + 'static,
+    ) -> Option<T> {
+        let _permit = self.reading.acquire().await.ok()?;
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || read(store.as_ref()))
+            .await
+            .ok()
     }
 
     /// The duration and frame size of `media`'s audio or video original. An

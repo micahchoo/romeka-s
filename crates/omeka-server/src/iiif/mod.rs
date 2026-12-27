@@ -34,7 +34,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
-use omeka_api::annotation::{Annotations, Iris};
+use futures_util::StreamExt as _;
+use omeka_api::annotation::{Annotations, Iris, MEASURED_AT_ONCE};
 use omeka_api::auth::Actor;
 use omeka_api::read::{Api, Params};
 use omeka_db::ids::{ItemId, MediaId};
@@ -107,12 +108,16 @@ async fn item_manifest(
     let Some(item) = read(&api, "items", id).await else {
         return not_found();
     };
-    let mut media = Vec::new();
-    for row in item_media(&api, id, &member_ids(&item, "o:media")).await {
-        if let Some(canvas) = image::canvas_media(&state, &row).await {
-            media.push(canvas);
-        }
-    }
+    let rows = item_media(&api, id, &member_ids(&item, "o:media")).await;
+    let canvases: Vec<_> = rows
+        .iter()
+        .map(|row| image::canvas_media(&state, row))
+        .collect();
+    let mut media: Vec<manifest::CanvasMedia> = futures_util::stream::iter(canvases)
+        .buffered(MEASURED_AT_ONCE)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
     let iris = Iris::new(state.base.as_str());
     if let Err(response) = attach_pages(&state, &api, &iris, &mut media).await {
         return *response;

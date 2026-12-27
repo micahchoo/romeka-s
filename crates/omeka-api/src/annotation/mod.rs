@@ -37,6 +37,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use chrono::NaiveDateTime;
+use futures_util::StreamExt as _;
 use omeka_db::DbError;
 use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::MediaRepo;
@@ -97,6 +98,9 @@ pub struct Page {
     /// Which rows this page lists; its `next` link keeps the filter.
     pub origins: OriginFilter,
 }
+
+/// How many files a request measures side by side. An object store answers each after a round trip.
+pub const MEASURED_AT_ONCE: usize = 8;
 
 /// What a public page shows without JavaScript: the total and the first N. No file is measured for
 /// it, so the media its notes name have no extent.
@@ -947,12 +951,19 @@ impl<'a> Annotations<'a> {
         media: &[MediaId],
     ) -> Result<Vec<(MediaRef, Rights)>, AnnotationError> {
         let rows = self.readable_rows(media).await?;
-        let mut readable = Vec::with_capacity(rows.len());
-        for (row, rights) in rows {
-            let extent = self.extents.extent(&row).await;
-            readable.push((media_ref(&row, extent), rights));
-        }
-        Ok(readable)
+        let measured: Vec<_> = rows
+            .iter()
+            .map(|(row, _)| self.extents.extent(row))
+            .collect();
+        let extents: Vec<Extent> = futures_util::stream::iter(measured)
+            .buffered(MEASURED_AT_ONCE)
+            .collect()
+            .await;
+        Ok(rows
+            .iter()
+            .zip(extents)
+            .map(|((row, rights), extent)| (media_ref(row, extent), *rights))
+            .collect())
     }
 
     /// The media the caller may read, with its rights: the rows, no extent.

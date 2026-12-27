@@ -7,8 +7,9 @@ mod common;
 #[path = "common/watched_store.rs"]
 mod watched_store;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -44,6 +45,28 @@ fn install_counter() {
     });
 }
 
+/// Whether a read of an original waits for others, and how many wait now and did at most.
+static MEETING: AtomicBool = AtomicBool::new(false);
+static WAITING: AtomicU64 = AtomicU64::new(0);
+static MOST: AtomicU64 = AtomicU64::new(0);
+
+/// While the test asks for it, an original is read when seven others are asked for, or after a
+/// while.
+fn meet(path: &str) {
+    if !MEETING.load(Ordering::SeqCst) || !path.starts_with("original/") {
+        return;
+    }
+    let mine = WAITING.fetch_add(1, Ordering::SeqCst) + 1;
+    MOST.fetch_max(mine, Ordering::SeqCst);
+    let start = Instant::now();
+    while MOST.load(Ordering::SeqCst) < 8 && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // One more than eight would come while these stay.
+    std::thread::sleep(Duration::from_millis(20));
+    WAITING.fetch_sub(1, Ordering::SeqCst);
+}
+
 const ITEM: i64 = 900;
 
 struct Museum {
@@ -74,7 +97,10 @@ async fn museum() -> Museum {
         inner: store.clone(),
         on_write: None,
         on_read: |_: &str| {},
-        on_range: |path| READ.lock().unwrap().push(path.to_string()),
+        on_range: |path| {
+            READ.lock().unwrap().push(path.to_string());
+            meet(path);
+        },
     };
     Museum {
         app: router_with_any_store(pool.clone(), Arc::new(watched)),
@@ -190,4 +216,33 @@ async fn a_visit_records_the_run_time_that_the_card_of_the_item_prints() {
         .expect("the item's card");
     let card = card.split("</li>").next().unwrap();
     assert!(card.contains("0:01"), "{card}");
+}
+
+/// Eight files are measured side by side and no more. The canvases keep the order of the files, and
+/// a file that is gone takes only its own canvas away.
+#[tokio::test]
+async fn a_manifest_measures_eight_files_side_by_side_and_keeps_their_order() {
+    let _gate = GATE.lock().await;
+    let museum = museum().await;
+    for position in 1..=20 {
+        add_file(&museum, position, "image.jpg", "image/jpeg").await;
+    }
+    museum.store.delete("original/file5.jpg").unwrap();
+    MOST.store(0, Ordering::SeqCst);
+    MEETING.store(true, Ordering::SeqCst);
+    let manifest = page(&museum, &format!("/iiif/3/item/{ITEM}/manifest")).await;
+    MEETING.store(false, Ordering::SeqCst);
+    assert_eq!(MOST.load(Ordering::SeqCst), 8);
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let canvases: Vec<&str> = manifest["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|canvas| canvas["id"].as_str().unwrap().rsplit('/').next().unwrap())
+        .collect();
+    let expected: Vec<String> = (1..=20)
+        .filter(|position| *position != 5)
+        .map(|position| (1000 + position).to_string())
+        .collect();
+    assert_eq!(canvases, expected);
 }
