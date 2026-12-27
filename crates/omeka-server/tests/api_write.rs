@@ -110,7 +110,7 @@ async fn create_media_purifies_an_html_ingester_body() {
     assert!(chars.contains("<p>ok</p>"), "{chars}");
 
     let id = created.json()["o:id"].as_u64().unwrap();
-    let read = send(app, common::get(&format!("/api/media/{id}"), false)).await;
+    let read = send(app, common::get(&format!("/api/media/{id}"), true)).await;
     assert_eq!(read.json()["o-cnt:chars"], chars, "{}", read.body);
 }
 
@@ -136,7 +136,7 @@ async fn create_and_update_media() {
     assert_eq!(document["o-cnt:chars"], "<p>Written media</p>");
     let id = document["o:id"].as_u64().unwrap();
 
-    let read = send(app.clone(), common::get(&format!("/api/media/{id}"), false)).await;
+    let read = send(app.clone(), common::get(&format!("/api/media/{id}"), true)).await;
     assert_eq!(read.body, created.body, "create and read differ");
 
     let update = r#"{"o:is_public":true,"o:lang":"en","o:alt_text":"A caption"}"#;

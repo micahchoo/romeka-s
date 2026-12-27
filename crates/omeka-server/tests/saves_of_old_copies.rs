@@ -117,6 +117,36 @@ async fn an_item_saved_since_is_kept() {
     assert_eq!(saved["o:is_public"], true);
 }
 
+#[tokio::test]
+async fn an_item_set_saved_since_is_kept() {
+    let office = Office::open().await;
+    let path = format!("/api/item_sets/{}", office.seed.item_set.0);
+    let [kept, saved] = office
+        .both_save(
+            &path,
+            json!({"o:is_open": false}),
+            json!({"o:is_open": true}),
+        )
+        .await;
+    assert_eq!(kept["o:is_open"], false);
+    assert_eq!(saved["o:is_open"], true);
+}
+
+#[tokio::test]
+async fn a_media_saved_since_is_kept() {
+    let office = Office::open().await;
+    let path = format!("/api/media/{}", office.seed.media.0);
+    let [kept, saved] = office
+        .both_save(
+            &path,
+            json!({"o:alt_text": "theirs"}),
+            json!({"o:alt_text": "mine"}),
+        )
+        .await;
+    assert_eq!(kept["o:alt_text"], "theirs");
+    assert_eq!(saved["o:alt_text"], "mine");
+}
+
 /// A script reads a document once, and sends the whole of it back after each change.
 #[tokio::test]
 async fn a_whole_document_sent_back_twice_is_stored_twice() {

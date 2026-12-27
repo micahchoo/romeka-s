@@ -450,6 +450,7 @@ One item set document, including the `o:items` search link that `ItemSetRepresen
 | `thumbnail_display_urls` | `thumbnail_display_urls` | `ThumbnailDisplayUrls` |  |
 | `o:created` | `created` | `JsonLdDate` |  |
 | `o:modified` | `modified` | `Option<JsonLdDate>` | null when unset |
+| `romeka_revision` | `revision` | `Option<String>` | omitted when unset |
 | `o:is_open` | `is_open` | `bool` |  |
 | `o:items` | `items` | `ApiUrl` |  |
 | (flattened) | `values` | `ValueMap` | flattens the value map into this object |
@@ -718,6 +719,7 @@ One media document, including the raw `data` column (`MediaRepresentation::media
 | `thumbnail_display_urls` | `thumbnail_display_urls` | `ThumbnailDisplayUrls` |  |
 | `o:created` | `created` | `JsonLdDate` |  |
 | `o:modified` | `modified` | `Option<JsonLdDate>` | null when unset |
+| `romeka_revision` | `revision` | `Option<String>` | omitted when unset |
 | `o:ingester` | `ingester` | `String` |  |
 | `o:renderer` | `renderer` | `Option<String>` | null when unset |
 | `o:item` | `item` | `ResourceRef` |  |

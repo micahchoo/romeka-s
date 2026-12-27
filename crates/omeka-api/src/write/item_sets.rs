@@ -93,7 +93,7 @@ async fn update_once(
     if !found {
         return Err(not_found(ITEM_SET_CLASS, raw_id));
     }
-    api.read_member("item_sets", raw_id).await.map(Some)
+    api.read_saved("item_sets", raw_id, &saver).await.map(Some)
 }
 
 /// Delete an item set. `item_item_set` and `site_item_set` go with the database
@@ -102,7 +102,7 @@ async fn update_once(
 /// `Entity/Resource.php:85` cascades remove to them.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
     let row = deletable(api, raw_id).await?;
-    let answer = crate::read::item_set_document(api, &row).await?;
+    let answer = crate::read::item_set_document(api, &row, None).await?;
     values::clear(api, row.resource.id).await?;
     let stamp = super::items::edit_stamp(api);
     with_db!(api.pool(), |db| ItemSetRepo::new(db)

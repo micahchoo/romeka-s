@@ -257,8 +257,8 @@ impl<'a> Api<'a> {
         }
         match resource {
             "items" => resources::read_item(self, id, saved).await,
-            "item_sets" => resources::read_item_set(self, id).await,
-            "media" => resources::read_media(self, id).await,
+            "item_sets" => resources::read_item_set(self, id, saved).await,
+            "media" => resources::read_media(self, id, saved).await,
             "value_annotations" => resources::read_value_annotation(self, id).await,
             "assets" => system::read_asset(self, id).await,
             "jobs" => system::read_job(self, id).await,

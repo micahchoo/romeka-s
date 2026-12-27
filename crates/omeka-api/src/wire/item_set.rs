@@ -39,6 +39,13 @@ pub struct ItemSet {
     pub created: JsonLdDate,
     #[serde(rename = "o:modified")]
     pub modified: Option<JsonLdDate>,
+    /// The state this is ([`crate::revision`]), when a signed-in read names this one record.
+    #[serde(
+        rename = "romeka_revision",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub revision: Option<String>,
     #[serde(rename = "o:is_open")]
     pub is_open: bool,
     #[serde(rename = "o:items")]

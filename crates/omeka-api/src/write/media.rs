@@ -662,7 +662,7 @@ async fn update_once(
         .map_err(db_error)?;
     }
     fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
-    api.read_member("media", raw_id).await.map(Some)
+    api.read_saved("media", raw_id, &saver).await.map(Some)
 }
 
 /// Delete a media with its values, then its stored bytes. The text of its item is written anew
@@ -682,7 +682,7 @@ pub(crate) async fn remove(
         let id = MediaId(parse_id(MEDIA_CLASS, raw_id)?);
         let seen = resource::seen(api, ImportTarget::Media(id)).await?;
         let row = deletable(api, raw_id).await?;
-        let answer = crate::read::media_document(api, &row).await?;
+        let answer = crate::read::media_document(api, &row, None).await?;
         match remove_as_seen(api, row, &seen).await? {
             (Deletion::Deleted, files) => Ok(Some((answer, files))),
             (Deletion::Gone, _) => Err(not_found(MEDIA_CLASS, raw_id)),
