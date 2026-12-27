@@ -622,6 +622,15 @@ impl Site {
         }
     }
 
+    /// Wait until every job is over. A job still reads and writes after it stored the ending that
+    /// [`Self::ended`] waits for: an import goes on to the playable copies of its files.
+    pub async fn jobs_ended(&self) {
+        let tasks = std::mem::take(&mut *self.jobs.tasks.lock().unwrap());
+        for task in tasks {
+            task.await.unwrap();
+        }
+    }
+
     pub async fn ledger(&self, id: u64) -> Vec<ImportResourceRow> {
         ImportResourceRepo::new(&self.pool)
             .list(ImportId(id), None)

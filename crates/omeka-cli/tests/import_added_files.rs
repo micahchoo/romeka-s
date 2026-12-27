@@ -48,6 +48,7 @@ async fn item_of(files: usize) -> Site {
     }
     let id = site.draft(by_name).await;
     let row = site.run(id).await;
+    site.jobs_ended().await;
     assert_eq!(row.status, ImportStatus::Done, "{:?}", row.summary);
     assert_eq!(names(&site).await.len(), files);
     for n in 1..=files {
@@ -94,6 +95,8 @@ async fn add(site: &Site, files: &[&str], by: fn(&mut Value)) {
         })
         .await;
     let row = site.run(id).await;
+    // What the job reads after the import's end belongs to this import's count.
+    site.jobs_ended().await;
     assert_eq!(row.status, ImportStatus::Done, "{:?}", row.summary);
     assert_eq!(row.summary.unwrap()["failures"], json!([]));
     assert_eq!(site.items().await.len(), 1, "no item of their own");
