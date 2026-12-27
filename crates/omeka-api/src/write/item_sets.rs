@@ -42,7 +42,6 @@ pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, Api
         )
         .await)
     .map_err(db_error)?;
-    fulltext::reindex(api, "item_sets", row.resource.id).await?;
     api.read_member("item_sets", &row.resource.id.0.to_string())
         .await
 }
@@ -91,7 +90,6 @@ async fn update_once(
     if !found {
         return Err(not_found(ITEM_SET_CLASS, raw_id));
     }
-    fulltext::reindex(api, "item_sets", row.resource.id).await?;
     api.read_member("item_sets", raw_id).await.map(Some)
 }
 

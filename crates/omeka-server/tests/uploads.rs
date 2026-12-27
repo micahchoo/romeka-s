@@ -654,7 +654,8 @@ async fn a_staged_file_stays_with_its_media_when_a_later_step_fails() {
     let location = tus.create("staged.jpg", bytes.len() as u64).await;
     tus.patch(&location, 0, &bytes).await;
     sqlx::query(
-        "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search WHEN NEW.resource = 'items'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
     )
     .execute(pool)
     .await
@@ -954,4 +955,30 @@ async fn the_sweep_removes_an_expired_upload() {
             == 0,
         "the bytes went with the row"
     );
+}
+
+/// The rows of a deleted user's uploads go with the user. The sweep finds the files by their folder,
+/// and leaves the uploads of everybody else.
+#[tokio::test]
+async fn the_sweep_removes_the_uploads_of_a_user_who_is_gone() {
+    let fixture = fixture().await;
+    let tus = Tus { fixture: &fixture };
+    let location = tus.create("kept.jpg", 4).await;
+    tus.patch(&location, 0, b"kept").await;
+    let left = fixture.files.path().join("uploads/4000/files");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("private.jpg"), b"left").unwrap();
+    let store: Arc<dyn Store> = Arc::new(FileStore::new(fixture.files.path(), "/files"));
+
+    let swept = with_db!(&fixture.pool, |db| omeka_api::uploads::sweep(
+        db,
+        &store,
+        chrono::Utc::now().naive_utc(),
+    )
+    .await)
+    .unwrap();
+
+    assert_eq!(swept, 1);
+    assert!(!left.exists(), "the files went");
+    assert_eq!(tus.head(&location).await.status, StatusCode::OK);
 }

@@ -162,7 +162,8 @@ pub async fn set_password(options: &SetPasswordOptions) -> Result<UserRow, CliEr
     find_by_email(&pool, &options.email).await
 }
 
-/// Set a user's role to `global_admin`.
+/// Set a user's role to `global_admin` and activate the account: an administrator who may not sign
+/// in is none, and this is the way back when nobody else can open the account.
 ///
 /// # Errors
 /// A [`CliError::Message`] when no account has this email.
@@ -171,6 +172,7 @@ pub async fn grant_admin(options: &GrantAdminOptions) -> Result<UserRow, CliErro
     let user = find_by_email(&pool, &options.email).await?;
     let change = UserChange {
         role: Some(Role::GlobalAdmin.wire_name().to_string()),
+        is_active: Some(true),
         ..UserChange::default()
     };
     with_db!(&pool, |db| UserRepo::new(db).update(user.id, &change).await)?;
@@ -374,6 +376,23 @@ mod tests {
         .await
         .expect_err("unknown user is rejected");
         assert!(error.to_string().contains("no user"), "got {error}");
+    }
+
+    #[tokio::test]
+    async fn grant_admin_opens_an_inactive_account() {
+        let db = temp_db().await;
+        let email = "closed@example.org";
+        add(&invite_options(db.path.clone(), email, "editor"))
+            .await
+            .expect("invite");
+        let granted = grant_admin(&GrantAdminOptions {
+            database: db.path.clone().into(),
+            email: email.to_string(),
+        })
+        .await
+        .expect("grant");
+        assert_eq!(granted.role, "global_admin");
+        assert!(granted.is_active, "an administrator may sign in");
     }
 
     #[tokio::test]

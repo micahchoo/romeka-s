@@ -85,3 +85,48 @@ pub struct NewTemplateProperty {
     pub is_private: bool,
     pub default_lang: Option<String>,
 }
+
+/// A property as a template lists it: its place is its position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedProperty {
+    pub property_id: PropertyId,
+    pub alternate_label: Option<String>,
+    pub alternate_comment: Option<String>,
+    pub data_type: Option<Vec<String>>,
+    pub is_required: bool,
+    pub is_private: bool,
+    pub default_lang: Option<String>,
+}
+
+impl ListedProperty {
+    pub(crate) fn on(&self, template: TemplateId, position: i64) -> NewTemplateProperty {
+        NewTemplateProperty {
+            resource_template_id: template,
+            property_id: self.property_id,
+            alternate_label: self.alternate_label.clone(),
+            alternate_comment: self.alternate_comment.clone(),
+            position: Some(position),
+            data_type: self.data_type.clone(),
+            is_required: self.is_required,
+            is_private: self.is_private,
+            default_lang: self.default_lang.clone(),
+        }
+    }
+}
+
+impl NewTemplateProperty {
+    pub(crate) fn stored_as(self, id: TemplatePropertyId) -> TemplatePropertyRow {
+        TemplatePropertyRow {
+            id,
+            resource_template_id: self.resource_template_id,
+            property_id: self.property_id,
+            alternate_label: self.alternate_label,
+            alternate_comment: self.alternate_comment,
+            position: self.position,
+            data_type: self.data_type,
+            is_required: self.is_required,
+            is_private: self.is_private,
+            default_lang: self.default_lang,
+        }
+    }
+}

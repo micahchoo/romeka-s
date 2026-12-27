@@ -73,7 +73,11 @@ expires two weeks after it is minted, and only the last one minted for a user
 works.
 
 `user set-password` ends every session of that user, in the transaction that
-stores the password. Their API keys stay; `key revoke` ends one.
+stores the password. Their API keys stay; `key revoke` ends one. It does not
+activate an inactive account, and says so.
+
+`user grant-admin` makes the account a `global_admin` and activates it. When no
+administrator can sign in, run it and then `user set-password`.
 
 ## API keys
 

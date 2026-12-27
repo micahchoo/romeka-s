@@ -116,9 +116,12 @@ harness = false
 [[test]]
 name = "suite"
 
-# These read the memory of the process or count its statements, so each is alone in one.
+# These read the memory of the process or what it wrote, so each is alone in one.
 [[test]]
 name = "large_thumbnail_memory"
+
+[[test]]
+name = "originals_in_place"
 
 [[test]]
 name = "store_s3_memory"

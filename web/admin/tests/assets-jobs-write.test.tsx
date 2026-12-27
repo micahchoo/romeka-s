@@ -230,11 +230,11 @@ describe('the job detail view', () => {
     expect(window.location.hash).toBe('#/jobs');
   });
 
-  // The server refuses a job an archive import holds; the message is a registered server pattern,
+  // The server refuses a job an archive import or a bulk change holds; the message is a registered server pattern,
   // so the admin shows it in the active locale and stays on the page.
-  it('job_delete_held_by_an_import_shows_the_409_message_in_the_active_locale', async () => {
+  it('job_delete_of_a_held_job_shows_the_409_message_in_the_active_locale', async () => {
     const held =
-      'This job belongs to an archive import that is running or undoing. Delete it once the import has ended.';
+      'This job belongs to an archive import or a bulk change that is running or undoing. Delete it once that has ended.';
     installFetch(
       withFixture({
         '/api/jobs/1': (_url, init) =>
@@ -251,7 +251,7 @@ describe('the job detail view', () => {
 
       expect(
         await screen.findByText(
-          /^Esta tarea pertenece a una importación de archivo que se está ejecutando o deshaciendo\. Elimínala cuando la importación haya terminado\./,
+          /^Esta tarea pertenece a una importación de archivo o a un cambio masivo que se está ejecutando o deshaciendo\. Elimínala cuando haya terminado\./,
         ),
       ).toBeInTheDocument();
       expect(window.location.hash).not.toBe('#/jobs');

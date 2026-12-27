@@ -15,7 +15,7 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::{ClassId, PropertyId, TemplateId, UserId};
 use omeka_db::repos::{ClassRepo, PropertyRepo, TemplateRepo};
-use omeka_db::rows::{NewTemplate, NewTemplateProperty, TemplatePropertyRow, TemplateRow};
+use omeka_db::rows::{ListedProperty, NewTemplate, TemplateRow};
 use omeka_db::with_db;
 
 use crate::errors::{ApiError, ValidationErrors};
@@ -40,36 +40,23 @@ struct TemplateInput {
     description_property_id: Option<PropertyId>,
 }
 
-/// One `o:resource_template_property` entry after hydration.
-struct TemplatePropertyInput {
-    property_id: PropertyId,
-    alternate_label: Option<String>,
-    alternate_comment: Option<String>,
-    data_type: Option<Vec<String>>,
-    is_required: bool,
-    is_private: bool,
-    default_lang: Option<String>,
-    /// One-based, from the entry's place in the list.
-    position: i64,
-}
-
 pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, ApiError> {
     let request_errors = validate_request(payload);
     let input = hydrate(api, payload, None, false).await?;
     let properties = property_inputs(api, payload, false).await?;
     validate(api, &input, None, request_errors).await?;
     let taken = taken_or_db_error("o:label", messages::LABEL_TAKEN);
+    let new = NewTemplate {
+        owner_id: input.owner_id,
+        resource_class_id: input.resource_class_id,
+        title_property_id: input.title_property_id,
+        description_property_id: input.description_property_id,
+        label: input.label,
+    };
     let row = with_db!(api.pool(), |db| TemplateRepo::new(db)
-        .create(&NewTemplate {
-            owner_id: input.owner_id,
-            resource_class_id: input.resource_class_id,
-            title_property_id: input.title_property_id,
-            description_property_id: input.description_property_id,
-            label: input.label,
-        })
+        .create_whole(&new, &properties)
         .await)
     .map_err(taken)?;
-    sync_properties(api, row.id, &properties).await?;
     api.read_member("resource_templates", &row.id.0.to_string())
         .await
 }
@@ -80,6 +67,16 @@ pub async fn update(
     payload: &Payload,
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
+    resource::decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+/// `None` when another write changed the template between the read and the save.
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     let request_errors = validate_request(payload);
     let id = parse_id(TEMPLATE_CLASS, raw_id)?;
     let Some(stored) = with_db!(api.pool(), |db| TemplateRepo::new(db)
@@ -99,21 +96,25 @@ pub async fn update(
         None
     };
     validate(api, &input, Some(id), request_errors).await?;
-    with_db!(api.pool(), |db| TemplateRepo::new(db)
-        .update(&TemplateRow {
-            id: stored.id,
-            owner_id: input.owner_id,
-            resource_class_id: input.resource_class_id,
-            title_property_id: input.title_property_id,
-            description_property_id: input.description_property_id,
-            label: input.label,
-        })
-        .await)
-    .map_err(taken_or_db_error("o:label", messages::LABEL_TAKEN))?;
-    if let Some(properties) = &properties {
-        sync_properties(api, stored.id, properties).await?;
-    }
-    api.read_member("resource_templates", raw_id).await
+    let row = TemplateRow {
+        id: stored.id,
+        owner_id: input.owner_id,
+        resource_class_id: input.resource_class_id,
+        title_property_id: input.title_property_id,
+        description_property_id: input.description_property_id,
+        label: input.label,
+    };
+    let saved = with_db!(api.pool(), |db| TemplateRepo::new(db)
+        .save(&stored, &row, properties.as_deref())
+        .await);
+    match saved {
+        Err(error) if error.is_conflict() => return Ok(None),
+        Ok(false) => return Err(not_found(TEMPLATE_CLASS, raw_id)),
+        saved => saved.map_err(taken_or_db_error("o:label", messages::LABEL_TAKEN))?,
+    };
+    api.read_member("resource_templates", raw_id)
+        .await
+        .map(Some)
 }
 
 /// Delete a template and the property rows it lists.
@@ -303,12 +304,11 @@ async fn property_inputs(
     api: &Api<'_>,
     payload: &Payload,
     update: bool,
-) -> Result<Vec<TemplatePropertyInput>, ApiError> {
+) -> Result<Vec<ListedProperty>, ApiError> {
     let mut inputs = Vec::new();
     if !payload.is_array_like("o:resource_template_property") {
         return Ok(inputs);
     }
-    let mut position = 1;
     for entry in payload.records("o:resource_template_property")? {
         // `empty($resTemPropData['o:property']['o:id'])` is a missing, null,
         // empty, zero or false id; every other value is cast with `(int)` and
@@ -339,7 +339,7 @@ async fn property_inputs(
         {
             return Err(ref_not_found(PROPERTY_CLASS, &criteria));
         }
-        inputs.push(TemplatePropertyInput {
+        inputs.push(ListedProperty {
             property_id,
             alternate_label: non_blank(&entry, "o:alternate_label"),
             alternate_comment: non_blank(&entry, "o:alternate_comment"),
@@ -347,9 +347,7 @@ async fn property_inputs(
             is_required: entry.bool_member("o:is_required", false),
             is_private: entry.bool_member("o:is_private", false),
             default_lang: non_blank(&entry, "o:default_lang"),
-            position,
         });
-        position += 1;
     }
     Ok(inputs)
 }
@@ -382,69 +380,4 @@ fn data_types(entry: &Payload) -> Option<Vec<String>> {
         types.push(value.to_string());
     }
     if types.is_empty() { None } else { Some(types) }
-}
-
-/// Apply the list: update the row of each property already on the template, add
-/// the rest, and remove the rows the list does not name.
-async fn sync_properties(
-    api: &Api<'_>,
-    template_id: TemplateId,
-    inputs: &[TemplatePropertyInput],
-) -> Result<(), ApiError> {
-    let existing = with_db!(api.pool(), |db| TemplateRepo::new(db)
-        .list_properties(template_id)
-        .await)
-    .map_err(db_error)?;
-    let mut retained: Vec<u64> = Vec::new();
-    for input in inputs {
-        match existing
-            .iter()
-            .find(|row| row.property_id == input.property_id)
-        {
-            Some(row) => {
-                retained.push(row.id.0);
-                with_db!(api.pool(), |db| TemplateRepo::new(db)
-                    .update_property(&TemplatePropertyRow {
-                        id: row.id,
-                        resource_template_id: template_id,
-                        property_id: input.property_id,
-                        alternate_label: input.alternate_label.clone(),
-                        alternate_comment: input.alternate_comment.clone(),
-                        position: Some(input.position),
-                        data_type: input.data_type.clone(),
-                        is_required: input.is_required,
-                        is_private: input.is_private,
-                        default_lang: input.default_lang.clone(),
-                    })
-                    .await)
-                .map_err(db_error)?;
-            }
-            None => {
-                let row = with_db!(api.pool(), |db| TemplateRepo::new(db)
-                    .add_property(&NewTemplateProperty {
-                        resource_template_id: template_id,
-                        property_id: input.property_id,
-                        alternate_label: input.alternate_label.clone(),
-                        alternate_comment: input.alternate_comment.clone(),
-                        position: Some(input.position),
-                        data_type: input.data_type.clone(),
-                        is_required: input.is_required,
-                        is_private: input.is_private,
-                        default_lang: input.default_lang.clone(),
-                    })
-                    .await)
-                .map_err(db_error)?;
-                retained.push(row.id.0);
-            }
-        }
-    }
-    for row in &existing {
-        if !retained.contains(&row.id.0) {
-            with_db!(api.pool(), |db| TemplateRepo::new(db)
-                .delete_property(row.id)
-                .await)
-            .map_err(db_error)?;
-        }
-    }
-    Ok(())
 }

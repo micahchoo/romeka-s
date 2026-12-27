@@ -151,13 +151,11 @@ pub struct PageRef {
 pub struct NavItem {
     /// The link label, the user's label or the link type's default name.
     pub label: String,
-    /// The link target. Empty when the node cannot resolve, as upstream's
-    /// `Translator::getLinkUrl` returns an empty string for a `uri` link with a
-    /// null URI.
+    /// The link target, never empty: [`resolve`] leaves out a link that has none.
     pub url: String,
     /// Whether the link opens in a new tab.
     pub target_blank: bool,
-    /// The target page, when the link is a page link that resolves.
+    /// The target page, when the link is a page link.
     pub page: Option<PageId>,
     /// Resolved child items.
     pub children: Vec<NavItem>,
@@ -306,8 +304,11 @@ fn scheme(url: &str) -> Option<String> {
 /// Resolve the stored tree into items a theme can render.
 ///
 /// The label is the user's, else the link type's name
-/// (`Translator::getLinkLabel`), translated. An empty tree resolves to the
-/// single "Home" link upstream synthesises (`Translator::toZend`).
+/// (`Translator::getLinkLabel`), translated. A link that leads nowhere (a page that is gone or
+/// that the caller may not see, a module's link type) is left out, and the links below it take
+/// its place, where upstream prints `[Missing Page]` with an empty address. A tree with nothing
+/// to show resolves to the single "Home" link upstream synthesises for an empty one
+/// (`Translator::toZend`).
 #[must_use]
 pub fn resolve(
     nav: &[NavNode],
@@ -315,7 +316,8 @@ pub fn resolve(
     pages: &[PageRef],
     messages: &Messages,
 ) -> Vec<NavItem> {
-    if nav.is_empty() {
+    let items = resolve_nodes(nav, site, pages, messages);
+    if items.is_empty() {
         return vec![NavItem {
             label: messages.home.to_string(),
             url: site_url(site),
@@ -324,33 +326,41 @@ pub fn resolve(
             children: Vec::new(),
         }];
     }
-    nav.iter()
-        .map(|node| resolve_node(node, site, pages, messages))
-        .collect()
+    items
 }
 
-fn resolve_node(node: &NavNode, site: &Slug, pages: &[PageRef], messages: &Messages) -> NavItem {
-    let page = match &node.link {
-        NavLink::Page { id, .. } if find_page_ref(pages, *id).is_some() => Some(*id),
-        _ => None,
-    };
-    NavItem {
-        label: label_for(&node.link, pages, messages),
-        url: link_url(&node.link, site, pages),
-        target_blank: matches!(
-            &node.link,
-            NavLink::Url {
-                target_blank: true,
-                ..
-            }
-        ),
-        page,
-        children: node
-            .links
-            .iter()
-            .map(|child| resolve_node(child, site, pages, messages))
-            .collect(),
+fn resolve_nodes(
+    nodes: &[NavNode],
+    site: &Slug,
+    pages: &[PageRef],
+    messages: &Messages,
+) -> Vec<NavItem> {
+    let mut items = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let children = resolve_nodes(&node.links, site, pages, messages);
+        let url = link_url(&node.link, site, pages);
+        if url.is_empty() {
+            items.extend(children);
+            continue;
+        }
+        items.push(NavItem {
+            label: label_for(&node.link, pages, messages),
+            url,
+            target_blank: matches!(
+                &node.link,
+                NavLink::Url {
+                    target_blank: true,
+                    ..
+                }
+            ),
+            page: match &node.link {
+                NavLink::Page { id, .. } => Some(*id),
+                _ => None,
+            },
+            children,
+        });
     }
+    items
 }
 
 /// The link's label: the user's label as typed when set, else the link type's

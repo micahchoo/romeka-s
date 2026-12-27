@@ -212,10 +212,7 @@ fn is_control(api: &Api<'_>, key: &str, control: &[&str]) -> bool {
 
 /// `DataType\Resource\AbstractResource::hydrate`: the named value resource must
 /// exist, and a missing one is the 404 `EntityManager::find` leaves to the
-/// exception strategy.
-///
-/// A term list value hydrates through `resource:item`, whose
-/// `getValidValueResources` admits an item only; another kind is the
+/// exception strategy. A kind the data type does not admit is the
 /// `ValidationException` that method throws.
 async fn ensure_resource(api: &Api<'_>, id: ResourceId, data_type: &str) -> Result<(), ApiError> {
     let Some(row) =
@@ -223,7 +220,7 @@ async fn ensure_resource(api: &Api<'_>, id: ResourceId, data_type: &str) -> Resu
     else {
         return Err(ApiError::not_found(messages::resource_not_found(id.0)));
     };
-    if term_list::list_id(data_type).is_some() && row.resource_type != resource_type::ITEM {
+    if !admits(data_type, &row.resource_type) {
         let mut errors = ValidationErrors::new();
         errors.insert(
             "value".to_string(),
@@ -235,6 +232,22 @@ async fn ensure_resource(api: &Api<'_>, id: ResourceId, data_type: &str) -> Resu
         return Err(ApiError::Validation(errors));
     }
     Ok(())
+}
+
+/// `getValidValueResources` of each resource data type. A term list value hydrates through
+/// `resource:item`. No type admits a value annotation: it belongs to the one value that holds it.
+fn admits(data_type: &str, kind: &str) -> bool {
+    match data_type {
+        "resource" => [
+            resource_type::ITEM,
+            resource_type::ITEM_SET,
+            resource_type::MEDIA,
+        ]
+        .contains(&kind),
+        "resource:itemset" => kind == resource_type::ITEM_SET,
+        "resource:media" => kind == resource_type::MEDIA,
+        _ => kind == resource_type::ITEM,
+    }
 }
 
 /// The term lists one request names, read once each.

@@ -106,6 +106,7 @@ async fn save(
     PageVersionRepo::new(pool)
         .save(
             &PageSave {
+                read: None,
                 page,
                 blocks,
                 user,
@@ -302,6 +303,7 @@ async fn a_failing_block_row_leaves_the_old_page_and_history_intact() {
     let failed = PageVersionRepo::new(&pool)
         .save(
             &PageSave {
+                read: None,
                 page: &titled(&page, "Lost"),
                 blocks: BlockChange::Replace(&[html("new"), broken]),
                 user: None,

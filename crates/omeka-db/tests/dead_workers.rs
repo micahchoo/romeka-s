@@ -131,6 +131,34 @@ on_both!(a_dead_bulk_run_ends_its_job, |pool| {
     assert!(ended.log.unwrap().contains("The bulk change is stopped."));
 });
 
+on_both!(the_job_of_a_bulk_change_at_work_stays, |pool| {
+    let bulk = BulkRepo::<Db>::new(pool);
+    let new = NewBulk {
+        owner_id: None,
+        kind: BulkKind::Edit,
+        query: json!({}),
+        change: json!({}),
+        items: Vec::new(),
+    };
+    let jobs = JobRepo::<Db>::new(pool);
+    let mut at_work = Vec::new();
+    for status in BulkStatus::ALL {
+        let run = bulk.create(&new).await.unwrap().id;
+        let worker = jobs.create(&job("Bulk")).await.unwrap().id;
+        bulk.set_job(run, worker).await.unwrap();
+        sqlx::query("UPDATE romeka_bulk SET status = ? WHERE id = ?")
+            .bind(status.as_str())
+            .bind(run.0 as i64)
+            .execute(pool)
+            .await
+            .unwrap();
+        if !jobs.delete_unless_held(worker).await.unwrap() {
+            at_work.push(*status);
+        }
+    }
+    assert_eq!(at_work, BulkStatus::LIVE);
+});
+
 on_both!(
     a_worker_that_outlived_its_run_changes_no_more_items,
     |pool| {

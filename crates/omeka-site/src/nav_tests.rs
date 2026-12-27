@@ -51,24 +51,72 @@ fn navigation_links_resolve_to_upstream_urls() {
     assert_eq!(items[3].label, "Items");
     assert_eq!(items[3].url, "/s/main/item?year=2000");
     assert_eq!(items[4].url, "/s/main/item-set");
-    assert_eq!(items[5].label, "[Missing Page]");
-    assert_eq!(items[5].url, "");
+    // The module's link has no address here.
+    assert_eq!(items.len(), 5);
 }
 
-/// A page link whose page is gone resolves to the missing-label default
-/// (`Link/Page.php::getLabel`), and a page link's label is the page title.
+/// A link to a page that is gone, or that the visitor may not see, is left out. The links below it
+/// take its place.
 #[test]
-fn page_link_labels_match_upstream_link_classes() {
+fn a_link_that_leads_nowhere_gives_its_place_to_the_links_below_it() {
     let stored = json!([
-        {"type": "page", "data": {"id": 99}},
-        {"type": "page", "data": {"id": 5, "label": "Start"}}
+        {"type": "page", "data": {"id": 5, "label": "Start"}},
+        {"type": "page", "data": {"id": 99, "label": "Contact"}, "links": [
+            {"type": "page", "data": {"id": 98}, "links": [
+                {"type": "page", "data": {"id": 7}}
+            ]},
+            {"type": "browse", "data": {"label": "Items"}}
+        ]},
+        {"type": "browseItemSets", "data": {"label": "Sets"}, "links": [
+            {"type": "page", "data": {"id": 97}}
+        ]}
     ]);
-    let nodes = parse_navigation(&stored).unwrap();
-    let items = resolve(&nodes, &site(), &pages(), &EN);
-    assert_eq!(items[0].label, "[Missing Page]");
-    assert_eq!(items[0].url, "");
-    assert_eq!(items[1].label, "Start");
-    assert_eq!(items[1].url, "/s/main/page/welcome");
+    let items = resolve(&parse_navigation(&stored).unwrap(), &site(), &pages(), &EN);
+    let shown: Vec<_> = items
+        .iter()
+        .map(|item| (item.label.as_str(), item.url.as_str(), item.children.len()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Start", "/s/main/page/welcome", 0),
+            ("About", "/s/main/page/about", 0),
+            ("Items", "/s/main/item", 0),
+            ("Sets", "/s/main/item-set", 0),
+        ]
+    );
+}
+
+/// A heading is a URL link whose address is `#`: a URL link with no address is refused. It stays,
+/// with the links below it that lead somewhere.
+#[test]
+fn a_heading_keeps_its_place_and_the_links_below_it() {
+    let stored = json!([{"type": "url", "data": {"label": "Visit", "url": "#"}, "links": [
+        {"type": "page", "data": {"id": 5}},
+        {"type": "page", "data": {"id": 99}},
+        {"type": "myModuleLink", "data": {"label": "Shop"}}
+    ]}]);
+    let items = resolve(&parse_navigation(&stored).unwrap(), &site(), &pages(), &EN);
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        (items[0].label.as_str(), items[0].url.as_str()),
+        ("Visit", "#")
+    );
+    let below: Vec<_> = items[0]
+        .children
+        .iter()
+        .map(|item| item.label.as_str())
+        .collect();
+    assert_eq!(below, ["Welcome"]);
+}
+
+/// A menu whose every link leads nowhere is an empty menu.
+#[test]
+fn a_menu_of_lost_pages_alone_shows_the_home_link() {
+    let stored = json!([{"type": "page", "data": {"id": 99}}]);
+    let items = resolve(&parse_navigation(&stored).unwrap(), &site(), &pages(), &EN);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].url, "/s/main");
 }
 
 /// `Link/Url.php::isValid` rejects a missing label, a missing URL, a C0
@@ -202,11 +250,9 @@ fn render_menu_marks_a_target_blank_url_link() {
 fn fallback_labels_follow_the_site_locale_and_user_labels_do_not() {
     let stored = json!([
         {"type": "page", "data": {"id": 5}},
-        {"type": "page", "data": {"id": 99}},
         {"type": "browse", "data": {"label": ""}},
         {"type": "browseItemSets", "data": {}},
-        {"type": "browse", "data": {"label": "Items"}},
-        {"type": "myModuleLink", "data": {}}
+        {"type": "browse", "data": {"label": "Items"}}
     ]);
     let nodes = parse_navigation(&stored).unwrap();
     let labels = |messages| {
@@ -217,24 +263,15 @@ fn fallback_labels_follow_the_site_locale_and_user_labels_do_not() {
     };
     assert_eq!(
         labels(&EN),
-        [
-            "Welcome",
-            "[Missing Page]",
-            "Browse",
-            "Browse item sets",
-            "Items",
-            "[Missing Page]"
-        ]
+        ["Welcome", "Browse", "Browse item sets", "Items"]
     );
     assert_eq!(
         labels(&ES),
         [
             "Welcome",
-            "[Página perdida]",
             "Explorar",
             "Explorar conjuntos de fichas",
             "Items",
-            "[Página perdida]"
         ]
     );
     assert_eq!(resolve(&[], &site(), &pages(), &ES)[0].label, "Inicio");

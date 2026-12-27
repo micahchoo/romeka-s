@@ -45,57 +45,44 @@ pub async fn load(pool: &DbPool, site: SiteId) -> Result<Option<Value>, ApiError
     }
 }
 
-/// Write a site settings map as rows.
+/// What an `o:site_settings` member changes: each key with its new value, or `None` to remove it.
 ///
-/// `None` removes every site setting this site stores; an object upserts each
-/// key and removes a key whose value is `null`; a key the object omits keeps
-/// what it holds, so a `PATCH` from one admin form does not clear the settings
-/// another form owns. A member that is neither an object nor `null` is a
-/// validation error, keyed by `o:site_settings`.
+/// `null` removes every site setting this site stores; an object writes each key and removes a key
+/// whose value is `null`; a key the object omits keeps what it holds, so a `PATCH` from one admin
+/// form does not clear the settings another form owns. A member that is neither an object nor `null`
+/// is a validation error, keyed by `o:site_settings`.
 ///
 /// # Errors
-/// [`ApiError::Validation`] for a non-object member, [`ApiError::Internal`] for
-/// a storage failure.
-pub async fn store(pool: &DbPool, site: SiteId, value: Option<&Value>) -> Result<(), ApiError> {
+/// [`ApiError::Validation`] for a non-object member, [`ApiError::Internal`] when the stored rows
+/// cannot be read.
+pub async fn changes(
+    pool: &DbPool,
+    site: SiteId,
+    value: &Value,
+) -> Result<Vec<(String, Option<Value>)>, ApiError> {
+    // A theme's map stays the theme's: the caller writes it through `o:theme_settings`, not here.
     match value {
-        None => {
-            for row in
-                with_db!(pool, |db| SiteSettingRepo::new(db).list(site).await).map_err(db_error)?
-            {
-                if !theme_settings::owns(&row.id) {
-                    with_db!(pool, |db| SiteSettingRepo::new(db)
-                        .delete(site, &row.id)
-                        .await)
-                    .map_err(db_error)?;
-                }
-            }
+        Value::Null => {
+            let rows =
+                with_db!(pool, |db| SiteSettingRepo::new(db).list(site).await).map_err(db_error)?;
+            let keys = rows.into_iter().map(|row| row.id);
+            Ok(keys
+                .filter(|key| !theme_settings::owns(key))
+                .map(|key| (key, None))
+                .collect())
         }
-        Some(Value::Object(map)) => {
-            for (key, stored) in map {
-                // A theme's map stays the theme's: the caller writes it through
-                // `o:theme_settings`, not here.
-                if theme_settings::owns(key) {
-                    continue;
-                }
-                if stored.is_null() {
-                    with_db!(pool, |db| SiteSettingRepo::new(db).delete(site, key).await)
-                        .map_err(db_error)?;
-                } else {
-                    with_db!(pool, |db| SiteSettingRepo::new(db)
-                        .set(site, key, stored)
-                        .await)
-                    .map_err(db_error)?;
-                }
-            }
-        }
-        Some(other) => return Err(not_object(other)),
+        Value::Object(map) => Ok(map
+            .iter()
+            .filter(|(key, _)| !theme_settings::owns(key))
+            .map(|(key, new)| (key.clone(), (!new.is_null()).then(|| new.clone())))
+            .collect()),
+        other => Err(not_object(other)),
     }
-    Ok(())
 }
 
 /// The rows a site created with this `o:site_settings` member starts with.
 ///
-/// [`store`] on a site that has no rows yet, as a value: a `null` member or
+/// [`changes`] of a site that has no rows yet: a `null` member or
 /// key writes nothing, and a theme-owned key stays the theme's.
 ///
 /// # Errors

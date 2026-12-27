@@ -44,6 +44,7 @@ async fn site() -> Site {
     let (count, wait) = (Arc::clone(&written), Arc::clone(&slow));
     let store = WatchedStore {
         inner: FileStore::new(files.path(), omeka_server::FILES_URI),
+        on_range: |_| {},
         on_read: |_: &str| {},
         on_write: Some(Box::new(move |path, bytes| {
             count.fetch_add(bytes, Ordering::SeqCst);

@@ -145,6 +145,9 @@ pub struct PageSave<'a> {
     /// The page's new column values. `created` and `modified` are ignored: the save keeps
     /// `created` and sets `modified` to now.
     pub page: &'a SitePageRow,
+    /// The page that the save was decided from. When it is given and the stored page differs, the
+    /// save writes nothing and answers [`crate::DbError::Conflict`], so its caller decides again.
+    pub read: Option<&'a SitePageRow>,
     pub blocks: BlockChange<'a>,
     /// Who saves.
     pub user: Option<UserId>,

@@ -42,7 +42,7 @@ pub struct SiteFilter {
 
 /// `site` rows and their children.
 pub struct SiteRepo<'a, DB: Backend = Sqlite> {
-    pool: &'a Pool<DB>,
+    pub(super) pool: &'a Pool<DB>,
 }
 
 impl<'a, DB: Backend> SiteRepo<'a, DB>
@@ -204,6 +204,12 @@ where
 
     /// Write every column except `created`, and set `modified` to now.
     pub async fn update(&self, row: &SiteRow) -> Result<bool, DbError> {
+        let mut conn = self.pool.acquire().await?;
+        Self::write(&mut conn, row).await
+    }
+
+    /// [`Self::update`] on one connection, so a caller's transaction can include it.
+    pub(super) async fn write(conn: &mut DB::Connection, row: &SiteRow) -> Result<bool, DbError> {
         let done = sqlx::query(
             "UPDATE site
              SET thumbnail_id = ?, homepage_id = ?, owner_id = ?, slug = ?, theme = ?, title = ?,
@@ -224,7 +230,7 @@ where
         .bind(row.is_public)
         .bind(row.assign_new_items)
         .bind(bind_id(row.id))
-        .execute(self.pool)
+        .execute(conn)
         .await?;
         Ok(DB::rows_affected(&done) > 0)
     }
@@ -385,23 +391,49 @@ where
 
     async fn delete_page_once(&self, id: PageId) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
+        let gone = Self::take_page(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(gone)
+    }
+
+    /// Delete a page with its blocks and their attachments. Several statements: call it in a
+    /// transaction.
+    async fn take_page(conn: &mut DB::Connection, id: PageId) -> Result<bool, DbError> {
         sqlx::query(
             "DELETE FROM site_block_attachment WHERE block_id IN (
                  SELECT id FROM site_page_block WHERE page_id = ?)",
         )
         .bind(bind_id(id))
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
         sqlx::query("DELETE FROM site_page_block WHERE page_id = ?")
             .bind(bind_id(id))
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
         let done = sqlx::query("DELETE FROM site_page WHERE id = ?")
             .bind(bind_id(id))
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
-        tx.commit().await?;
         Ok(DB::rows_affected(&done) > 0)
+    }
+
+    /// Delete the pages of a site that `kept` does not name, in the caller's transaction.
+    pub(super) async fn keep_pages(
+        conn: &mut DB::Connection,
+        site_id: SiteId,
+        kept: &[PageId],
+    ) -> Result<(), DbError> {
+        let pages = sqlx::query("SELECT id FROM site_page WHERE site_id = ? ORDER BY id")
+            .bind(bind_id(site_id))
+            .fetch_all(&mut *conn)
+            .await?;
+        for row in pages {
+            let page = DB::id(&row, "id")?;
+            if !kept.contains(&page) {
+                Self::take_page(conn, page).await?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn add_block(&self, new: &NewSiteBlock) -> Result<SiteBlockRow, DbError> {
@@ -526,10 +558,21 @@ where
             .bind(bind_id(site_id))
             .fetch_optional(&mut *tx)
             .await?;
+        Self::put_item_sets(&mut tx, site_id, wanted).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// [`Self::replace_item_sets`] in the transaction of a caller that has locked the site.
+    pub(super) async fn put_item_sets(
+        conn: &mut DB::Connection,
+        site_id: SiteId,
+        wanted: &[ItemSetId],
+    ) -> Result<(), DbError> {
         let mut before = HashMap::new();
         for row in sqlx::query("SELECT * FROM site_item_set WHERE site_id = ?")
             .bind(bind_id(site_id))
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *conn)
             .await?
         {
             let row = crate::rows::SiteItemSetRow::from_db_row::<DB>(&row)?;
@@ -546,22 +589,21 @@ where
             .collect();
         // First, as a save of a set locks its record before its own row.
         let records: Vec<ResourceId> = changed.iter().map(|set| set.as_resource()).collect();
-        touch_modified::<DB>(&mut tx, &records).await?;
+        touch_modified::<DB>(conn, &records).await?;
         for set in &changed {
             match after.get(set) {
                 Some(position) => {
-                    Self::upsert_item_set(&mut tx, site_id, *set, *position).await?;
+                    Self::upsert_item_set(conn, site_id, *set, *position).await?;
                 }
                 None => {
                     sqlx::query("DELETE FROM site_item_set WHERE site_id = ? AND item_set_id = ?")
                         .bind(bind_id(site_id))
                         .bind(bind_id(*set))
-                        .execute(&mut *tx)
+                        .execute(&mut *conn)
                         .await?;
                 }
             }
         }
-        tx.commit().await?;
         Ok(())
     }
 
@@ -606,6 +648,32 @@ where
             .bind(role)
             .execute(conn)
             .await?;
+        Ok(())
+    }
+
+    /// Give a site these people with their roles, and nobody else, in the caller's transaction.
+    pub(super) async fn put_permissions(
+        conn: &mut DB::Connection,
+        site_id: SiteId,
+        wanted: &[(UserId, String)],
+    ) -> Result<(), DbError> {
+        for (user, role) in wanted {
+            Self::upsert_permission(&mut *conn, site_id, *user, role).await?;
+        }
+        let stored = sqlx::query("SELECT * FROM site_permission WHERE site_id = ?")
+            .bind(bind_id(site_id))
+            .fetch_all(&mut *conn)
+            .await?;
+        for row in stored {
+            let user = crate::rows::SitePermissionRow::from_db_row::<DB>(&row)?.user_id;
+            if !wanted.iter().any(|(kept, _)| *kept == user) {
+                sqlx::query("DELETE FROM site_permission WHERE site_id = ? AND user_id = ?")
+                    .bind(bind_id(site_id))
+                    .bind(bind_id(user))
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
         Ok(())
     }
 

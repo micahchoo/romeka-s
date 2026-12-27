@@ -188,7 +188,7 @@ fn user_command() -> Command {
         )
         .subcommand(
             Command::new("grant-admin")
-                .about("Set a user's role to global_admin")
+                .about("Make a user an active global_admin")
                 .args(database_args())
                 .arg(email_arg()),
         )
@@ -598,6 +598,12 @@ async fn run_user(args: &ArgMatches) -> Result<ExitCode, CliError> {
             })
             .await?;
             println!("password updated for {}", row.email);
+            if !row.is_active {
+                println!(
+                    "  the account is inactive, so this password does not sign in yet: activate it \
+                     on its page in the admin, or make it an administrator with grant-admin"
+                );
+            }
         }
         Some(("grant-admin", m)) => {
             let row = user::grant_admin(&GrantAdminOptions {
@@ -605,7 +611,7 @@ async fn run_user(args: &ArgMatches) -> Result<ExitCode, CliError> {
                 email: value(m, "email")?.to_string(),
             })
             .await?;
-            println!("{} is now {}", row.email, row.role);
+            println!("{} is now {} and active", row.email, row.role);
         }
         _ => {}
     }

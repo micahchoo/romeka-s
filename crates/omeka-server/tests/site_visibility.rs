@@ -11,7 +11,7 @@
 
 use crate::common;
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use common::{
     OWNER_KEY_CREDENTIAL, OWNER_KEY_IDENTITY, VIEWER_KEY_CREDENTIAL, VIEWER_KEY_IDENTITY,
     VISIBILITY_PASSWORD, get, get_cookie, get_keyed, json_request, login_cookie, router, send,
@@ -221,6 +221,40 @@ async fn navigation_omits_a_private_page_for_anonymous_and_links_it_for_the_owne
         answer.body.contains(link),
         "owner nav omitted the private page: {}",
         answer.body
+    );
+}
+
+/// A menu link to a page that is private or deleted shows a visitor neither the words
+/// `[Missing Page]` nor an address that leads nowhere. The stored menu keeps the link.
+#[tokio::test]
+async fn navigation_shows_no_dead_link_for_a_private_or_a_deleted_page() {
+    let (pool, vis) = visibility_pool().await;
+    let app = router(pool);
+    let path = "/s/vis-pub/page/vis-attach";
+    let dead = |body: &str| body.contains("[Missing Page]") || body.contains("<a href=\"\"");
+
+    let private = send(app.clone(), get(path, false)).await;
+    assert_eq!(private.status, StatusCode::OK);
+    assert!(!dead(&private.body), "{}", private.body);
+
+    let owner = login_cookie(app.clone(), vis.owner_email, VISIBILITY_PASSWORD).await;
+    let page = format!("/api/site_pages/{}", vis.public_page);
+    let mut delete = get_keyed(&page, OWNER_KEY_IDENTITY, OWNER_KEY_CREDENTIAL);
+    *delete.method_mut() = Method::DELETE;
+    let deleted = send(app.clone(), delete).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+
+    let after = send(app.clone(), get(path, false)).await;
+    assert_eq!(after.status, StatusCode::OK);
+    assert!(!dead(&after.body), "{}", after.body);
+    // The owner still sees the link that was below the deleted page.
+    let owners = send(app.clone(), get_cookie(path, &owner)).await;
+    assert!(owners.body.contains("/s/vis-pub/page/vis-pub-private"));
+    let site = send(app, get(&format!("/api/sites/{}", vis.public_site), false)).await;
+    let menu = site.json()["o:navigation"].to_string();
+    assert!(
+        menu.contains(&format!("\"id\":{}", vis.public_page)),
+        "{menu}"
     );
 }
 

@@ -272,13 +272,18 @@ where
         self.append_log(id, why).await
     }
 
-    /// Delete the job unless an archive import that is running or undoing holds it. One statement,
-    /// so no import can start between the check and the delete. False when the job is missing or held.
+    /// Delete the job unless an archive import or a bulk change that is at work holds it. One
+    /// statement, so neither can start between the check and the delete. False when the job is
+    /// missing or held.
     pub async fn delete_unless_held(&self, id: JobId) -> Result<bool, DbError> {
         let done = sqlx::query(
             "DELETE FROM job WHERE id = ? AND NOT EXISTS (
                 SELECT 1 FROM romeka_import
-                WHERE job_id = job.id AND status IN ('running', 'undoing'))",
+                WHERE job_id = job.id AND status IN ('running', 'undoing'))
+             AND NOT EXISTS (
+                SELECT 1 FROM romeka_bulk
+                WHERE job_id = job.id
+                AND status IN ('running', 'stopping', 'undoing', 'undo_stopping'))",
         )
         .bind(bind_id(id))
         .execute(self.pool)

@@ -65,6 +65,7 @@ export const ml: ResourcesMessages = {
   'setDelete.sitesOne': '1 സൈറ്റ് ഈ സെറ്റ് കാണിക്കുന്നു. ഇത് അത് കാണിക്കുന്നത് നിർത്തുന്നു.',
   'setDelete.sitesMany':
     '{count} സൈറ്റുകൾ ഈ സെറ്റ് കാണിക്കുന്നു. അവ അത് കാണിക്കുന്നത് നിർത്തുന്നു.',
+  'setDelete.termLists': 'ഈ സെറ്റിൽ നിന്ന് പദങ്ങൾ എടുക്കുന്നതും ഇനി അവ കാണിക്കാത്തതുമായ പദപ്പട്ടികകൾ: {lists}.',
   'itemSets.itemsColumn': 'ഇനങ്ങൾ',
   'itemSets.noCount': 'ഈ സെറ്റിന് എണ്ണമില്ല',
   'itemSets.sortMost': 'ഏറ്റവും കൂടുതൽ ഇനങ്ങൾ ആദ്യം',

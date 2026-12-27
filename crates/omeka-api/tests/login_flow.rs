@@ -2,7 +2,7 @@
 //!
 //! Each case here is one entry in the brief's test list: a wrong password is 401
 //! and never sets a cookie, an inactive user is 403, a one-time key works once,
-//! an expired key is refused and deactivates its user, `forgot` answers the same
+//! an expired key is refused and leaves its user as they are, `forgot` answers the same
 //! for a known and an unknown address, the login limit trips and then releases,
 //! and an administrator mints a link for another account only.
 //!
@@ -383,10 +383,10 @@ async fn create_password_action_leaves_the_key_when_the_password_is_rejected() {
 }
 
 #[tokio::test]
-async fn create_password_action_refuses_an_expired_key_and_deactivates_like_upstream() {
+async fn create_password_action_refuses_an_expired_key_and_leaves_the_account_open() {
     let pool = temp_db().await;
     let db = omeka_db::DbPool::from(pool.clone());
-    let user = test_user(&pool, "person@example.org", "editor", true).await;
+    let user = test_user_with_password(&pool, "person@example.org", "editor", true, "first").await;
     let created = clock() - Duration::days(KEY_LIFETIME_DAYS + 1);
     let key = stored_key(&pool, &user, created).await;
 
@@ -410,12 +410,8 @@ async fn create_password_action_refuses_an_expired_key_and_deactivates_like_upst
             .is_none(),
         "an expired key is deleted"
     );
-    let after = UserRepo::new(&pool).get(user.id).await.unwrap().unwrap();
-    assert!(
-        !after.is_active,
-        "createPasswordAction:115 sets isActive false on an expired key"
-    );
-    assert_eq!(after.password_hash, None, "the password was never written");
+    let after = UserRepo::new(&pool).get(user.id).await.unwrap();
+    assert_eq!(after, Some(user), "the account and its password stay");
 }
 
 #[tokio::test]

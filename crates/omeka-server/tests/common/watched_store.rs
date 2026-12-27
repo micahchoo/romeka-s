@@ -1,15 +1,17 @@
-//! A local store that tells a test about each read of a whole file and each write.
+//! A local store that tells a test about each read and each write.
 
 use std::io::Read;
 use std::ops::Range;
 
 use omeka_media::store::{Access, FileStore, ListedFile, Store, StoreError};
 
-/// Runs `on_read` with the storage path before each [`Store::read`]. It runs on
-/// the reading thread, so it may wait there, or panic.
+/// Runs `on_read` with the storage path before each [`Store::read`], and
+/// `on_range` before each [`Store::read_range`]. They run on the reading thread,
+/// so they may wait there, or panic.
 pub struct WatchedStore<F> {
     pub inner: FileStore,
     pub on_read: F,
+    pub on_range: fn(&str),
     /// Runs with the storage path and the byte count after each write, on the
     /// writing thread, so it may wait there.
     pub on_write: Option<OnWrite>,
@@ -56,6 +58,7 @@ impl<F: Fn(&str) + Send + Sync> Store for WatchedStore<F> {
     }
 
     fn read_range(&self, path: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        (self.on_range)(path);
         self.inner.read_range(path, range)
     }
 

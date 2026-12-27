@@ -397,8 +397,8 @@ async fn an_import_that_deletes_stops_too() {
     );
 }
 
-/// A reader that finds the job dead ends its import. A job that was only slow sees that after the
-/// record in hand, and leaves the import as the reader left it.
+/// A job whose import was ended beside it writes nothing more, also not the record in hand, and leaves
+/// the import as it is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_stops_when_its_import_was_ended_beside_it() {
     let (site, _) = site_and("global_admin").await;
@@ -414,6 +414,6 @@ async fn a_run_stops_when_its_import_was_ended_beside_it() {
 
     assert_eq!(row.status, ImportStatus::RunFailed);
     assert!(log.contains("no longer run by this job"), "{log}");
-    assert_eq!(site.items().await.len(), STOPPED_AT / 2);
+    assert_eq!(site.items().await.len(), 1, "the item of the first two");
     assert_eq!(done(&site.row(id).await), json!(2), "it stores no more");
 }

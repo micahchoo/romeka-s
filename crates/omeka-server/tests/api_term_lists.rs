@@ -387,6 +387,64 @@ async fn an_item_value_must_name_an_item() {
     );
 }
 
+/// `getValidValueResources` of the core resource types: a link names a record of the kind its type
+/// says, and never the note of a value.
+#[tokio::test]
+async fn a_link_must_name_a_record_of_the_kind_its_type_admits() {
+    let (pool, seed) = seeded_pool().await;
+    let property = spatial(&pool, seed.vocabulary).await;
+    let noted = item_with(
+        &pool,
+        property,
+        json!({"type": "literal", "@value": "Cork", "@annotation": {
+            "dcterms:spatial": [{"type": "literal", "property_id": property.0, "@value": "a note"}],
+        }}),
+    )
+    .await;
+    assert_eq!(noted.status, StatusCode::OK, "{}", noted.body);
+    let note: i64 = sqlx::query_scalar("SELECT id FROM value_annotation")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let records = [
+        ("Item", seed.item.0),
+        ("ItemSet", seed.item_set.0),
+        ("Media", seed.media.0),
+        ("ValueAnnotation", u64::try_from(note).unwrap()),
+    ];
+    for (name, admitted) in [
+        ("resource", &["Item", "ItemSet", "Media"][..]),
+        ("resource:item", &["Item"]),
+        ("resource:itemset", &["ItemSet"]),
+        ("resource:media", &["Media"]),
+    ] {
+        for (kind, id) in records {
+            let answer = item_with(
+                &pool,
+                property,
+                json!({"type": name, "value_resource_id": id}),
+            )
+            .await;
+            if admitted.contains(&kind) {
+                assert_eq!(
+                    answer.status,
+                    StatusCode::OK,
+                    "{name} {kind}: {}",
+                    answer.body
+                );
+                continue;
+            }
+            assert_eq!(
+                answer.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{name} {kind}"
+            );
+            let why = format!("Invalid value resource Omeka\\Entity\\{kind} for type {name}");
+            assert_eq!(answer.json(), json!({"errors": {"value": [why]}}));
+        }
+    }
+}
+
 /// `ValueHydrator` stores `$dataType->getName()` in `value.type`, so a core
 /// resource type round-trips as sent, and a term list name as its own.
 #[tokio::test]

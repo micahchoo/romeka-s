@@ -163,6 +163,7 @@ where
         ImportWrites::<DB>::new(&mut tx)
             .record_history(item, before.as_ref(), &save.stamp)
             .await?;
+        ImportWrites::<DB>::new(&mut tx).index_item(item).await?;
         tx.commit().await?;
         Ok(Some(row))
     }

@@ -123,14 +123,7 @@ async fn a_refused_change_ends_no_session() {
     });
     let late = change(&app, "expired-key", "new-password", Some(&here)).await;
     assert_eq!(late, StatusCode::NOT_FOUND);
-    // An expired key deactivates its account, as upstream does, so the rows show what stayed.
-    let rows: i64 = with_db!(&pool, |db| {
-        sqlx::query_scalar("SELECT COUNT(*) FROM session")
-            .fetch_one(db)
-            .await
-    })
-    .unwrap();
-    assert_eq!(rows, 2);
+    assert_eq!(me(&app, &[&here, &there]).await, [200, 200]);
 }
 
 #[tokio::test]

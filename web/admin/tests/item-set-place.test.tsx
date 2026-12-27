@@ -45,6 +45,17 @@ const sites = (): unknown[] => [
   entryOf('sites-page.json', 1),
 ];
 
+const termList = (id: number, label: string, set: number | null): unknown => ({
+  '@id': `http://localhost/api/custom_vocabs/${String(id)}`,
+  'o:id': id,
+  'o:label': label,
+  'o:lang': null,
+  'o:item_set': set === null ? null : { '@id': `http://localhost/api/item_sets/${String(set)}`, 'o:id': set },
+  'o:terms': set === null ? ['calm'] : null,
+  'o:uris': null,
+  'o:owner': null,
+});
+
 interface PlaceServer {
   /** How the set read answers. */
   readonly set: 'ok' | 'missing' | 'hidden';
@@ -83,6 +94,8 @@ const placeHandler = ({ set, count, narrowed = 0 }: PlaceServer): Handler =>
     '/api/resource_templates': () => jsonResponse(loadFixture('resource-templates-page.json')),
     '/api/properties': () => jsonResponse(loadFixture('properties-page.json')),
     '/api/data_types': () => jsonResponse(loadFixture('data-types-page.json')),
+    '/api/custom_vocabs': () =>
+      listResponse([termList(1, 'Places', 1), termList(2, 'Periods', 2), termList(3, 'Moods', null)], 3),
   });
 
 /** `handler`, with the routes behind the set's trash: its preview, what links to it, its run. */
@@ -221,6 +234,9 @@ describe('the set card', () => {
     expect(await within(place).findByText('Move Featured photographs to the trash?')).toBeInTheDocument();
     expect(within(place).getByText('The 3 items stay. They leave this set.')).toBeInTheDocument();
     expect(within(place).getByText('1 site shows this set. It stops showing it.')).toBeInTheDocument();
+    expect(
+      await within(place).findByText('Term lists that take their terms from this set, and stop offering them: Places.'),
+    ).toBeInTheDocument();
     expect(
       within(place).getByText(
         'The trash keeps it for 30 days. Until then, Undo on the Item sets screen puts it back with its items and the sites that show it.',
