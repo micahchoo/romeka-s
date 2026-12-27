@@ -192,8 +192,6 @@ where
         row.as_ref().map(SiteRow::from_db_row::<DB>).transpose()
     }
 
-    /// The public site with this slug. The comparison follows the column's collation, as upstream's
-    /// unique key does.
     /// The sites with these ids, in no particular order.
     pub async fn get_many(&self, ids: &[SiteId]) -> Result<Vec<SiteRow>, DbError> {
         if ids.is_empty() {
@@ -207,6 +205,8 @@ where
         rows.iter().map(SiteRow::from_db_row::<DB>).collect()
     }
 
+    /// The public site with this slug. The comparison follows the column's collation, as upstream's
+    /// unique key does.
     pub async fn get_by_slug(&self, slug: &str) -> Result<Option<SiteRow>, DbError> {
         let row = sqlx::query("SELECT * FROM site WHERE slug = ?")
             .bind(slug)
