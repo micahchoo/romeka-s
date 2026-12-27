@@ -565,7 +565,9 @@ async fn not_found_under_a_site_uses_the_site_locale() {
             answer.body
         );
         assert!(
-            answer.body.contains("<a href=\"/s/museum\">Museum</a>"),
+            answer
+                .body
+                .contains("<a href=\"/s/museum/page/welcome\">Museum</a>"),
             "{}",
             answer.body
         );

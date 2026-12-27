@@ -38,9 +38,9 @@
 use crate::blocks;
 use crate::html::{Attr, escape_html, hyperlink, pagination};
 use crate::i18n::{Translator, sprintf, sprintf1};
-use crate::nav::{NavItem, find_item_by_page, nav_path, render_menu};
+use crate::nav::{NavItem, find_item_by_page, home_page, nav_path, render_menu};
 use crate::resource_page::render_blocks;
-use crate::slug::{controller_for, resource_action_url, site_url};
+use crate::slug::{controller_for, page_url, resource_action_url, site_url};
 use crate::theme::{Theme, ThemeInfo};
 use crate::theme::{cards, fonts, search, user_bar};
 use crate::view::{
@@ -180,7 +180,7 @@ fn layout(
     // `themes/default/view/layout/layout.phtml`: the site title links home.
     let site_title = format!(
         "<h1 class=\"site-title\"><a href=\"{}\">{}</a></h1>",
-        escape_html(&site_url(&ctx.site.slug)),
+        escape_html(&home_url(ctx)),
         escape_html(&ctx.site.title)
     );
     // `$site->publicNav()->menu()->renderMenu(null, ['id' => 'top-nav-contents'])`.
@@ -309,6 +309,14 @@ const SEARCH_ICON: &str = "<svg class=\"search-glyph\" viewBox=\"0 0 24 24\" ari
     stroke=\"currentColor\" stroke-width=\"2\"/><path d=\"m15.5 15.5 5 5\" stroke=\"currentColor\" \
     stroke-width=\"2\" stroke-linecap=\"round\"/></svg>";
 
+/// Where the site's title and logo lead: the page the site's root redirects this visitor to, so a
+/// click costs no redirect, or the root itself when it shows its own index.
+fn home_url(ctx: &RenderContext<'_>) -> String {
+    let slug = &ctx.site.slug;
+    home_page(ctx.site, &ctx.pages, &ctx.nav)
+        .map_or_else(|| site_url(slug), |page| page_url(slug, &page.slug))
+}
+
 /// The page the header's own navigation is showing, for `aria-current`.
 ///
 /// A page matches the node whose target page is this page. The site index has
@@ -376,7 +384,7 @@ fn logo_markup(ctx: &RenderContext<'_>) -> String {
     };
     format!(
         "<a class=\"site-logo\" href=\"{}\"><img src=\"{}\" alt=\"{}\"></a>\n",
-        escape_html(&site_url(&ctx.site.slug)),
+        escape_html(&home_url(ctx)),
         escape_html(&url),
         escape_html(&ctx.site.title)
     )

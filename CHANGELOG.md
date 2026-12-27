@@ -109,6 +109,8 @@ semantic versioning.
   lists together with the item, not after it. A plain read of an item asks for nothing new.
 - The screens of a site and the card of an item set open one round trip sooner over a slow connection: parts of a screen
   that ask the server for the same thing at the same moment now share one request.
+- The title and the logo of a public site link to the page the site opens on, so a click on them needs one request, not two.
+  The address of the site itself still leads to the same page.
 - A page opens from its site's hub one round trip sooner over a slow connection: the page is read once, not twice.
 - The bulk change panel says that a small change is over as soon as it is, and no longer about 2 seconds later. Stop shows sooner too.
 - For theme and block code in Rust: `View::Item`, `View::ItemSet` and `View::Media` carry a `ShownResource`, and a page

@@ -15,7 +15,7 @@ use omeka_api::read::Params;
 use omeka_api::read::catalog::Catalog;
 use omeka_api::read::query::{MAX_PROPERTY_CONDITIONS, within_condition_limit};
 use omeka_api::write::site_pages::ResolvedAttachment;
-use omeka_core::ids::{BlockId, PageId, SiteId, UserId};
+use omeka_core::ids::{BlockId, SiteId, UserId};
 use omeka_core::permissions::{Role, RoleSet, SitePermissionRole};
 use omeka_core::resource::{ResourceKind, Timestamp};
 use omeka_core::site::{Site, SitePage, Slug};
@@ -364,14 +364,7 @@ impl<'a> Common<'a> {
 /// `Site\IndexController::indexAction`: redirect to the homepage, else to the
 /// first page linked in the navigation, else render the index.
 fn home(common: &Common<'_>) -> Result<Outcome, SiteError> {
-    if let Some(id) = common.site.homepage
-        && let Some(page) = common.pages.iter().find(|page| page.id == id)
-    {
-        return Ok(Outcome::Redirect(page_url(&common.site.slug, &page.slug)));
-    }
-    if let Some(id) = first_linked_page(&common.nav)
-        && let Some(page) = common.pages.iter().find(|page| page.id == id)
-    {
+    if let Some(page) = nav::home_page(common.site, &common.pages, &common.nav) {
         return Ok(Outcome::Redirect(page_url(&common.site.slug, &page.slug)));
     }
     let ctx = common.context(None, &NoResources);
@@ -656,19 +649,6 @@ fn require_visible(common: &Common<'_>, row: &ResourceRow) -> Result<(), SiteErr
     } else {
         Err(SiteError::NotFound)
     }
-}
-
-/// The first page id the navigation links, depth-first.
-fn first_linked_page(items: &[NavItem]) -> Option<PageId> {
-    for item in items {
-        if let Some(page) = item.page {
-            return Some(page);
-        }
-        if let Some(found) = first_linked_page(&item.children) {
-            return Some(found);
-        }
-    }
-    None
 }
 
 fn query_usize(query: &[(String, String)], key: &str) -> Option<usize> {
