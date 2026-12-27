@@ -308,6 +308,7 @@ semantic versioning.
   one is ready. Add `--media ID` for one film.
 - `romeka media derivatives --redo` keeps the old access copy when it is stopped, or an import interrupts it, before the
   new one is ready. The old copy was deleted.
+- `romeka media sweep --delete` asks for `--force` when the store and the database do not seem to belong together.
 - Two containers that write the same file at the same moment no longer share a temporary file.
 - `deploy/smoke.sh` runs to its end on a healthy build.
 - The logo and the banner picture of a public site show on all its pages: the lists, the records, the searches, the site's

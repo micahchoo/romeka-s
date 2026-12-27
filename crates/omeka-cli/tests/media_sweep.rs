@@ -46,6 +46,7 @@ impl Fixture {
             database: self.database().into(),
             store: Some(self.store()),
             delete,
+            force: false,
             min_age: MIN_AGE,
         })
         .await
@@ -236,4 +237,43 @@ async fn an_old_temporary_file_is_swept_and_a_young_one_stays() {
     assert!(!fixture.exists(old));
     assert!(fixture.exists(young));
     assert!(fixture.exists("access/kept.mp4"));
+}
+
+/// The store holds no file that this database names, so `--delete` asks for `--force`.
+#[tokio::test]
+async fn the_database_of_another_installation_removes_nothing_without_force() {
+    let f = fixture().await;
+    let other = fixture().await;
+    let pool = omeka_db::open_file(other.database()).await.unwrap();
+    for table in ["media", "asset"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET storage_id = 'other-' || storage_id"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool.close().await;
+    let mut wrong = SweepOptions {
+        database: other.database().into(),
+        store: Some(f.store()),
+        delete: true,
+        force: false,
+        min_age: MIN_AGE,
+    };
+
+    let refused = sweep(&wrong).await.expect_err("another store");
+
+    assert!(refused.to_string().contains("--force"), "{refused}");
+    for file in ["original/kept.png", "asset/logo.png", "original/lost.png"] {
+        assert!(f.exists(file), "{file}");
+    }
+
+    // The dry run still lists, and a person who is sure still can.
+    wrong.delete = false;
+    let listed = sweep(&wrong).await.unwrap().orphans;
+    assert!(listed.contains(&"original/kept.png".to_string()));
+    (wrong.delete, wrong.force) = (true, true);
+    assert_eq!(sweep(&wrong).await.unwrap().orphans, listed);
+    assert!(!f.exists("original/kept.png"));
 }

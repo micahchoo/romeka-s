@@ -386,7 +386,10 @@ fn media_command() -> Command {
                 .about("List, or with --delete remove, store files no media or asset row names")
                 .args(database_args())
                 .arg(optional_store_arg())
-                .arg(flag("delete").help("Remove the files; without it the run only reports them")),
+                .arg(flag("delete").help("Remove the files; without it the run only reports them"))
+                .arg(flag("force").requires("delete").help(
+                    "Remove them also when the store holds no file that the database names",
+                )),
         )
 }
 
@@ -869,6 +872,7 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
             database: location(m)?,
             store: value_of(m, "store").map(PathBuf::from),
             delete,
+            force: m.get_flag("force"),
             min_age: MIN_AGE,
         })
         .await?;

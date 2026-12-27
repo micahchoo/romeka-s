@@ -33,7 +33,7 @@ romeka export csv      -d PATH --out FILE [--resource items] [--item-set ID]
                               [--columns TERM,TERM]
 romeka media derivatives -d PATH [--store DIR] [--media ID] [--retry]
 romeka media thumbnails -d PATH [--store DIR] [--force]
-romeka media sweep -d PATH [--store DIR] [--delete]
+romeka media sweep -d PATH [--store DIR] [--delete [--force]]
 romeka fixity check -d PATH [--store DIR]
 romeka check       -d PATH [--store DIR]
 romeka backup      -d PATH --store DIR --out FILE
@@ -312,7 +312,7 @@ that no `media` row names, and the undo job, which works from rows, cannot see
 them.
 
 ```
-romeka media sweep -d PATH [--store DIR] [--delete]
+romeka media sweep -d PATH [--store DIR] [--delete [--force]]
 ```
 
 It lists `original/`, `asset/`, `access/` and the `large/`, `medium/` and
@@ -327,6 +327,12 @@ Without `--delete` the run only prints `orphan <path>` per file and a summary
 line. Deletion cannot be undone, so it is explicit: with `--delete` the run
 removes the orphans and prints `removed <path>` for each. The exit code is 1
 when a file could not be removed.
+
+`--delete` stops before the first file when the store holds no file that the
+database names, because the two may not belong together. Check `-d` and `--store`
+then. If both are right, as in an installation whose records are all gone, add
+`--force`. The run compares no more than that, so first read the list that it
+prints without `--delete`.
 
 A file modified in the last 10 minutes is skipped and counted, because an
 import may be between storing and committing. While an import runs, each file
