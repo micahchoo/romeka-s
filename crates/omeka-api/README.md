@@ -409,7 +409,9 @@ title drops every other value, as upstream does:
   member, or carries a class/property body to create one. A member the list
   omits is removed. A full `PUT` must carry `o:class` when the vocabulary has
   classes and `o:property` when it has properties; without them it is a 422
-  keyed by the absent list. An empty list removes every member of that kind.
+  keyed by the absent list. An empty list removes every member of that kind. An
+  entry that is not an object, or whose `o:id` names no member of the
+  vocabulary, is a 422 keyed by its list.
 - resource_classes, properties: `o:local_name`, `o:label`, `o:comment`, and
   `o:vocabulary` on create only.
 - resource_templates: `o:resource_class`, `o:label`, `o:title_property`,

@@ -252,6 +252,93 @@ async fn a_full_update_must_name_the_members_of_the_vocabulary() {
     }
 }
 
+/// Each entry of a member list names a member of the vocabulary by its `o:id` or describes a new
+/// one. Any other entry is refused, and nothing is written.
+#[tokio::test]
+async fn a_member_list_entry_names_a_member_or_describes_a_new_one() {
+    const REFUSED: &str = "Each entry in the list must name a member of this vocabulary by its \
+        o:id, or describe a new member.";
+    let (app, seed) = seeded_router().await;
+    let body = json!({
+        "o:namespace_uri": "http://example.org/ns#", "o:prefix": "ex5", "o:label": "Example five",
+        "o:class": [{"o:local_name": "Thing", "o:label": "Thing"}],
+        "o:property": [{"o:local_name": "name", "o:label": "Name"}],
+    });
+    let created = vocabulary_call(&app, "POST", "/api/vocabularies", &body).await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let id = created.json()["o:id"].clone();
+    let path = format!("/api/vocabularies/{id}");
+    let stored = members(&app, &id).await;
+    let value = json!({"ex5:name": [
+        {"type": "literal", "property_id": "auto", "@value": "Sample"}
+    ]});
+    let item = vocabulary_call(&app, "POST", "/api/items", &value).await;
+    assert_eq!(item.status, StatusCode::OK, "{}", item.body);
+    let item_path = format!("/api/items/{}", item.json()["o:id"]);
+    let read = send(app.clone(), get(&path, true)).await.json();
+
+    // The seeded vocabularies are other ones, so their members are none of this one's.
+    let others = members(&app, &json!(seed.vocabulary.0)).await;
+    let new = json!({"o:local_name": "added", "o:label": "Added"});
+    for (kind, key, other_key) in [(0, "o:class", "o:property"), (1, "o:property", "o:class")] {
+        let kept = json!({"o:id": stored[kind][0]});
+        let mut wrong = vec![
+            json!([stored[kind][0]]),
+            json!(["x"]),
+            json!([null]),
+            json!([[]]),
+            json!([{"o:id": "x"}]),
+            json!([{"o:id": 0}]),
+            json!([{"o:id": {}}]),
+            json!([{"o:id": 999_999}]),
+            json!([kept, new, 5]),
+            json!({"o:id": stored[kind][0]}),
+        ];
+        wrong.extend(others[kind].first().map(|other| json!([{"o:id": other}])));
+        for list in wrong {
+            for method in ["PUT", "PATCH"] {
+                let mut document = read.clone();
+                document["o:label"] = json!("Renamed");
+                document[key] = list.clone();
+                document[other_key] = json!([{"o:id": stored[1 - kind][0]}]);
+                let refused = vocabulary_call(&app, method, &path, &document).await;
+                let case = format!("{method} {key} {list}: {}", refused.body);
+                assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{case}");
+                assert_eq!(refused.json()["errors"], json!({key: [REFUSED]}), "{case}");
+                let after = send(app.clone(), get(&path, true)).await.json();
+                assert_eq!(after, read, "{case}");
+                assert_eq!(members(&app, &id).await, stored, "{case}");
+                let item = send(app.clone(), get(&item_path, true)).await.json();
+                assert_eq!(item["ex5:name"][0]["@value"], "Sample", "{case}");
+            }
+        }
+    }
+    assert!(!others[1].is_empty(), "no other vocabulary has a property");
+
+    // A new vocabulary has no member yet, so a create names none.
+    for list in [json!([{"o:id": stored[1][0]}]), json!([5])] {
+        let body = json!({
+            "o:namespace_uri": "http://example.org/six#", "o:prefix": "ex6", "o:label": "Six",
+            "o:property": list,
+        });
+        let refused = vocabulary_call(&app, "POST", "/api/vocabularies", &body).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{list}");
+        assert_eq!(refused.json()["errors"], json!({"o:property": [REFUSED]}));
+    }
+
+    // A keyed object is a list too, an id may be a numeric string, and a null id names nothing.
+    let added = json!({"o:id": null, "o:local_name": "added", "o:label": "Added"});
+    let lists = json!({
+        "o:property": {"a": {"o:id": stored[1][0].to_string()}, "b": added},
+    });
+    let patched = vocabulary_call(&app, "PATCH", &path, &lists).await;
+    assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+    let after = members(&app, &id).await;
+    assert_eq!(after[0], stored[0]);
+    assert_eq!(after[1].len(), 2);
+    assert_eq!(after[1][0], stored[1][0]);
+}
+
 /// `VocabularyAdapter::validateRequest` files both list members under
 /// `o:item_set` (`VocabularyAdapter.php:65,71`), and `validateEntity` refuses a
 /// missing namespace URI, prefix and label in one answer.

@@ -7,7 +7,7 @@
 //! created through the member adapter; and every member of the vocabulary the
 //! list does not name is removed (`orphanRemoval` deletes the row). A full
 //! update must carry the list of each kind the vocabulary has members of
-//! ([`require_named_members`]).
+//! ([`check_member_lists`]).
 //!
 //! `ResourceClassAdapter::hydrate` and `PropertyAdapter::hydrate` live in
 //! [`super::vocab_member`], which this module reuses for the nested lists.
@@ -21,13 +21,14 @@ use omeka_db::ids::VocabularyId;
 use omeka_db::repos::{VocabularyFilter, VocabularyRepo};
 use omeka_db::rows::{NewVocabulary, VocabularyRow};
 use omeka_db::with_db;
+use serde_json::Value;
 
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::publish::guard::{self, VocabularyChange};
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::write::access;
-use crate::write::body::{Payload, ref_row};
+use crate::write::body::{Payload, object_id, ref_row};
 use crate::write::resource;
 use crate::write::vocab_member::{self, Member, MemberInput, MemberRow, VocabularyTarget};
 
@@ -59,6 +60,11 @@ struct MemberPlan {
 pub async fn create_vocabulary(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, ApiError> {
     validate_request(payload)?;
     let input = hydrate_vocabulary(api, payload, None, false).await?;
+    check_member_lists(
+        payload,
+        false,
+        [(Member::Class, &[]), (Member::Property, &[])],
+    )?;
     let classes = plan_members(
         api,
         Member::Class,
@@ -118,15 +124,14 @@ pub async fn update_vocabulary(
     let input = hydrate_vocabulary(api, payload, Some(&row), partial).await?;
     let existing_classes = vocab_member::list(api, Member::Class, row.id).await?;
     let existing_properties = vocab_member::list(api, Member::Property, row.id).await?;
-    if !partial {
-        require_named_members(
-            payload,
-            [
-                (Member::Class, &existing_classes),
-                (Member::Property, &existing_properties),
-            ],
-        )?;
-    }
+    check_member_lists(
+        payload,
+        partial,
+        [
+            (Member::Class, &existing_classes),
+            (Member::Property, &existing_properties),
+        ],
+    )?;
     let classes = plan_members(
         api,
         Member::Class,
@@ -223,23 +228,45 @@ fn validate_request(payload: &Payload) -> Result<(), ApiError> {
     }
 }
 
-/// Refuse a full update that leaves out the list of a kind the vocabulary has
-/// members of. The document a read answers does not carry the lists, so the
-/// client has to say what it wants. Upstream has no such refusal.
-fn require_named_members(
+/// Check what the request says about the members, before anything is planned.
+///
+/// A full update must carry the list of each kind the vocabulary has members
+/// of: the document a read answers does not carry the lists, so the client has
+/// to say what it wants. Each entry of a list must name a stored member or
+/// describe a new one. Upstream has neither refusal.
+fn check_member_lists(
     payload: &Payload,
-    stored: [(Member, &Vec<MemberRow>); 2],
+    partial: bool,
+    stored: [(Member, &[MemberRow]); 2],
 ) -> Result<(), ApiError> {
     let mut errors = ValidationErrors::new();
     for (member, rows) in stored {
-        if !rows.is_empty() && !payload.has(member.list_key()) {
-            vocab_member::push(&mut errors, member.list_key(), member.not_named_message());
+        let key = member.list_key();
+        if !payload.has(key) {
+            if !partial && !rows.is_empty() {
+                vocab_member::push(&mut errors, key, member.not_named_message());
+            }
+        } else if !payload
+            .list_values(key)
+            .into_iter()
+            .all(|entry| entry_is_usable(entry, rows))
+        {
+            vocab_member::push(&mut errors, key, messages::MEMBER_ENTRY_INVALID);
         }
     }
     if errors.is_empty() {
         Ok(())
     } else {
         Err(ApiError::Validation(errors))
+    }
+}
+
+/// Whether a list entry names one of `rows` by its `o:id`, or is an object
+/// without one (PHP `isset`, so a null id names nothing), a new member.
+fn entry_is_usable(entry: &Value, rows: &[MemberRow]) -> bool {
+    match object_id(entry) {
+        Some(id) => ref_row(id).is_some_and(|id| rows.iter().any(|row| row.id == id)),
+        None => entry.is_object(),
     }
 }
 

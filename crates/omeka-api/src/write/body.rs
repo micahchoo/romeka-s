@@ -168,15 +168,7 @@ impl Payload {
     /// object both as arrays and `foreach` walks either, so both shapes yield
     /// their entries, in order. A non-object entry is skipped.
     pub fn entries(&self, key: &str) -> Vec<Self> {
-        let Some(value) = self.object.get(key) else {
-            return Vec::new();
-        };
-        let values: Vec<&Value> = match value {
-            Value::Array(items) => items.iter().collect(),
-            Value::Object(map) => map.values().collect(),
-            _ => Vec::new(),
-        };
-        values
+        self.list_values(key)
             .into_iter()
             .filter_map(|value| match value {
                 Value::Object(map) => Some(Self {
@@ -185,6 +177,16 @@ impl Payload {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Every entry of a list member as it was sent, for a caller that refuses
+    /// the ones [`Self::entries`] skips.
+    pub fn list_values(&self, key: &str) -> Vec<&Value> {
+        match self.object.get(key) {
+            Some(Value::Array(items)) => items.iter().collect(),
+            Some(Value::Object(map)) => map.values().collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Every top-level member, in body order.
