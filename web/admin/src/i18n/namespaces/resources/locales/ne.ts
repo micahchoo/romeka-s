@@ -64,6 +64,7 @@ export const ne: ResourcesMessages = {
   'setDelete.itemsMany': '{count} वस्तुहरू बाँकी रहन्छन्। तिनीहरू यो सेटबाट बाहिरिन्छन्।',
   'setDelete.sitesOne': '1 साइटले यो सेट देखाउँछ। यसले यो सेट देखाउन छोड्छ।',
   'setDelete.sitesMany': '{count} साइटहरूले यो सेट देखाउँछन्। तिनीहरूले यो सेट देखाउन छोड्छन्।',
+  'setDelete.termLists': 'यो सेटबाट आफ्ना शब्दहरू लिने, र अब ती नदेखाउने शब्द सूचीहरू: {lists}।',
   'itemSets.itemsColumn': 'वस्तुहरू',
   'itemSets.noCount': 'यस सेटका लागि कुनै गणना छैन',
   'itemSets.sortMost': 'सबैभन्दा बढी वस्तुहरू पहिले',

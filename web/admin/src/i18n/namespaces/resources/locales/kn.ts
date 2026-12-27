@@ -65,6 +65,7 @@ export const kn: ResourcesMessages = {
   'setDelete.sitesOne': '1 ಸೈಟ್ ಈ ಸೆಟ್ ಅನ್ನು ತೋರಿಸುತ್ತದೆ. ಅದು ಈ ಸೆಟ್ ತೋರಿಸುವುದನ್ನು ನಿಲ್ಲಿಸುತ್ತದೆ.',
   'setDelete.sitesMany':
     '{count} ಸೈಟ್‌ಗಳು ಈ ಸೆಟ್ ಅನ್ನು ತೋರಿಸುತ್ತವೆ. ಅವು ಈ ಸೆಟ್ ತೋರಿಸುವುದನ್ನು ನಿಲ್ಲಿಸುತ್ತವೆ.',
+  'setDelete.termLists': 'ಈ ಸೆಟ್‌ನಿಂದ ಪದಗಳನ್ನು ತೆಗೆದುಕೊಳ್ಳುವ, ಇನ್ನು ಮುಂದೆ ಅವುಗಳನ್ನು ತೋರಿಸದ ಪದಗಳ ಪಟ್ಟಿಗಳು: {lists}.',
   'itemSets.itemsColumn': 'ಅಂಶಗಳು',
   'itemSets.noCount': 'ಈ ಸೆಟ್‌ಗೆ ಯಾವುದೇ ಎಣಿಕೆ ಇಲ್ಲ',
   'itemSets.sortMost': 'ಹೆಚ್ಚಿನ ಅಂಶಗಳು ಮೊದಲು',

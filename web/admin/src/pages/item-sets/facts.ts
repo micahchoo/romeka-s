@@ -5,6 +5,7 @@
  * read is "not available" whether it is hidden or gone.
  */
 import { api, ApiError } from '../../api/client';
+import { listTermLists } from '../../api/term-lists';
 import type { ItemSet, ItemSetId, SiteId } from '../../api/types';
 import { ALL_PAGES_PER_PAGE, allPages } from '../../app/all-pages';
 
@@ -40,6 +41,12 @@ export const loadSetCounts = async (id: ItemSetId): Promise<SetCounts> => {
       .filter((site) => site.siteItemSets.some((entry) => entry.itemSet.id === id))
       .map((site) => ({ id: site.id, title: site.title })),
   };
+};
+
+/** The labels of the term lists that offer the items of the set as their terms. */
+export const loadSetTermLists = async (id: ItemSetId): Promise<readonly string[]> => {
+  const lists = await allPages((page) => listTermLists(api, { page, perPage: ALL_PAGES_PER_PAGE, sortBy: 'label' }));
+  return lists.flatMap(({ label, source }) => (source.kind === 'items' && source.itemSet.id === id ? [label] : []));
 };
 
 export const loadSetFacts = async (id: ItemSetId): Promise<SetFacts> => {

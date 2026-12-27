@@ -59,6 +59,7 @@ export const es: ResourcesMessages = {
   'setDelete.itemsMany': 'Los {count} elementos se conservan. Salen de este conjunto.',
   'setDelete.sitesOne': '1 sitio muestra este conjunto. Deja de mostrarlo.',
   'setDelete.sitesMany': '{count} sitios muestran este conjunto. Dejan de mostrarlo.',
+  'setDelete.termLists': 'Listas de términos que toman sus términos de este conjunto y dejan de ofrecerlos: {lists}.',
   'itemSets.itemsColumn': 'Elementos',
   'itemSets.noCount': 'Sin recuento para este conjunto',
   'itemSets.sortMost': 'Más elementos primero',

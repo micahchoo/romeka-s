@@ -50,6 +50,7 @@
  "setDelete.itemsMany": "The {count} items stay. They leave this set.",
  "setDelete.sitesOne": "1 site shows this set. It stops showing it.",
  "setDelete.sitesMany": "{count} sites show this set. They stop showing it.",
+ "setDelete.termLists": "Term lists that take their terms from this set, and stop offering them: {lists}.",
  "itemSets.itemsColumn": "Items",
  "itemSets.noCount": "No count for this set",
  "itemSets.sortMost": "Most items first",

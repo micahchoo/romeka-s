@@ -64,6 +64,7 @@ export const hi: ResourcesMessages = {
   'setDelete.itemsMany': '{count} आइटम बने रहते हैं। वे इस सेट से निकल जाते हैं।',
   'setDelete.sitesOne': '1 साइट इस सेट को दिखाती है। यह इसे दिखाना बंद कर देती है।',
   'setDelete.sitesMany': '{count} साइटें इस सेट को दिखाती हैं। वे इसे दिखाना बंद कर देती हैं।',
+  'setDelete.termLists': 'वे शब्द सूचियाँ जो अपने शब्द इस सेट से लेती हैं, और अब उन्हें नहीं दिखाएँगी: {lists}।',
   'itemSets.itemsColumn': 'आइटम',
   'itemSets.noCount': 'इस सेट के लिए कोई गणना नहीं',
   'itemSets.sortMost': 'सबसे ज़्यादा आइटम वाले पहले',
