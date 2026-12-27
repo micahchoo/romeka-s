@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod bulk_site;
-mod import_site;
+use crate::bulk_site;
+use crate::import_site;
 
 use std::fs::{self, File};
 use std::io::Read;

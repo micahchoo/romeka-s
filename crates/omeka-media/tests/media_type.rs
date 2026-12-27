@@ -5,7 +5,7 @@
 //! `TempFile::getMediaType` (PHP `finfo`, then `MEDIA_TYPE_ALIASES`) answers
 //! for the same bytes, measured on the oracle with `tests/oracle-finfo.sh`.
 //! To re-measure, dump the fixtures with
-//! `MEDIA_FIXTURE_DIR=<dir> cargo test -p omeka-media --test media_type -- --ignored`
+//! `MEDIA_FIXTURE_DIR=<dir> cargo test -p omeka-media --test suite media_type -- --ignored`
 //! and run the script over that folder.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]

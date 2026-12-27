@@ -18,7 +18,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{Answer, get, router, seeded_pool, send};
 use omeka_db::ids::{UserId, VocabularyId};

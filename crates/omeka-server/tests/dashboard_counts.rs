@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -282,7 +282,7 @@ async fn the_romeka_filters_narrow_together_with_upstream_ones() {
 }
 
 /// The dashboard's latency on 50 000 items, in-memory SQLite. Run in release:
-/// `cargo test --release -p omeka-server --test dashboard_counts measure -- --ignored --nocapture`.
+/// `cargo test --release -p omeka-server --test suite dashboard_counts -- --ignored --nocapture`.
 #[tokio::test]
 #[ignore = "a measurement, not a check"]
 async fn measure_the_dashboard_on_50000_items() {

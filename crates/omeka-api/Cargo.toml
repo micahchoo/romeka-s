@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# The test targets are at the end of this file.
+autotests = false
 description = "The Romeka S /api REST layer: wire types, JSON-LD and the read and write endpoints."
 
 [dependencies]
@@ -99,3 +101,13 @@ proc-macro2 = "1"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "suite"
+
+# These read the memory of the process or count its statements, so each is alone in one.
+[[test]]
+name = "import_catalog"
+
+[[test]]
+name = "relations_batch"

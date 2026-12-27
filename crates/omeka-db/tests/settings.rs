@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use omeka_db::ids::{SiteId, UserId};
 use omeka_db::repos::{SettingRepo, SiteRepo, SiteSettingRepo, UserRepo, UserSettingRepo};

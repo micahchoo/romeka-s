@@ -8,7 +8,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -376,7 +376,7 @@ async fn counts_name_only_what_the_caller_may_see() {
 }
 
 /// The route's latency at 40,000 resources of each type, as anonymous and as an admin. Run it with
-/// `cargo test -p omeka-server --test class_counts -- --ignored --nocapture`.
+/// `cargo test -p omeka-server --test suite class_counts -- --ignored --nocapture`.
 #[tokio::test]
 #[ignore = "a measurement, not a check"]
 async fn class_counts_at_40000_resources_of_each_type() {

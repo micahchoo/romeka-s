@@ -3,8 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod bulk_site;
-mod import_site;
+use crate::bulk_site;
 
 use std::time::{Duration, Instant};
 

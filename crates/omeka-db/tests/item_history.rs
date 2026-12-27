@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 
@@ -247,7 +247,7 @@ async fn a_runs_second_pass_folds_into_its_entry() {
 
 /// The table's size per 1000 edits, and what the entry adds to one save: the image read before
 /// the write and `record_history` after it, on a file database like a real install. Run with
-/// `cargo test -p omeka-db --test item_history -- --ignored --nocapture`.
+/// `cargo test -p omeka-db --test suite item_history -- --ignored --nocapture`.
 #[tokio::test]
 #[ignore = "a measurement, not a check"]
 async fn measure_history_cost() {

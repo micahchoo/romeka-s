@@ -5,8 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod import_db;
+use crate::common;
+use crate::import_db;
 
 use import_db::{draft, on_both};
 use omeka_db::repos::{ImportRepo, StartOutcome};

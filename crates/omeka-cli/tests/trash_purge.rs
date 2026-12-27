@@ -5,9 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod bulk_site;
-mod import_site;
-mod made_s3;
+use crate::bulk_site;
+use crate::import_site;
+use crate::made_s3;
 
 use std::io::Read;
 use std::ops::Range;

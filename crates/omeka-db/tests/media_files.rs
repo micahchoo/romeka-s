@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use omeka_db::repos::{ItemRepo, MediaFileOwner, MediaRepo, UserRepo};
 use omeka_db::rows::{NewItem, NewMedia, NewResource, NewUser};

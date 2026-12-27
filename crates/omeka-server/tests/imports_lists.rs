@@ -4,8 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod imports_fixture;
+use crate::common;
+use crate::imports_fixture;
 
 use axum::http::StatusCode;
 use imports_fixture::{BHC_PATTERN, Fixture, JPEG, bhc_006, fixture};
@@ -467,7 +467,7 @@ async fn a_running_import_shows_its_progress_and_seconds_left() {
 
 /// The contract's preview budget with every section this unit adds, release
 /// build, median of 7, warm index. Run with
-/// `cargo test --release -p omeka-server --test imports_lists -- --ignored --nocapture`.
+/// `cargo test --release -p omeka-server --test suite imports_lists -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "release-mode timing; run by hand"]
 async fn a_preview_of_40000_entries_with_every_fact_section_fits_the_budget() {

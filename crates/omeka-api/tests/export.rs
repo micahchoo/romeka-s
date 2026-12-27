@@ -8,7 +8,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod support;
+use crate::support;
 
 use omeka_api::errors::ApiError;
 use omeka_api::read::export::{self, Selection};

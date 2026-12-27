@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod import_site;
+use crate::import_site;
 
 use std::time::Duration;
 

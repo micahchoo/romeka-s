@@ -7,13 +7,13 @@
 //!
 //! ```text
 //! ROMEKA_MYSQL_URL=mysql://root:secret@127.0.0.1:3306 \
-//!   cargo test -p omeka-db --features mysql --test mysql
+//!   cargo test -p omeka-db --features mysql --test suite mysql
 //! ```
 
 #![cfg(feature = "mysql")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use omeka_db::ids::{ItemId, PageId, PropertyId, ResourceId, UserId};
 use omeka_db::repos::{

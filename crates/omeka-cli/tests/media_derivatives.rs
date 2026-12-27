@@ -10,7 +10,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod made_s3;
+use crate::made_s3;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};

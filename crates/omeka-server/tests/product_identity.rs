@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{
     empty_router, get, header as header_value, request, router, seeded_pool, send, site_pool,

@@ -7,8 +7,8 @@
 // The shared `bulk_site` re-exports `site`, which this test replaces with an S3 `site_with`.
 #![allow(clippy::unwrap_used, clippy::expect_used, unused_imports)]
 
-mod bulk_site;
-mod import_site;
+use crate::bulk_site;
+use crate::import_site;
 
 use std::sync::Arc;
 use std::time::Duration;

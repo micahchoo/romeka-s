@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# The test targets are at the end of this file.
+autotests = false
 description = "The Romeka S HTTP surface: the /api router and the public site routes."
 
 [dependencies]
@@ -43,3 +45,58 @@ rust_xlsxwriter = "0.100"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "suite"
+
+# These read the memory of the process or count its statements, so each is alone in one.
+[[test]]
+name = "fulltext_cost"
+
+[[test]]
+name = "iiif_manifest_media"
+
+[[test]]
+name = "iiif_tile_cost"
+
+[[test]]
+name = "linked_records"
+
+[[test]]
+name = "list_reads"
+
+[[test]]
+name = "merge_cost"
+
+[[test]]
+name = "private_names"
+
+[[test]]
+name = "site_card_reads"
+
+[[test]]
+name = "site_card_templates"
+
+[[test]]
+name = "site_frame"
+
+[[test]]
+name = "site_items_cost"
+
+[[test]]
+name = "site_page_pictures"
+
+[[test]]
+name = "site_search_pages"
+
+[[test]]
+name = "uploads_streaming"
+
+# It reads the log lines of its own thread, and tracing drops a line for every thread when a
+# thread without a reader came to it first.
+[[test]]
+name = "request_log"
+
+# Its shapes name the harness from the root of the crate (`heldout/mod.rs`), and nobody edits them.
+[[test]]
+name = "import_shapes_heldout"

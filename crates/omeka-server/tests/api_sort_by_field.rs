@@ -15,7 +15,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{Answer, Seed, caller, get, header, router, seeded_pool, send};
 use omeka_db::ids::{ClassId, ItemId, PropertyId, TemplateId, UserId};
@@ -460,7 +460,7 @@ async fn item_sets_and_media_sort_by_a_field() {
 }
 
 /// List latency on 10 000 items, per sort. Run it with
-/// `cargo test --release -p omeka-server --test api_sort_by_field -- --ignored --nocapture`.
+/// `cargo test --release -p omeka-server --test suite api_sort_by_field -- --ignored --nocapture`.
 #[tokio::test]
 #[ignore = "a measurement, not a check"]
 async fn list_latency_on_ten_thousand_items() {

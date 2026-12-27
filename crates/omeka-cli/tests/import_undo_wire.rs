@@ -3,13 +3,13 @@
 //! `undoReport`) is the fixture `web/admin/tests/fixtures/import/undo-report-<name>.json`.
 //!
 //! The server's wire test cannot drive an undo job, so these files are written
-//! here. `UPDATE_FIXTURES=1 cargo test -p omeka-cli --test import_undo_wire`
+//! here. `UPDATE_FIXTURES=1 cargo test -p omeka-cli --test suite import_undo_wire`
 //! rewrites them; without it a file that differs fails the test. The server's
 //! recorder leaves the `undo-report-` files alone.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod import_site;
+use crate::import_site;
 
 use std::future::Future;
 use std::path::PathBuf;

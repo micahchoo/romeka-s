@@ -3,15 +3,14 @@
 //! `web/admin/tests/fixtures/import/<name>`. The admin's tests parse these
 //! files, so a server shape the client's types do not know fails there.
 //!
-//! `UPDATE_FIXTURES=1 cargo test -p omeka-server --test imports_wire_fixtures`
+//! `UPDATE_FIXTURES=1 cargo test -p omeka-server --test suite imports_wire_fixtures`
 //! rewrites the files. Without it the test fails when a committed file is not
 //! what the server answers now, or when a file in the folder is not produced.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-mod imports_fixture;
-mod imports_wire;
+use crate::imports_fixture;
+use crate::imports_wire;
 
 use std::os::unix::ffi::OsStrExt;
 

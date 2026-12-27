@@ -1,0 +1,84 @@
+//! Every integration test of this crate in one binary. Each binary links the whole crate and its
+//! dependencies, so one for each file was most of the build. A test that reads the memory of its
+//! process or its log lines has a `[[test]]` of its own in Cargo.toml.
+//!
+//! A new file here needs a line below; `test_files.rs` in omeka-cli fails without it.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+mod import_db;
+mod import_writes_db;
+
+mod annotation_box_time_upgrade;
+mod assets;
+mod attachments;
+mod bulk_beside_saves;
+mod bulk_expired_previews;
+mod bulk_media_totals;
+mod cancelled_begin;
+mod class_template_lists;
+mod custom_vocabs;
+mod database_ops;
+mod dead_workers;
+mod dropped_read;
+mod history_beside_a_save;
+mod import_delete;
+mod import_evidence;
+mod import_made;
+mod import_records;
+mod import_restore;
+mod import_touched;
+mod import_undo_states;
+mod import_upgrade;
+mod import_writes;
+mod imports;
+mod index_rows;
+mod item_history;
+mod job_runner;
+mod jobs;
+mod linked_title_search;
+mod many_conditions;
+mod media_annotations;
+mod media_derivatives;
+mod media_files;
+mod media_item;
+mod merge_rows;
+mod migration_order;
+mod migrations;
+mod modules;
+mod mysql;
+mod mysql_page_versions;
+mod only_notes_deleted;
+mod page_beside_a_write;
+mod page_blocks;
+mod page_relations;
+mod page_version_origin;
+mod page_versions;
+mod passwords;
+mod property_rows;
+mod publications;
+mod resource_lists;
+mod resources;
+mod rewrites;
+mod schema_fidelity;
+mod search;
+mod sessions;
+mod settings;
+mod site_changes;
+mod sites;
+mod skipped_write;
+mod sort_collation;
+mod sqlite_build;
+mod templates;
+mod term_catalog;
+mod term_collation_upgrade;
+mod trash_links;
+mod trash_names;
+mod trash_purge;
+mod trash_search_rows;
+mod users;
+mod values;
+mod vocabularies;
+mod waiting_copies;
+mod worker_lock;
+mod writes_at_once;

@@ -13,7 +13,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{Answer, append_key, get, json_request, router, seeded_pool, send};
 use omeka_db::ids::{ItemId, PropertyId, ResourceId, SiteId};

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# The test targets are at the end of this file.
+autotests = false
 description = "The Romeka S media subsystem: file store, ingesters, renderers and thumbnails."
 
 [lints]
@@ -110,3 +112,16 @@ harness = false
 [[bench]]
 name = "thumbnail"
 harness = false
+
+[[test]]
+name = "suite"
+
+# These read the memory of the process or count its statements, so each is alone in one.
+[[test]]
+name = "large_thumbnail_memory"
+
+[[test]]
+name = "store_s3_memory"
+
+[[test]]
+name = "store_stream_memory"
