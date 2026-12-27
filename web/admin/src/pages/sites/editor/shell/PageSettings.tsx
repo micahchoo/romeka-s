@@ -7,7 +7,8 @@
  * form is the fields chunk, loaded on demand as the block inspector loads it.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy } from 'react';
+import { Suspense } from 'react';
+import { lazyInPlace } from '../../../../app/lazy-part';
 import { api } from '../../../../api/client';
 import type { PageId, SiteId } from '../../../../api/types';
 import { DeleteControl } from '../../../../app/delete';
@@ -22,8 +23,8 @@ import { common } from '../../../../i18n/namespaces/common';
 import { sites } from '../../../../i18n/namespaces/sites';
 import { editor } from '../../../../i18n/namespaces/editor';
 
-const LayoutDataForm = lazy(() =>
-  import('../fields').then((module) => ({ default: module.LayoutDataForm })),
+const LayoutDataForm = lazyInPlace(() =>
+  import('../fields').then((module) => module.LayoutDataForm),
 );
 
 export interface PageSettingsProps {

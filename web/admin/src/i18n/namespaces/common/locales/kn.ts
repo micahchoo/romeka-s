@@ -35,6 +35,9 @@ export const kn: CommonMessages = {
   'action.remove': 'ತೆಗೆದುಹಾಕು',
   'action.previous': 'ಹಿಂದಿನ',
   'action.next': 'ಮುಂದಿನ',
+  'part.failed':
+    'ಈ ಭಾಗವನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ. ಈ ಪುಟದಲ್ಲಿನ ನಿಮ್ಮ ಕೆಲಸ ಇನ್ನೂ ಇಲ್ಲಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ, ಅಥವಾ ಅದನ್ನು ಉಳಿಸಿ ಪುಟವನ್ನು ಮರುಲೋಡ್ ಮಾಡಿ.',
+  'part.again': 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ',
   'list.loading': '{resource} ಲೋಡ್ ಮಾಡಲಾಗುತ್ತಿದೆ...',
   'list.pager': 'ಪುಟ {page}/{lastPage} ({total} {resource})',
   'list.empty': 'ರೋಮಕ {resource} ಅನ್ನು ಹುಡುಕಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.',

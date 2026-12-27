@@ -33,6 +33,9 @@ export const es: CommonMessages = {
   'action.remove': 'Eliminar',
   'action.previous': 'Anterior',
   'action.next': 'Siguiente',
+  'part.failed':
+    'Esta parte no se pudo cargar. Su trabajo en esta página sigue aquí. Inténtelo de nuevo, o guárdelo y vuelva a cargar la página.',
+  'part.again': 'Intentarlo de nuevo',
   'list.loading': 'Cargando {resource}...',
   'list.pager': 'Página {page} de {lastPage} ({total} {resource}) ',
   'list.empty': 'No se encontró ningún resultado en {resource}.',

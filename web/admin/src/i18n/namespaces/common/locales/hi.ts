@@ -35,6 +35,9 @@ export const hi: CommonMessages = {
   'action.remove': 'हटाएँ',
   'action.previous': 'पिछला',
   'action.next': 'अगला',
+  'part.failed':
+    'यह भाग लोड नहीं हो सका। इस पृष्ठ पर आपका काम अभी भी यहीं है। पुनः प्रयास करें, या इसे सहेजें और पृष्ठ को पुनः लोड करें।',
+  'part.again': 'पुनः प्रयास करें',
   'list.loading': '{resource} लोड हो रहा है...',
   'list.pager': 'पृष्ठ {lastPage} में से {page} ({total} {resource})',
   'list.empty': 'रोमका को कोई {resource} नहीं मिला।',

@@ -38,6 +38,9 @@ export const en = {
   'action.remove': 'Remove',
   'action.previous': 'Previous',
   'action.next': 'Next',
+  'part.failed':
+    'This part did not load. Your work on this page is still here. Try again, or save it and reload the page.',
+  'part.again': 'Try again',
   // Shared list surface (`src/app/list.tsx`).
   'list.loading': 'Loading {resource}...',
   'list.pager': 'Page {page} of {lastPage} ({total} {resource}) ',

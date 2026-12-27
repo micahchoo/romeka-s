@@ -166,6 +166,7 @@ semantic versioning.
 - A page that is open during an upgrade goes on to work for a week: the image keeps the admin files of the image it
   replaced in the `romeka-caddy` volume, about 6 MB each. This starts with the upgrade after the one to this version. A
   deployment with its own copy of `deploy/Caddyfile` takes the new file and restarts the container.
+- A part of a page that does not load says so in its place, with "Try again", and what you typed stays.
 
 ### Fixed
 

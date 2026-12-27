@@ -13,7 +13,8 @@
  * through the preview while the curator types and again on save.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyInPlace } from '../../app/lazy-part';
 import { ApiError, api } from '../../api/client';
 import type { ApiErrors, JsonValue, Site, SiteId, SitePage } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
@@ -62,7 +63,7 @@ import { SaveBar, useUnsavedTab } from './unsaved';
 import { AccessNote, useSiteAccess } from './SiteFrame';
 import './themeEditor/theme.css';
 
-const CustomCssTab = lazy(() => import('./themeEditor/CustomCssTab'));
+const CustomCssTab = lazyInPlace(() => import('./themeEditor/CustomCssTab').then((module) => module.default));
 
 /** The CSS editor's byte ceiling, from the generated schema. */
 const CSS_MAX_BYTES = ((): number => {

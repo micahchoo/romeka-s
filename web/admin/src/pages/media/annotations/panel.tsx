@@ -12,7 +12,8 @@
  * through `beginDraft`. With no stage they render at `.media-notes-surface`.
  */
 import type { ReactElement, ReactNode } from 'react';
-import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, useEffect, useId, useRef, useState } from 'react';
+import { lazyInPlace } from '../../../app/lazy-part';
 import type { Media } from '../../../api/types';
 import type { StageSlots } from '../stage/slots';
 import { ErrorNotice } from '../../../app/errors';
@@ -35,30 +36,30 @@ import './annotations.css';
  * the editor writes, so both are their own chunks: a reader of the notes, or an
  * editor who never changes one, downloads neither (PERF.md, Decision 22).
  */
-const ConflictView = lazy(() =>
-  import('./conflict').then((module) => ({ default: module.ConflictView })),
+const ConflictView = lazyInPlace(() =>
+  import('./conflict').then((module) => module.ConflictView),
 );
-const NoteForm = lazy(() => import('./note-form').then((module) => ({ default: module.NoteForm })));
+const NoteForm = lazyInPlace(() => import('./note-form').then((module) => module.NoteForm));
 
 /** A third chunk: only a picture has a region editor, and only it fetches this. */
-const RegionEditor = lazy(() =>
-  import('./region-editor').then((module) => ({ default: module.RegionEditor })),
+const RegionEditor = lazyInPlace(() =>
+  import('./region-editor').then((module) => module.RegionEditor),
 );
 
 /** The time editor is its own chunk, as a player's page is not an image's. */
-const TimeEditor = lazy(() =>
-  import('./time-editor').then((module) => ({ default: module.TimeEditor })),
+const TimeEditor = lazyInPlace(() =>
+  import('./time-editor').then((module) => module.TimeEditor),
 );
 
 /**
  * Captions are another chunk: most media have none, and the dialog, the dry run
  * and the remove confirmation are not needed to read a note.
  */
-const Captions = lazy(() =>
-  import('./captions').then((module) => ({ default: module.Captions })),
+const Captions = lazyInPlace(() =>
+  import('./captions').then((module) => module.Captions),
 );
-const UseAsCaptions = lazy(() =>
-  import('./captions').then((module) => ({ default: module.UseAsCaptions })),
+const UseAsCaptions = lazyInPlace(() =>
+  import('./captions').then((module) => module.UseAsCaptions),
 );
 
 /** The open draft's shape, so the overlay draws it where the editor put it. */
