@@ -41,7 +41,7 @@ impl Renderer for OEmbed {
 mod tests {
     use super::*;
     use crate::file_render::FileRendererRegistry;
-    use crate::testing::{media_row, media_view_with_data};
+    use crate::testing::media_view_with_data;
 
     fn view(registry: &FileRendererRegistry) -> View<'_> {
         View {
@@ -121,24 +121,27 @@ mod tests {
     #[test]
     fn oembed_renderer_falls_back_to_a_hyperlink() {
         let registry = FileRendererRegistry::with_defaults();
-        let mut media = oembed_media(serde_json::json!({"type": "link", "title": "A page"}));
-        media.media.source = Some("https://example.org/page".to_string());
-        assert_eq!(
-            OEmbed.render(&view(&registry), &media, &RenderOptions::default()),
-            "<a href=\"https://example.org/page\">A page</a>"
-        );
-    }
-
-    /// With no title, the source is both text and href, and both are escaped.
-    #[test]
-    fn oembed_renderer_uses_the_source_as_the_fallback_title() {
-        let registry = FileRendererRegistry::with_defaults();
-        let mut media = media_view_with_data(MediaData::None);
-        media.media.source = Some("https://example.org/a?x=1&y=2".to_string());
-        assert_eq!(
-            OEmbed.render(&view(&registry), &media, &RenderOptions::default()),
-            "<a href=\"https://example.org/a?x=1&amp;y=2\">https://example.org/a?x=1&amp;y=2</a>"
-        );
-        let _ = media_row(1, "oembed", "oembed");
+        let mut titled = oembed_media(serde_json::json!({"type": "link", "title": "A page"}));
+        titled.media.source = Some("https://example.org/page".to_string());
+        let mut untitled = media_view_with_data(MediaData::None);
+        untitled.media.source = Some("https://example.org/a?x=1&y=2".to_string());
+        for (case, media, expected) in [
+            (
+                "a title is the link text",
+                titled,
+                "<a href=\"https://example.org/page\">A page</a>",
+            ),
+            (
+                "with no title the source is both text and href, and both are escaped",
+                untitled,
+                "<a href=\"https://example.org/a?x=1&amp;y=2\">https://example.org/a?x=1&amp;y=2</a>",
+            ),
+        ] {
+            assert_eq!(
+                OEmbed.render(&view(&registry), &media, &RenderOptions::default()),
+                expected,
+                "{case}"
+            );
+        }
     }
 }

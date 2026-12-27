@@ -168,42 +168,45 @@ fn a_partial_tree_is_completed() {
 }
 
 /// `Gd::setSource`: a declared type outside gif, jpeg, png and webp is a typed
-/// skip, and nothing is written. A PDF is not one of them any more: it asks for
-/// `pdftoppm`, so its skip names that tool.
+/// skip. A PDF is not one of them any more: it asks for `pdftoppm`, so its skip
+/// names that tool. A listed type whose bytes are not an image is a typed skip
+/// too, not a panic. Neither writes anything.
 #[test]
-fn an_unsupported_type_is_a_typed_skip() {
-    let temp = TempStore::new("unsupported");
-    let outcome = generate_thumbnails(
-        &temp.store,
-        "skipme",
-        &png(20, 20),
-        Some("application/msword"),
-    )
-    .expect("generate");
-    assert_eq!(
-        outcome,
-        ThumbnailOutcome::Skipped(ThumbnailSkip::UnsupportedType(
-            "application/msword".to_string()
-        ))
-    );
-    assert!(!temp.store.exists("large/skipme.jpg").unwrap());
-}
-
-/// A listed type whose bytes are not an image is a typed skip, not a panic, and
-/// nothing is written.
-#[test]
-fn an_undecodable_source_is_a_typed_skip() {
-    let temp = TempStore::new("undecodable");
-    let outcome = generate_thumbnails(
-        &temp.store,
-        "nope",
-        b"definitely not an image",
-        Some("image/jpeg"),
-    )
-    .expect("generate");
-    assert!(
-        matches!(outcome, ThumbnailOutcome::Skipped(_)),
-        "{outcome:?}"
-    );
-    assert!(!temp.store.exists("large/nope.jpg").unwrap());
+fn an_unsupported_or_undecodable_source_is_a_typed_skip() {
+    for (case, base, bytes, media_type, unsupported) in [
+        (
+            "an unsupported type",
+            "skipme",
+            png(20, 20),
+            "application/msword",
+            true,
+        ),
+        (
+            "bytes that are not an image",
+            "nope",
+            b"definitely not an image".to_vec(),
+            "image/jpeg",
+            false,
+        ),
+    ] {
+        let temp = TempStore::new(base);
+        let outcome =
+            generate_thumbnails(&temp.store, base, &bytes, Some(media_type)).expect("generate");
+        if unsupported {
+            assert_eq!(
+                outcome,
+                ThumbnailOutcome::Skipped(ThumbnailSkip::UnsupportedType(media_type.to_string())),
+                "{case}"
+            );
+        } else {
+            assert!(
+                matches!(outcome, ThumbnailOutcome::Skipped(_)),
+                "{case}: {outcome:?}"
+            );
+        }
+        assert!(
+            !temp.store.exists(&format!("large/{base}.jpg")).unwrap(),
+            "{case}"
+        );
+    }
 }

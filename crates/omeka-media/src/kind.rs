@@ -424,52 +424,44 @@ mod tests {
         assert_eq!(raw(false), MediaKind::OtherFile);
     }
 
-    /// A HEIC, an AVIF and a BMP are local images only once a tool has made
-    /// their derivatives. Before that they are other files: a type is never
-    /// promised a canvas this install cannot paint.
+    /// Every type a tool makes displayable is a display image, so its media
+    /// gets a canvas once the derivatives exist.
     #[test]
-    fn an_avif_heic_or_bmp_is_a_local_image_only_with_derivatives() {
+    fn a_type_a_tool_makes_displayable_is_a_display_image() {
         for (media_type, extension) in [
-            ("image/avif", "avif"),
-            ("image/heic", "heic"),
-            ("image/bmp", "bmp"),
-        ] {
-            let kind = |has_thumbnails| {
-                MediaKind::of(&KindInput {
-                    renderer: "file",
-                    ingester: "upload",
-                    media_type: Some(media_type),
-                    extension: Some(extension),
-                    has_thumbnails,
-                })
-            };
-            assert_eq!(kind(true), MediaKind::LocalImage, "{media_type}");
-            assert_eq!(kind(false), MediaKind::OtherFile, "{media_type}");
-            assert!(
-                DISPLAY_IMAGE_MEDIA_TYPES.contains(&media_type),
-                "{media_type}"
-            );
-        }
-    }
-
-    /// Every type a JPEG access master makes displayable is a display image, so
-    /// its media gets a canvas once the master and the derivatives exist.
-    #[test]
-    fn an_access_master_type_is_a_display_image() {
-        for media_type in [
-            "application/illustrator",
-            "application/postscript",
-            "image/heif",
-            "image/vnd.adobe.photoshop",
-            "image/vnd.radiance",
-            "image/x-eps",
-            "image/x-exr",
-            "image/x-photoshop",
+            // A HEIC, an AVIF and a BMP are local images only once a tool has
+            // made their derivatives. Before that they are other files: a type
+            // is never promised a canvas this install cannot paint.
+            ("image/avif", Some("avif")),
+            ("image/heic", Some("heic")),
+            ("image/bmp", Some("bmp")),
+            // The types a JPEG access master makes displayable.
+            ("application/illustrator", None),
+            ("application/postscript", None),
+            ("image/heif", None),
+            ("image/vnd.adobe.photoshop", None),
+            ("image/vnd.radiance", None),
+            ("image/x-eps", None),
+            ("image/x-exr", None),
+            ("image/x-photoshop", None),
         ] {
             assert!(
                 DISPLAY_IMAGE_MEDIA_TYPES.contains(&media_type),
                 "{media_type}"
             );
+            if let Some(extension) = extension {
+                let kind = |has_thumbnails| {
+                    MediaKind::of(&KindInput {
+                        renderer: "file",
+                        ingester: "upload",
+                        media_type: Some(media_type),
+                        extension: Some(extension),
+                        has_thumbnails,
+                    })
+                };
+                assert_eq!(kind(true), MediaKind::LocalImage, "{media_type}");
+                assert_eq!(kind(false), MediaKind::OtherFile, "{media_type}");
+            }
         }
     }
 

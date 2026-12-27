@@ -169,18 +169,6 @@ fn a_jpeg_yields_the_written_tags_and_its_size() {
 }
 
 #[test]
-fn a59_a_southern_western_position_is_negative_to_six_places() {
-    let fields = [
-        ascii(Tag::GPSLatitudeRef, "S"),
-        dms(Tag::GPSLatitude, 33, 51, 0),
-        ascii(Tag::GPSLongitudeRef, "W"),
-        dms(Tag::GPSLongitude, 151, 12, 0),
-    ];
-    let tags = read(&jpeg_with_exif(&fields));
-    assert_eq!(tags["GPS"], "-33.850000, -151.200000");
-}
-
-#[test]
 fn a_tiff_yields_the_tags_written_into_it() {
     let bytes = tiff_with_exif(
         16,
@@ -230,8 +218,8 @@ const LARGE: (u32, u32) = (2400, 1800);
 const BOUND: u64 = 64 * 1024;
 
 #[test]
-fn a_large_tiff_with_exif_before_its_pixels_is_read_only_as_far_as_its_tags() {
-    let bytes = tiff_with_exif(
+fn a_large_image_is_read_only_as_far_as_its_tags() {
+    let tiff_exif_first = tiff_with_exif(
         LARGE.0,
         LARGE.1,
         &[
@@ -239,41 +227,50 @@ fn a_large_tiff_with_exif_before_its_pixels_is_read_only_as_far_as_its_tags() {
             ascii(Tag::Model, "Epson V600"),
         ],
     );
-    let size = bytes.len() as u64;
-    let (tags, read) = read_counted(bytes);
-    assert_eq!(tags["Artist"], "Asha Rao");
-    assert_eq!(tags["Model"], "Epson V600");
-    assert_eq!(
-        (tags["Width"].as_str(), tags["Height"].as_str()),
-        ("2400", "1800")
-    );
-    assert!(read < BOUND, "read {read} of {size} bytes");
-}
-
-#[test]
-fn a_large_tiff_whose_directory_follows_its_pixels_is_read_only_at_both_ends() {
-    let bytes = pixels(LARGE.0, LARGE.1, image::ImageFormat::Tiff);
-    let size = bytes.len() as u64;
-    let (tags, read) = read_counted(bytes);
-    assert_eq!(
-        (tags["Width"].as_str(), tags["Height"].as_str()),
-        ("2400", "1800")
-    );
-    assert!(read < BOUND, "read {read} of {size} bytes");
-}
-
-#[test]
-fn a_large_jpeg_is_read_only_as_far_as_its_frame_header() {
-    let mut bytes = jpeg_with_exif(&written_fields());
-    bytes.extend(vec![0_u8; 4_000_000]);
-    let size = bytes.len() as u64;
-    let (tags, read) = read_counted(bytes);
-    assert_eq!(tags["Artist"], "Asha Rao");
-    assert_eq!(
-        (tags["Width"].as_str(), tags["Height"].as_str()),
-        ("64", "32")
-    );
-    assert!(read < BOUND, "read {read} of {size} bytes");
+    let tiff_directory_last = pixels(LARGE.0, LARGE.1, image::ImageFormat::Tiff);
+    let mut jpeg_exif = jpeg_with_exif(&written_fields());
+    jpeg_exif.extend(vec![0_u8; 4_000_000]);
+    let mut packet = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    packet.extend(XMP.as_bytes());
+    let mut jpeg_iptc_xmp = jpeg_with_segments(&[(0xED, photoshop(&iim(&IIM))), (0xE1, packet)]);
+    jpeg_iptc_xmp.extend(vec![0_u8; 4_000_000]);
+    for (case, bytes, expected) in [
+        (
+            "a TIFF with EXIF before its pixels",
+            tiff_exif_first,
+            &[
+                ("Artist", "Asha Rao"),
+                ("Model", "Epson V600"),
+                ("Width", "2400"),
+                ("Height", "1800"),
+            ][..],
+        ),
+        (
+            "a TIFF whose directory follows its pixels",
+            tiff_directory_last,
+            &[("Width", "2400"), ("Height", "1800")],
+        ),
+        (
+            "a JPEG, as far as its frame header",
+            jpeg_exif,
+            &[("Artist", "Asha Rao"), ("Width", "64"), ("Height", "32")],
+        ),
+        (
+            "a JPEG with IPTC and XMP, as far as its scan",
+            jpeg_iptc_xmp,
+            &[
+                ("IPTC Keywords", "harbour; मुंबई; ships"),
+                ("XMP dc:title", "The harbour"),
+            ],
+        ),
+    ] {
+        let size = bytes.len() as u64;
+        let (tags, read) = read_counted(bytes);
+        for (tag, value) in expected {
+            assert_eq!(tags[tag], *value, "{case}: {tag}");
+        }
+        assert!(read < BOUND, "{case}: read {read} of {size} bytes");
+    }
 }
 
 #[test]
@@ -517,33 +514,37 @@ fn a59_gps_keeps_six_places() {
             },
         ]),
     };
-    let fields = [
+    let north_east = [
         ascii(Tag::GPSLatitudeRef, "N"),
         seconds,
         ascii(Tag::GPSLongitudeRef, "E"),
         dms(Tag::GPSLongitude, 72, 52, 48),
     ];
-    assert_eq!(
-        read(&jpeg_with_exif(&fields))["GPS"],
-        "19.070096, 72.880000"
-    );
-    assert_eq!(
-        read(&tiff_with_exif(4, 4, &fields))["GPS"],
-        "19.070096, 72.880000"
-    );
-}
-
-#[test]
-fn a_large_jpeg_with_iptc_and_xmp_is_read_only_as_far_as_its_scan() {
-    let mut packet = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
-    packet.extend(XMP.as_bytes());
-    let mut bytes = jpeg_with_segments(&[(0xED, photoshop(&iim(&IIM))), (0xE1, packet)]);
-    bytes.extend(vec![0_u8; 4_000_000]);
-    let size = bytes.len() as u64;
-    let (tags, read) = read_counted(bytes);
-    assert_eq!(tags["IPTC Keywords"], "harbour; मुंबई; ships");
-    assert_eq!(tags["XMP dc:title"], "The harbour");
-    assert!(read < BOUND, "read {read} of {size} bytes");
+    let south_west = [
+        ascii(Tag::GPSLatitudeRef, "S"),
+        dms(Tag::GPSLatitude, 33, 51, 0),
+        ascii(Tag::GPSLongitudeRef, "W"),
+        dms(Tag::GPSLongitude, 151, 12, 0),
+    ];
+    for (case, bytes, expected) in [
+        (
+            "north and east in a JPEG",
+            jpeg_with_exif(&north_east),
+            "19.070096, 72.880000",
+        ),
+        (
+            "north and east in a TIFF",
+            tiff_with_exif(4, 4, &north_east),
+            "19.070096, 72.880000",
+        ),
+        (
+            "south and west are negative",
+            jpeg_with_exif(&south_west),
+            "-33.850000, -151.200000",
+        ),
+    ] {
+        assert_eq!(read(&bytes)["GPS"], expected, "{case}");
+    }
 }
 
 /// The title and the subjects of an XMP packet with these texts.

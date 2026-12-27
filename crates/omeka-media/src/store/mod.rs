@@ -579,24 +579,35 @@ mod tests {
     /// `sprintf('%s/%s%s', 'original', $storageId, '.jpg')`.
     #[test]
     fn storage_path_matches_upstream_temp_file_store() {
-        assert_eq!(
-            storage_path(StorePrefix::Original, "abc123", Some("jpg")),
-            "original/abc123.jpg"
-        );
-        assert_eq!(
-            storage_path(StorePrefix::Original, "abc123", None),
-            "original/abc123"
-        );
-    }
-
-    /// `TempFile::storeThumbnails` stores each type under its own prefix with a
-    /// forced `jpg` extension (`File/TempFile.php:280`).
-    #[test]
-    fn thumbnail_storage_paths_use_type_prefixes() {
-        for kind in ThumbnailType::ALL {
+        // `TempFile::storeThumbnails` stores each type under its own prefix
+        // with a forced `jpg` extension (`File/TempFile.php:280`).
+        let thumbnails = ThumbnailType::ALL.map(|kind| {
+            (
+                "a thumbnail takes its type's prefix",
+                StorePrefix::Thumbnail(kind),
+                Some("jpg"),
+                format!("{}/abc123.jpg", kind.as_str()),
+            )
+        });
+        let originals = [
+            (
+                "an original keeps its extension",
+                StorePrefix::Original,
+                Some("jpg"),
+                "original/abc123.jpg".to_string(),
+            ),
+            (
+                "an original with no extension has no dot",
+                StorePrefix::Original,
+                None,
+                "original/abc123".to_string(),
+            ),
+        ];
+        for (case, prefix, extension, expected) in originals.into_iter().chain(thumbnails) {
             assert_eq!(
-                storage_path(StorePrefix::Thumbnail(kind), "abc123", Some("jpg")),
-                format!("{}/abc123.jpg", kind.as_str())
+                storage_path(prefix, "abc123", extension),
+                expected,
+                "{case}"
             );
         }
     }

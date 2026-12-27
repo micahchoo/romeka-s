@@ -352,10 +352,11 @@ fn write_master(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use crate::file_render::ThumbnailType;
     use std::path::Path;
 
     use super::*;
-    use crate::file_render::ThumbnailType;
+
     use crate::store::FileStore;
 
     fn corpus(name: &str) -> Vec<u8> {
@@ -424,27 +425,8 @@ mod tests {
         assert_eq!(size(&large), (533, 800), "the derivative is capped at 800");
     }
 
-    /// A 16-bit TIFF the image crate refuses gets its master through `vips`, at
-    /// the source's own 1200x800.
-    #[test]
-    fn a_16_bit_tiff_gets_a_master_through_vips() {
-        let tools = Tools::on_path();
-        if tools.vips().is_none() {
-            eprintln!("skipping: no vips on PATH");
-            return;
-        }
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = FileStore::new(dir.path(), "/files");
-        let source = source(&store, "image-deep.tif", "image/tiff", "tif");
-        assert_eq!(
-            make_master(&store, tools, &source),
-            MasterWork::Ready { tool: "vips" }
-        );
-        assert_eq!(size(&master(&store, "image-deep.tif")), (1200, 800));
-    }
-
-    /// The three TIFF layouts and the Photoshop document all reach a master
-    /// through `vips`.
+    /// The TIFF layouts and the Photoshop document all reach a master through
+    /// `vips`. The 16-bit TIFF is one the image crate refuses.
     #[test]
     fn the_odd_tiffs_and_the_psd_get_a_master_through_vips() {
         let tools = Tools::on_path();
@@ -454,10 +436,11 @@ mod tests {
         }
         let dir = tempfile::tempdir().expect("tempdir");
         let store = FileStore::new(dir.path(), "/files");
-        for (name, media_type, extension) in [
-            ("image-cmyk.tif", "image/tiff", "tif"),
-            ("image-pages.tif", "image/tiff", "tif"),
-            ("image.psd", "image/vnd.adobe.photoshop", "psd"),
+        for (name, media_type, extension, expected) in [
+            ("image-cmyk.tif", "image/tiff", "tif", (120, 80)),
+            ("image-pages.tif", "image/tiff", "tif", (120, 80)),
+            ("image.psd", "image/vnd.adobe.photoshop", "psd", (120, 80)),
+            ("image-deep.tif", "image/tiff", "tif", (1200, 800)),
         ] {
             let source = source(&store, name, media_type, extension);
             assert_eq!(
@@ -465,7 +448,7 @@ mod tests {
                 MasterWork::Ready { tool: "vips" },
                 "{name}"
             );
-            assert_eq!(size(&master(&store, name)), (120, 80), "{name}");
+            assert_eq!(size(&master(&store, name)), expected, "{name}");
         }
     }
 
