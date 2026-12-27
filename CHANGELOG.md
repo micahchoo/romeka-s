@@ -209,6 +209,7 @@ semantic versioning.
   `resource:itemset` an item set, `resource:media` a media. Another record is refused with 422.
 - The hourly cleaning of unfinished uploads also removes the files of users who no longer exist.
 - The question before an item set is deleted names the term lists that take their terms from it.
+- The history of an item opens also when it holds a kind of change that a newer version stored. The entry says "Other change".
 
 ### Fixed
 

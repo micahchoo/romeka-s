@@ -58,6 +58,20 @@ describe('item history', () => {
     expect(screen.getAllByRole('button', { name: 'Put this value back' })).toHaveLength(3);
   });
 
+  it('shows an entry whose source the server does not know, with its values to put back', async () => {
+    installFetch(
+      route({
+        '/api/romeka/items/1/history': () =>
+          jsonResponse({ entries: [entry(2, [dateChange], { kind: 'other', id: null })] }),
+      }),
+    );
+    renderHistory();
+
+    expect(await screen.findByText(/· Admin · Other change$/)).toBeInTheDocument();
+    expect(screen.getByText('Date: 1950 → c. 1950')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Put this value back' })).toBeInTheDocument();
+  });
+
   it('states the note of a value after it, and a private part as private', async () => {
     const said = (text: string, isPublic: boolean) => ({
       type: 'literal',

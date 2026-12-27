@@ -16,6 +16,7 @@ export const es: ItemHistoryMessages = {
   'itemHistory.source.import': 'Importación {id}',
   'itemHistory.source.bulkUndo': 'Deshacer el cambio masivo {id}',
   'itemHistory.source.importUndo': 'Deshacer la importación {id}',
+  'itemHistory.source.other': 'Otro cambio',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'Visibilidad',
   'itemHistory.field.class': 'Clase',

@@ -15,8 +15,11 @@ import type { ClassId, Id, Item, ItemId, ItemSetId, Parser, Path, PropertyId, Si
 export const RUN_KINDS = ['bulk', 'import', 'bulk_undo', 'import_undo'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 
-/** What made a write: an edit, or the bulk run or import (or the undo of one) it names. */
-export type HistorySource = { readonly kind: 'edit' } | { readonly kind: RunKind; readonly id: number };
+/**
+ * What made a write: an edit, or the bulk run or import (or the undo of one) it names. `other` is
+ * a source that a later version stored and the server does not know.
+ */
+export type HistorySource = { readonly kind: 'edit' | 'other' } | { readonly kind: RunKind; readonly id: number };
 
 /** One value as the caller may see it: its words, and the words of its note. */
 export interface HistoryValue {
@@ -78,12 +81,12 @@ export interface HistoryEntry {
   readonly changes: readonly HistoryChange[];
 }
 
-const SOURCE_KINDS = ['edit', ...RUN_KINDS] as const;
+const SOURCE_KINDS = ['edit', 'other', ...RUN_KINDS] as const;
 
 const parseSource = (raw: unknown, path: Path): HistorySource => {
   const object = strict(raw, path, ['kind', 'id']);
   const kind = member(object, 'kind', path, oneOf(SOURCE_KINDS));
-  if (kind === 'edit') {
+  if (kind === 'edit' || kind === 'other') {
     return { kind };
   }
   return { kind, id: member(object, 'id', path, asIdNumber) };

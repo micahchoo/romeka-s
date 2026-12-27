@@ -107,7 +107,7 @@ where
         }
         if stamp.source.folds()
             && let Some(newest) = newest_entry::<DB>(self.conn, item).await?
-            && newest.source == stamp.source
+            && newest.source == Some(stamp.source)
             && newest.user_id == stamp.user
         {
             let folded = fold(newest.changes, changes);

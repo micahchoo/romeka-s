@@ -18,6 +18,7 @@ export const ta: ItemHistoryMessages = {
   'itemHistory.source.import': 'இறக்குமதி {id}',
   'itemHistory.source.bulkUndo': 'மொத்த மாற்றம் {id}: மீட்பு',
   'itemHistory.source.importUndo': 'இறக்குமதி {id}: மீட்பு',
+  'itemHistory.source.other': 'பிற மாற்றம்',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'தெரிவுநிலை',
   'itemHistory.field.class': 'வகுப்பு',

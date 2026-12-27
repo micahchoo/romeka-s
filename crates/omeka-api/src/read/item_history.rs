@@ -317,11 +317,12 @@ impl Names {
             return None;
         }
         let (kind, id) = match row.source {
-            HistorySource::Edit => ("edit", None),
-            HistorySource::Bulk(run) => ("bulk", Some(run.0)),
-            HistorySource::Import(import) => ("import", Some(import.0)),
-            HistorySource::BulkUndo(run) => ("bulk_undo", Some(run.0)),
-            HistorySource::ImportUndo(import) => ("import_undo", Some(import.0)),
+            Some(HistorySource::Edit) => ("edit", None),
+            Some(HistorySource::Bulk(run)) => ("bulk", Some(run.0)),
+            Some(HistorySource::Import(import)) => ("import", Some(import.0)),
+            Some(HistorySource::BulkUndo(run)) => ("bulk_undo", Some(run.0)),
+            Some(HistorySource::ImportUndo(import)) => ("import_undo", Some(import.0)),
+            None => ("other", None),
         };
         Some(Entry {
             id: row.id,

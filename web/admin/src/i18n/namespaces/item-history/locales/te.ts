@@ -18,6 +18,7 @@ export const te: ItemHistoryMessages = {
   'itemHistory.source.import': 'ఇంపోర్ట్ {id}',
   'itemHistory.source.bulkUndo': 'బల్క్ మార్పు {id} యొక్క అన్డూ',
   'itemHistory.source.importUndo': 'ఇంపోర్ట్ {id} యొక్క అన్డూ',
+  'itemHistory.source.other': 'ఇతర మార్పు',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'దృశ్యమానత',
   'itemHistory.field.class': 'తరగతి',

@@ -43,24 +43,28 @@ impl HistorySource {
         }
     }
 
+    /// `None` for a word this version does not know. A word it knows with the wrong run is an error.
     fn from_columns(
         source: &str,
         bulk: Option<BulkId>,
         import: Option<ImportId>,
-    ) -> Result<Self, DbError> {
-        Ok(match (source, bulk, import) {
+    ) -> Result<Option<Self>, DbError> {
+        Ok(Some(match (source, bulk, import) {
             ("edit", None, None) => Self::Edit,
             ("bulk", Some(run), None) => Self::Bulk(run),
             ("import", None, Some(import)) => Self::Import(import),
             ("restore", Some(run), None) => Self::BulkUndo(run),
             ("restore", None, Some(import)) => Self::ImportUndo(import),
+            (word, ..) if !matches!(word, "edit" | "bulk" | "import" | "restore") => {
+                return Ok(None);
+            }
             _ => {
                 return Err(DbError::Column {
                     column: "source",
                     reason: format!("`{source}` with bulk {bulk:?} and import {import:?}"),
                 });
             }
-        })
+        }))
     }
 
     /// A run's later pass over an item it already changed folds into that entry: an import
@@ -412,7 +416,9 @@ pub struct HistoryEntryRow {
     pub created: NaiveDateTime,
     /// `None` once the user is deleted.
     pub user_id: Option<UserId>,
-    pub source: HistorySource,
+    /// `None` when a later version stored a source that this one does not know. It equals no
+    /// [`HistoryStamp::source`], so no run folds its changes into such an entry.
+    pub source: Option<HistorySource>,
     pub changes: Vec<FieldChange>,
 }
 

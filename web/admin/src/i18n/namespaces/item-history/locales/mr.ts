@@ -18,6 +18,7 @@ export const mr: ItemHistoryMessages = {
   'itemHistory.source.import': 'आयात {id}',
   'itemHistory.source.bulkUndo': 'मोठ्या प्रमाणावर बदल {id} पूर्ववत करणे',
   'itemHistory.source.importUndo': 'आयात {id} पूर्ववत करणे',
+  'itemHistory.source.other': 'इतर बदल',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'दृश्यमानता',
   'itemHistory.field.class': 'वर्ग',

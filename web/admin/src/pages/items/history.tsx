@@ -48,6 +48,8 @@ const sourceWords = (source: HistorySource, t: Translate): string | null => {
   switch (source.kind) {
     case 'edit':
       return null;
+    case 'other':
+      return t('itemHistory.source.other');
     case 'bulk':
       return t('itemHistory.source.bulk', { id: String(source.id) });
     case 'import':
