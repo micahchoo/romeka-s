@@ -145,6 +145,12 @@ impl Site {
         self.stored("uploads").remove(0)
     }
 
+    /// The files of the upload that are in the store.
+    fn left(&self, folder: &str) -> usize {
+        let left = self.staged().join(folder);
+        std::fs::read_dir(left).map_or(0, Iterator::count)
+    }
+
     /// One media holds the text, and nothing of the upload is left.
     async fn is_stored_once(&self) {
         let media = self.media().await;
@@ -156,9 +162,7 @@ impl Site {
         assert_eq!(std::fs::read(&originals[0]).unwrap(), text());
         assert_eq!(self.uploads().await, 0, "the upload is gone");
         for folder in ["files", "parts"] {
-            let left = self.staged().join(folder);
-            let left = std::fs::read_dir(left).map_or(0, Iterator::count);
-            assert_eq!(left, 0, "{folder} of the upload");
+            assert_eq!(self.left(folder), 0, "{folder} of the upload");
         }
     }
 }
@@ -200,7 +204,8 @@ async fn a_create_whose_client_goes_away_leaves_a_media_and_no_claim() {
     assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
 
     for _ in 0..200 {
-        if site.uploads().await == 0 {
+        // The row of the upload goes first and its files after it.
+        if site.uploads().await == 0 && site.left("files") + site.left("parts") == 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
