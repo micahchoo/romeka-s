@@ -5,12 +5,15 @@
 //! new process, and a test supplies one that runs the job in-process. The
 //! server never depends on the crate that holds the jobs.
 
+use std::time::Duration;
+
+use chrono::{NaiveDateTime, Timelike};
 use omeka_api::dead_jobs::{self, Unstarted};
-use omeka_db::DbPool;
 use omeka_db::ids::JobId;
 use omeka_db::ids::UserId;
 use omeka_db::repos::JobRepo;
 use omeka_db::with_db;
+use omeka_db::{DbError, DbPool};
 
 /// Why a job could not be started.
 #[derive(Debug, thiserror::Error)]
@@ -46,8 +49,30 @@ const UNSTARTED_MARGIN: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
 /// End the jobs a stopped server left behind (`omeka_api::dead_jobs`): each row whose process is
 /// gone, and each row that waited in that server's queue. Call it before this server composes a
 /// job, so none of its own rows is judged.
+///
+/// It leaves a row composed in the last minute alone; [`settle_dead_jobs_later`] looks at those.
 pub async fn settle_dead_jobs(pool: &DbPool) {
     let cutoff = chrono::Utc::now().naive_utc() - UNSTARTED_MARGIN;
+    settle_composed_before(pool, cutoff).await;
+}
+
+/// The second look, `after` this call: it also ends the jobs composed in the last minute before the
+/// call that still have no process.
+pub fn settle_dead_jobs_later(
+    pool: &DbPool,
+    after: Duration,
+) -> impl Future<Output = ()> + Send + use<> {
+    let now = chrono::Utc::now().naive_utc();
+    // A row's time has whole seconds: one this server composes in this second is not before it.
+    let booted = now.with_nanosecond(0).unwrap_or(now);
+    let pool = pool.clone();
+    async move {
+        tokio::time::sleep(after).await;
+        settle_composed_before(&pool, booted).await;
+    }
+}
+
+async fn settle_composed_before(pool: &DbPool, cutoff: NaiveDateTime) {
     match dead_jobs::settle(pool, None, Unstarted::ComposedBefore(cutoff)).await {
         Ok(settled) if !settled.is_empty() => {
             tracing::info!(jobs = ?settled, "settled jobs whose process is gone");
@@ -55,6 +80,51 @@ pub async fn settle_dead_jobs(pool: &DbPool) {
         Ok(_) => {}
         Err(error) => tracing::warn!("cannot settle dead jobs: {error}"),
     }
+}
+
+/// How often [`end_job`] tries again while the database does not answer, and how many times. What
+/// ends a job as it starts is often a database that is busy or full, so the first write can fail
+/// for the same reason.
+const END_AGAIN: Duration = Duration::from_secs(5);
+const END_TRIES: u32 = 60;
+
+/// End as `error` the job whose process `pid` is over, or that had none, unless its row has an
+/// ending already. An active row stands for a job at work, and the next file check or derivative
+/// worker starts only when there is none.
+pub async fn end_job(pool: &DbPool, job: JobId, pid: Option<u32>, why: &str) {
+    for _ in 0..END_TRIES {
+        match try_end_job(pool, job, pid, why).await {
+            Ok(false) => return,
+            Ok(true) => {
+                tracing::warn!(job = job.0, "a job did not finish: {why}");
+                return;
+            }
+            Err(error) => tracing::warn!(job = job.0, "cannot end the job yet: {error}"),
+        }
+        tokio::time::sleep(END_AGAIN).await;
+    }
+}
+
+async fn try_end_job(
+    pool: &DbPool,
+    job: JobId,
+    pid: Option<u32>,
+    why: &str,
+) -> Result<bool, DbError> {
+    let status = with_db!(pool, |db| JobRepo::new(db).status(job).await)?;
+    if !matches!(
+        status.as_deref(),
+        Some("starting" | "in_progress" | "stopping")
+    ) {
+        return Ok(false);
+    }
+    // The process may have died before it wrote its pid, or after.
+    let pid = pid.map(|pid| pid.to_string());
+    with_db!(pool, |db| {
+        let jobs = JobRepo::new(db);
+        Ok(jobs.settle(job, None, why).await?
+            || (pid.is_some() && jobs.settle(job, pid.as_deref(), why).await?))
+    })
 }
 
 /// Start one derivative worker when a create queued work and no worker holds the queue.

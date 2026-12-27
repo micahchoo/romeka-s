@@ -399,7 +399,10 @@ A check whose process died would stand for a running check for good. `POST /api/
 first ends as `error` every check that is dead (`omeka_api::dead_jobs`), with a log line that names
 its pid, so the start begins a new check. The derivative queue does the same before it reads its
 one-worker cap, and `romeka serve` does it for every job as it starts (`settle_dead_jobs`), where it
-also ends the `starting` jobs a stopped server's queue still held. A check and a derivative worker
+also ends the `starting` jobs a stopped server's queue still held, and looks again after a minute for
+those composed just before it started. While it runs it waits for each job process it started, and
+ends the row of one that is over with no ending of its own (`end_job`), with the exit status in the
+log. A check and a derivative worker
 hold a lock beside the SQLite database while they run, and a free lock means that none is alive. An
 import and a bulk change are judged by their heartbeat. Every other job, and every one of the first
 two on MySQL and MariaDB, is judged by its pid: only Linux's `/proc` answers whether that lives, for

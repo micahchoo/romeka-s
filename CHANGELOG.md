@@ -317,6 +317,7 @@ semantic versioning.
 - The report of a bulk change opens also when it holds a reason that a newer version stored. The record is listed without
   the reason.
 - On MySQL and MariaDB, a `romeka install` that was stopped part way can be run again and completes.
+- A background job whose process ends early is marked as failed, with the reason, and the next one can start.
 
 ### Security
 

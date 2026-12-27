@@ -29,15 +29,21 @@ use omeka_db::rows::NewJob;
 use omeka_db::with_db;
 use omeka_media::store::Store;
 use omeka_server::{
-    Config, JobDispatch, ResumeEnv, Services, purge_due_trash, resume_bulk_runs, resume_imports,
-    settle_bulk_runs, settle_dead_jobs,
+    Config, JobDispatch, ResumeEnv, Services, end_job, purge_due_trash, resume_bulk_runs,
+    resume_imports, settle_bulk_runs, settle_dead_jobs, settle_dead_jobs_later,
 };
 
+use tokio::sync::mpsc::UnboundedReceiver;
+
 use crate::error::CliError;
-use crate::jobs::{JobCommand, ProcessDispatch};
+use crate::jobs::{Gone, JobCommand, ProcessDispatch};
 
 /// How often the server starts the staging sweep.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// When the server looks again for jobs that never started, after the look at its own start. By
+/// then a `romeka` command that composed a job just before has it at work.
+const SECOND_LOOK: Duration = Duration::from_secs(60);
 
 /// How long a stopping server waits for its jobs to end after their TERM
 /// before it kills them: inside `deploy/compose.yaml`'s `stop_grace_period`
@@ -70,7 +76,8 @@ pub async fn run(
     config.set_address(address);
     config.set_base_url(base);
     let store_root = absolute(store.unwrap_or(Path::new(omeka_server::FILES_ROOT)))?;
-    let dispatch = Arc::new(ProcessDispatch::new(JobCommand {
+    let (gone, gone_jobs) = tokio::sync::mpsc::unbounded_channel();
+    let command = JobCommand {
         program: None,
         database: match database {
             Location::File(path) => Location::File(absolute(path)?),
@@ -79,8 +86,11 @@ pub async fn run(
         store: Some(store_root.clone()),
         base_url: Some(base_url.to_string()),
         archive_root: config.archive_root.clone(),
-    }));
+    };
+    let dispatch = Arc::new(ProcessDispatch::telling(command, gone));
     settle_dead_jobs(&pool).await;
+    tokio::spawn(settle_dead_jobs_later(&pool, SECOND_LOOK));
+    tokio::spawn(end_gone_jobs(pool.clone(), gone_jobs));
     let jobs: Arc<dyn JobDispatch> = dispatch.clone();
     tokio::spawn(sweep_every(pool.clone(), Arc::clone(&jobs), SWEEP_EVERY));
     let store = omeka_server::file_store(store_root)
@@ -114,6 +124,13 @@ pub async fn run(
     }
     closing.close().await;
     Ok(served?)
+}
+
+/// End the row of each job whose process is over and did not write its own ending.
+async fn end_gone_jobs(pool: DbPool, mut gone: UnboundedReceiver<Gone>) {
+    while let Some(Gone { job, pid, why }) = gone.recv().await {
+        end_job(&pool, job, pid, &why).await;
+    }
 }
 
 /// End the bulk runs whose worker died and empty the bulk trash older than its days, now and then
@@ -248,6 +265,107 @@ mod tests {
             .expect("read job")
             .expect("job row");
         assert_eq!(job.class, SWEEP_JOB);
+    }
+
+    /// `script` in place of `romeka job run`, and what ends the rows of the jobs it was.
+    #[cfg(unix)]
+    fn dispatch_of(dir: &Path, pool: &DbPool, script: &str) -> ProcessDispatch {
+        let program = dir.join("job.sh");
+        omeka_media::testing::write_script(&program, script).expect("write the job program");
+        let command = JobCommand {
+            program: Some(program),
+            ..JobCommand::new(dir.join("unused.db"))
+        };
+        let (gone, jobs) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(end_gone_jobs(pool.clone(), jobs));
+        ProcessDispatch::telling(command, gone)
+    }
+
+    #[cfg(unix)]
+    async fn a_check(pool: &sqlx::SqlitePool) -> JobId {
+        let new = NewJob {
+            owner_id: None,
+            pid: None,
+            status: Some("starting".to_string()),
+            class: omeka_api::fixity::CHECK_JOB.to_string(),
+            args: None,
+            log: None,
+            started: None,
+        };
+        JobRepo::new(pool)
+            .create_unless_active(&new)
+            .await
+            .expect("compose")
+            .expect("no other check is active")
+            .id
+    }
+
+    #[cfg(unix)]
+    async fn log_of_the_error(pool: &sqlx::SqlitePool, job: JobId) -> String {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let row = JobRepo::new(pool).get(job).await.expect("read");
+            let row = row.expect("row");
+            if row.status.as_deref() == Some("error") {
+                return row.log.unwrap_or_default();
+            }
+            assert!(std::time::Instant::now() < deadline, "still {row:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_job_that_dies_as_it_starts_leaves_its_place_to_the_next() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = omeka_db::open_memory().await.expect("open memory database");
+        omeka_db::migrate(&pool).await.expect("run migrations");
+        let dispatch = dispatch_of(dir.path(), &pool.clone().into(), "#!/bin/sh\nexit 7\n");
+
+        let first = a_check(&pool).await;
+        dispatch.start(first).expect("start");
+
+        let log = log_of_the_error(&pool, first).await;
+        assert!(log.contains("exit status: 7"), "{log}");
+        let second = a_check(&pool).await;
+        assert_ne!(second, first);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_job_that_is_killed_at_work_is_ended_and_an_ending_it_wrote_is_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = omeka_db::open_memory().await.expect("open memory database");
+        omeka_db::migrate(&pool).await.expect("run migrations");
+        let said = dir.path().join("pid");
+        let script = format!(
+            "#!/bin/sh\necho $$ > {0}.new; mv {0}.new {0}\nwhile [ -e {0} ]; do sleep 0.05; done\nkill -9 $$\n",
+            said.display()
+        );
+        let dispatch = dispatch_of(dir.path(), &pool.clone().into(), &script);
+        let jobs = JobRepo::new(&pool);
+        for (ending, expected) in [(None, "error"), (Some("completed"), "completed")] {
+            let job = a_check(&pool).await;
+            dispatch.start(job).expect("start");
+            while !said.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let pid = std::fs::read_to_string(&said).expect("pid");
+            jobs.start(job, pid.trim()).await.expect("in_progress");
+            if let Some(ending) = ending {
+                jobs.finish(job, ending).await.expect("finish");
+            }
+            std::fs::remove_file(&said).expect("let it die");
+            if ending.is_none() {
+                let log = log_of_the_error(&pool, job).await;
+                assert!(log.contains("signal: 9"), "{log}");
+            } else {
+                assert!(dispatch.shutdown(Duration::from_secs(10)).is_empty());
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let status = jobs.status(job).await.expect("status");
+            assert_eq!(status.as_deref(), Some(expected));
+        }
     }
 
     #[tokio::test]
