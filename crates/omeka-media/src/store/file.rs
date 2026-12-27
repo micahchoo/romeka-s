@@ -5,7 +5,9 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::{Access, ListedFile, Store, StoreError, checked_folder, checked_path, random_hex};
+use super::{
+    Access, ListedFile, Store, StoreError, checked_folder, checked_path, copy_out, random_hex,
+};
 
 /// How often [`Store::delete_folder`] starts again because another request wrote
 /// into the folder meanwhile. On a busy machine a steady writer wins many times
@@ -250,6 +252,20 @@ impl Store for FileStore {
         self.delete_folder_by(folder, |dir| std::fs::remove_dir_all(dir))
     }
 
+    /// A symlink to the stored file, or a copy where no link can be made.
+    fn place(&self, storage_path: &str, at: &Path) -> Result<(), StoreError> {
+        #[cfg(unix)]
+        {
+            let path = self.local_path(storage_path)?;
+            // The whole path: the store's may be relative, and a link is read from its own folder.
+            let stored = std::fs::canonicalize(&path).map_err(io(&path))?;
+            if std::os::unix::fs::symlink(stored, at).is_ok() {
+                return Ok(());
+            }
+        }
+        copy_out(self, storage_path, at)
+    }
+
     /// `Local::getUri`. The local store cannot sign, so a signed URL is the
     /// public one; `/files` access control is the web server's.
     fn url(&self, storage_path: &str, _access: Access) -> String {
@@ -341,6 +357,31 @@ mod tests {
             store.url(&path, Access::Public),
             "/files/original/abc123.jpg"
         );
+    }
+
+    /// A store given by a relative path, or whose folder is a link to another disk.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_placed_from_a_relative_store_and_from_a_linked_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("real");
+        FileStore::new(&real, "/files")
+            .put(b"film", "original/a.mp4", None)
+            .expect("put");
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink("real", &linked).expect("link");
+        let here = std::env::current_dir().expect("current folder");
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        let relative = up.join(real.strip_prefix("/").expect("absolute"));
+        // Deeper than this process's folder, so the relative path leads elsewhere from there.
+        let deep = dir.path().join(up.iter().map(|_| "d").collect::<PathBuf>());
+        std::fs::create_dir_all(&deep).expect("folders");
+        for (name, root) in [("relative", relative), ("linked", linked)] {
+            let at = deep.join(format!("{name}.mp4"));
+            let store = FileStore::new(root, "/files");
+            store.place("original/a.mp4", &at).expect("place");
+            assert_eq!(std::fs::read(&at).expect("read"), b"film", "{name}");
+        }
     }
 
     /// A put leaves the target complete and no temporary sibling, so an

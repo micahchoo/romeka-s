@@ -24,7 +24,8 @@
 //!
 //! The trait has no `local_path`. Callers read bytes through [`Store::read`]
 //! or [`Store::read_range`], so no caller can work on a local disk and break on
-//! an object store. [`FileStore::local_path`] stays for code that is local by
+//! an object store. A command that opens a file gets one from [`Store::place`],
+//! which works on every store. [`FileStore::local_path`] stays for code that is local by
 //! nature, such as the migration's source install.
 
 mod file;
@@ -34,9 +35,9 @@ mod urls;
 
 pub mod conformance;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use thiserror::Error;
@@ -233,9 +234,50 @@ pub trait Store: Send + Sync + std::fmt::Debug {
         self.url(storage_path, access)
     }
 
+    /// Make the file at `storage_path` readable at `at`, a path on this machine
+    /// that does not exist yet, for a command that opens a file. The command
+    /// must only read it: `at` can be the stored file itself.
+    ///
+    /// The default copies the file out in pieces, which any store can do.
+    /// [`FileStore`] makes a link, so a film takes no space for its copy.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the path is illegal, the file cannot be read or `at`
+    /// cannot be written.
+    fn place(&self, storage_path: &str, at: &Path) -> Result<(), StoreError> {
+        copy_out(self, storage_path, at)
+    }
+
     /// How long the signed URLs the API and the site render stay valid.
     fn url_ttl(&self) -> Duration {
         DEFAULT_URL_TTL
+    }
+}
+
+/// How much of a file [`copy_out`] holds at a time.
+const COPY_CHUNK: u64 = 8 * 1024 * 1024;
+
+/// Copy the file at `storage_path` to the new file `at` on this machine, in
+/// [`COPY_CHUNK`] pieces, so the caller never holds the whole file.
+pub(crate) fn copy_out<S: Store + ?Sized>(
+    store: &S,
+    storage_path: &str,
+    at: &Path,
+) -> Result<(), StoreError> {
+    let unwritable = |source| StoreError::Io {
+        path: at.to_path_buf(),
+        source,
+    };
+    // Only a new file: what is at `at` can be a link to a stored one.
+    let mut file = std::fs::File::create_new(at).map_err(unwritable)?;
+    let mut copied = 0u64;
+    loop {
+        let chunk = store.read_range(storage_path, copied..copied.saturating_add(COPY_CHUNK))?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        file.write_all(&chunk).map_err(unwritable)?;
+        copied += chunk.len() as u64;
     }
 }
 

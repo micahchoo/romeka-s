@@ -147,6 +147,8 @@ semantic versioning.
   that fails while it reads leaves the last one as it was.
 - A list that names up to 1,000 media or items by id reads those records only, also in the order of a title and as CSV. On
   a large archive the pictures on the cards of the page editor and Site check come sooner. The answers do not change.
+- With files on a disk, the tools that make previews and playable copies open the stored original and no longer a
+  temporary copy of it, so the preview of a long film needs no temporary space. With an S3 store nothing changes.
 
 ### Fixed
 

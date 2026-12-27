@@ -15,15 +15,13 @@
 //! `libraw` writes a TIFF and cannot write a JPEG, so its decode is two runs:
 //! `dcraw_emu` to standard output, then `vips copy` to the master.
 
-use std::io::Write;
 use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
 
 use crate::access::{self, Access, AccessTarget, StoredFile};
-use crate::derivative::COPY_CHUNK;
-use crate::store::{Store, StoreError, StorePrefix, storage_path};
+use crate::store::{Store, StorePrefix, storage_path};
 use crate::thumbnailer::{ImageThumbnailer, thumbnail_path};
 use crate::tool::{ACCESS_JPEG_QUALITY, AccessTool, Still, ToolError, Tools, image_jpeg_args};
 
@@ -148,7 +146,7 @@ pub fn make_master(store: &dyn Store, tools: &Tools, source: &MasterSource) -> M
         Some(extension) if !extension.is_empty() => format!("source.{extension}"),
         _ => "source".to_string(),
     });
-    if let Err(error) = stream_out(store, &original_path, &original) {
+    if let Err(error) = store.place(&original_path, &original) {
         return MasterWork::Failed {
             reason: format!("cannot read {original_path}: {error}"),
             tool: None,
@@ -339,27 +337,6 @@ fn write_master(
     }
     MasterWork::Ready {
         tool: tool.command(),
-    }
-}
-
-/// Copy a stored original to `path` in [`COPY_CHUNK`] pieces, so an original in
-/// an object store costs one piece at a time.
-fn stream_out(store: &dyn Store, storage_path: &str, path: &Path) -> Result<u64, StoreError> {
-    let mut file = std::fs::File::create(path).map_err(|error| StoreError::Io {
-        path: path.to_path_buf(),
-        source: error,
-    })?;
-    let mut at = 0u64;
-    loop {
-        let chunk = store.read_range(storage_path, at..at.saturating_add(COPY_CHUNK))?;
-        if chunk.is_empty() {
-            return Ok(at);
-        }
-        file.write_all(&chunk).map_err(|error| StoreError::Io {
-            path: path.to_path_buf(),
-            source: error,
-        })?;
-        at += chunk.len() as u64;
     }
 }
 
