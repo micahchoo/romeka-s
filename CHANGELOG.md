@@ -187,6 +187,7 @@ semantic versioning.
   database.
 - `POST /api/items` with files stores the item and its files together, and is not cut off by the request time limit for up
   to an hour. `POST /api/media` does the same for its file.
+- An import says `done` after it has decided which of its films need a playable copy. Stop works in that time too.
 
 ### Fixed
 

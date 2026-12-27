@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use import_site::{Site, jpeg, site, zip_of};
+use omeka_api::import::run::RUN_JOB;
 use omeka_api::import::staging::{self, Limits};
 use omeka_api::import::unzip::UNZIP_JOB;
 use omeka_api::messages;
@@ -237,11 +238,16 @@ async fn the_notes_of_a_zip_reach_the_log_in_one_write() {
 }
 
 fn serve(site: &Site) -> Child {
+    serve_with_tools(site, &std::env::var("PATH").unwrap())
+}
+
+fn serve_with_tools(site: &Site, path: &str) -> Child {
     Command::new(env!("CARGO_BIN_EXE_romeka"))
         .args(["serve", "--port", "0", "--database"])
         .arg(site.dir.path().join("romeka.db"))
         .arg("--store")
         .arg(&site.files)
+        .env("PATH", path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -367,6 +373,98 @@ async fn a_zip_whose_unpack_died_under_a_live_server_waits_for_the_next_start() 
     assert_eq!(unpacks().await.len(), 3);
     let uploads = UploadRepo::new(&site.pool);
     assert_eq!(uploads.list(ImportId(id)).await.unwrap().len(), names.len());
+}
+
+/// The worker of an import dies while it looks at a film. The server ends its job, and its next
+/// start goes on with the import, which is done once each film is decided. The ZIP it came from is
+/// not unpacked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_whose_worker_died_at_a_film_is_finished_by_the_next_start() {
+    let site = site().await;
+    let id = staging_draft(&site, r"^(?<identifier>BHC_\d+)\.(?:jpg|mkv)$").await;
+    let film = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/media-kinds/video.mkv"
+    );
+    let film = std::fs::read(film).unwrap();
+    let zip = zip_of(&[(b"BHC_001.jpg", &jpeg()), (b"BHC_002.mkv", &film)]);
+    let unpacked = upload_zip(&site, id, "box.zip", &zip).await;
+    assert_eq!(unpacked.status.as_deref(), Some("completed"));
+    let scan = format!("/api/romeka/imports/{id}/scan");
+    assert_eq!(site.send("POST", &scan, None).await.status, 200);
+    let jobs = JobRepo::new(&site.pool);
+    let of_class = async |class: &str| {
+        let filter = JobFilter {
+            class: Some(class.to_string()),
+            ..JobFilter::default()
+        };
+        jobs.list(&filter, &Paging::default()).await.unwrap()
+    };
+
+    // A first worker writes every record and is gone.
+    let gate = site.store.hold_read(".mkv");
+    let first = JobId::from(site.start(id).await);
+    let reached = tokio::task::spawn_blocking(move || {
+        let reached = gate.reached.recv_timeout(Duration::from_secs(60));
+        reached.map(|()| gate.release)
+    });
+    let release = reached.await.unwrap().expect("the run looks at its film");
+    for task in site.jobs.tasks.lock().unwrap().drain(..) {
+        task.abort();
+    }
+    drop(release);
+    jobs.finish(first, "error").await.unwrap();
+
+    // The second is a process of a server, and dies while `ffprobe` does not answer.
+    let tools = tempfile::tempdir().unwrap();
+    let asked = tools.path().join("asked");
+    omeka_media::testing::write_script(
+        &tools.path().join("ffprobe"),
+        &format!("#!/bin/sh\n: > '{}'\nexec sleep 20\n", asked.display()),
+    )
+    .unwrap();
+    let path = format!(
+        "{}:{}",
+        tools.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let mut server = serve_with_tools(&site, &path);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !asked.exists() {
+        assert!(Instant::now() < until, "no worker looked at the film");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(site.row(id).await.status, ImportStatus::Running);
+    let second = of_class(RUN_JOB).await.remove(1);
+    let killed = Command::new("kill")
+        .args(["-KILL", second.pid.as_deref().unwrap()])
+        .status();
+    assert!(killed.unwrap().success());
+    let ended = ended_job(&site, second.id).await;
+    assert_eq!(ended.status.as_deref(), Some("error"), "{ended:?}");
+    let shown = format!("/api/romeka/imports/{id}");
+    let shown = site.send("GET", &shown, None).await.json();
+    assert_eq!(shown["status"], "run_failed", "{shown}");
+    server.kill().unwrap();
+    server.wait().unwrap();
+
+    let mut server = serve(&site);
+    while site.row(id).await.status != ImportStatus::Done {
+        assert!(Instant::now() < until, "{:?}", site.row(id).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let decided: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM romeka_media_derivative WHERE kind = 'access_copy'",
+    )
+    .fetch_one(&site.pool)
+    .await
+    .unwrap();
+    assert_eq!(decided, 2);
+    assert_eq!(site.items().await.len(), 2);
+    assert_eq!(of_class(RUN_JOB).await.len(), 3);
+    assert_eq!(of_class(UNZIP_JOB).await.len(), 1);
 }
 
 /// A ZIP that was refused is gone, and one that the person removed stays removed.

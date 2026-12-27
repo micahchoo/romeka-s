@@ -694,6 +694,9 @@ is recorded on the first read as `run_failed` or `undo_failed`.
   transaction. Bytes reach the store before the commit and are removed if it fails. A record that
   fails is listed in `summary.failures` as `{ record, key, detail }` with a translatable key; the
   import ends `done` when any record committed, `run_failed` when none did.
+- **Playable copies.** After its last record the run records for each created audio, video or image
+  whether it needs a copy that a browser can play. The import is `done` after that. The run beats and
+  reads the stop request meanwhile, and a run that goes on decides only what is not decided.
 - **Stop.** `POST /imports/{id}/stop` sets `stop_requested` (no heartbeat); the job stops after the
   record in hand and the import ends `run_failed`, so it can be retried or undone.
 - **Retry.** A `run_failed` import, or a `done` import whose `summary.failures` is not empty, runs again from `ran_plan` against a rescan. Records whose key
