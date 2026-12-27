@@ -94,11 +94,10 @@ async fn save(app: &Router, item: ItemId) -> usize {
     QUERIES.load(Ordering::Relaxed)
 }
 
-/// A save writes the text of every html file to the item's index row, and each further file
-/// costs it one query, the read of the file's values. The titles of the records it links to are
-/// one query together.
+/// A save writes the text of every html file to the item's index row. The values of its files are
+/// one query together, and so are the titles of the records it links to.
 #[tokio::test]
-async fn a_further_file_costs_a_save_one_query_and_a_further_link_none() {
+async fn a_further_file_and_a_further_link_cost_a_save_no_query() {
     tracing::subscriber::set_global_default(tracing_subscriber::registry().with(QueryCounter))
         .unwrap();
     let (pool, _) = seeded_pool().await;
@@ -106,10 +105,11 @@ async fn a_further_file_costs_a_save_one_query_and_a_further_link_none() {
     let many = item(&pool, 22).await;
     let app = router(pool.clone());
 
+    // The first save also reads what the server then keeps.
+    save(&app, few).await;
     let base = save(&app, few).await;
     assert!(base > 0, "the counter saw no query");
-    let added = save(&app, many).await - base;
-    assert!(added <= 20, "20 more files ran {added} more queries");
+    assert_eq!(save(&app, many).await, base, "20 more files");
 
     let one = linking(&pool, 1).await;
     let more = linking(&pool, 21).await;

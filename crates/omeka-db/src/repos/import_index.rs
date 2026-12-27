@@ -94,15 +94,30 @@ where
             .fetch_all(&mut *self.conn)
             .await?;
         // A media can be one of `targets` beside its item; its values are read once.
-        let mut read: ReadValues = own.into_iter().map(|id| (id, Vec::new())).collect();
+        let mut ids: BTreeSet<ResourceId> = own.into_iter().collect();
         for row in &media {
-            read.insert(DB::id(row, "id")?, Vec::new());
+            ids.insert(DB::id(row, "id")?);
         }
-        let ids: Vec<ResourceId> = read.keys().copied().collect();
+        let mut read = ReadValues::new();
+        self.read_values(ids, &mut read).await?;
+        Ok(read)
+    }
+
+    /// Add to `read` the values of those of `ids` it does not hold, read together.
+    async fn read_values(
+        &mut self,
+        ids: impl IntoIterator<Item = ResourceId>,
+        read: &mut ReadValues,
+    ) -> Result<(), DbError> {
+        let ids: Vec<ResourceId> = ids
+            .into_iter()
+            .filter(|id| !read.contains_key(id))
+            .collect();
+        read.extend(ids.iter().map(|id| (*id, Vec::new())));
         for value in self.values_where("resource_id", &ids).await? {
             read.entry(value.resource_id).or_default().push(value);
         }
-        Ok(read)
+        Ok(())
     }
 
     /// Write the index row of `target` alone. Answers the item of a media, whose row is now old.
@@ -144,7 +159,10 @@ where
         let mut item = None;
         match target {
             ImportResource::Item(_) => {
-                for media in self.media_rows("media.item_id", id, readers).await? {
+                let files = self.media_rows("media.item_id", id, readers).await?;
+                self.read_values(files.iter().map(|media| media.id), read)
+                    .await?;
+                for media in files {
                     let values = self.take_values(media.id, read).await?;
                     texts.extend(
                         self.value_texts(values, readers)

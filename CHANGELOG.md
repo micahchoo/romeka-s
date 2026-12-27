@@ -132,6 +132,8 @@ semantic versioning.
 - `romeka backup` can run while people add and delete records. `romeka restore` warns about a file the archive lacks and
   exits 0, and exits 3 when it refused the archive and changed nothing.
 - The history of an item states the note of a value after it.
+- A save of an item with many files asks the database far fewer questions: 36 instead of 335 for 300 files. What a search
+  finds does not change.
 - Adding or removing many items on a site reads only which sites the items are on, so other saves wait less. On MySQL and
   MariaDB the change no longer fails because of a save at the same moment, and the item history shows that save.
 - A gallery, a timeline and a map read their items and pictures together, not each alone. A page with one saves, previews
