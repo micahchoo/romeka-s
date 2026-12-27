@@ -62,6 +62,8 @@ async fn imported(items: usize, files: usize) -> (Site, u64) {
         })
         .await;
     assert_eq!(site.run(id).await.status, ImportStatus::Done);
+    // What the job reads after the import's end is not the undo's.
+    site.jobs_ended().await;
     assert_eq!(site.items().await.len(), items);
     (site, id)
 }

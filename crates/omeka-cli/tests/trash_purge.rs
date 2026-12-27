@@ -342,10 +342,7 @@ async fn an_undo_whose_work_was_closed_puts_no_more_records_back() {
         .await
         .unwrap();
     assert_eq!(settled(&site, run).await["status"], "partly_undone");
-    let workers = std::mem::take(&mut *site.jobs.tasks.lock().unwrap());
-    for worker in workers {
-        worker.await.unwrap();
-    }
+    site.jobs_ended().await;
     let still = left(&site).await.0;
     assert!((1..4).contains(&still), "{still} records are in the trash");
 
@@ -566,10 +563,7 @@ async fn a_delete_closed_at(what: &'static str, key: &str) {
     assert_eq!(undo(&site, run, false).await["status"], "undone");
 
     bucket.hold(None);
-    let workers = std::mem::take(&mut *site.jobs.tasks.lock().unwrap());
-    for worker in workers {
-        worker.await.unwrap();
-    }
+    site.jobs_ended().await;
     assert_eq!(site.store.read("original/scan0.png").unwrap(), PNG);
 }
 

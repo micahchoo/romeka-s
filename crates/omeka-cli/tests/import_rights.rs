@@ -90,17 +90,9 @@ fn done(row: &ImportRow) -> Value {
     row.summary.clone().unwrap_or(Value::Null)["progress"]["done"].clone()
 }
 
-/// Wait until every job wrote its ending.
-async fn settled(site: &Site) {
-    let tasks = std::mem::take(&mut *site.jobs.tasks.lock().unwrap());
-    for task in tasks {
-        task.await.unwrap();
-    }
-}
-
 /// The job of `row` once its runner wrote its ending.
 async fn job(site: &Site, row: &ImportRow) -> JobRow {
-    settled(site).await;
+    site.jobs_ended().await;
     JobRepo::new(&site.pool)
         .get(row.job_id.unwrap())
         .await
@@ -126,7 +118,7 @@ async fn undo(site: &Site, id: u64) -> ImportRow {
 }
 
 async fn undone(site: &Site, id: u64) -> ImportRow {
-    settled(site).await;
+    site.jobs_ended().await;
     site.row(id).await
 }
 
