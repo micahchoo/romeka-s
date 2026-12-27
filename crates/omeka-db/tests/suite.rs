@@ -32,6 +32,7 @@ mod import_undo_states;
 mod import_upgrade;
 mod import_writes;
 mod imports;
+mod index_beside_saves;
 mod index_rows;
 mod item_history;
 mod job_runner;

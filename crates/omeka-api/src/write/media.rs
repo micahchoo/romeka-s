@@ -486,7 +486,6 @@ async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<Med
             return Err(db_error(error));
         }
     };
-    fulltext::reindex(api, "media", row.resource.id).await?;
     // A media this build created outside an import gets its derivatives from
     // the worker, not from this request. Its access copy is decided from the
     // file just stored and recorded as a second row, which that worker leaves
@@ -683,7 +682,6 @@ async fn update_once(
             .await)
         .map_err(db_error)?;
     }
-    fulltext::reindex(api, "media", row.resource.id).await?;
     fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
     api.read_member("media", raw_id).await.map(Some)
 }

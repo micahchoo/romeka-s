@@ -279,6 +279,7 @@ semantic versioning.
   fields at the same moment. A list (people, item sets, pages) is replaced whole.
 - An item type and its properties are stored together or not at all, and an update keeps what another person saved in its
   other fields at the same moment.
+- A record and its search entry are stored together or not at all.
 
 ### Security
 

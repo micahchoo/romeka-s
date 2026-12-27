@@ -1,9 +1,10 @@
 //! The `fulltext_search` row of an item, an item set or a media. Every writer of the index builds
 //! it here, so a record has one row whoever wrote it last.
 //!
-//! An import, a bulk edit, their undo and a merge write it on the record's transaction, so the row
-//! commits with the record. An api write and the job `IndexFulltextSearch` write it after the
-//! record, through [`FulltextRepo::index`](super::FulltextRepo::index).
+//! Every save of a record writes it on the record's transaction, so the row commits with the record.
+//! The row of the item of a file that an api write changed, and the rows of the job
+//! `IndexFulltextSearch`, have a transaction of their own
+//! ([`FulltextRepo::index`](super::FulltextRepo::index)).
 //!
 //! `AbstractResourceEntityAdapter::getFulltextText` joins the text of every public value and the
 //! public values of its annotation, `ItemAdapter::getFulltextText` appends each media's text, and

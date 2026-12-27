@@ -19,8 +19,9 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::fulltext::collect_strings;
 use crate::ids::{PageId, ResourceId};
-use crate::repos::{ImportWrites, SiteRepo};
-use crate::rows::{FulltextSearchRow, ImportResource};
+use crate::repos::run_again::Runs;
+use crate::repos::{ImportWrites, bind_id};
+use crate::rows::{FulltextSearchRow, ImportResource, SiteBlockRow, SitePageRow, SiteRow};
 
 /// One index match: the resource id and its relevance score.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,27 +117,67 @@ where
 
     /// Write the row of an item, an item set or a media as it is stored now. A record that is
     /// gone gets none.
+    ///
+    /// The transaction locks the record before it reads it, as each save of a record does. So of two
+    /// writes at the same moment the later one has read what the other stored.
     pub async fn index(&self, target: ImportResource) -> Result<(), DbError> {
-        let mut conn = self.pool.acquire().await?;
-        ImportWrites::<DB> { conn: &mut *conn }
-            .index_row(target)
-            .await?;
+        let mut runs = Runs::default();
+        loop {
+            match self.index_once(target).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn index_once(&self, target: ImportResource) -> Result<(), DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        ImportWrites::<DB>::new(&mut tx).index_row(target).await?;
+        tx.commit().await?;
         Ok(())
     }
 
     /// Write the row of a site page: `SitePageAdapter::getFulltextOwner`, `::getFulltextIsPublic`,
     /// `::getFulltextTitle` and `::getFulltextText`. The page is public only when the page and its
-    /// site are both public, and the owner is the site's owner.
+    /// site are both public, and the owner is the site's owner. It locks the page as [`Self::index`]
+    /// locks a record.
     pub async fn index_page(&self, id: PageId) -> Result<(), DbError> {
-        let sites = SiteRepo::<DB>::new(self.pool);
-        let Some(page) = sites.get_page(id).await? else {
+        let mut runs = Runs::default();
+        loop {
+            match self.index_page_once(id).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn index_page_once(&self, id: PageId) -> Result<(), DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let lock = format!("SELECT * FROM site_page WHERE id = ?{}", DB::for_update());
+        let page = sqlx::query(sqlx::AssertSqlSafe(lock))
+            .bind(bind_id(id))
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(page) = page else {
             return Ok(());
         };
-        let Some(site) = sites.get(page.site_id).await? else {
+        let page = SitePageRow::from_db_row::<DB>(&page)?;
+        let site = sqlx::query("SELECT * FROM site WHERE id = ?")
+            .bind(bind_id(page.site_id))
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(site) = site else {
             return Ok(());
         };
+        let site = SiteRow::from_db_row::<DB>(&site)?;
+        let blocks =
+            sqlx::query("SELECT * FROM site_page_block WHERE page_id = ? ORDER BY position, id")
+                .bind(bind_id(id))
+                .fetch_all(&mut *tx)
+                .await?;
         let mut texts = Vec::new();
-        for block in sites.list_blocks(id).await? {
+        for block in &blocks {
+            let block = SiteBlockRow::from_db_row::<DB>(block)?;
             // `SitePageAdapter::getFulltextText` asks each layout for its text. The layouts live
             // in `omeka-site`, so the port reads every string in the stored `data` and strips
             // markup, which reaches the same words for the text-bearing layouts (html, media
@@ -146,27 +187,34 @@ where
                 collect_strings(layout_data, &mut texts);
             }
         }
-        self.save(&FulltextSearchRow {
+        let row = FulltextSearchRow {
             id: ResourceId(id.0),
             resource: "site_pages".to_string(),
             owner_id: site.owner_id,
             is_public: page.is_public && site.is_public,
             title: Some(page.title),
             text: Some(texts.join("\n")),
-        })
-        .await
+        };
+        Self::save_on(&mut tx, &row).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// `FulltextSearch::save`: insert or overwrite the row for one resource.
     pub async fn save(&self, row: &FulltextSearchRow) -> Result<(), DbError> {
+        let mut conn = self.pool.acquire().await?;
+        Self::save_on(&mut conn, row).await
+    }
+
+    async fn save_on(conn: &mut DB::Connection, row: &FulltextSearchRow) -> Result<(), DbError> {
         sqlx::query(DB::upsert_fulltext_search())
-            .bind(crate::repos::bind_id(row.id))
+            .bind(bind_id(row.id))
             .bind(&row.resource)
             .bind(crate::repos::bind_opt_id(row.owner_id))
             .bind(row.is_public)
             .bind(&row.title)
             .bind(&row.text)
-            .execute(self.pool)
+            .execute(conn)
             .await?;
         Ok(())
     }
@@ -174,7 +222,7 @@ where
     /// `FulltextSearch::delete`: drop the row for one resource.
     pub async fn delete(&self, id: ResourceId, resource: &str) -> Result<bool, DbError> {
         let done = sqlx::query("DELETE FROM fulltext_search WHERE id = ? AND resource = ?")
-            .bind(crate::repos::bind_id(id))
+            .bind(bind_id(id))
             .bind(resource)
             .execute(self.pool)
             .await?;

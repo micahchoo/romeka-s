@@ -7,7 +7,7 @@ use crate::common;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{append_key, caller, json_request, router, seeded_pool, send};
+use common::{append_key, caller, get, json_request, router, seeded_pool, send};
 use omeka_db::ids::ItemId;
 use omeka_db::repos::{FulltextRepo, MediaRepo};
 use omeka_db::rows::NewMedia;
@@ -345,4 +345,34 @@ async fn a_failed_index_write_does_not_hide_why_the_delete_stopped() {
     }
     assert_eq!(answers[0], answers[1]);
     assert!(!answers[1].contains("the index is broken"));
+}
+
+/// A record and its search entry are stored together.
+#[tokio::test]
+async fn a_save_whose_index_row_is_refused_stores_nothing() {
+    let (pool, seed) = seeded_pool().await;
+    let app = router(pool.clone());
+    sqlx::query(
+        "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for path in [
+        format!("/api/items/{}", seed.item.0),
+        format!("/api/item_sets/{}", seed.item_set.0),
+        format!("/api/media/{}", seed.media.0),
+    ] {
+        let read = async || {
+            let answer = send(app.clone(), get(&append_key(&path), false)).await;
+            answer.json()
+        };
+        let before = read().await;
+        let body = json!({ "o:is_public": false });
+        let patch = json_request("PATCH", &append_key(&path), &body.to_string());
+        let answer = send(app.clone(), patch).await;
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        assert_eq!(read().await, before, "{path}");
+    }
 }

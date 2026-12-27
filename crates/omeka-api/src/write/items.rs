@@ -111,8 +111,12 @@ pub async fn create(
             return Err(error);
         }
     };
+    let has_files = !inline.is_empty();
     media::insert_all(api, &row, inline).await?;
-    fulltext::reindex(api, "items", row.resource.id).await?;
+    if has_files {
+        // The row that the item was stored with has no text of its files.
+        fulltext::reindex(api, "items", row.resource.id).await?;
+    }
     if syncs {
         site_items::attach_on_create(api, row.id()).await?;
     }
@@ -189,7 +193,6 @@ async fn update_once(
     if saved.is_none() {
         return Err(not_found(ITEM_CLASS, raw_id));
     }
-    fulltext::reindex(api, "items", row.resource.id).await?;
     api.read_member("items", raw_id).await.map(Some)
 }
 
