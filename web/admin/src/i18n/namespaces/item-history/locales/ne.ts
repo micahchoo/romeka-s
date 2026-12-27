@@ -18,6 +18,7 @@ export const ne: ItemHistoryMessages = {
   'itemHistory.source.import': 'आयात {id}',
   'itemHistory.source.bulkUndo': 'बल्क परिवर्तन {id} को पूर्ववत अवस्था',
   'itemHistory.source.importUndo': 'आयात {id} को पूर्ववत अवस्था',
+  'itemHistory.source.other': 'अन्य परिवर्तन',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'दृश्यता',
   'itemHistory.field.class': 'वर्ग',

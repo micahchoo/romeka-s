@@ -18,6 +18,7 @@ export const kn: ItemHistoryMessages = {
   'itemHistory.source.import': 'ಆಮದು {id}',
   'itemHistory.source.bulkUndo': 'ಬಲ್ಕ್ ಬದಲಾವಣೆಯ {id} ರದ್ದು',
   'itemHistory.source.importUndo': 'ಆಮದು {id} ರದ್ದು',
+  'itemHistory.source.other': 'ಇತರ ಬದಲಾವಣೆ',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'ಗೋಚರತೆ',
   'itemHistory.field.class': 'ವರ್ಗ',

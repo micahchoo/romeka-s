@@ -27,7 +27,7 @@ use super::catalog::{
 };
 use super::plan::{ImportPlan, MatchKey, NewTypeFrom, Term};
 use super::starters::starter;
-use crate::local_fields::same_label;
+use crate::local_fields::{self, same_label};
 
 /// The template the install calls "Base Resource". Upstream creates it at
 /// install with this label and nothing marks it otherwise.
@@ -138,6 +138,7 @@ where
             .and_then(|prefix| Term::parse(&format!("{prefix}:{local}")).ok())
     };
     let mut properties = BTreeMap::new();
+    let mut own_fields = Vec::new();
     let mut fields_by_label = BTreeMap::new();
     let mut property_terms = HashMap::new();
     let mut new_terms: BTreeMap<Term, PropertyId> = BTreeMap::new();
@@ -147,6 +148,9 @@ where
     {
         if own_properties.contains(&row.id) {
             continue;
+        }
+        if prefixes.get(&row.vocabulary_id).map(String::as_str) == Some(local_fields::PREFIX) {
+            own_fields.push(row.clone());
         }
         if let Some(term) = term_of(row.vocabulary_id, &row.local_name) {
             property_terms.insert(row.id, term.clone());
@@ -328,6 +332,7 @@ where
         templates,
         base_template,
         properties,
+        local_fields: own_fields,
         fields_by_label,
         classes,
         users,

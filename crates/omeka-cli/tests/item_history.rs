@@ -229,6 +229,68 @@ async fn a_delete_undo_records_one_restore_and_keeps_the_earlier_entries() {
     );
 }
 
+/// Store the item's newest entry as a later version could: with a source this version lacks.
+async fn from_a_later_version(site: &Site, item: u64) {
+    let mut one = site.pool.acquire().await.unwrap();
+    for statement in [
+        // This version's own table admits only the words it knows.
+        "PRAGMA ignore_check_constraints = ON".to_string(),
+        format!(
+            "UPDATE romeka_item_history SET source = 'wordOfALaterVersion', bulk_id = NULL
+             WHERE id = (SELECT MAX(id) FROM romeka_item_history WHERE item_id = {item})"
+        ),
+        "PRAGMA ignore_check_constraints = OFF".to_string(),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&mut *one)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_with_an_unknown_source_is_shown_and_stops_no_change() {
+    let site = site().await;
+    let anna = item(&site, "Letter", &[]).await;
+    let titled = json!({ "dcterms:title": title("Letter to Anna") });
+    patch(&site, anna, titled).await;
+    from_a_later_version(&site, anna).await;
+
+    let entries = history(&site, anna).await;
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0]["source"], json!({ "kind": "other", "id": null }));
+    let change = field(&entries[0], "values", Some("Title"));
+    assert_eq!(shown(&change["after"]), ["Letter to Anna"]);
+
+    let (status, back) = admin(
+        &site,
+        "POST",
+        &format!(
+            "/api/romeka/items/{anna}/history/{}/put-back",
+            entries[0]["id"]
+        ),
+        Some(json!({ "field": "values", "property_id": change["property_id"] })),
+    )
+    .await;
+    assert_eq!(status, 200, "{back}");
+    assert_eq!(back["o:title"], "Letter");
+
+    // A run joins its change to its own newest entry, never to one of an unknown source.
+    from_a_later_version(&site, anna).await;
+    let hidden = json!({ "kind": "edit", "isPublic": false });
+    let previewed = preview(&site, json!({ "id": [anna] }), hidden).await;
+    let run_id = previewed["id"].as_u64().unwrap();
+    assert_eq!(run(&site, run_id).await["status"], "done");
+    from_a_later_version(&site, anna).await;
+    assert_eq!(undo(&site, run_id, false).await["status"], "undone");
+    let kinds: Vec<Value> = history(&site, anna)
+        .await
+        .iter()
+        .map(|entry| entry["source"]["kind"].clone())
+        .collect();
+    assert_eq!(kinds, ["bulk_undo", "other", "other", "other", "edit"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_batch_update_job_records_one_entry_per_item() {
     let site = site().await;

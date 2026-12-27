@@ -18,6 +18,7 @@ export const ml: ItemHistoryMessages = {
   'itemHistory.source.import': 'ഇംപോർട്ട് {id}',
   'itemHistory.source.bulkUndo': 'ബൾക്ക് മാറ്റത്തിന്റെ അൺഡൂ {id}',
   'itemHistory.source.importUndo': 'ഇംപോർട്ടിന്റെ അൺഡൂ {id}',
+  'itemHistory.source.other': 'മറ്റ് മാറ്റം',
   'itemHistory.change': '{field}: {before} → {after}',
   'itemHistory.field.visibility': 'ദൃശ്യപരത',
   'itemHistory.field.class': 'ക്ലാസ്',

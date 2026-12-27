@@ -198,7 +198,20 @@ semantic versioning.
   database.
 - `POST /api/items` with files stores the item and its files together, and is not cut off by the request time limit for up
   to an hour. `POST /api/media` does the same for its file.
+- The check before an import lists as new only the fields that the run makes. A field that the archive has already is not
+  listed, also when the header spells it with other capitals or spaces.
 - An import says `done` after it has decided which of its films need a playable copy. Stop works in that time too.
+- The menu of a public site leaves out a link that leads nowhere for the visitor, such as one to a private or deleted page.
+  The links below it take its place, and the menu editor still shows it.
+- The job of a bulk change that is running cannot be deleted, as for an import: the answer is 409. Stop ends the run.
+- A set-password link works for two weeks. A later use is refused and leaves the account as it is. `romeka user
+  grant-admin` also activates the account, and the operator guide says how to get back in when no administrator can sign in.
+- When a record is deleted for good, the notes on the links to it go too. The trash keeps them for an undo.
+- A link to a record must name a record of the kind that its data type admits, as in Omeka S: `resource:item` an item,
+  `resource:itemset` an item set, `resource:media` a media. Another record is refused with 422.
+- The hourly cleaning of unfinished uploads also removes the files of users who no longer exist.
+- The question before an item set is deleted names the term lists that take their terms from it.
+- The history of an item opens also when it holds a kind of change that a newer version stored. The entry says "Other change".
 
 ### Fixed
 

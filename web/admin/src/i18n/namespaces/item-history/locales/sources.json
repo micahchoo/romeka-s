@@ -8,6 +8,7 @@
  "itemHistory.source.import": "Import {id}",
  "itemHistory.source.bulkUndo": "Undo of bulk change {id}",
  "itemHistory.source.importUndo": "Undo of import {id}",
+ "itemHistory.source.other": "Other change",
  "itemHistory.change": "{field}: {before} → {after}",
  "itemHistory.field.visibility": "Visibility",
  "itemHistory.field.class": "Class",
