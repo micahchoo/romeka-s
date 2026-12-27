@@ -512,3 +512,36 @@ async fn create_with_an_empty_name_is_422() {
         r#"{"errors":{"o:name":["An asset must have a name."]}}"#
     );
 }
+
+/// The job of a bulk change is kept while its worker beats, and can go once the worker is dead.
+#[tokio::test]
+async fn the_job_of_a_bulk_change_can_be_deleted_only_when_nothing_works_on_it() {
+    let (pool, _seed) = seeded_pool().await;
+    let job: i64 = sqlx::query_scalar(
+        "INSERT INTO job (status, class, started)
+         VALUES ('in_progress', 'Romeka\\Job\\BulkRun', datetime('now')) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO romeka_bulk
+             (kind, query, change_json, status, total, job_id, created, heartbeat)
+         VALUES ('edit', '{}', '{}', 'running', 1, ?, datetime('now'), datetime('now'))",
+    )
+    .bind(job)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let uri = keyed(&format!("/api/jobs/{job}"));
+
+    let refused = send(common::router(pool.clone()), request("DELETE", &uri)).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+
+    sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let deleted = send(common::router(pool.clone()), request("DELETE", &uri)).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+}

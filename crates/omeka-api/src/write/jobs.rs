@@ -12,7 +12,7 @@
 //! gap.
 
 use omeka_db::ids::JobId;
-use omeka_db::repos::{ImportRepo, JobRepo};
+use omeka_db::repos::{BulkRepo, ImportRepo, JobRepo};
 use omeka_db::with_db;
 
 use crate::errors::ApiError;
@@ -44,8 +44,8 @@ pub async fn update(
 }
 
 /// `AbstractEntityAdapter::delete` for a job: find, authorize, remove. Upstream deletes any job.
-/// Romeka refuses with 409 while an archive import that runs or undoes holds it: the delete would
-/// null the import's `job_id`, and its worker would stop at the next heartbeat.
+/// Romeka refuses with 409 while an archive import or a bulk change that runs or undoes holds it:
+/// the delete would null its `job_id`, and its worker would stop at the next heartbeat.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
     let id = parse_id(JOB_CLASS, raw_id)?;
     let Some(row) =
@@ -53,9 +53,10 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     else {
         return Err(not_found(JOB_CLASS, raw_id));
     };
-    // A worker that died leaves its import `running` until a reader settles it; settle first so
-    // the refusal is only for a job that can still write.
+    // A worker that died leaves its import or bulk change `running` until a reader settles it;
+    // settle first so the refusal is only for a job that can still write.
     with_db!(api.pool(), |db| ImportRepo::new(db).settle_dead().await).map_err(db_error)?;
+    with_db!(api.pool(), |db| BulkRepo::new(db).settle_dead().await).map_err(db_error)?;
     let answer = api.read_member("jobs", raw_id).await?;
     if !with_db!(api.pool(), |db| JobRepo::new(db)
         .delete_unless_held(row.id)
@@ -63,7 +64,7 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     .map_err(db_error)?
     {
         return Err(ApiError::Conflict {
-            message: messages::JOB_HELD_BY_IMPORT.to_string(),
+            message: messages::JOB_HELD.to_string(),
         });
     }
     Ok(answer)
