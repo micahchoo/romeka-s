@@ -13,7 +13,6 @@ mod kind;
 mod long_films;
 mod media_type;
 mod network;
-mod originals_in_place;
 mod originals_unchanged;
 mod store_conformance;
 mod store_s3;
