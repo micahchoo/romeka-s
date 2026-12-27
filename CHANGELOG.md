@@ -161,6 +161,8 @@ semantic versioning.
   finds or makes such a field.
 - The page date block of a public page prints its dates in the installation's time zone, as Omeka S does.
 - The admin shows a control only when the server allows it for that role.
+- A slug made from the title of a site or a page drops accents: "Édition née" gives `edition-nee`. Stored slugs do not
+  change.
 
 ### Fixed
 

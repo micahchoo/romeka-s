@@ -73,7 +73,7 @@ pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, Api
         .trim()
         .to_string();
     if slug.is_empty() && !title.is_empty() {
-        slug = slugify(&title);
+        slug = omeka_core::site::slugify(&title);
     }
     let summary = trimmed(payload.str_member("o:summary"));
     // Without `o:navigation`, the stored default links the welcome page.
@@ -549,25 +549,6 @@ fn trimmed(value: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_string)
-}
-
-/// `SiteSlugTrait::slugify`.
-fn slugify(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut pending = false;
-    for ch in input.chars() {
-        let lower = ch.to_ascii_lowercase();
-        if lower.is_ascii_alphanumeric() {
-            if pending {
-                out.push('-');
-            }
-            pending = false;
-            out.push(lower);
-        } else {
-            pending = true;
-        }
-    }
-    out
 }
 
 /// `preg_match('/[^a-zA-Z0-9_-]/u', $slug)`.

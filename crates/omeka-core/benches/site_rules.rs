@@ -74,7 +74,7 @@ fn site_rules(c: &mut Criterion) {
     assert!(Slug::parse("").is_err());
     assert!(is_valid_slug("about-the-port") && !is_valid_slug("about the port"));
     assert_eq!(slugify(TITLE), "about-the-romeka-s-port");
-    assert_eq!(slugify("Café — Über Ångström").matches('-').count(), 3);
+    assert_eq!(slugify("Café — Über Ångström"), "cafe-uber-angstrom");
     assert_eq!(
         BlockLayout::from_wire_name("browsePreview"),
         BlockLayout::BrowsePreview
