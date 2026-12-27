@@ -33,8 +33,11 @@ export interface HistoryPanelProps {
   readonly pageId: PageId;
   /** Names the changed blocks a version lists. */
   readonly registry: BlockRegistry;
-  /** Changes after every save, so the list reloads and shows the new version. */
-  readonly savedAt: string | null;
+  /**
+   * Another object after every save, so the list reloads and shows the new version. Not the time
+   * of the save: that has whole seconds, and two saves can share one.
+   */
+  readonly stored: SitePage | null;
   readonly viewing: number | null;
   readonly onView: (version: ViewedVersion) => void;
   readonly onClose: () => void;
@@ -43,14 +46,14 @@ export interface HistoryPanelProps {
 export const HistoryPanel = ({
   pageId,
   registry,
-  savedAt,
+  stored,
   viewing,
   onView,
   onClose,
 }: HistoryPanelProps): ReactElement => {
   const translator = useTranslator(common, sites, ...EDITOR_NAMESPACES, pageHistory);
   const { t } = translator;
-  const versions = useAsync(() => api.listPageVersions(pageId), [pageId, savedAt]);
+  const versions = useAsync(() => api.listPageVersions(pageId), [pageId, stored]);
   const [opening, setOpening] = useState<number | null>(null);
   const [openError, setOpenError] = useState<Error | null>(null);
 
