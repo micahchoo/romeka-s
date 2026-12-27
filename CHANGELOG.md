@@ -47,6 +47,7 @@ semantic versioning.
 - Lists of items on a public site open faster, most of all when the items hold many files or when the database is on
   another machine. The pages do not change.
 - Search results and page blocks on a public site open faster when their items hold many files. The pages do not change.
+- A very long list of items or media from the REST API needs much less memory. The answer is the same.
 - `GET /api/site_pages` reads the blocks of all listed pages together: 10 questions to the database instead of 74 for 14
   pages. The list comes much sooner when the database is on another machine. The answers do not change.
 - A page with many pictures on a public site asks the database far fewer questions: 32 instead of 78 for 8 pictures. The

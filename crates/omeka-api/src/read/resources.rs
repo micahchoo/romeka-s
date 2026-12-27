@@ -37,16 +37,29 @@ use super::{
 use crate::derivatives::Unrecorded;
 use crate::errors::ApiError;
 use crate::read::params::Params;
-use crate::read::response::{ApiResponse, serialize};
+use crate::read::response::{ApiResponse, JoinedArrays, serialize};
 use crate::revision;
 use crate::wire::{JsonLdType, ResourceRef, ThumbnailDisplayUrls, ThumbnailUrls, ValueMap};
 
 // ---------------------------------------------------------------- items
 
 pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse, ApiError> {
+    items_listed(api, params, GROUP).await
+}
+
+/// [`search_items`], its documents made for `group` rows at a time.
+pub(super) async fn items_listed(
+    api: &Api<'_>,
+    params: &Params,
+    group: usize,
+) -> Result<ApiResponse, ApiError> {
     let window = Window::from_params(params);
     let (total, page) = item_page(api, params).await?;
-    let body = items_body(api, &page).await?;
+    let mut body = JoinedArrays::default();
+    for rows in page.chunks(group) {
+        body.push(&items_body(api, rows).await?);
+    }
+    let body = body.end();
     Ok(ApiResponse::listing(
         body,
         total,
@@ -55,7 +68,7 @@ pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
 }
 
 /// The JSON array of the documents of `rows`.
-async fn items_body(api: &Api<'_>, rows: &[ItemRow]) -> Result<String, ApiError> {
+pub(super) async fn items_body(api: &Api<'_>, rows: &[ItemRow]) -> Result<String, ApiError> {
     let relations = item_relations(api, rows).await?;
     let documents: Vec<_> = rows
         .iter()
@@ -95,8 +108,8 @@ pub(super) fn item_picture(
     primary_media_of(&media, row.primary_media_id).and_then(Unrecorded::of)
 }
 
-/// Rows per group in a read of a whole list. What the documents print is read and kept for one
-/// group at a time, so the memory of a read does not follow the length of the list.
+/// Rows per group in the read of a list. What the documents print is read and kept for one group at
+/// a time: a list as long as the collection keeps its rows and its text, not all that they print.
 const GROUP: usize = 500;
 
 /// The documents [`search_items`] answers `params` with, as one JSON array per group of rows. One
@@ -114,7 +127,10 @@ pub(crate) async fn item_arrays<E: From<ApiError>>(
 }
 
 /// The rows of the items an items search answers with, and how many it matches.
-async fn item_page(api: &Api<'_>, params: &Params) -> Result<(i64, Vec<ItemRow>), ApiError> {
+pub(super) async fn item_page(
+    api: &Api<'_>,
+    params: &Params,
+) -> Result<(i64, Vec<ItemRow>), ApiError> {
     let limit = Limit::from_params(params);
     let sort = ResourceSort::read(api, params).await?;
     let filter = item_filter(params);
@@ -644,9 +660,22 @@ async fn item_count_page(
 // ---------------------------------------------------------------- media
 
 pub async fn search_media(api: &Api<'_>, params: &Params) -> Result<ApiResponse, ApiError> {
+    media_listed(api, params, GROUP).await
+}
+
+/// [`search_media`], its documents made for `group` rows at a time.
+pub(super) async fn media_listed(
+    api: &Api<'_>,
+    params: &Params,
+    group: usize,
+) -> Result<ApiResponse, ApiError> {
     let window = Window::from_params(params);
     let (total, page) = media_page(api, params).await?;
-    let body = media_body(api, &page).await?;
+    let mut body = JoinedArrays::default();
+    for rows in page.chunks(group) {
+        body.push(&media_body(api, rows).await?);
+    }
+    let body = body.end();
     Ok(ApiResponse::listing(
         body,
         total,

@@ -20,6 +20,8 @@ pub mod query;
 pub mod response;
 pub mod value_sight;
 
+#[cfg(test)]
+mod list_groups_tests;
 mod meta;
 mod order;
 mod paging;

@@ -100,6 +100,32 @@ pub fn serialize<T: Serialize>(value: &T) -> Result<String, ApiError> {
     })
 }
 
+/// JSON arrays, written one after another as one array.
+#[derive(Default)]
+pub(crate) struct JoinedArrays(String);
+
+impl JoinedArrays {
+    pub(crate) fn push(&mut self, array: &str) {
+        let entries = array
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or_default();
+        if entries.is_empty() {
+            return;
+        }
+        self.0.push(if self.0.is_empty() { '[' } else { ',' });
+        self.0.push_str(entries);
+    }
+
+    pub(crate) fn end(mut self) -> String {
+        if self.0.is_empty() {
+            self.0.push('[');
+        }
+        self.0.push(']');
+        self.0
+    }
+}
+
 /// The `Link` header `ApiController::getList` builds.
 ///
 /// For each of `first`, `prev`, `next`, `last` that exists, a

@@ -32,8 +32,8 @@ use omeka_db::repos::{
     MediaRepo, Paging,
 };
 use omeka_db::rows::{
-    DerivativeKind, DerivativeRow, DerivativeState, NewApiKey, NewDerivative, NewImport, NewItem,
-    NewJob, NewMedia, NewResource,
+    DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewApiKey, NewDerivative, NewImport,
+    NewItem, NewJob, NewMedia, NewResource,
 };
 use omeka_db::with_db;
 use omeka_media::derivative::{DerivativeWork, PreviewSource, make_preview};
@@ -397,6 +397,22 @@ fn state_of(document: &Value) -> &str {
     preview(document)["state"].as_str().unwrap_or("missing")
 }
 
+/// Queue what `row` needs, as `romeka media derivatives` does for a media that has no rows.
+async fn queue(harness: &Harness, row: &MediaRow) {
+    let kind = omeka_api::derivatives::preview_kind(row).expect("a preview kind");
+    let new = NewDerivative {
+        media_id: row.id(),
+        kind,
+    };
+    with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .enqueue(&new)
+        .await)
+    .expect("the preview row");
+    omeka_api::derivatives::enqueue_access(&harness.pool, &harness.store, row)
+        .await
+        .expect("the access row");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_api_created_video_answers_pending_then_ready_after_the_worker_runs() {
     let harness = harness().await;
@@ -660,13 +676,12 @@ async fn a_tool_that_fails_settles_failed_and_the_backfill_retries_it() {
     let harness = harness().await;
     let (media, storage_id) =
         insert_media(&harness, "video/mp4", "mp4", b"this is not a video").await;
-    omeka_api::derivatives::enqueue(&harness.pool, &harness.store, &{
+    queue(&harness, &{
         with_db!(&harness.pool, |db| MediaRepo::new(db).get(media).await)
             .expect("media")
             .expect("the row")
     })
-    .await
-    .expect("queue");
+    .await;
     let job = with_db!(&harness.pool, |db| JobRepo::new(db)
         .create(&omeka_db::rows::NewJob {
             owner_id: None,
@@ -741,9 +756,7 @@ async fn a_running_import_holds_the_worker_off_the_queue() {
     let row = with_db!(&harness.pool, |db| MediaRepo::new(db).get(media).await)
         .expect("media")
         .expect("the row");
-    omeka_api::derivatives::enqueue(&harness.pool, &harness.store, &row)
-        .await
-        .expect("queue");
+    queue(&harness, &row).await;
     let import = with_db!(&harness.pool, |db| ImportRepo::new(db)
         .create_draft(&NewImport {
             owner_id: Some(harness.user),
@@ -1888,9 +1901,7 @@ async fn the_hourly_sweep_starts_one_derivative_worker_and_never_during_an_impor
     let row = with_db!(&harness.pool, |db| MediaRepo::new(db).get(first).await)
         .expect("media")
         .expect("the row");
-    omeka_api::derivatives::enqueue(&harness.pool, &harness.store, &row)
-        .await
-        .expect("queue");
+    queue(&harness, &row).await;
     sweep().await;
     let started = worker_rows().await;
     assert_eq!(started.len(), 1, "one worker");
@@ -1917,9 +1928,7 @@ async fn the_hourly_sweep_starts_one_derivative_worker_and_never_during_an_impor
     let row = with_db!(&harness.pool, |db| MediaRepo::new(db).get(second).await)
         .expect("media")
         .expect("the row");
-    omeka_api::derivatives::enqueue(&harness.pool, &harness.store, &row)
-        .await
-        .expect("queue");
+    queue(&harness, &row).await;
     let active = with_db!(&harness.pool, |db| JobRepo::new(db)
         .create(&NewJob {
             owner_id: None,
@@ -1958,9 +1967,7 @@ async fn the_hourly_sweep_starts_one_derivative_worker_and_never_during_an_impor
     let row = with_db!(&harness.pool, |db| MediaRepo::new(db).get(third).await)
         .expect("media")
         .expect("the row");
-    omeka_api::derivatives::enqueue(&harness.pool, &harness.store, &row)
-        .await
-        .expect("queue");
+    queue(&harness, &row).await;
     let import = with_db!(&harness.pool, |db| ImportRepo::new(db)
         .create_draft(&NewImport {
             owner_id: Some(harness.user),
