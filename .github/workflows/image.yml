@@ -20,18 +20,11 @@ permissions:
   packages: write
 
 jobs:
+  # One job for both images: they hold the same binary, and one builder compiles it once.
   publish:
-    name: publish (${{ matrix.image }})
+    name: publish
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: romeka-s
-            target: runtime
-          - image: romeka-s-office-tools
-            target: office-tools
     steps:
       - uses: actions/checkout@v4
 
@@ -45,28 +38,48 @@ jobs:
 
       # The registry path must be lower case, and an owner name may not be.
       - id: name
-        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/romeka-s" >> "$GITHUB_OUTPUT"
 
-      - id: meta
+      - id: runtime
         uses: docker/metadata-action@v5
         with:
           images: ${{ steps.name.outputs.repo }}
-          tags: |
+          tags: &tags |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
-      # One cache scope per target: the two jobs run at once, and a shared
-      # scope would let each overwrite the other's cache.
-      - uses: docker/build-push-action@v6
+      - id: office-tools
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.repo }}-office-tools
+          tags: *tags
+
+      # One cache scope for each target: the second build would replace the first one's
+      # list in a shared scope. The layers that both lists name are kept once.
+      - name: build and publish the server
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: packaging/Dockerfile
-          target: ${{ matrix.target }}
+          target: runtime
           platforms: linux/amd64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,scope=${{ matrix.target }},mode=max
+          tags: ${{ steps.runtime.outputs.tags }}
+          labels: ${{ steps.runtime.outputs.labels }}
+          cache-from: type=gha,scope=runtime
+          cache-to: type=gha,scope=runtime,mode=max
+
+      - name: build and publish the office worker
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/Dockerfile
+          target: office-tools
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.office-tools.outputs.tags }}
+          labels: ${{ steps.office-tools.outputs.labels }}
+          cache-from: type=gha,scope=office-tools
+          cache-to: type=gha,scope=office-tools,mode=max
