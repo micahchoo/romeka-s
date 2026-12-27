@@ -818,6 +818,40 @@ async fn a_picture_whose_preview_reads_ready_takes_regions_before_its_row_says_s
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 }
 
+/// A browser keeps the headers of its copy unless the 304 names them again. The surface changes
+/// when the preview is made and the document does not, so the 304 has to say it.
+#[tokio::test]
+async fn an_unchanged_container_still_states_the_surface_and_the_rights() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = FileStore::new(dir.path(), "/files");
+    let (pool, seed) = seeded_pool().await;
+    let app = router_with_store(pool.clone(), store.clone());
+    let media = upload_image(&app, &seed).await;
+    let before = send(app.clone(), get(&container(media), true)).await;
+    assert_eq!(header(&before, "romeka-surface"), Some("whole"));
+    let tag = header(&before, "etag").unwrap().to_string();
+    common::settle_derivatives(pool.clone(), std::sync::Arc::new(store)).await;
+
+    let again = Request::builder()
+        .uri(append_key(&container(media)))
+        .header("if-none-match", &tag)
+        .body(Body::empty())
+        .unwrap();
+    let unchanged = send(app.clone(), again).await;
+
+    assert_eq!(unchanged.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(unchanged.body, "");
+    let full = send(app, get(&container(media), true)).await;
+    assert!(
+        header(&full, "romeka-surface")
+            .unwrap()
+            .starts_with("image; width=80; height=120;")
+    );
+    for name in ["romeka-surface", "romeka-canvas", "allow", "etag"] {
+        assert_eq!(header(&unchanged, name), header(&full, name), "{name}");
+    }
+}
+
 /// `image.jpg` is 120 by 80 with EXIF Orientation 6; the canvas is the upright
 /// 80 by 120.
 async fn upload_image(app: &Router, seed: &Seed) -> u64 {
