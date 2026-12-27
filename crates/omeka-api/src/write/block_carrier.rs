@@ -19,12 +19,9 @@ use std::collections::HashMap;
 
 use omeka_core::ids::MediaId;
 use omeka_core::site::{RomkaCarrier, Slug};
-use omeka_db::ids::{AssetId, ItemId, PageId, ResourceId, SiteId};
-use omeka_db::repos::{
-    AssetRepo, ItemRepo, MediaFilter, MediaRepo, MediaVisibility, Paging, RelationRepo, SiteRepo,
-    SiteSettingRepo, ValueRepo,
-};
-use omeka_db::rows::{AssetRow, ItemRow, MediaRow};
+use omeka_db::ids::{AssetId, ItemId, PageId, PropertyId, ResourceId, SiteId};
+use omeka_db::repos::{AssetRepo, MediaVisibility, RelationRepo, SiteRepo, SiteSettingRepo};
+use omeka_db::rows::{AssetRow, ItemRow, MediaRow, ValueRow};
 use omeka_db::with_db;
 use omeka_site::blocks::BlockLayout;
 use omeka_site::blocks::iiif_image::{IiifImage, media_info_path};
@@ -37,6 +34,9 @@ use serde_json::Value;
 
 use crate::errors::ApiError;
 use crate::read::{Api, db_error};
+
+/// Any visitor reads what is stored, so a private record is left out whoever saves the page.
+const VISITOR: MediaVisibility = MediaVisibility::Actor(None);
 
 /// The Romeka carrier rule for one block on its way to storage.
 ///
@@ -113,18 +113,24 @@ async fn public_media(
     layout: &str,
     carrier: &RomkaCarrier,
 ) -> Result<Vec<(MediaId, MediaRow)>, ApiError> {
-    let mut found = Vec::new();
-    for id in romeka::media_refs(layout, carrier) {
-        let row = with_db!(api.pool(), |db| MediaRepo::new(db)
-            .get_visible(
-                omeka_db::ids::MediaId(id.get()),
-                omeka_db::repos::MediaVisibility::Actor(None)
-            )
-            .await)
-        .map_err(db_error)?;
-        found.extend(row.map(|row| (id, row)));
-    }
-    Ok(found)
+    let refs = romeka::media_refs(layout, carrier);
+    let rows = visible_media(api, refs.iter().map(|id| id.get().into()).collect()).await?;
+    Ok(refs
+        .into_iter()
+        .filter_map(|id| Some((id, rows.get(&id.get().into())?.clone())))
+        .collect())
+}
+
+/// The media among `ids` that any visitor may see, with their items.
+async fn visible_media(
+    api: &Api<'_>,
+    ids: Vec<omeka_db::ids::MediaId>,
+) -> Result<HashMap<omeka_db::ids::MediaId, MediaRow>, ApiError> {
+    let rows = with_db!(api.pool(), |db| RelationRepo::new(db)
+        .media(&ids, VISITOR)
+        .await)
+    .map_err(db_error)?;
+    Ok(rows.into_iter().map(|row| (row.id(), row)).collect())
 }
 
 /// The IIIF image's `o:data` with `image_url` set to the chosen site media's
@@ -206,21 +212,17 @@ async fn plain_refs(
             );
         }
     }
+    let selection = romeka::items(carrier);
+    let alt = if media.is_empty() && selection.is_none() {
+        None
+    } else {
+        crate::settings::alt_text_property(api.pool(), api.catalog())
+            .await
+            .map_err(db_error)?
+    };
     for (id, row) in media {
-        if let Some(path) = media_image_path(row) {
-            refs = refs.media(
-                *id,
-                format!("/files/{path}"),
-                crate::settings::media_alt_text(
-                    api.pool(),
-                    api.catalog(),
-                    row,
-                    omeka_db::repos::MediaVisibility::Actor(None),
-                )
-                .await
-                .map_err(db_error)?
-                .unwrap_or_default(),
-            );
+        if let Some(image) = plain_image(api, alt, row).await? {
+            refs = refs.media(*id, image.url, image.alt);
         }
     }
     let Some(site) = site else {
@@ -256,8 +258,8 @@ async fn plain_refs(
             refs = refs.page(id, page_url(&site_slug, &slug));
         }
     }
-    if let Some(selection) = romeka::items(carrier) {
-        for item in plain_items(api, site, &site_slug, selection).await? {
+    if let Some(selection) = selection {
+        for item in plain_items(api, site, &site_slug, selection, alt).await? {
             refs = refs.item(item);
         }
     }
@@ -274,6 +276,7 @@ async fn plain_items(
     site: SiteId,
     site_slug: &Slug,
     selection: ItemSelection,
+    alt: Option<PropertyId>,
 ) -> Result<Vec<PlainItem>, ApiError> {
     let term = with_db!(api.pool(), |db| SiteSettingRepo::new(db)
         .get(site, "romeka_location_property")
@@ -286,17 +289,12 @@ async fn plain_items(
         .and_then(|term| api.catalog().property_id(term));
     let rows: Vec<ItemRow> = match selection {
         ItemSelection::Picked(ids) => {
-            let mut rows = Vec::with_capacity(ids.len());
-            for id in ids {
-                if let Some(row) = with_db!(api.pool(), |db| ItemRepo::new(db)
-                    .get(ItemId(id.get()))
-                    .await)
-                .map_err(db_error)?
-                {
-                    rows.push(row);
-                }
-            }
-            rows
+            let ids: Vec<ItemId> = ids.iter().map(|id| ItemId(id.get())).collect();
+            let found = with_db!(api.pool(), |db| RelationRepo::new(db).items(&ids).await)
+                .map_err(db_error)?;
+            let found: HashMap<ItemId, ItemRow> =
+                found.into_iter().map(|row| (row.id(), row)).collect();
+            ids.iter().filter_map(|id| found.get(id).cloned()).collect()
         }
         ItemSelection::Query(query) => {
             let search = ItemSelection::browse_query(
@@ -316,28 +314,44 @@ async fn plain_items(
     let ids: Vec<ResourceId> = rows.iter().map(|row| row.resource.id).collect();
     let replaced: HashMap<ResourceId, Option<String>> =
         with_db!(api.pool(), |db| RelationRepo::new(db)
-            .hidden_titles(&ids, MediaVisibility::Actor(None))
+            .hidden_titles(&ids, VISITOR)
             .await)
         .map_err(db_error)?
         .into_iter()
         .collect();
+    let mut values: HashMap<ResourceId, Vec<ValueRow>> = HashMap::new();
+    for value in with_db!(api.pool(), |db| RelationRepo::new(db)
+        .values_of(&ids, VISITOR)
+        .await)
+    .map_err(db_error)?
+    {
+        values.entry(value.resource_id).or_default().push(value);
+    }
+    let main = main_media(api, &rows).await?;
     let mut items = Vec::new();
     for row in &mut rows {
         if let Some(public) = replaced.get(&row.resource.id) {
             row.resource.title.clone_from(public);
         }
-        items.push(plain_item(api, site_slug, row, location).await?);
+        let values = values.get(&row.resource.id).map_or(&[][..], Vec::as_slice);
+        let mut item = plain_item(api, site_slug, row, location, values);
+        if let Some(media) = main.get(&row.id()) {
+            item.image = plain_image(api, alt, media).await?;
+        }
+        items.push(item);
     }
     Ok(items)
 }
 
-/// One public item, holding its public title, as a plain rendering reads it.
-async fn plain_item(
+/// One public item, holding its public title, with its public `values`, as a plain rendering
+/// reads it.
+fn plain_item(
     api: &Api<'_>,
     site_slug: &Slug,
     row: &ItemRow,
-    location: Option<omeka_db::ids::PropertyId>,
-) -> Result<PlainItem, ApiError> {
+    location: Option<PropertyId>,
+    values: &[ValueRow],
+) -> PlainItem {
     let id = omeka_core::ids::ItemId::new(row.id().0);
     let mut item = PlainItem::new(
         id,
@@ -347,13 +361,7 @@ async fn plain_item(
             .unwrap_or_else(|| omeka_site::i18n::EN.untitled.to_string()),
         resource_show_url(site_slug, "item", row.id().0),
     );
-    for value in with_db!(api.pool(), |db| ValueRepo::new(db)
-        .list_for_resource(row.resource.id)
-        .await)
-    .map_err(db_error)?
-    .into_iter()
-    .filter(|value| value.is_public)
-    {
+    for value in values {
         let Some(text) = value.value.clone().or_else(|| value.uri.clone()) else {
             continue;
         };
@@ -368,55 +376,50 @@ async fn plain_item(
             });
         }
     }
-    item.image = main_image(api, row).await?;
-    Ok(item)
+    item
 }
 
-/// The image of an item's main media, its primary media or else its first
-/// public one, `None` when that media has no image to show.
-async fn main_image(api: &Api<'_>, row: &ItemRow) -> Result<Option<PlainImage>, ApiError> {
-    let primary = match row.primary_media_id {
-        Some(id) => {
-            // The stored primary media can belong to another item.
-            with_db!(api.pool(), |db| MediaRepo::new(db)
-                .get_visible(id, omeka_db::repos::MediaVisibility::Actor(None))
-                .await)
-            .map_err(db_error)?
-        }
-        None => None,
-    };
-    let media = match primary {
-        Some(media) => Some(media),
-        None => with_db!(api.pool(), |db| MediaRepo::new(db)
-            .list(
-                &MediaFilter {
-                    item_id: Some(row.id()),
-                    ..MediaFilter::default()
-                },
-                &Paging::default()
-            )
-            .await)
-        .map_err(db_error)?
-        .into_iter()
-        .find(|media| media.resource.is_public),
-    };
-    let Some(media) = media else {
-        return Ok(None);
-    };
-    let Some(path) = media_image_path(&media) else {
+/// The main media of each public item: its primary media, or else its first public one.
+async fn main_media(
+    api: &Api<'_>,
+    rows: &[ItemRow],
+) -> Result<HashMap<ItemId, MediaRow>, ApiError> {
+    // The stored primary media can belong to another item.
+    let primary = rows.iter().filter_map(|row| row.primary_media_id).collect();
+    let primary = visible_media(api, primary).await?;
+    let mut main: HashMap<ItemId, MediaRow> = rows
+        .iter()
+        .filter_map(|row| Some((row.id(), primary.get(&row.primary_media_id?)?.clone())))
+        .collect();
+    let rest: Vec<ItemId> = rows
+        .iter()
+        .map(ItemRow::id)
+        .filter(|id| !main.contains_key(id))
+        .collect();
+    let first = with_db!(api.pool(), |db| RelationRepo::new(db)
+        .first_media_of_items(&rest, VISITOR)
+        .await)
+    .map_err(db_error)?;
+    main.extend(first.into_iter().map(|media| (media.item_id, media)));
+    Ok(main)
+}
+
+/// The image a plain rendering shows for a media, `None` when the media has none. `alt` is the
+/// property that describes a media without an alt text.
+async fn plain_image(
+    api: &Api<'_>,
+    alt: Option<PropertyId>,
+    media: &MediaRow,
+) -> Result<Option<PlainImage>, ApiError> {
+    let Some(path) = media_image_path(media) else {
         return Ok(None);
     };
     Ok(Some(PlainImage {
         url: format!("/files/{path}"),
-        alt: crate::settings::media_alt_text(
-            api.pool(),
-            api.catalog(),
-            &media,
-            omeka_db::repos::MediaVisibility::Actor(None),
-        )
-        .await
-        .map_err(db_error)?
-        .unwrap_or_default(),
+        alt: crate::settings::media_alt_text_on(api.pool(), alt, media, VISITOR)
+            .await
+            .map_err(db_error)?
+            .unwrap_or_default(),
     }))
 }
 

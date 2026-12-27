@@ -19,6 +19,7 @@ use omeka_db::ids::{ItemId, MediaId, UserId};
 use omeka_db::repos::MediaRepo;
 use omeka_db::rows::{NewMedia, NewResource};
 use omeka_media::store::{S3Config, S3Store};
+use omeka_site::blocks::romeka::plain_hash;
 use serde_json::Value;
 
 use common::{
@@ -303,5 +304,69 @@ async fn a_page_block_signs_the_files_of_private_records_for_who_may_see_them() 
     for storage in ["ffffffff", "dddddddd", "cccccccc"] {
         assert!(owner.body.contains(&thumbnail(storage, "?X-Amz-")));
         assert!(!owner.body.contains(&thumbnail(storage, "\"")));
+    }
+}
+
+/// A gallery signs a picture unless the file and its item are both public, also when the item is
+/// not one the gallery names.
+#[tokio::test]
+async fn a_gallery_signs_the_pictures_of_private_records_for_who_may_see_them() {
+    let scene = scene().await;
+    let elsewhere = add_media(&scene.pool, scene.private_item, scene.owner, "cccccccc").await;
+    let pictures = [
+        (scene.item, scene.media_public),
+        (scene.item, scene.media_private),
+        (scene.item, elsewhere),
+        (scene.private_item, scene.media_in_private_item),
+    ]
+    .map(|(item, media)| serde_json::json!({"item": item.0, "media": media.0}));
+    let carrier = |media: &[Value]| {
+        serde_json::json!({"romeka": {"block": "gallery", "v": 2, "plain_hash": plain_hash(""),
+            "settings": {"source": "media", "media": media}}})
+        .to_string()
+    };
+    // The second gallery names a public item with a file of the private one.
+    for (id, media) in [
+        (701, &pictures[..2]),
+        (702, &pictures[2..3]),
+        (703, &pictures[3..]),
+    ] {
+        sqlx::query(
+            "INSERT INTO site_page_block (id, page_id, layout, data, layout_data, position) \
+             VALUES (?, ?, 'html', '{\"html\": \"\"}', ?, ?)",
+        )
+        .bind(id)
+        .bind(i64::try_from(scene.page).unwrap())
+        .bind(carrier(media))
+        .bind(id)
+        .execute(&scene.pool)
+        .await
+        .unwrap();
+    }
+    let path = "/s/vis-pub/page/vis-pub-public";
+    let picture = |storage: &str, end: &str| format!("{BUCKET_URL}/large/{storage}.jpg{end}");
+
+    let visitor = send(scene.app.clone(), get(path, false)).await;
+    assert_eq!(visitor.status, 200, "{}", visitor.body);
+    assert!(
+        visitor.body.contains(&picture("eeeeeeee", "\"")),
+        "{}",
+        visitor.body
+    );
+    for storage in ["ffffffff", "dddddddd", "cccccccc"] {
+        assert!(!visitor.body.contains(storage), "{}", visitor.body);
+    }
+
+    let cookie = login_cookie(scene.app.clone(), scene.owner_email, VISIBILITY_PASSWORD).await;
+    let owner = send(scene.app, get_cookie(path, &cookie)).await;
+    assert_eq!(owner.status, 200, "{}", owner.body);
+    assert!(owner.body.contains(&picture("eeeeeeee", "\"")));
+    for storage in ["ffffffff", "dddddddd", "cccccccc"] {
+        assert!(
+            owner.body.contains(&picture(storage, "?X-Amz-")),
+            "{storage}: {}",
+            owner.body
+        );
+        assert!(!owner.body.contains(&picture(storage, "\"")), "{storage}");
     }
 }
