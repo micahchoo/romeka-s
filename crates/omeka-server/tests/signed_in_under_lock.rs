@@ -33,6 +33,13 @@ async fn hold_the_lock(pool: &SqlitePool) -> Transaction<'static, Sqlite> {
     pool.begin_with("BEGIN IMMEDIATE").await.unwrap()
 }
 
+/// Not a drop, which rolls back a moment later: the next request could still meet the lock.
+async fn free(lock: Option<Transaction<'static, Sqlite>>) {
+    if let Some(lock) = lock {
+        lock.rollback().await.unwrap();
+    }
+}
+
 async fn sql(pool: &SqlitePool, statement: &str) {
     sqlx::query(sqlx::AssertSqlSafe(statement))
         .execute(pool)
@@ -158,7 +165,7 @@ async fn an_account_a_session_or_a_key_that_ended_is_refused_with_and_without_th
             "{locked}"
         );
         assert!(start.elapsed() < AT_ONCE, "{:?}", start.elapsed());
-        drop(lock);
+        free(lock).await;
         assert_eq!(idle(&pool, "signed-out").await, None, "not written back");
         assert!(idle(&pool, "deactivated").await.unwrap() >= 600);
         assert_eq!(key_used(&pool).await, None);
@@ -199,7 +206,7 @@ async fn a_public_site_page_answers_at_once_and_signs_in_only_a_session_that_is_
             let shown = answer.body.contains("Signed in as");
             assert_eq!(shown, signed_in, "{token} {locked}");
         }
-        drop(lock);
+        free(lock).await;
     }
     assert!(idle(&pool, "old").await.unwrap() < 60, "refreshed later");
     assert_eq!(idle(&pool, "expired").await, None, "deleted later");

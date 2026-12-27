@@ -83,13 +83,23 @@ test('an audio file plays in a native player', async ({ page, diagnostics }) => 
 
 test('a video shows its poster in a native player', async ({ page, diagnostics }) => {
   const media = await uploadItem(page.request, 'video.mp4', 'video/mp4');
+  const ready = page.waitForResponse(async (response) => {
+    if (new URL(response.url()).pathname !== `/api/media/${String(media)}`) {
+      return false;
+    }
+    const document: unknown = await response.json();
+    const preview = record(document, 'media')['o-module-romeka:preview'];
+    return isRecord(preview) && preview['state'] === 'ready';
+  });
   await page.goto(`/#/media/${String(media)}`);
 
   const player = page.locator('video.media-stage-player');
   await expect(player).toBeVisible();
   await expect(player).toHaveAttribute('controls', '');
   await expect(player).toHaveAttribute('preload', 'metadata');
-  // The page may open before the worker has made the poster; it arrives with no reload.
+  // The page may open before the worker has made the poster. It reads the media again until the
+  // preview is ready, and then the poster is there with no reload.
+  await ready;
   await expect(player).toHaveAttribute('poster', /\/files\/large\//);
   const poster = await player.getAttribute('poster');
   expect(poster?.startsWith(`${readHarness().baseUrl}/files/large/`), String(poster)).toBe(true);
