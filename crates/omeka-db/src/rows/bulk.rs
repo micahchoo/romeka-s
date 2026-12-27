@@ -318,6 +318,8 @@ pub struct BulkTargetRow {
     pub item_id: ItemId,
     pub state: TargetState,
     pub image: Option<Value>,
+    /// `None` too for a reason this version does not know: a later version stored it, before a
+    /// rollback. No work reads this field, so the run stays readable without the reason.
     pub error: Option<FailReason>,
     /// The item's `modified` the run's change left.
     pub written: Option<NaiveDateTime>,
@@ -330,9 +332,7 @@ impl BulkTargetRow {
             item_id: DB::id(row, "item_id")?,
             state: TargetState::parse(&DB::text(row, "state")?)?,
             image: DB::opt_json(row, "image")?,
-            error: DB::opt_text(row, "error")?
-                .map(|code| FailReason::parse(&code))
-                .transpose()?,
+            error: DB::opt_text(row, "error")?.and_then(|code| FailReason::parse(&code).ok()),
             written: DB::opt_datetime(row, "written")?,
         })
     }

@@ -306,6 +306,8 @@ semantic versioning.
   is refused and the captions stay as they are.
 - The first entry in a page's history says that it is the page as it was before history was kept, also when an older version
   stored it.
+- The report of a bulk change opens also when it holds a reason that a newer version stored. The record is listed without
+  the reason.
 
 ### Security
 
