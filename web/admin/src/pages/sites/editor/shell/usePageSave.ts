@@ -4,11 +4,12 @@
  * page was saved since becomes a conflict, which the user resolves by loading
  * their version (mine stays in undo) or by saving mine over it.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../../../api/client';
 import type { PageAuthor, SiteId, SitePage } from '../../../../api/types';
 import { useSave } from '../../../../app/save';
 import type { SaveState } from '../../../../app/save';
+import { usePageOpen } from '../../SiteFrame';
 import type { DraftAction, PageContent } from '../draft';
 import { toPageWrite } from '../wire';
 
@@ -53,9 +54,16 @@ export const usePageSave = ({
   notSaved,
 }: PageSaveOptions): PageSave => {
   const { state, save } = useSave();
-  const [loadedModified, setLoadedModified] = useState<string | null>(page?.modified ?? null);
+  /** The page as last read or saved: what the draft is based on. */
+  const [stored, setStored] = useState(page);
+  const loadedModified = stored?.modified ?? null;
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [resolving, setResolving] = useState(false);
+  const pageOpen = usePageOpen();
+  // From state, not from the answer: a save that ends after the editor closed names nothing.
+  useEffect(() => {
+    pageOpen(stored);
+  }, [stored, pageOpen]);
 
   const saveAs = (claim: string | null): void => {
     if (!valid || state.status === 'saving') {
@@ -73,7 +81,7 @@ export const usePageSave = ({
         throw new Error(notSaved);
       }
       setConflict(null);
-      setLoadedModified(result.page.modified);
+      setStored(result.page);
       dispatch({ type: 'markSaved' });
     });
   };
@@ -87,7 +95,7 @@ export const usePageSave = ({
       (theirs) => {
         setResolving(false);
         setConflict(null);
-        setLoadedModified(theirs.modified);
+        setStored(theirs);
         dispatch({ type: 'loadPage', page: theirs, saved: true });
       },
       () => {
