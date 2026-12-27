@@ -3,8 +3,8 @@
  *
  * The edit posts `['isPartial' => true]` upstream, so the port sends
  * `PATCH /api/vocabularies/<id>`. A full `PUT` must carry the `o:class` and
- * `o:property` lists, and one that omits either removes every member of that
- * kind; each member owns its own form, so this form never sends them.
+ * `o:property` lists; each member owns its own form, so this form never sends
+ * them.
  * `VocabularyForm::init` adds `o:prefix` on create only, so the edit does not
  * offer it and the stored prefix stays.
  */

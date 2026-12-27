@@ -22,6 +22,9 @@ semantic versioning.
 
 ### Changed
 
+- A full update (`PUT`) of a vocabulary must say its properties and classes; a request that leaves them out is refused
+  with 422. An empty list removes them all, and `PATCH` keeps them. Each entry of these lists must name a member of the
+  vocabulary by its `o:id` or describe a new member.
 - Lists of items on a public site open faster, most of all when the items hold many files or when the database is on
   another machine. The pages do not change.
 - Search results and page blocks on a public site open faster when their items hold many files. The pages do not change.

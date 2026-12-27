@@ -57,6 +57,12 @@ export const esServer: ServerCatalogue = {
   'server.assetNameRequired': 'Un recurso debe tener un nombre.',
   'server.classesNotArray': 'Las clases deben almacenarse en un vector o "array"',
   'server.propertiesNotArray': 'Las propiedades deben almacenarse en un vector o "array"',
+  'server.classesNotNamed':
+    'Este vocabulario tiene clases y la solicitud no las indica. Indíquelas en o:class, envíe una lista vacía para eliminarlas todas o use PATCH para conservarlas.',
+  'server.propertiesNotNamed':
+    'Este vocabulario tiene propiedades y la solicitud no las indica. Indíquelas en o:property, envíe una lista vacía para eliminarlas todas o use PATCH para conservarlas.',
+  'server.memberEntryInvalid':
+    'Cada entrada de la lista debe indicar un miembro de este vocabulario por su o:id o describir un miembro nuevo.',
   'server.namespaceUriEmpty': 'El URI del espacio de nombres no puede estar vacío.',
   'server.namespaceUriTaken': 'El URI del espacio de nombres "{uri}" ya está en uso.',
   'server.prefixEmpty': 'El prefijo no puede estar vacío.',

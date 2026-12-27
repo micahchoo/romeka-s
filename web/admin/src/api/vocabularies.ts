@@ -121,8 +121,7 @@ export const createVocabulary = async (
 
 /**
  * A partial update. A full `PUT` must carry the `o:class` and `o:property`
- * lists, and one that omits either removes every member of that kind, so the
- * vocabulary form sends the scalar members only.
+ * lists, and the vocabulary form sends the scalar members only.
  */
 export const updateVocabulary = async (
   api: ApiClient,

@@ -195,6 +195,15 @@ messages! {
     const CLASSES_NOT_ARRAY = "Classes must be an array";
     /// `VocabularyAdapter` for a non-array `o:property`.
     const PROPERTIES_NOT_ARRAY = "Properties must be an array";
+    /// The port's refusal of a full vocabulary update without `o:class`.
+    const CLASSES_NOT_NAMED =
+        "This vocabulary has classes, and the request does not name them. Name them in o:class, send an empty list to remove them all, or use PATCH to keep them.";
+    /// The port's refusal of a full vocabulary update without `o:property`.
+    const PROPERTIES_NOT_NAMED =
+        "This vocabulary has properties, and the request does not name them. Name them in o:property, send an empty list to remove them all, or use PATCH to keep them.";
+    /// The port's refusal of an `o:class` or `o:property` entry that is neither.
+    const MEMBER_ENTRY_INVALID =
+        "Each entry in the list must name a member of this vocabulary by its o:id, or describe a new member.";
     /// `VocabularyAdapter` for an empty namespace.
     const NAMESPACE_URI_EMPTY = "The namespace URI cannot be empty.";
     /// `VocabularyAdapter` for a namespace another vocabulary holds.

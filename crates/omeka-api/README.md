@@ -254,7 +254,7 @@ columns and validation the two member kinds share; `write::templates` holds
 | sites | yes | yes | create adds a welcome page and a site-admin permission, and a create without `o:navigation` links the welcome page before the browse link; every row of one create commits together or not at all; a `PUT` removes every page `o:page` does not name |
 | site_pages | yes | yes | blocks replaced; `o:data` `{}` is stored as `[]` (PHP `json_decode(..., true)`) |
 | users | yes | yes | new users are inactive and have no password |
-| vocabularies | yes | yes | `o:class` and `o:property` list their members; an unlisted member is removed |
+| vocabularies | yes | yes | `o:class` and `o:property` list their members; an unlisted member is removed. A full update without the list of a kind the vocabulary has is a 422 |
 | resource_classes, properties | yes | yes | `o:vocabulary` read on create only |
 | resource_templates | yes | yes | `o:resource_template_property` replaced when the body carries it |
 | assets | yes | yes | create takes a multipart `file` and `data` field; update writes `o:name` and `o:alt_text` |
@@ -407,8 +407,11 @@ title drops every other value, as upstream does:
 - vocabularies: `o:namespace_uri`, `o:prefix`, `o:label`, `o:comment`,
   `o:class`, `o:property`. A class or property entry names its `o:id` to keep a
   member, or carries a class/property body to create one. A member the list
-  omits is removed on a full `PUT`, and an absent `o:class` or `o:property` on a
-  full `PUT` removes every member of that kind.
+  omits is removed. A full `PUT` must carry `o:class` when the vocabulary has
+  classes and `o:property` when it has properties; without them it is a 422
+  keyed by the absent list. An empty list removes every member of that kind. An
+  entry that is not an object, or whose `o:id` names no member of the
+  vocabulary, is a 422 keyed by its list.
 - resource_classes, properties: `o:local_name`, `o:label`, `o:comment`, and
   `o:vocabulary` on create only.
 - resource_templates: `o:resource_class`, `o:label`, `o:title_property`,

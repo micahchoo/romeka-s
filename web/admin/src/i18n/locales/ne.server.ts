@@ -58,6 +58,12 @@ export const neServer: ServerCatalogue = {
   'server.assetNameRequired': 'एसेटको नाम हुनुपर्छ।',
   'server.classesNotArray': 'क्लासहरू एउटा एरे हुनुपर्छ',
   'server.propertiesNotArray': 'प्रोपर्टीहरू एउटा एरे हुनुपर्छ',
+  'server.classesNotNamed':
+    'यो शब्दावलीमा क्लासहरू छन्, र अनुरोधमा तिनको नाम छैन। तिनलाई o:class मा लेख्नुहोस्, सबै हटाउन खाली सूची पठाउनुहोस्, वा तिनलाई राख्न PATCH प्रयोग गर्नुहोस्।',
+  'server.propertiesNotNamed':
+    'यो शब्दावलीमा प्रोपर्टीहरू छन्, र अनुरोधमा तिनको नाम छैन। तिनलाई o:property मा लेख्नुहोस्, सबै हटाउन खाली सूची पठाउनुहोस्, वा तिनलाई राख्न PATCH प्रयोग गर्नुहोस्।',
+  'server.memberEntryInvalid':
+    'सूचीको प्रत्येक प्रविष्टिमा यो शब्दावलीको कुनै सदस्यको o:id हुनुपर्छ, वा नयाँ सदस्यको विवरण हुनुपर्छ।',
   'server.namespaceUriEmpty': 'नेमस्पेस URI खाली हुन सक्दैन।',
   'server.namespaceUriTaken': 'नेमस्पेस URI "{uri}" पहिले नै लिइएको छ।',
   'server.prefixEmpty': 'प्रिफिक्स खाली हुन सक्दैन।',
