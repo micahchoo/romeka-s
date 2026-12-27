@@ -6,11 +6,13 @@
 
 use std::collections::HashMap;
 
-use omeka_db::ids::{PageId, SiteId, UserId};
+use omeka_db::ids::{BlockId, PageId, SiteId, UserId};
 use omeka_db::repos::{
     Paging, SiteBlockAttachmentRepo, SiteFilter, SiteRepo, UserFilter, UserRepo, compare_text_ci,
 };
-use omeka_db::rows::{PageImage, PageImageBlock, SitePageRow, SiteRow, UserRow};
+use omeka_db::rows::{
+    PageImage, PageImageBlock, SiteBlockAttachmentRow, SitePageRow, SiteRow, UserRow,
+};
 use omeka_db::with_db;
 
 use super::paging::{Limit, Window, ordered_page, sorted_page};
@@ -355,33 +357,45 @@ pub(crate) async fn site_page_document(
     api: &Api<'_>,
     row: &SitePageRow,
 ) -> Result<ApiResponse, ApiError> {
-    Ok(ApiResponse::document(serialize(
-        &site_page_doc(api, row).await?,
-    )?))
+    let documents = site_page_docs(api, vec![row.clone()]).await?;
+    Ok(ApiResponse::document(serialize(&documents[0])?))
 }
 
 const PAGE_CLASS: &str = "Omeka\\Entity\\SitePage";
 
-async fn site_page_doc(
+/// The document of each page, in the order of `rows`.
+async fn site_page_docs(
     api: &Api<'_>,
-    row: &SitePageRow,
-) -> Result<crate::wire::site_page::SitePage, ApiError> {
-    let blocks =
-        with_db!(api.pool(), |db| SiteRepo::new(db).list_blocks(row.id).await).map_err(db_error)?;
-    let mut image = PageImage {
-        page: row.clone(),
-        blocks: Vec::with_capacity(blocks.len()),
-    };
-    for block in blocks {
-        image.blocks.push(PageImageBlock {
-            attachments: with_db!(api.pool(), |db| SiteBlockAttachmentRepo::new(db)
-                .list_for_block(block.id)
-                .await)
-            .map_err(db_error)?,
-            block,
-        });
+    rows: Vec<SitePageRow>,
+) -> Result<Vec<crate::wire::site_page::SitePage>, ApiError> {
+    let ids: Vec<PageId> = rows.iter().map(|row| row.id).collect();
+    let blocks = with_db!(api.pool(), |db| SiteRepo::new(db)
+        .blocks_of_pages(&ids)
+        .await)
+    .map_err(db_error)?;
+    let attachments = with_db!(api.pool(), |db| SiteBlockAttachmentRepo::new(db)
+        .list_for_pages(&ids)
+        .await)
+    .map_err(db_error)?;
+    let mut of_block: HashMap<BlockId, Vec<SiteBlockAttachmentRow>> = HashMap::new();
+    for row in attachments {
+        of_block.entry(row.block_id).or_default().push(row);
     }
-    Ok(page_document(api.base(), &image))
+    let mut of_page: HashMap<PageId, Vec<PageImageBlock>> = HashMap::new();
+    for block in blocks {
+        let attachments = of_block.remove(&block.id).unwrap_or_default();
+        of_page
+            .entry(block.page_id)
+            .or_default()
+            .push(PageImageBlock { block, attachments });
+    }
+    Ok(rows
+        .into_iter()
+        .map(|page| {
+            let blocks = of_page.remove(&page.id).unwrap_or_default();
+            page_document(api.base(), &PageImage { page, blocks })
+        })
+        .collect())
 }
 
 /// The snapshot a page version keeps: the page document as a read answers it at that moment.
@@ -661,11 +675,7 @@ pub async fn search_site_pages(api: &Api<'_>, params: &Params) -> Result<ApiResp
             cmp_site_page(sort_by),
         ),
     };
-    let mut documents = Vec::with_capacity(page.len());
-    for row in &page {
-        documents.push(site_page_doc(api, row).await?);
-    }
-    let body = serialize(&documents)?;
+    let body = serialize(&site_page_docs(api, page).await?)?;
     Ok(ApiResponse::listing(
         body,
         total,
