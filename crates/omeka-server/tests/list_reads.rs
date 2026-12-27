@@ -664,3 +664,25 @@ async fn a_list_of_pages_asks_as_many_statements_however_many_pages_it_has() {
     send(router(pool.clone()), get(uri, false)).await;
     assert_eq!(STATEMENTS.load(Ordering::Relaxed) - before, counts[0] + 1);
 }
+
+/// The documents of a long list are made in groups of rows. A page of ordinary length is one group.
+#[tokio::test]
+async fn a_page_of_a_hundred_asks_as_many_statements_as_a_page_of_one() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1100, "bronze").await;
+    for kind in ["items", "media"] {
+        let mut counts = Vec::new();
+        for length in [1, 25, 100] {
+            let uri = format!("/api/{kind}?per_page={length}");
+            rows_read(&pool, &uri).await;
+            let app = router(pool.clone());
+            let before = STATEMENTS.load(Ordering::Relaxed);
+            let answer = send(app, get(&uri, false)).await;
+            counts.push(STATEMENTS.load(Ordering::Relaxed) - before);
+            assert_eq!(answer.json().as_array().unwrap().len(), length, "{uri}");
+        }
+        assert_eq!(counts, [counts[0]; 3], "{kind}");
+    }
+}
