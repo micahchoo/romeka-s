@@ -399,6 +399,25 @@ pub async fn queue_worker(
     Ok(row.map(|row| row.id))
 }
 
+/// Whether a media row has thumbnails to show.
+///
+/// Upstream reads the stored `has_thumbnails` column
+/// (`MediaRepresentation::thumbnailUrls`, `Entity\Media::$hasThumbnails`). The
+/// port also treats the three files in the store as proof, so a row whose
+/// thumbnails were generated without the flag still serves the derivatives
+/// instead of the full-size original.
+pub(crate) fn thumbnails_present(store: Option<&Arc<dyn Store>>, media: &MediaRow) -> bool {
+    if media.has_thumbnails {
+        return true;
+    }
+    let (Some(store), Some(storage_id)) = (store, media.storage_id.as_deref()) else {
+        return false;
+    };
+    // A store that cannot answer leaves the row on its original, as a row
+    // without the flag already is.
+    thumbnails_stored(store.as_ref(), storage_id).unwrap_or(false)
+}
+
 /// The `o-module-romeka:preview` member for one media.
 ///
 /// `thumbnails_present` is what the store answers, so a media whose files exist reads ready even
