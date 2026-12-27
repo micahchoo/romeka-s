@@ -31,6 +31,13 @@ const at = <T>(values: readonly T[], index: number): T => {
   return value;
 };
 
+const record = (value: unknown): Record<string, unknown> => {
+  if (!isRecord(value)) {
+    throw new Error('expected an object fixture');
+  }
+  return value;
+};
+
 const parseErrorOf = (parse: () => unknown): ParseError => {
   try {
     parse();
@@ -59,6 +66,13 @@ describe('parseItem', () => {
     expect(item.created).toBe('2026-10-16T09:30:00+00:00');
     expect(item.modified).toBe('2026-10-16T10:15:00+00:00');
     expect(item.thumbnailDisplayUrls.square).toBe('http://localhost/files/square/1234abc.jpg');
+  });
+
+  it('reads a field whose name uses any script', () => {
+    const value = { type: 'literal', property_id: 187, property_label: 'लेखक', '@value': 'प्रेमचंद', is_public: true };
+    const item = parseItem({ ...record(loadFixture('item-1.json')), 'local:लेखक': [value], 'local:1.2 (b)': [value] });
+    expect(at(item.values.get('local:लेखक') ?? [], 0)).toMatchObject({ kind: 'literal', text: 'प्रेमचंद' });
+    expect(item.values.has('local:1.2 (b)')).toBe(true);
   });
 
   it('value_groups_are_keyed_by_property_term', () => {
