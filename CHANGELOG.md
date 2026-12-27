@@ -174,6 +174,7 @@ semantic versioning.
 - Warnings of background jobs are in the server's log.
 - `romeka serve` does not start when the file store has none of the stored files. `--without-files` starts it anyway, and
   so does `ROMEKA_WITHOUT_FILES=1` in the container.
+- A file whose preview an import could not make shows the reason, as an uploaded file does.
 
 ### Fixed
 

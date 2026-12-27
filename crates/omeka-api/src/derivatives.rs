@@ -128,7 +128,7 @@ pub async fn enqueue(
 
 /// Queue the preview kind `row` needs, or `None` when no decoder or tool here
 /// makes one.
-async fn enqueue_preview(
+pub(crate) async fn enqueue_preview(
     pool: &DbPool,
     row: &MediaRow,
 ) -> Result<Option<DerivativeKind>, omeka_db::DbError> {
