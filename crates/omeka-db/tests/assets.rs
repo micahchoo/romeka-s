@@ -4,7 +4,7 @@
 
 mod common;
 
-use omeka_db::ids::UserId;
+use omeka_db::ids::{AssetId, UserId};
 use omeka_db::repos::{AssetFilter, AssetOwner, AssetRepo, Paging, SiteRepo, UserRepo};
 use omeka_db::rows::{NewAsset, NewSite, NewUser};
 use sqlx::SqlitePool;
@@ -47,6 +47,21 @@ async fn list(pool: &SqlitePool, filter: AssetFilter) -> Vec<omeka_db::rows::Ass
         .list(&filter, &Paging::default())
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn assets_are_read_together_by_id() {
+    let pool = common::memory().await;
+    let assets = AssetRepo::new(&pool);
+    let one = an_asset(&pool, None, "one").await;
+    an_asset(&pool, None, "two").await;
+    let three = an_asset(&pool, None, "three").await;
+
+    let ids = [three.id, AssetId(999_999), one.id, three.id];
+    let mut found = assets.get_many(&ids).await.unwrap();
+    found.sort_by_key(|asset| asset.id.0);
+    assert_eq!(found, [one, three]);
+    assert_eq!(assets.get_many(&[]).await.unwrap(), []);
 }
 
 #[tokio::test]

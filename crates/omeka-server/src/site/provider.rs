@@ -40,10 +40,10 @@ use omeka_site::view::{
 
 use omeka_api::write::block_carrier::media_image_path;
 use omeka_api::write::site_pages::ResolvedAttachment;
-use omeka_media::store::{Download, FileKind};
+use omeka_media::store::{Download, FileKind, FileUrls};
 
 use super::load::{BlockItems, Loader, asset_storage_path, media_options, thumbnail_for_asset};
-use omeka_db::DbError;
+use omeka_db::{DbError, DbPool};
 
 /// The searches a page's blocks will run, keyed for the synchronous lookup, and
 /// the resources the attachment blocks will read.
@@ -120,14 +120,49 @@ impl ResourceProvider for LoadedResources {
     }
 }
 
-/// Run every search a page's blocks will ask for and keep the answers.
+/// What the frame around every page of a site shows, its logo and its banner, and the address of
+/// its favicon, read in one statement. A picture slot shows only an image, so another kind of
+/// asset is left out here, and a block that links it reads its size.
+pub(crate) async fn load_frame(
+    pool: &DbPool,
+    files: &FileUrls,
+    theme_settings: &ThemeSettings,
+    favicon: Option<&str>,
+) -> Result<(LoadedResources, Option<String>), DbError> {
+    let favicon = favicon.and_then(|raw| raw.trim().parse::<u64>().ok());
+    let shown = [theme_settings.logo, theme_settings.banner];
+    let ids: Vec<db::AssetId> = shown
+        .into_iter()
+        .chain([favicon])
+        .flatten()
+        .map(db::AssetId::from)
+        .collect();
+    let rows = with_db!(pool, |dbp| AssetRepo::new(dbp).get_many(&ids).await)?;
+    let favicon_url = rows
+        .iter()
+        .find(|row| Some(row.id.0) == favicon)
+        .map(|row| thumbnail_for_asset(files, row).url);
+    let assets = rows
+        .iter()
+        .filter(|row| shown.contains(&Some(row.id.0)))
+        .filter(|row| AssetKind::of_media_type(&row.media_type).is_image())
+        .map(|row| (AssetId::new(row.id.0), asset_view(files, row, None)))
+        .collect();
+    let frame = LoadedResources {
+        assets,
+        ..LoadedResources::default()
+    };
+    Ok((frame, favicon_url))
+}
+
+/// Run every search a page's blocks will ask for and keep the answers, beside the `frame`'s.
 pub(crate) async fn load_blocks(
     loader: &Loader<'_>,
     page: &SitePage,
     site: SiteId,
     settings: &SiteSettings,
     request_query: &[(String, String)],
-    theme_settings: &ThemeSettings,
+    frame: &LoadedResources,
 ) -> Result<LoadedResources, DbError> {
     load_blocks_from(
         loader,
@@ -135,7 +170,7 @@ pub(crate) async fn load_blocks(
         site,
         settings,
         request_query,
-        theme_settings,
+        frame,
         &AttachmentSource::Stored,
     )
     .await
@@ -150,7 +185,7 @@ pub(crate) async fn load_preview_blocks(
     settings: &SiteSettings,
     request_query: &[(String, String)],
     attachments: &[(BlockId, Vec<ResolvedAttachment>)],
-    theme_settings: &ThemeSettings,
+    frame: &LoadedResources,
 ) -> Result<LoadedResources, DbError> {
     load_blocks_from(
         loader,
@@ -158,7 +193,7 @@ pub(crate) async fn load_preview_blocks(
         site,
         settings,
         request_query,
-        theme_settings,
+        frame,
         &AttachmentSource::Preview(attachments),
     )
     .await
@@ -223,18 +258,13 @@ async fn load_blocks_from(
     site: SiteId,
     settings: &SiteSettings,
     request_query: &[(String, String)],
-    theme_settings: &ThemeSettings,
+    frame: &LoadedResources,
     source: &AttachmentSource<'_>,
 ) -> Result<LoadedResources, DbError> {
-    let mut loaded = LoadedResources::default();
-    // The frame's logo and banner are assets the blocks never name, so the
-    // snapshot loads them for `RenderContext::resources.read_asset`.
-    for id in [theme_settings.logo, theme_settings.banner]
-        .into_iter()
-        .flatten()
-    {
-        load_asset(loader, AssetId::new(id), &mut loaded).await?;
-    }
+    let mut loaded = LoadedResources {
+        assets: frame.assets.clone(),
+        ..LoadedResources::default()
+    };
     for block in &page.blocks {
         match &block.data {
             BlockData::BrowsePreview(data) => {
@@ -352,7 +382,6 @@ async fn load_asset(
         .get(db::AssetId::from(id.get()))
         .await)?;
     if let Some(row) = row {
-        let thumbnail = thumbnail_for_asset(loader.files(), &row);
         let kind = AssetKind::of_media_type(&row.media_type);
         // Only the asset block's file link prints a size, and it prints it for
         // a file that is not a picture. A picture therefore costs no store
@@ -368,19 +397,23 @@ async fn load_asset(
                 .ok()
                 .flatten()
         };
-        loaded.assets.push((
-            id,
-            AssetView {
-                id,
-                title: row.name.clone(),
-                url: Some(thumbnail.url.clone()),
-                thumbnail: Some(thumbnail),
-                kind,
-                size,
-            },
-        ));
+        loaded
+            .assets
+            .push((id, asset_view(loader.files(), &row, size)));
     }
     Ok(())
+}
+
+fn asset_view(files: &FileUrls, row: &AssetRow, size: Option<u64>) -> AssetView {
+    let thumbnail = thumbnail_for_asset(files, row);
+    AssetView {
+        id: AssetId::new(row.id.0),
+        title: row.name.clone(),
+        url: Some(thumbnail.url.clone()),
+        thumbnail: Some(thumbnail),
+        kind: AssetKind::of_media_type(&row.media_type),
+        size,
+    }
 }
 
 /// Keep the image of each media a Romeka setting names, when the visitor may

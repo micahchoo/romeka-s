@@ -22,7 +22,7 @@ use omeka_core::site::{Site, SitePage, Slug};
 use omeka_db::DbError;
 use omeka_db::DbPool;
 use omeka_db::ids as db;
-use omeka_db::repos::{AssetRepo, ItemRepo, ItemSetRepo, MediaRepo, SiteRepo, UserRepo};
+use omeka_db::repos::{ItemRepo, ItemSetRepo, MediaRepo, SiteRepo, UserRepo};
 use omeka_db::rows::{MediaRow, ResourceRow, SiteRow};
 use omeka_db::with_db;
 use omeka_media::render::MediaStart;
@@ -35,14 +35,13 @@ use omeka_site::settings::SiteSettings;
 use omeka_site::slug::{PublicRoute, kind_for_controller, page_url, parse_public_path};
 use omeka_site::theme::tokens::ThemeSettings;
 use omeka_site::theme::{DefaultTheme, Theme, theme_for};
-use omeka_site::view::{
-    ErrorView, NoResources, RenderContext, ResourceProvider, ShownResource, View, Viewer,
-};
+use omeka_site::view::{ErrorView, RenderContext, ResourceProvider, ShownResource, View, Viewer};
 use serde_json::Value;
 
-use super::load::{self, Access, BrowseScope, Loader, thumbnail_for_asset};
+use super::load::{self, Access, BrowseScope, Loader};
+use super::provider::{self, LoadedResources};
+use super::settings;
 use super::{Outcome, SiteError, download, route_slug};
-use super::{provider, settings};
 
 use crate::AppState;
 
@@ -148,14 +147,14 @@ async fn route_to(
 
 /// `view/error/404.phtml` inside the resolved site's layout and locale.
 fn not_found_page(common: &Common<'_>) -> String {
-    let ctx = common.context(None, &NoResources);
+    let ctx = common.context(None, &common.frame);
     let error = ErrorView::not_found(ctx.translator().messages());
     common.theme.render(&View::Error(&error), &ctx)
 }
 
 /// The page a search with too many property conditions gets, in the site's layout and locale.
 fn refused_search_page(common: &Common<'_>) -> String {
-    let ctx = common.context(None, &NoResources);
+    let ctx = common.context(None, &common.frame);
     let error = ErrorView::search_too_long(ctx.translator().messages(), MAX_PROPERTY_CONDITIONS);
     common.theme.render(&View::Error(&error), &ctx)
 }
@@ -172,7 +171,6 @@ struct SiteData {
     /// The global `pagination_per_page` setting, the fallback when the site does
     /// not set one (`PaginatorFactory.php:20`).
     global_per_page: usize,
-    favicon_url: Option<String>,
     /// The site's stored `resource_page_blocks` theme setting, `None` when the
     /// theme's default applies.
     resource_page_blocks: Option<ResourcePageBlocks>,
@@ -194,7 +192,6 @@ impl SiteData {
         let catalog = load_catalog(&state.pool).await?;
         let settings = settings::load(&state.pool, row.id).await?;
         let global_per_page = global_per_page(&state.pool).await?;
-        let favicon_url = favicon_url(&state.pool, &state.files, settings.favicon()).await?;
         // `Manager::getResourcePageBlocks`: the site administrator's stored
         // `resource_page_blocks` (the theme's own settings row) wins over the
         // theme's default. The same row carries the design tokens.
@@ -211,7 +208,6 @@ impl SiteData {
             catalog,
             settings,
             global_per_page,
-            favicon_url,
             resource_page_blocks,
             theme_settings,
         }))
@@ -235,6 +231,8 @@ pub(crate) struct Common<'a> {
     theme: &'static dyn Theme,
     /// The theme's design tokens, validated.
     theme_settings: ThemeSettings,
+    /// The logo and banner every page of the site shows.
+    frame: LoadedResources,
     favicon_url: Option<String>,
     viewer: Option<Viewer>,
     query: Vec<(String, String)>,
@@ -265,6 +263,9 @@ impl<'a> Common<'a> {
             data.settings.locale().translator().messages(),
         );
         let theme = theme_for(&data.site.theme).unwrap_or(&DefaultTheme);
+        let favicon = data.settings.favicon();
+        let (frame, favicon_url) =
+            provider::load_frame(&state.pool, &state.files, theme_settings, favicon).await?;
         let viewer = viewer(&state.pool, actor, data.row.id).await?;
         Ok(Self {
             site: &data.site,
@@ -275,7 +276,8 @@ impl<'a> Common<'a> {
             global_per_page: data.global_per_page,
             theme,
             theme_settings: theme_settings.clone(),
-            favicon_url: data.favicon_url.clone(),
+            frame,
+            favicon_url,
             viewer,
             query: parse_query(uri.query().unwrap_or_default()),
             loader,
@@ -367,7 +369,7 @@ fn home(common: &Common<'_>) -> Result<Outcome, SiteError> {
     if let Some(page) = nav::home_page(common.site, &common.pages, &common.nav) {
         return Ok(Outcome::Redirect(page_url(&common.site.slug, &page.slug)));
     }
-    let ctx = common.context(None, &NoResources);
+    let ctx = common.context(None, &common.frame);
     Ok(Outcome::Html(render_index(common.theme, &ctx)))
 }
 
@@ -390,7 +392,7 @@ async fn show_page(common: &Common<'_>, page_slug: &str) -> Result<Outcome, Site
         common.site.id,
         common.settings,
         &common.query,
-        &common.theme_settings,
+        &common.frame,
     )
     .await?;
     let mut ctx = common.context(Some(&page), &loaded);
@@ -482,7 +484,7 @@ pub(crate) async fn render_preview(
         // same block searches without the credentials this request carries.
         &[],
         preview.attachments,
-        theme_settings,
+        &common.frame,
     )
     .await?;
     // The editor maps each block wrapper back to its draft block through these
@@ -582,7 +584,7 @@ async fn browse_scoped(
         .loader
         .browse(kind, per_page, page, &common.query, scope)
         .await?;
-    let ctx = common.context(None, &NoResources);
+    let ctx = common.context(None, &common.frame);
     Ok(Outcome::Html(
         common.theme.render(&View::Browse(&browse), &ctx),
     ))
@@ -629,7 +631,7 @@ async fn show_kind(common: &Common<'_>, kind: ResourceKind, id: u64) -> Result<O
             (common.media_resource_view(&row).await?, !in_site)
         }
     };
-    let mut ctx = common.context(None, &NoResources);
+    let mut ctx = common.context(None, &common.frame);
     ctx.noindex = noindex;
     let view = match kind {
         ResourceKind::Item => View::Item(&resource),
@@ -747,23 +749,4 @@ async fn site_permission(
 async fn global_per_page(pool: &DbPool) -> Result<usize, SiteError> {
     let per_page = omeka_api::settings::pagination_per_page(pool).await?;
     Ok(usize::try_from(per_page).unwrap_or(usize::MAX))
-}
-
-/// The `favicon` setting's asset id resolved to its file URL
-/// (`Module.php:195-201`), `None` when the setting is unset or names no asset.
-async fn favicon_url(
-    pool: &DbPool,
-    files: &omeka_media::store::FileUrls,
-    value: Option<&str>,
-) -> Result<Option<String>, SiteError> {
-    let Some(id) = value.and_then(|raw| raw.trim().parse::<u64>().ok()) else {
-        return Ok(None);
-    };
-    let Some(row) = with_db!(pool, |dbp| AssetRepo::new(dbp)
-        .get(db::AssetId::from(id))
-        .await)?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(thumbnail_for_asset(files, &row).url))
 }
