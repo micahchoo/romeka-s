@@ -651,8 +651,7 @@ The teardown stops both servers and deletes the temporary directory.
 | `e2e/specs/items.spec.ts` | Creates an item with an item set membership, reads the membership back in the edit form, renames it and deletes it. |
 | `e2e/specs/family-write.spec.ts` | Creates, renames and deletes a vocabulary, a resource class, a property and a resource template; renames and deletes the seeded asset; updates and deletes the seeded job. The seeded job carries no status, so the run covers the null `o:status` the wire sends. |
 | `e2e/specs/media.spec.ts` | Asserts the list preview is the square derivative and the show page hero the large one, both under this run's origin and answered as `image/jpeg`, that the browser decodes them, and that the derivative list links the stored original as `image/png`. |
-| `e2e/specs/query.spec.ts` | Runs a search on System's Search query tab and checks the matches, then a query that matches nothing. |
-| `e2e/specs/system.spec.ts` | Opens each route System replaced and checks it lands on the matching tab, that the nav names System once under Admin > Advanced and none of the old pages, and that each tab works; then follows a dashboard site name to that site. `SYSTEM_SCREENSHOTS` names a folder for the pictures. |
+| `e2e/specs/system.spec.ts` | Opens each route System replaced and checks it lands on the matching tab, that the nav names System once under Admin > Advanced and none of the old pages, and that each tab works, with a search that matches and one that matches nothing; then follows a dashboard site name to that site. `SYSTEM_SCREENSHOTS` names a folder for the pictures. |
 | `e2e/specs/locale.spec.ts` | Switches the shell to Spanish, asserts the labels and the nav change and the choice is stored, reloads to see it kept, then switches back to English. |
 | `e2e/specs/public-site.spec.ts` | Reads the site slug off the admin sites table and loads the port's `/s` routes for it. |
 | `e2e/specs/access.spec.ts` | Opens your own account and asserts Role, Active and Delete are hidden with the line why, and that a save still works; opens another user, reads the role line for two roles and the site the user has a role on, and follows its link to the site's Users tab; signs a researcher in and asserts the nav offers no Import, Settings, Jobs or Modules. |
@@ -667,7 +666,7 @@ The teardown stops both servers and deletes the temporary directory.
 ```
 npm run e2e -- e2e/specs/items.spec.ts          # one file
 npm run e2e -- --grep "media"                   # one title
-npm run e2e -- --headed e2e/specs/query.spec.ts # watch it
+npm run e2e -- --headed e2e/specs/system.spec.ts # watch it
 ```
 
 Paths are given from `web/admin`. `ROMEKA_E2E_SKIP_BUILD=1` keeps the existing `dist`,
