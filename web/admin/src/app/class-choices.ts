@@ -81,31 +81,16 @@ export const namedClasses = (
   }));
 };
 
-interface ClassesAndStandards {
+/** Every class and every standard, read whole. */
+export const loadClassesAndStandards = async (): Promise<{
   readonly classes: readonly ResourceClass[];
   readonly vocabularies: readonly Vocabulary[];
-}
-
-const readClassesAndStandards = async (): Promise<ClassesAndStandards> => {
+}> => {
   const [classes, vocabularies] = await Promise.all([
     allPages((page) => api.listResourceClasses({ page, perPage: ALL_PAGES_PER_PAGE, sortBy: 'label' })),
     allPages((page) => listVocabularies(api, { page, perPage: ALL_PAGES_PER_PAGE })),
   ]);
   return { classes, vocabularies };
-};
-
-let reading: Promise<ClassesAndStandards> | null = null;
-
-/**
- * Every class and every standard, read whole. Callers that ask while a read is on its way share
- * it: a browser holds a second request for an address until the first has its answer, so an item
- * page and its form that ask together would wait two round trips. Nothing is kept after the answer.
- */
-export const loadClassesAndStandards = (): Promise<ClassesAndStandards> => {
-  reading ??= readClassesAndStandards().finally(() => {
-    reading = null;
-  });
-  return reading;
 };
 
 /** The choices, in the order of `counts` (the server's: by label, then standard). */
