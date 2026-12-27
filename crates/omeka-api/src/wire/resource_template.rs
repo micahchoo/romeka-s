@@ -30,6 +30,13 @@ pub struct ResourceTemplate {
     pub description_property: Option<ResourceRef>,
     #[serde(rename = "o:resource_template_property")]
     pub resource_template_property: Vec<ResourceTemplateProperty>,
+    /// The state this is ([`crate::revision`]), when a signed-in read names this one record.
+    #[serde(
+        rename = "romeka_revision",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub revision: Option<String>,
 }
 
 /// One entry of `o:resource_template_property`, from

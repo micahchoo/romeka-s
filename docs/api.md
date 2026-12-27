@@ -342,6 +342,7 @@ One term list document. `o:terms` is the list as stored and `o:uris` the URI to 
 | `o:uris` | `uris` | `Option<serde_json::Value>` | null when unset |
 | `o:item_set` | `item_set` | `Option<ResourceRef>` | null when unset |
 | `o:owner` | `owner` | `Option<ResourceRef>` | null when unset |
+| `romeka_revision` | `revision` | `Option<String>` | omitted when unset |
 
 ### `data_types`
 
@@ -939,6 +940,7 @@ One resource template document.
 | `o:title_property` | `title_property` | `Option<ResourceRef>` | null when unset |
 | `o:description_property` | `description_property` | `Option<ResourceRef>` | null when unset |
 | `o:resource_template_property` | `resource_template_property` | `Vec<ResourceTemplateProperty>` |  |
+| `romeka_revision` | `revision` | `Option<String>` | omitted when unset |
 
 Response members of `ResourceTemplateProperty` (`crates/omeka-api/src/wire/resource_template.rs`).
 

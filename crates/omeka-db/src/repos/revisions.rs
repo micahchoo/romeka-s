@@ -6,7 +6,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, T
 use super::{bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::UserId;
+use crate::ids::{TemplateId, UserId};
 use crate::rows::{Counted, LastSave, Revision, Saver};
 use crate::time;
 
@@ -120,4 +120,63 @@ where
             Ok(())
         }
     }
+}
+
+/// Count a change of a template that does not come from its form, before the caller changes the
+/// rows of its properties. The template's own row is locked first, as its save does.
+pub(crate) async fn count_template_change<DB: Backend>(
+    conn: &mut DB::Connection,
+    template: TemplateId,
+    user: Option<UserId>,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
+{
+    let lock = format!(
+        "SELECT id FROM resource_template WHERE id = ?{}",
+        DB::for_update()
+    );
+    sqlx::query(sqlx::AssertSqlSafe(lock))
+        .bind(bind_id(template))
+        .fetch_optional(&mut *conn)
+        .await?;
+    let saver = Saver {
+        user,
+        replaces: None,
+    };
+    count_save::<DB>(conn, Counted::Template(template), None, saver).await
+}
+
+/// Count a change of every record that has a value of the data type `type_name`, in one statement.
+/// For a write that changes those values and leaves `modified` as it is.
+pub(crate) async fn count_records_with_type<DB: Backend>(
+    conn: &mut DB::Connection,
+    type_name: &str,
+    user: Option<UserId>,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
+{
+    let sql = format!(
+        "INSERT INTO romeka_revision (kind, target_id, user_id, saved, revision)
+         SELECT DISTINCT 'resource', resource_id, ?, ?, 1 FROM {} WHERE type = ? {}",
+        DB::quote_identifier("value"),
+        DB::raise_revision()
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(bind_opt_id(user))
+        .bind(time::format(time::now()))
+        .bind(type_name)
+        .execute(conn)
+        .await?;
+    Ok(())
 }

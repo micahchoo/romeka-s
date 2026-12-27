@@ -16,15 +16,16 @@ use super::item_history::{images_before, record_each};
 use super::media_item::{Rows, push_item_seen};
 use super::resource_reads::push_visibility;
 use super::resources::touch_modified;
+use super::revisions::{count_save, count_template_change};
 use super::run_again::Runs;
 use super::value_visibility::title_property;
 use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text, new_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{CustomVocabId, ItemId, ItemSetId, PropertyId, ResourceId, TemplateId};
+use crate::ids::{CustomVocabId, ItemId, ItemSetId, PropertyId, ResourceId, TemplateId, UserId};
 use crate::rows::{
-    HistoryStamp, ImportResource, MergeWrite, PromoteList, PromoteWrite, PublicationTarget,
-    TextValueRow, ValueRow, resource_type,
+    Counted, HistoryStamp, ImportResource, MergeWrite, PromoteList, PromoteWrite,
+    PublicationTarget, Saver, TextValueRow, ValueRow, resource_type,
 };
 use crate::time;
 
@@ -122,7 +123,7 @@ where
                 if let Some(read) = &write.terms_read {
                     check_terms::<DB>(&mut tx, *id, read.as_ref()).await?;
                 }
-                set_terms(&mut tx, *id, terms).await?;
+                set_terms(&mut tx, *id, terms, stamp.user).await?;
                 *id
             }
         };
@@ -146,6 +147,7 @@ where
                 write.property,
                 &name,
                 &write.unrestricted,
+                stamp.user,
             )
             .await?;
         }
@@ -195,7 +197,7 @@ where
                 .await?;
         }
         if let Some((list, terms)) = &write.list_terms {
-            set_terms(&mut tx, *list, terms).await?;
+            set_terms(&mut tx, *list, terms, stamp.user).await?;
         }
         if let Some((list, states)) = &write.list_states {
             let column = PublicationTarget::TermList(*list).column();
@@ -444,19 +446,26 @@ async fn set_terms<DB: Backend>(
     conn: &mut DB::Connection,
     list: CustomVocabId,
     terms: &Value,
+    user: Option<UserId>,
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
     DB::Arguments: IntoArguments<DB>,
     for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
     for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {
     sqlx::query("UPDATE custom_vocab SET terms = ? WHERE id = ?")
         .bind(json_text(terms)?)
         .bind(bind_id(list))
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
-    Ok(())
+    let saver = Saver {
+        user,
+        replaces: None,
+    };
+    count_save::<DB>(conn, Counted::TermList(list), None, saver).await
 }
 
 /// The template's row for `property` comes to offer `name`. A row with no data types offered
@@ -467,6 +476,7 @@ async fn offer_on_row<DB: Backend>(
     property: PropertyId,
     name: &str,
     unrestricted: &[String],
+    user: Option<UserId>,
 ) -> Result<(), DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -495,6 +505,7 @@ where
         if offered.iter().any(|offer| offer == name) {
             return Ok(());
         }
+        count_template_change::<DB>(&mut *conn, template, user).await?;
         offered.push(name.to_string());
         sqlx::query("UPDATE resource_template_property SET data_type = ? WHERE id = ?")
             .bind(json_text(&Value::from(offered))?)
@@ -503,6 +514,7 @@ where
             .await?;
         return Ok(());
     }
+    count_template_change::<DB>(&mut *conn, template, user).await?;
     let last = sqlx::query(
         "SELECT MAX(position) AS last FROM resource_template_property
          WHERE resource_template_id = ?",

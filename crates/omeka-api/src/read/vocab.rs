@@ -13,7 +13,7 @@ use omeka_db::repos::{
     ClassFilter, ClassRepo, Paging, PropertyFilter, PropertyRepo, TemplateRepo, VocabularyFilter,
     VocabularyRepo, compare_text_ci,
 };
-use omeka_db::rows::{ClassRow, PropertyRow, TemplateRow, VocabularyRow};
+use omeka_db::rows::{ClassRow, Counted, PropertyRow, TemplateRow, VocabularyRow};
 use omeka_db::with_db;
 
 use super::paging::{Limit, Window, sorted_page};
@@ -24,6 +24,7 @@ use super::{Api, db_error, not_found, parse_id, resource_ref, resource_ref_opt};
 use crate::errors::ApiError;
 use crate::read::params::Sort;
 use crate::read::response::{ApiResponse, serialize};
+use crate::revision;
 use crate::wire::JsonLdType;
 use crate::wire::resource_template::ResourceTemplateProperty;
 
@@ -263,8 +264,14 @@ pub async fn search_templates(api: &Api<'_>, params: &Params) -> Result<ApiRespo
     ))
 }
 
-pub async fn read_template(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+/// `saved` is the number of the save that this read answers.
+pub async fn read_template(
+    api: &Api<'_>,
+    raw_id: &str,
+    saved: Option<u64>,
+) -> Result<ApiResponse, ApiError> {
     let id = parse_id(TEMPLATE_CLASS, raw_id)?;
+    let number = revision::number(api, Counted::Template(TemplateId(id)), saved).await?;
     let Some(row) = with_db!(api.pool(), |db| TemplateRepo::new(db)
         .get(TemplateId(id))
         .await)
@@ -272,9 +279,9 @@ pub async fn read_template(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, A
     else {
         return Err(not_found(TEMPLATE_CLASS, raw_id));
     };
-    Ok(ApiResponse::document(serialize(
-        &template_doc(api, &row).await?,
-    )?))
+    let mut document = template_doc(api, &row).await?;
+    document.revision = revision::member(number, None);
+    Ok(ApiResponse::document(serialize(&document)?))
 }
 
 const TEMPLATE_CLASS: &str = "Omeka\\Entity\\ResourceTemplate";
@@ -319,6 +326,7 @@ async fn template_doc(
             row.description_property_id.map(|id| id.0),
         ),
         resource_template_property,
+        revision: None,
     })
 }
 

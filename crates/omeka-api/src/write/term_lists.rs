@@ -10,7 +10,7 @@ use omeka_core::permissions::SubjectKind;
 use omeka_core::term_list::{self, php_trim};
 use omeka_db::ids::{CustomVocabId, ItemSetId, UserId};
 use omeka_db::repos::{CustomVocabRepo, ItemSetRepo};
-use omeka_db::rows::{CustomVocabRow, NewCustomVocab};
+use omeka_db::rows::{Counted, CustomVocabRow, NewCustomVocab};
 use omeka_db::with_db;
 use serde_json::Value;
 
@@ -20,9 +20,10 @@ use crate::messages;
 use crate::read::{
     Api, ApiResponse, db_error, entity_denied, not_found, parse_id, taken_or_db_error,
 };
+use crate::revision;
 use crate::routes::Operation;
 use crate::write::body::{Payload, ref_row};
-use crate::write::resource::{not_found as ref_not_found, owner_member};
+use crate::write::resource::{decide_and_save, not_found as ref_not_found, owner_member};
 
 const CLASS: &str = "CustomVocab\\Entity\\CustomVocab";
 const ITEM_SET_CLASS: &str = "Omeka\\Entity\\ItemSet";
@@ -44,6 +45,16 @@ pub async fn update(
     payload: &Payload,
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
+    decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+/// `None` when another write changed the list between the read and the save.
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     let stored = stored(api, raw_id).await?;
     owner_only(api, &stored, Operation::Update)?;
     let input = hydrate(api, payload, Some(&stored), partial).await?;
@@ -58,9 +69,21 @@ pub async fn update(
         uris: input.uris,
     };
     crate::publish::guard::term_list(api, stored.id, Some(&row)).await?;
-    with_db!(api.pool(), |db| CustomVocabRepo::new(db).update(&row).await)
-        .map_err(taken_or_db_error("o:label", messages::LABEL_TAKEN))?;
-    api.read_member(RESOURCE, raw_id).await
+    let saver = revision::saver(api, payload)?;
+    let saved = with_db!(api.pool(), |db| CustomVocabRepo::new(db)
+        .save(&stored, &row, saver)
+        .await);
+    match saved {
+        Err(error) if error.is_conflict() => return Ok(None),
+        Err(error) if error.is_stale() => {
+            return Err(revision::stale(api, Counted::TermList(row.id)).await);
+        }
+        Ok(false) => return Err(not_found(CLASS, raw_id)),
+        saved => saved.map_err(taken_or_db_error("o:label", messages::LABEL_TAKEN))?,
+    };
+    api.read_saved(RESOURCE, raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete a list. Its values become `literal` and its name leaves every
@@ -72,7 +95,7 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
     crate::publish::guard::term_list(api, stored.id, None).await?;
     let answer = api.read_member(RESOURCE, raw_id).await?;
     with_db!(api.pool(), |db| CustomVocabRepo::new(db)
-        .delete(stored.id)
+        .delete(stored.id, api.actor().user())
         .await)
     .map_err(db_error)?;
     Ok(answer)

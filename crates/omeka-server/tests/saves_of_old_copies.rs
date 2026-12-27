@@ -9,6 +9,8 @@ use crate::common;
 use axum::Router;
 use axum::http::StatusCode;
 use common::{AUTHOR_KEY, Seed, append_key, json_request, request, seeded_engine_pool, send};
+use omeka_db::repos::PropertyRepo;
+use omeka_db::rows::NewProperty;
 use omeka_db::{DbPool, with_db};
 use serde_json::{Value, json};
 
@@ -66,6 +68,37 @@ impl Office {
         let request = json_request(method, &format!("{path}?{AUTHOR_KEY}"), &body.to_string());
         let answer = send(self.app.clone(), request).await;
         (answer.status, answer.json())
+    }
+
+    /// A new term list, by its path.
+    async fn places(&self, terms: Value) -> String {
+        let new = json!({"o:label": "Places", "o:terms": terms});
+        let (status, list) = self.save("POST", "/api/custom_vocabs", &new).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        format!("/api/custom_vocabs/{}", list["o:id"])
+    }
+
+    /// A new item of the seeded item type with one subject, by its path.
+    async fn item_about(&self, mut subject: Value) -> String {
+        let property = with_db!(&self.pool, |db| PropertyRepo::new(db)
+            .create(&NewProperty {
+                owner_id: None,
+                vocabulary_id: self.seed.vocabulary,
+                local_name: "subject".to_string(),
+                label: "Subject".to_string(),
+                comment: None,
+            })
+            .await)
+        .unwrap();
+        subject["property_id"] = json!(property.id.0);
+        let new = json!({
+            "o:resource_template": {"o:id": self.seed.template.0},
+            "dcterms:title": [{"type": "literal", "property_id": "auto", "@value": "A map"}],
+            "dcterms:subject": [subject],
+        });
+        let (status, item) = self.save("POST", "/api/items", &new).await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        format!("/api/items/{}", item["o:id"])
     }
 
     /// Both open `path`. Author saves `theirs`, then Admin saves `mine` from the old copy, is
@@ -179,6 +212,91 @@ async fn a_page_saved_since_is_kept() {
         .await;
     assert_eq!(kept["o:title"], "Theirs");
     assert_eq!(saved["o:title"], "Mine");
+}
+
+#[tokio::test]
+async fn an_item_type_saved_since_is_kept() {
+    let office = Office::open().await;
+    let path = format!("/api/resource_templates/{}", office.seed.template.0);
+    let [kept, saved] = office
+        .both_save(
+            &path,
+            json!({"o:label": "Theirs"}),
+            json!({"o:label": "Mine"}),
+        )
+        .await;
+    assert_eq!(kept["o:label"], "Theirs");
+    assert_eq!(saved["o:label"], "Mine");
+}
+
+#[tokio::test]
+async fn a_term_list_saved_since_is_kept() {
+    let office = Office::open().await;
+    let path = office.places(json!(["Cork"])).await;
+    let [kept, saved] = office
+        .both_save(
+            &path,
+            json!({"o:terms": ["Cork", "Galway"]}),
+            json!({"o:terms": ["Trim"]}),
+        )
+        .await;
+    assert_eq!(kept["o:terms"], json!(["Cork", "Galway"]));
+    assert_eq!(saved["o:terms"], json!(["Trim"]));
+}
+
+/// A term list and an item type have no date, so each write of them must be counted.
+#[tokio::test]
+async fn tags_that_joined_a_term_list_since_are_kept() {
+    let office = Office::open().await;
+    let list = office.places(json!(["Cork"])).await;
+    let kind = format!("/api/resource_templates/{}", office.seed.template.0);
+    office
+        .item_about(json!({"type": "literal", "@value": "Galway"}))
+        .await;
+    let (list_seen, kind_seen) = (office.read(&list).await, office.read(&kind).await);
+
+    let joined = json!({"tags": ["Galway"], "list": "Places"});
+    let (status, answer) = office
+        .save_other("POST", "/api/tags/promote", &joined)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let mine = json!({"o:terms": ["Cork"], REPLACES: list_seen[READ]});
+    let (status, refused) = office.save("PATCH", &list, &mine).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["errors"]["o:user"]["o:name"], "Author");
+    assert_eq!(
+        office.read(&list).await["o:terms"],
+        json!(["Cork", "Galway"])
+    );
+    let mine = json!({
+        "o:resource_template_property": kind_seen["o:resource_template_property"],
+        REPLACES: kind_seen[READ],
+    });
+    let (status, refused) = office.save("PATCH", &kind, &mine).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+}
+
+/// Its values become plain text. A form that was open before still names the list, and a value of a
+/// list that is gone is not stored.
+#[tokio::test]
+async fn a_form_open_while_its_term_list_is_deleted_does_not_drop_the_values() {
+    let office = Office::open().await;
+    let list = office.places(json!(["Cork"])).await;
+    let name = format!("customvocab:{}", list.rsplit('/').next().unwrap());
+    let item = office
+        .item_about(json!({"type": name, "@value": "Cork"}))
+        .await;
+    let mut mine = office.read(&item).await;
+    mine[REPLACES] = mine[READ].clone();
+
+    let (status, answer) = office.save_other("DELETE", &list, &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, refused) = office.save("PUT", &item, &mine).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let stored = office.read(&item).await;
+    assert_eq!(stored["dcterms:subject"][0]["@value"], "Cork", "{stored}");
 }
 
 /// A script reads a document once, and sends the whole of it back after each change.

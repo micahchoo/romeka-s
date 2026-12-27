@@ -62,6 +62,13 @@ const saveType = async (page: Page): Promise<void> => {
   await expect(page.locator('[role=status]').filter({ hasText: 'Saved.' })).toBeVisible();
 };
 
+/** The stored text of a template without its revision, which counts each save. */
+const templateText = async (page: Page, id: number): Promise<string> =>
+  (await getText(page.request, `/api/resource_templates/${String(id)}`)).replace(
+    /"romeka_revision":"[^"]*",?/,
+    '',
+  );
+
 test('a template made raw through the API saves back unchanged from the editor', async ({
   page,
   diagnostics,
@@ -90,7 +97,7 @@ test('a template made raw through the API saves back unchanged from the editor',
       },
     ],
   });
-  const before = await getText(page.request, `/api/resource_templates/${String(id)}`);
+  const before = await templateText(page, id);
 
   await page.goto(`/#/resource-templates/${String(id)}`);
   await expect(page.getByText('No standard class.')).toBeVisible();
@@ -100,7 +107,7 @@ test('a template made raw through the API saves back unchanged from the editor',
   await saveType(page);
   await expectClean(diagnostics, 'expert template save');
 
-  expect(await getText(page.request, `/api/resource_templates/${String(id)}`)).toBe(before);
+  expect(await templateText(page, id)).toBe(before);
   await page.request.delete(`/api/resource_templates/${String(id)}`);
 });
 

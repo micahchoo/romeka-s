@@ -7,7 +7,7 @@
 use omeka_core::term_list;
 use omeka_db::ids::CustomVocabId;
 use omeka_db::repos::{CustomVocabRepo, compare_text_ci};
-use omeka_db::rows::CustomVocabRow;
+use omeka_db::rows::{Counted, CustomVocabRow};
 use omeka_db::with_db;
 
 use super::paging::{Limit, Window, sorted_page};
@@ -16,6 +16,7 @@ use super::query::{id_filter, id_matches};
 use super::response::{ApiResponse, link_header, serialize};
 use super::{Api, db_error, not_found, parse_id, resource_ref_opt};
 use crate::errors::ApiError;
+use crate::revision;
 use crate::wire::JsonLdType;
 use crate::wire::custom_vocab::{CustomVocab, RESOURCE_NAME};
 
@@ -47,8 +48,14 @@ pub async fn search_custom_vocabs(api: &Api<'_>, params: &Params) -> Result<ApiR
     ))
 }
 
-pub async fn read_custom_vocab(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+/// `saved` is the number of the save that this read answers.
+pub async fn read_custom_vocab(
+    api: &Api<'_>,
+    raw_id: &str,
+    saved: Option<u64>,
+) -> Result<ApiResponse, ApiError> {
     let id = parse_id(CUSTOM_VOCAB_CLASS, raw_id)?;
+    let number = revision::number(api, Counted::TermList(CustomVocabId(id)), saved).await?;
     let Some(row) = with_db!(api.pool(), |db| CustomVocabRepo::new(db)
         .get(CustomVocabId(id))
         .await)
@@ -56,7 +63,9 @@ pub async fn read_custom_vocab(api: &Api<'_>, raw_id: &str) -> Result<ApiRespons
     else {
         return Err(not_found(CUSTOM_VOCAB_CLASS, raw_id));
     };
-    Ok(ApiResponse::document(serialize(&document(api, &row))?))
+    let mut document = document(api, &row);
+    document.revision = revision::member(number, None);
+    Ok(ApiResponse::document(serialize(&document)?))
 }
 
 /// The data types the lists register, `(name, label)` in id order: the order
@@ -84,6 +93,7 @@ fn document(api: &Api<'_>, row: &CustomVocabRow) -> CustomVocab {
         uris: row.uris.clone(),
         item_set: resource_ref_opt(base, "item_sets", row.item_set_id.map(|id| id.0)),
         owner: resource_ref_opt(base, "users", row.owner_id.map(|id| id.0)),
+        revision: None,
     }
 }
 
