@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 use import_db::on_both;
 use import_writes_db::world;
 use omeka_db::ids::{ItemId, PropertyId, ResourceId};
-use omeka_db::repos::{BulkRepo, ItemRepo, Trashed, Untrashed, ValueRepo};
+use omeka_db::repos::{BulkRepo, ItemRepo, ItemSetRepo, MediaRepo, Trashed, Untrashed, ValueRepo};
 use omeka_db::rows::{
-    AnnotationTree, BulkKind, BulkPhase, HistorySource, HistoryStamp, NewBulk, NewItem,
-    NewResource, TrashKind, ValueContent, ValueTree,
+    AnnotationTree, BulkKind, BulkPhase, HistorySource, HistoryStamp, NewBulk, NewItem, NewItemSet,
+    NewMedia, NewResource, TrashKind, ValueContent, ValueTree,
 };
 use serde_json::json;
 
@@ -221,3 +221,70 @@ on_both!(the_links_of_a_record_many_name_come_back, |pool| {
         .unwrap();
     assert_eq!(entries, 59 * 2 + 1, "one entry for each change of an item");
 });
+
+/// How many annotation resources there are.
+macro_rules! notes {
+    ($pool:expr) => {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM value_annotation")
+            .fetch_one($pool)
+            .await
+            .unwrap()
+    };
+}
+
+on_both!(a_delete_for_good_takes_the_notes_on_the_links, |pool| {
+    let field = world!(pool).relation;
+    let items = items!(pool, 3);
+    let new = NewMedia {
+        item_id: items[2],
+        ingester: "upload".to_string(),
+        renderer: "file".to_string(),
+        ..NewMedia::default()
+    };
+    let media = MediaRepo::<Db>::new(pool).create(&new).await.unwrap().id();
+    let sets = ItemSetRepo::<Db>::new(pool);
+    let set = sets.create(&NewItemSet::default()).await.unwrap().id();
+    let trees = [items[1], ItemId(media.0), ItemId(set.0), items[0]]
+        .map(|to| link(field, to, vec![link(field, to, vec![])]));
+    ValueRepo::<Db>::new(pool)
+        .replace_all(items[0].as_resource(), &trees)
+        .await
+        .unwrap();
+    assert_eq!(notes!(pool), 4);
+
+    let repo = ItemRepo::<Db>::new(pool);
+    assert!(repo.delete(items[1]).await.unwrap());
+    assert_eq!(notes!(pool), 3);
+    assert!(MediaRepo::<Db>::new(pool).delete(media).await.unwrap());
+    assert_eq!(notes!(pool), 2);
+    let stamp = HistoryStamp {
+        user: None,
+        source: HistorySource::Edit,
+    };
+    assert!(sets.delete(set, &stamp).await.unwrap());
+    assert_eq!(notes!(pool), 1);
+    assert_eq!(values!(pool, &items).len(), 2, "its own link stays");
+    assert!(repo.delete(items[0]).await.unwrap());
+    assert_eq!(notes!(pool), 0, "the note on a link to itself");
+});
+
+on_both!(
+    an_emptied_trash_takes_the_notes_of_the_links_it_kept,
+    |pool| {
+        let field = world!(pool).relation;
+        let items = items!(pool, 2);
+        let trees = [link(field, items[1], vec![link(field, items[0], vec![])])];
+        ValueRepo::<Db>::new(pool)
+            .replace_all(items[0].as_resource(), &trees)
+            .await
+            .unwrap();
+        let run = trashed!(pool, &items[1..]);
+        assert_eq!(notes!(pool), 1, "an undo puts the link back with it");
+
+        let bulk = BulkRepo::<Db>::new(pool);
+        assert_eq!(bulk.claim_purge(None).await.unwrap(), [run]);
+        let (_, item, image) = bulk.purged_trash(None, 1).await.unwrap().remove(0);
+        bulk.clear_trash(run, item, &image.unwrap()).await.unwrap();
+        assert_eq!(notes!(pool), 0);
+    }
+);

@@ -411,10 +411,21 @@ where
             .collect()
     }
 
-    /// Drop a purged target's snapshot, once its files are gone, and the history of its item,
-    /// which can no longer come back.
-    pub async fn clear_trash(&self, id: BulkId, item: ItemId) -> Result<(), DbError> {
-        let mut tx = self.pool.begin().await?;
+    /// Drop a purged target's snapshot `image`, once its files are gone, and what waited for the
+    /// record to come back: the history of an item, and the notes on the values that linked to it.
+    pub async fn clear_trash(
+        &self,
+        id: BulkId,
+        item: ItemId,
+        image: &TrashImage,
+    ) -> Result<(), DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let mut writes = ImportWrites::<DB>::new(&mut tx);
+        for link in &image.incoming {
+            if let Some(note) = int(&link.value, "value_annotation_id") {
+                writes.delete_annotation(ResourceId(note)).await?;
+            }
+        }
         sqlx::query("UPDATE romeka_bulk_target SET image = NULL WHERE bulk_id = ? AND item_id = ?")
             .bind(bind_id(id))
             .bind(bind_id(item))

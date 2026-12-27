@@ -11,6 +11,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::bind_id;
 use super::import_touched::ImportTouchRepo;
+use super::import_writes::ImportWrites;
 use super::item_history::{forget_item, images_before, record_each};
 use super::rewrites::{lock_item_set, lock_resources};
 use super::run_again::Runs;
@@ -290,7 +291,7 @@ where
     Ok(())
 }
 
-/// Delete a resource with its values, the notes on them and its search row.
+/// Delete a resource with its values, the values that link to it, the notes on both and its search row.
 async fn delete_resource<DB: Backend>(
     conn: &mut DB::Connection,
     id: ResourceId,
@@ -311,6 +312,8 @@ where
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
     replace_values::<DB>(&mut *conn, id, &[]).await?;
+    let mut writes = ImportWrites::<DB> { conn: &mut *conn };
+    writes.delete_noted_links(id).await?;
     sqlx::query("DELETE FROM resource WHERE id = ?")
         .bind(bind_id(id))
         .execute(&mut *conn)

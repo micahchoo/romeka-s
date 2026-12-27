@@ -21,7 +21,7 @@ use super::values::insert_value;
 use super::{ItemRepo, ItemSetRepo, MediaRepo, Statement, bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId};
+use crate::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, ValueId};
 use crate::rows::{
     ImportAction, ImportFields, ImportResource, ItemSlots, NewImportFields, NewImportItem,
     NewImportItemSet, NewImportMedia, NewItem, NewItemSet, NewMedia, NewResource, NewWholeItem,
@@ -425,6 +425,29 @@ where
             .bind(bind_id(annotation))
             .execute(&mut *self.conn)
             .await?;
+        Ok(())
+    }
+
+    /// Delete the values of other records that link to `target`, with the notes on them. The
+    /// database's cascade takes such a value and leaves its note, so this comes before the delete
+    /// of `target`. With no note there is nothing to do here.
+    pub(super) async fn delete_noted_links(&mut self, target: ResourceId) -> Result<(), DbError> {
+        let rows = sqlx::query(
+            "SELECT id, value_annotation_id FROM value
+             WHERE value_resource_id = ? AND value_annotation_id IS NOT NULL",
+        )
+        .bind(bind_id(target))
+        .fetch_all(&mut *self.conn)
+        .await?;
+        for row in &rows {
+            let (link, note): (ValueId, ResourceId) =
+                (DB::id(row, "id")?, DB::id(row, "value_annotation_id")?);
+            sqlx::query("DELETE FROM value WHERE id = ?")
+                .bind(bind_id(link))
+                .execute(&mut *self.conn)
+                .await?;
+            self.delete_annotation(note).await?;
+        }
         Ok(())
     }
 
