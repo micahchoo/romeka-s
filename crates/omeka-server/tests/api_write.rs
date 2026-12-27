@@ -301,8 +301,12 @@ async fn site_page_attachment_media_must_belong_to_the_item() {
     let body = format!(
         r#"{{"o:title":"Attachments","o:slug":"attachments","o:is_public":true,
             "o:block":[{{"o:layout":"media","o:data":{{}},
-              "o:attachment":[{{"o:item":{{"o:id":{other}}},"o:media":{{"o:id":{media}}}}}]}}]}}"#,
+              "o:attachment":[{{"o:item":{{"o:id":{other}}},"o:media":{{"o:id":{media}}}}},
+                              {{"o:media":{{"o:id":{media}}}}}]}},
+            {{"o:layout":"media","o:data":{{}},
+              "o:attachment":[{{"o:item":{{"o:id":{item}}},"o:media":{{"o:id":{media}}}}}]}}]}}"#,
         other = other_item,
+        item = seed.item.0,
         media = seed.media.0,
     );
     let updated = send(
@@ -311,9 +315,14 @@ async fn site_page_attachment_media_must_belong_to_the_item() {
     )
     .await;
     assert_eq!(updated.status, StatusCode::OK, "{}", updated.body);
-    let attachment = &updated.json()["o:block"][0]["o:attachment"][0];
+    let blocks = &updated.json()["o:block"];
+    let attachment = &blocks[0]["o:attachment"][0];
     assert_eq!(attachment["o:item"]["o:id"], other_item);
     assert!(attachment["o:media"].is_null(), "{}", updated.body);
+    assert!(blocks[0]["o:attachment"][1]["o:media"].is_null());
+    // The block that names the media with its own item keeps it.
+    let owned = &blocks[1]["o:attachment"][0];
+    assert_eq!(owned["o:media"]["o:id"], seed.media.0);
 }
 
 #[tokio::test]

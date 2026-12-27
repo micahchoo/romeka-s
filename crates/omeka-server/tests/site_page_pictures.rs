@@ -1,5 +1,5 @@
-//! What the files a site page's blocks attach cost to read. Its own test binary, because the
-//! statement counter is process-wide.
+//! What the files a site page's blocks attach cost to read, save and preview. Its own test binary,
+//! because the statement counter is process-wide.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -9,11 +9,14 @@ use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::http::StatusCode;
-use common::{get, router, send, site_pool};
+use common::{append_key, get, json_request, router, send, site_pool};
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 static STATEMENTS: AtomicU64 = AtomicU64::new(0);
+/// The tests in this file run one at a time, because they share the counter.
+static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Counter;
 
@@ -23,6 +26,15 @@ impl<S: tracing::Subscriber> Layer<S> for Counter {
             STATEMENTS.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+/// Count from here on. The first caller installs the counter for the process.
+fn install_counter() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Counter))
+            .unwrap();
+    });
 }
 
 const PAGE: &str = "/s/museum/page/pictures";
@@ -72,7 +84,8 @@ async fn add_pictures(pool: &SqlitePool, items: RangeInclusive<i64>) {
 /// The database can be on another machine, where each statement waits for the network.
 #[tokio::test]
 async fn more_pictures_cost_a_page_no_statement() {
-    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Counter)).unwrap();
+    let _gate = GATE.lock().await;
+    install_counter();
     let (pool, _) = site_pool().await;
     let app = router(pool.clone());
     page(&pool).await;
@@ -87,4 +100,50 @@ async fn more_pictures_cost_a_page_no_statement() {
     }
     assert!(counts[0] > 0, "the counter saw no statement");
     assert_eq!(counts[0], counts[1], "statements for 2 and for 10 pictures");
+}
+
+/// A body with two media blocks that show these items, each with its picture.
+fn body(first: &[i64], second: &[i64]) -> Value {
+    let block = |items: &[i64]| {
+        let attached: Vec<Value> = items
+            .iter()
+            .map(|item| json!({"o:item": {"o:id": item}, "o:media": {"o:id": item + 1000}}))
+            .collect();
+        json!({"o:layout": "media", "o:data": {}, "o:attachment": attached})
+    };
+    json!({"o:id": 700, "o:title": "Pictures", "o:slug": "pictures",
+           "o:block": [block(first), block(second)]})
+}
+
+#[tokio::test]
+async fn more_pictures_cost_a_save_and_a_preview_no_statement() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    let app = router(pool.clone());
+    page(&pool).await;
+    add_pictures(&pool, 5001..=5010).await;
+    let many = body(
+        &[5001, 5002, 5003, 5004, 5005],
+        &[5006, 5007, 5008, 5009, 5010],
+    );
+    // A save reads the pictures of all blocks together. A preview also draws each block.
+    let one_block = body(&[5001, 5002], &[]);
+    let both_blocks = body(&[5001], &[5002]);
+    for (method, path, few) in [
+        ("PUT", "/api/site_pages/700", one_block),
+        ("POST", "/s/museum/preview", both_blocks),
+    ] {
+        let mut counts = Vec::new();
+        // The first request also reads what the server then keeps.
+        for body in [&few, &few, &many] {
+            STATEMENTS.store(0, Ordering::Relaxed);
+            let request = json_request(method, &append_key(path), &body.to_string());
+            let answer = send(app.clone(), request).await;
+            counts.push(STATEMENTS.load(Ordering::Relaxed));
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        }
+        assert!(counts[1] > 0, "the counter saw no statement");
+        assert_eq!(counts[1], counts[2], "{path}: 2 and 10 pictures");
+    }
 }

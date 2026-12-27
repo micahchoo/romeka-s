@@ -20,7 +20,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, T
 
 use super::run_again::Runs;
 use super::sites::insert_page;
-use super::{bind_id, bind_opt_id, insert_id, json_text};
+use super::{Statement, bind_id, bind_opt_id, insert_id, json_text};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{BlockId, PageId, UserId};
@@ -418,6 +418,9 @@ where
     Ok(())
 }
 
+/// Attachments one statement inserts.
+const ATTACHMENTS_PER_INSERT: usize = 100;
+
 /// Insert blocks at positions 1, 2, ... and their attachments likewise, as
 /// `SitePageAdapter::hydrateBlocks` numbers them.
 async fn insert_blocks<DB: Backend>(
@@ -434,6 +437,7 @@ where
     for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB>,
 {
+    let mut attached = Vec::new();
     for (position, block) in (1_i64..).zip(blocks) {
         let query = sqlx::query(
             "INSERT INTO site_page_block (page_id, layout, data, layout_data, position)
@@ -445,19 +449,25 @@ where
         .bind(block.layout_data.as_ref().map(json_text).transpose()?)
         .bind(position);
         let id = BlockId::from(insert_id(query, &mut **tx).await?);
-        for (place, attachment) in (1_i64..).zip(&block.attachments) {
-            sqlx::query(
-                "INSERT INTO site_block_attachment (block_id, item_id, media_id, caption, position)
-                 VALUES (?, ?, ?, ?, ?)",
-            )
-            .bind(bind_id(id))
-            .bind(bind_opt_id(attachment.item_id))
-            .bind(bind_opt_id(attachment.media_id))
-            .bind(attachment.caption.as_str())
-            .bind(place)
+        attached.extend((1_i64..).zip(&block.attachments).map(|slot| (id, slot)));
+    }
+    for chunk in attached.chunks(ATTACHMENTS_PER_INSERT) {
+        let mut statement = Statement::<DB>::new(
+            "INSERT INTO site_block_attachment (block_id, item_id, media_id, caption, position)
+             VALUES ",
+        );
+        for (index, (block, (place, attachment))) in chunk.iter().enumerate() {
+            statement.push(if index == 0 { "(" } else { ", (" });
+            statement.bind(bind_id(*block))?.push(", ");
+            statement.bind(bind_opt_id(attachment.item_id))?.push(", ");
+            statement.bind(bind_opt_id(attachment.media_id))?.push(", ");
+            statement.bind(attachment.caption.clone())?.push(", ");
+            statement.bind(*place)?.push(")");
+        }
+        let (sql, arguments) = statement.into_parts();
+        sqlx::query_with::<DB, _>(sql, arguments)
             .execute(&mut **tx)
             .await?;
-        }
     }
     Ok(())
 }

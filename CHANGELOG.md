@@ -33,6 +33,8 @@ semantic versioning.
 - A page with many pictures on a public site asks the database far fewer questions: 32 instead of 78 for 8 pictures. The
   server answers more pages a second when many people visit at once, and a page opens much sooner when the database is on
   another machine. The pages do not change.
+- A save and a preview of a site page ask for all its pictures together, not for each alone. Both answer much sooner for a
+  page with many pictures when the database is on another machine. What is stored and shown does not change.
 - An import that lists more than 50 failed records stores that list once a second and at the end, not after each record.
 - The undo of an import stores a report that lists more than 50 records once a second and at the end, not after each
   record.
