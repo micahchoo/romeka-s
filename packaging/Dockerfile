@@ -68,10 +68,21 @@ COPY crates ./crates
 #
 # The target folder goes at the end, so this layer holds the binary alone. It is written to
 # the layer cache on every push to main, and what it held changes every time.
+#
+# CI sets this to 0 to check this file in less time; a published image leaves it empty. It
+# names each of our crates, because a level for the whole profile also changes how build
+# scripts and macros compile, and then cargo compiles every dependency again.
+ARG CRATES_OPT_LEVEL=
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     set -eux; \
     find crates -type f -exec touch {} +; \
-    cargo build --release --locked -p omeka-cli; \
+    set --; \
+    if [ -n "$CRATES_OPT_LEVEL" ]; then \
+        for crate in crates/*/; do \
+            set -- "$@" --config "profile.release.package.$(basename "$crate").opt-level=$CRATES_OPT_LEVEL"; \
+        done; \
+    fi; \
+    cargo build --release --locked -p omeka-cli "$@"; \
     for bin in target/release/romeka target/release/omeka; do \
         if [ -x "$bin" ]; then \
             grep -aq DEFAULT_MEMSTATUS=0 "$bin" \
