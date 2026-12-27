@@ -30,6 +30,7 @@ fn watched(seed: &IiifSeed, on_original: impl Fn() + Send + Sync + 'static) -> R
         seed.pool.clone(),
         Arc::new(WatchedStore {
             inner: seed.store.clone(),
+            on_range: |_| {},
             on_read: move |path: &str| {
                 if path.starts_with("original/") {
                     on_original();

@@ -150,6 +150,11 @@ semantic versioning.
 - With files on a disk, the tools that make previews and playable copies open the stored original and no longer a
   temporary copy of it, so the preview of a long film needs no temporary space. With an S3 store nothing changes.
 - The admin reads fields whose names use any script, as the server does.
+- The public page of an item reads its files together and measures the first one, not each alone. The first visit to an item
+  with many new recordings, and the page of an item with many photos, open sooner. Which files a visitor may see does not
+  change.
+- The IIIF manifest of an item and the search inside it measure up to 8 files side by side, in the same order. The first
+  manifest of an item with many recordings, or with files in an S3 store, comes sooner. The answers do not change.
 
 ### Fixed
 

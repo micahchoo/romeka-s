@@ -60,6 +60,9 @@ name = "iiif_manifest_media"
 name = "iiif_tile_cost"
 
 [[test]]
+name = "item_page_files"
+
+[[test]]
 name = "linked_records"
 
 [[test]]

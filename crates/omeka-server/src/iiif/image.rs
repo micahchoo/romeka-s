@@ -207,8 +207,12 @@ pub(super) async fn canvas_media(state: &AppState, media: &Value) -> Option<Canv
     let kind = kind_of(media);
     let painting = match kind {
         MediaKind::LocalImage => {
-            let image = StoredImage::of(media, kind, state.store.as_ref())?;
             let extents = &state.extents;
+            // The store is asked for a master.
+            let row = media.clone();
+            let image = extents
+                .with_store(move |store| StoredImage::of(&row, kind, store))
+                .await??;
             let size = extents.image(&image.display_path).await?;
             let large_size = extents.image(&image.large_path()).await?;
             Painting::Local(LocalImage {

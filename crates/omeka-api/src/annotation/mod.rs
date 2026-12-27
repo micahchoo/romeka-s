@@ -37,12 +37,14 @@ use std::future::Future;
 use std::pin::Pin;
 
 use chrono::NaiveDateTime;
+use futures_util::StreamExt as _;
 use omeka_db::DbError;
 use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::MediaRepo;
 use omeka_db::repos::{
     ChangeOutcome, Cue, InsertOutcome, MediaAnnotationRepo, MediaAnnotationRow,
-    MediaAnnotationWrite, MediaFilter, Paging, QueryFilter, RestoredCue, TrackOutcome, UndoOutcome,
+    MediaAnnotationWrite, MediaFilter, Paging, QueryFilter, RelationRepo, RestoredCue,
+    TrackOutcome, UndoOutcome,
 };
 use omeka_db::rows::MediaRow;
 use omeka_db::{DbPool, with_db};
@@ -97,12 +99,15 @@ pub struct Page {
     pub origins: OriginFilter,
 }
 
-/// What a public page shows without JavaScript: the total and the first N.
+/// How many files a request measures side by side. An object store answers each after a round trip.
+pub const MEASURED_AT_ONCE: usize = 8;
+
+/// What a public page shows without JavaScript: the total and the first N. No file is measured for
+/// it, so the media its notes name have no extent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub total: u32,
     pub first: Vec<Annotation>,
-    pub extent: Extent,
     pub tracks: Vec<TrackRef>,
 }
 
@@ -386,7 +391,12 @@ impl<'a> Annotations<'a> {
         media: &[MediaId],
         first: u32,
     ) -> Result<HashMap<MediaId, Summary>, AnnotationError> {
-        let readable = self.readable(media).await?;
+        let readable: Vec<(MediaRef, Rights)> = self
+            .readable_rows(media)
+            .await?
+            .iter()
+            .map(|(row, rights)| (media_ref(row, Extent::default()), *rights))
+            .collect();
         if readable.is_empty() {
             return Ok(HashMap::new());
         }
@@ -445,7 +455,6 @@ impl<'a> Annotations<'a> {
                 Summary {
                     total: totals.get(&media.id).copied().unwrap_or(0),
                     first: grouped.remove(&media.id).unwrap_or_default(),
-                    extent: media.extent,
                     tracks: tracks.remove(&media.id).unwrap_or_default(),
                 },
             );
@@ -942,12 +951,19 @@ impl<'a> Annotations<'a> {
         media: &[MediaId],
     ) -> Result<Vec<(MediaRef, Rights)>, AnnotationError> {
         let rows = self.readable_rows(media).await?;
-        let mut readable = Vec::with_capacity(rows.len());
-        for (row, rights) in rows {
-            let extent = self.extents.extent(&row).await;
-            readable.push((media_ref(&row, extent), rights));
-        }
-        Ok(readable)
+        let measured: Vec<_> = rows
+            .iter()
+            .map(|(row, _)| self.extents.extent(row))
+            .collect();
+        let extents: Vec<Extent> = futures_util::stream::iter(measured)
+            .buffered(MEASURED_AT_ONCE)
+            .collect()
+            .await;
+        Ok(rows
+            .iter()
+            .zip(extents)
+            .map(|((row, rights), extent)| (media_ref(row, extent), *rights))
+            .collect())
     }
 
     /// The media the caller may read, with its rights: the rows, no extent.
@@ -957,18 +973,19 @@ impl<'a> Annotations<'a> {
     ) -> Result<Vec<(MediaRow, Rights)>, AnnotationError> {
         let annotations_public = settings::annotations_public(self.pool).await?;
         let mut seen = HashSet::new();
-        let mut rows = Vec::with_capacity(media.len());
-        for id in media {
-            if !seen.insert(*id) {
-                continue;
-            }
-            let row = with_db!(self.pool, |db| MediaRepo::new(db)
-                .get_visible(*id, media_visibility(self.actor))
-                .await)?;
-            if let Some(row) = row {
-                rows.push(row);
-            }
-        }
+        let ids: Vec<MediaId> = media
+            .iter()
+            .copied()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let mut found: HashMap<MediaId, MediaRow> =
+            with_db!(self.pool, |db| RelationRepo::new(db)
+                .media(&ids, media_visibility(self.actor))
+                .await)?
+            .into_iter()
+            .map(|row| (row.id(), row))
+            .collect();
+        let rows = ids.iter().filter_map(|id| found.remove(id)).collect();
         Ok(self.with_rights(rows, annotations_public))
     }
 

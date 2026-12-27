@@ -9,6 +9,7 @@ autotests = false
 description = "The Romeka S /api REST layer: wire types, JSON-LD and the read and write endpoints."
 
 [dependencies]
+futures-util = "0.3"
 # `bcrypt` verifies the key credential the way upstream `password_verify` does
 # (`Entity/ApiKey::verifyCredential`, PASSWORD_BCRYPT).
 bcrypt = "0.17"
