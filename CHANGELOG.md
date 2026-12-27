@@ -222,6 +222,8 @@ semantic versioning.
   was killed goes on up to two minutes after its last sign of life, not always at once.
 - On a MySQL or MariaDB database, creating or saving records at the same moment as another person could answer an error, and
   an upload could leave a media without its description. Such writes are now stored. SQLite installations were not affected.
+- Two people who save different pages at the same moment both get their page stored on MySQL and MariaDB. One could get an
+  error. The same is true for a new page, a new site, and the delete of a page or a site.
 - Two files sent to an import at the same moment both arrive. One could fail with a file store error.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.
