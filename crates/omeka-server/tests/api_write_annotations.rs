@@ -53,31 +53,8 @@ fn annotated_title(annotation_text: &str) -> String {
 
 /// `ValueHydrator` lines 134-153: a value that carries a non-empty
 /// `@annotation` creates a `value_annotation` resource whose values the read
-/// side returns as the value's `@annotation`.
-#[tokio::test]
-async fn a_posted_annotation_is_stored_and_returned() {
-    let (pool, _seed) = seeded_pool().await;
-    add_description_property(&pool).await;
-    let app = common::router(pool);
-
-    let created = send(
-        app,
-        json_request(
-            "POST",
-            &keyed("/api/items"),
-            &annotated_title("a note on the title"),
-        ),
-    )
-    .await;
-    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
-    let document = created.json();
-    assert_eq!(
-        document["dcterms:title"][0]["@annotation"]["dcterms:description"][0]["@value"],
-        "a note on the title"
-    );
-}
-
-/// A following read returns the same `@annotation` the create answered with.
+/// side returns as the value's `@annotation`. A following read returns the same
+/// `@annotation` the create answered with.
 #[tokio::test]
 async fn a_read_returns_the_stored_annotation() {
     let (pool, _seed) = seeded_pool().await;
@@ -94,6 +71,10 @@ async fn a_read_returns_the_stored_annotation() {
     )
     .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    assert_eq!(
+        created.json()["dcterms:title"][0]["@annotation"]["dcterms:description"][0]["@value"],
+        "a note on the title"
+    );
     let id = created.json()["o:id"].as_u64().unwrap();
 
     let read = send(app, get(&format!("/api/items/{id}"), false)).await;

@@ -197,46 +197,6 @@ async fn preview_writes_nothing() {
     assert!(!page.body.contains("Unsaved copy"));
 }
 
-/// A new page previews without being created, authorized as an add-page.
-#[tokio::test]
-async fn preview_of_a_new_page_creates_nothing() {
-    let (pool, seed) = visibility_pool().await;
-    let app = router(pool.clone());
-    let before = counts(&pool).await;
-
-    let body = page_body(
-        None,
-        "draft-page",
-        "Draft page",
-        json!([{"o:layout": "pageTitle", "o:data": {}}]),
-    );
-    let answer = send(
-        app,
-        keyed_preview(
-            "/s/vis-pub/preview",
-            OWNER_KEY_IDENTITY,
-            OWNER_KEY_CREDENTIAL,
-            &body,
-        ),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert!(
-        answer.body.contains("Draft page"),
-        "the draft title is missing"
-    );
-    assert_eq!(counts(&pool).await, before, "the preview wrote rows");
-
-    let pages = SiteRepo::new(&pool)
-        .list_pages(omeka_db::ids::SiteId::from(seed.public_site))
-        .await
-        .unwrap();
-    assert!(
-        pages.iter().all(|page| page.slug != "draft-page"),
-        "the preview created the page"
-    );
-}
-
 /// A body with no `o:block` leaves the blocks alone, the way the update does,
 /// so the preview renders the stored blocks.
 #[tokio::test]
@@ -853,23 +813,65 @@ async fn preview_as_owner(app: axum::Router, body: &Value) -> Answer {
     .await
 }
 
-/// A draft with no title or slug yet previews under the site's own word for a
-/// resource without a title, and nothing is written. Only the save needs them.
+/// A draft previews, authorized as an add-page for a new one, and nothing is written. One with
+/// no title or slug yet, new or saved, previews under the site's own word for a resource without
+/// a title: only the save needs them.
 #[tokio::test]
-async fn preview_of_a_blank_new_page_renders_a_placeholder_title() {
-    let (pool, _seed) = visibility_pool().await;
-    let before = counts(&pool).await;
-
-    let answer = preview_as_owner(router(pool.clone()), &blank_new_page()).await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    // The new page's page-title block shows it, as the saved page would.
-    assert!(
-        answer.body.contains("<h2>[Untitled]</h2>"),
-        "the placeholder title is missing: {}",
-        answer.body
+async fn preview_of_a_draft_renders_its_title_or_the_placeholder_and_writes_nothing() {
+    let (pool, seed) = visibility_pool().await;
+    let titled = page_body(
+        None,
+        "draft-page",
+        "Draft page",
+        json!([{"o:layout": "pageTitle", "o:data": {}}]),
     );
-    assert_eq!(counts(&pool).await, before, "the preview wrote rows");
+    let cleared = page_body(
+        Some(seed.public_page),
+        "",
+        "",
+        json!([{"o:layout": "html", "o:data": {"html": "<p>Still here</p>"}}]),
+    );
+    for (case, body, shown) in [
+        ("a titled new page", titled, &["Draft page"][..]),
+        // The new page's page-title block shows it, as the saved page would.
+        (
+            "a blank new page",
+            blank_new_page(),
+            &["<h2>[Untitled]</h2>"],
+        ),
+        (
+            "a saved page with its title and slug cleared",
+            cleared,
+            &["<p>Still here</p>", "[Untitled]"],
+        ),
+    ] {
+        let before = counts(&pool).await;
+
+        let answer = preview_as_owner(router(pool.clone()), &body).await;
+
+        assert_eq!(answer.status, StatusCode::OK, "{case}: {}", answer.body);
+        for text in shown {
+            assert!(
+                answer.body.contains(text),
+                "{case}: {text} is missing: {}",
+                answer.body
+            );
+        }
+        assert_eq!(
+            counts(&pool).await,
+            before,
+            "{case}: the preview wrote rows"
+        );
+    }
+
+    let pages = SiteRepo::new(&pool)
+        .list_pages(omeka_db::ids::SiteId::from(seed.public_site))
+        .await
+        .unwrap();
+    assert!(
+        pages.iter().all(|page| page.slug != "draft-page"),
+        "the preview created the page"
+    );
 }
 
 /// The placeholder is the site locale's, as every other word of the render is.
@@ -893,24 +895,6 @@ async fn preview_placeholder_title_follows_the_site_locale() {
         "the Spanish placeholder is missing: {}",
         answer.body
     );
-}
-
-/// Clearing the title and slug of a saved page still previews.
-#[tokio::test]
-async fn preview_of_an_edit_with_a_cleared_title_and_slug_renders() {
-    let (pool, seed) = visibility_pool().await;
-    let body = page_body(
-        Some(seed.public_page),
-        "",
-        "",
-        json!([{"o:layout": "html", "o:data": {"html": "<p>Still here</p>"}}]),
-    );
-
-    let answer = preview_as_owner(router(pool), &body).await;
-
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    assert!(answer.body.contains("<p>Still here</p>"), "{}", answer.body);
-    assert!(answer.body.contains("[Untitled]"), "{}", answer.body);
 }
 
 /// The save of the same blank body is refused as before: the preview's

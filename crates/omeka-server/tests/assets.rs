@@ -22,18 +22,38 @@ fn stylesheet() -> &'static omeka_site::theme::ThemeAsset {
     theme_asset("default", "css/style.css").expect("the bundled stylesheet")
 }
 
-/// The bundled theme's stylesheet answers 200 with `text/css` and the bytes the
-/// registry holds for its manifest path. Without a version the client must
-/// revalidate, so a deploy is never hidden behind a stale copy.
+/// The bundled theme's stylesheet answers 200 with `text/css` and the bytes the registry holds
+/// for its manifest path. Without a version the client must revalidate, so a deploy is never
+/// hidden behind a stale copy. A page cached before a deploy names the old version: it still gets
+/// the sheet, but not as immutable, because those bytes are not the ones it named.
 #[tokio::test]
-async fn unversioned_stylesheet_answers_200_and_must_revalidate() {
-    let answer = send(empty_router().await, get("/assets/css/style.css", false)).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(header_value(&answer, "content-type"), Some("text/css"));
-    assert_eq!(header_value(&answer, "cache-control"), Some(REVALIDATE));
-    assert!(header_value(&answer, "etag").is_some(), "no validator");
-    assert!(!stylesheet().content.is_empty());
-    assert_eq!(answer.body.as_bytes(), stylesheet().content);
+async fn a_version_that_is_not_current_gets_the_sheet_and_must_revalidate() {
+    for (case, path) in [
+        ("no version", "/assets/css/style.css"),
+        (
+            "a stale version",
+            "/assets/css/style.css?v=0000000000000000",
+        ),
+    ] {
+        let answer = send(empty_router().await, get(path, false)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{case}");
+        assert_eq!(
+            header_value(&answer, "content-type"),
+            Some("text/css"),
+            "{case}"
+        );
+        assert_eq!(
+            header_value(&answer, "cache-control"),
+            Some(REVALIDATE),
+            "{case}"
+        );
+        assert!(
+            header_value(&answer, "etag").is_some(),
+            "{case}: no validator"
+        );
+        assert!(!stylesheet().content.is_empty(), "{case}");
+        assert_eq!(answer.body.as_bytes(), stylesheet().content, "{case}");
+    }
 }
 
 /// The URL that names the current bytes is immutable for a year.
@@ -43,20 +63,6 @@ async fn versioned_stylesheet_is_immutable() {
     let answer = send(empty_router().await, get(&uri, false)).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(header_value(&answer, "cache-control"), Some(IMMUTABLE));
-    assert_eq!(answer.body.as_bytes(), stylesheet().content);
-}
-
-/// A page cached before a deploy names the old version. It still gets the
-/// sheet, but not as immutable, because those bytes are not the ones it named.
-#[tokio::test]
-async fn a_stale_version_gets_the_current_sheet_without_immutable() {
-    let answer = send(
-        empty_router().await,
-        get("/assets/css/style.css?v=0000000000000000", false),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(header_value(&answer, "cache-control"), Some(REVALIDATE));
     assert_eq!(answer.body.as_bytes(), stylesheet().content);
 }
 

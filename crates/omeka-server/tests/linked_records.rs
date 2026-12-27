@@ -550,42 +550,40 @@ async fn a_block_lists_a_private_file_only_to_callers_who_may_see_it() {
     assert!(owner.matches("stored5001").count() >= 3, "{owner}");
 }
 
-/// A card prints no record that links to its item, so a list reads none.
+/// No block and no card prints the records that link to the item it shows, so a block page and a
+/// list read none.
 #[tokio::test]
-async fn a_list_reads_no_record_that_links_to_its_cards() {
+async fn records_that_link_to_an_item_cost_a_page_that_shows_it_nothing() {
     let _gate = GATE.lock().await;
     install_counter();
-    let (pool, _) = site_pool().await;
-    item(&pool, TARGET, "Person", true, "").await;
-    run(
-        &pool,
-        &format!(
-            "INSERT INTO item_site (item_id, site_id) \
-             SELECT {TARGET}, id FROM site WHERE slug = 'museum'"
-        ),
-    )
-    .await;
-    let uri = "/s/museum/item";
-    let (_, few, few_rows) = cost(&pool, uri).await;
-    linkers(&pool, 1001, 1200, 1).await;
-    let (body, many, many_rows) = cost(&pool, uri).await;
-    assert!(body.contains("Person"), "{body}");
-    assert_eq!((many, many_rows), (few, few_rows), "200 links cost nothing");
-}
-
-/// No block prints the records that link to the item it shows, so a block page reads none.
-#[tokio::test]
-async fn records_that_link_to_an_attached_item_cost_a_block_page_nothing() {
-    let _gate = GATE.lock().await;
-    install_counter();
-    let (pool, _) = site_pool().await;
-    item(&pool, TARGET, "Person", true, "").await;
-    media(&pool, 5001, TARGET, 1, true, "").await;
-    let uri = block_page(&pool).await;
-    let (before, few, few_rows) = cost(&pool, uri).await;
-    linkers(&pool, 1001, 1200, 2).await;
-    let (after, many, many_rows) = cost(&pool, uri).await;
-    assert!(before.contains("Person"), "{before}");
-    assert_eq!(after, before, "a block prints no linking record");
-    assert_eq!((many, many_rows), (few, few_rows), "200 links cost nothing");
+    for (case, block, files) in [("a block page", true, 2), ("a list of cards", false, 1)] {
+        let (pool, _) = site_pool().await;
+        item(&pool, TARGET, "Person", true, "").await;
+        let uri = if block {
+            media(&pool, 5001, TARGET, 1, true, "").await;
+            block_page(&pool).await
+        } else {
+            run(
+                &pool,
+                &format!(
+                    "INSERT INTO item_site (item_id, site_id) \
+                     SELECT {TARGET}, id FROM site WHERE slug = 'museum'"
+                ),
+            )
+            .await;
+            "/s/museum/item"
+        };
+        let (before, few, few_rows) = cost(&pool, uri).await;
+        linkers(&pool, 1001, 1200, files).await;
+        let (after, many, many_rows) = cost(&pool, uri).await;
+        assert!(after.contains("Person"), "{case}: {after}");
+        if block {
+            assert_eq!(after, before, "{case}: a block prints no linking record");
+        }
+        assert_eq!(
+            (many, many_rows),
+            (few, few_rows),
+            "{case}: 200 links cost nothing"
+        );
+    }
 }

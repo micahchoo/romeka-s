@@ -27,7 +27,8 @@ fn asset_filename() -> String {
 async fn assets_search_lists_the_asset_with_its_file_url() {
     let (pool, seed) = seeded_pool().await;
     let system = seed_system(&pool, &seed).await;
-    let answer = send(router(pool), get("/api/assets", false)).await;
+    let app = router(pool);
+    let answer = send(app.clone(), get("/api/assets", false)).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(header(&answer, "Omeka-S-Total-Results"), Some("1"));
     let document = &answer.json()[0];
@@ -42,19 +43,10 @@ async fn assets_search_lists_the_asset_with_its_file_url() {
     );
     assert_eq!(document["o:alt_text"], serde_json::Value::Null);
     assert_eq!(document["o:owner"]["o:id"], seed.user.0);
-}
 
-#[tokio::test]
-async fn asset_member_returns_the_same_document() {
-    let (pool, seed) = seeded_pool().await;
-    let system = seed_system(&pool, &seed).await;
-    let answer = send(
-        router(pool),
-        get(&format!("/api/assets/{}", system.asset), false),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::OK);
-    let document = answer.json();
+    let member = send(app, get(&format!("/api/assets/{}", system.asset), false)).await;
+    assert_eq!(member.status, StatusCode::OK);
+    let document = member.json();
     assert_envelope(&document, system.asset);
     assert_eq!(document["o:filename"], asset_filename());
 }
@@ -162,7 +154,7 @@ async fn modules_search_requires_a_key_and_reports_the_module_state() {
     let app = router(pool);
     let anonymous = send(app.clone(), get("/api/modules", false)).await;
     assert_eq!(anonymous.status, StatusCode::FORBIDDEN);
-    let answer = send(app, get("/api/modules", true)).await;
+    let answer = send(app.clone(), get("/api/modules", true)).await;
     assert_eq!(answer.status, StatusCode::OK);
     let document = &answer.json()[0];
     assert_eq!(document["@context"], "http://localhost/api-context");
@@ -174,19 +166,11 @@ async fn modules_search_requires_a_key_and_reports_the_module_state() {
         serde_json::json!({"name": "Common", "version": "3.4.0"})
     );
     assert_eq!(document["@id"], "http://localhost/api/modules/Common");
-}
 
-#[tokio::test]
-async fn module_member_uses_the_directory_name_as_the_id() {
-    let (pool, seed) = seeded_pool().await;
-    let system = seed_system(&pool, &seed).await;
-    let answer = send(
-        router(pool),
-        get(&format!("/api/modules/{}", system.module), true),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.json()["o:id"], "Common");
+    // The directory name is the id, so the member route takes it.
+    let member = send(app, get(&format!("/api/modules/{}", system.module), true)).await;
+    assert_eq!(member.status, StatusCode::OK);
+    assert_eq!(member.json()["o:id"], "Common");
 }
 
 #[tokio::test]
@@ -265,8 +249,6 @@ async fn api_resource_member_echoes_any_id() {
     assert_eq!(unknown.json()["o:id"], "nonsense");
 }
 
-// -------------------------------------------------------------- resources
-
 /// `ResourceAdapter::search` runs on the abstract `Resource` entity, so the
 /// collection carries a document of every kind the seed created.
 #[tokio::test]
@@ -303,6 +285,8 @@ async fn resources_member_reads_the_row_its_kind_names() {
     );
     assert_eq!(answer.json()["@type"][0], "o:Item");
 }
+
+// -------------------------------------------------------------- resources
 
 // ------------------------------------------------------------- site_pages
 

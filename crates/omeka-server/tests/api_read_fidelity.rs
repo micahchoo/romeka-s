@@ -175,62 +175,46 @@ async fn property_term_filter_matches_upstream() {
 /// `ResourceClassAdapter::buildQuery`: `vocabulary_prefix` and `local_name`
 /// narrow together. The port ignored the prefix, so `dcterms` + `Agent` matched
 /// the `dctype` class as well (`x_classes_filter`: probe 1, port 2).
-#[tokio::test]
-async fn class_vocabulary_prefix_filter_matches_upstream() {
-    let (pool, seed) = seeded_pool().await;
-    let class = seed.class.0;
-    let answer = send(
-        router(pool.clone()),
-        get(
-            "/api/resource_classes?vocabulary_prefix=dctype&local_name=Image",
-            true,
-        ),
-    )
-    .await;
-    assert_eq!(answer.status, axum::http::StatusCode::OK);
-    assert_eq!(header(&answer, "omeka-s-total-results"), Some("1"));
-    assert_eq!(ids(&answer), vec![class]);
-
-    // The other vocabulary's prefix matches no class, so the list is empty.
-    let mismatch = send(
-        router(pool),
-        get(
-            "/api/resource_classes?vocabulary_prefix=dcterms&local_name=Image",
-            true,
-        ),
-    )
-    .await;
-    assert_eq!(header(&mismatch, "omeka-s-total-results"), Some("0"));
-    assert!(ids(&mismatch).is_empty());
-}
-
 /// `PropertyAdapter::buildQuery` reads `vocabulary_namespace_uri` the same way.
 #[tokio::test]
-async fn class_vocabulary_namespace_uri_filter_matches_upstream() {
+async fn class_vocabulary_filters_match_upstream() {
     let (pool, seed) = seeded_pool().await;
-    let answer = send(
-        router(pool.clone()),
-        get(
-            "/api/resource_classes?vocabulary_namespace_uri=http://purl.org/dc/dcmitype/\
-             &local_name=Image",
+    for (case, filter, matches) in [
+        ("the class's prefix", "vocabulary_prefix=dctype", true),
+        // The other vocabulary's prefix matches no class, so the list is empty.
+        ("another prefix", "vocabulary_prefix=dcterms", false),
+        (
+            "the class's namespace",
+            "vocabulary_namespace_uri=http://purl.org/dc/dcmitype/",
             true,
         ),
-    )
-    .await;
-    assert_eq!(header(&answer, "omeka-s-total-results"), Some("1"));
-    assert_eq!(ids(&answer), vec![seed.class.0]);
-
-    let mismatch = send(
-        router(pool),
-        get(
-            "/api/resource_classes?vocabulary_namespace_uri=http://example.invalid/\
-             &local_name=Image",
-            true,
+        (
+            "another namespace",
+            "vocabulary_namespace_uri=http://example.invalid/",
+            false,
         ),
-    )
-    .await;
-    assert_eq!(header(&mismatch, "omeka-s-total-results"), Some("0"));
-    assert!(ids(&mismatch).is_empty());
+    ] {
+        let answer = send(
+            router(pool.clone()),
+            get(
+                &format!("/api/resource_classes?{filter}&local_name=Image"),
+                true,
+            ),
+        )
+        .await;
+        assert_eq!(answer.status, axum::http::StatusCode::OK, "{case}");
+        let (total, found) = if matches {
+            ("1", vec![seed.class.0])
+        } else {
+            ("0", Vec::new())
+        };
+        assert_eq!(
+            header(&answer, "omeka-s-total-results"),
+            Some(total),
+            "{case}"
+        );
+        assert_eq!(ids(&answer), found, "{case}");
+    }
 }
 
 // ----------------------------------------------------------------- the page
@@ -324,52 +308,50 @@ async fn collections_without_a_total_carry_no_total_header() {
 /// `Laminas\Uri\Http::setQuery` runs `http_build_query` and then
 /// `Uri::normalizeQuery`, so an array parameter keeps its bracket notation with
 /// both brackets percent-encoded and each element indexed from zero
-/// (`x_ids_filter`: upstream `id%5B0%5D=149&id%5B1%5D=150`).
+/// (`x_ids_filter`: upstream `id%5B0%5D=149&id%5B1%5D=150`). The same encoding
+/// holds for a nested array and for a value that needs escaping: upstream
+/// `property%5B0%5D%5Bproperty%5D=1` and `URI%20value%20item%20updated`
+/// (`x_prop_search_eq`, `x_prop_search_in`, `x_prop_search_ex`,
+/// `x_prop_search_nin`, `x_owner_filter`).
 #[tokio::test]
 async fn link_header_indexes_and_encodes_array_parameters() {
     let (pool, seed) = seeded_pool().await;
     let second = picture_item(&pool, "A second picture", seed.user).await;
-    let uri = format!(
-        "/api/items?id[]={}&id[]={}&sort_by=id&sort_order=asc",
-        seed.item.0, second
-    );
-    let answer = send(router(pool), get(&uri, true)).await;
+    let ids_query = format!("id%5B0%5D={}&id%5B1%5D={second}", seed.item.0);
+    for (case, uri, starts_with, contains, absent) in [
+        (
+            "an array",
+            format!(
+                "/api/items?id[]={}&id[]={second}&sort_by=id&sort_order=asc",
+                seed.item.0
+            ),
+            format!("{ids_query}&sort_by=id&sort_order=asc&"),
+            vec!["page=1"],
+            "id[]=",
+        ),
+        (
+            "a nested array and a value that needs escaping",
+            format!(
+                "/api/items?item_set_id={}&property[0][property]=dcterms:title\
+                 &property[0][type]=in&property[0][text]=URI%20value",
+                seed.item_set.0
+            ),
+            String::new(),
+            vec![
+                "property%5B0%5D%5Bproperty%5D=dcterms:title",
+                "property%5B0%5D%5Btext%5D=URI%20value",
+            ],
+            "property[0]",
+        ),
+    ] {
+        let answer = send(router(pool.clone()), get(&uri, true)).await;
 
-    let link = header(&answer, "link").unwrap();
-    let (_, query) = link.split_once("/api/items?").expect("a link query");
-    assert!(
-        query.starts_with(&format!(
-            "id%5B0%5D={}&id%5B1%5D={}&sort_by=id&sort_order=asc&",
-            seed.item.0, second
-        )),
-        "link was {link}"
-    );
-    assert!(!query.contains("id[]="), "link was {link}");
-    assert!(query.contains("page=1"), "link was {link}");
-}
-
-/// The same encoding for a nested array and for a value that needs escaping:
-/// upstream `property%5B0%5D%5Bproperty%5D=1` and `URI%20value%20item%20updated`
-/// (`x_prop_search_eq`, `x_prop_search_in`, `x_prop_search_ex`,
-/// `x_prop_search_nin`, `x_owner_filter`).
-#[tokio::test]
-async fn link_header_encodes_nested_parameters_and_spaces() {
-    let (pool, seed) = seeded_pool().await;
-    let uri = format!(
-        "/api/items?item_set_id={}&property[0][property]=dcterms:title&property[0][type]=in\
-         &property[0][text]=URI%20value",
-        seed.item_set.0
-    );
-    let answer = send(router(pool), get(&uri, true)).await;
-
-    let link = header(&answer, "link").unwrap();
-    assert!(
-        link.contains("property%5B0%5D%5Bproperty%5D=dcterms:title"),
-        "link was {link}"
-    );
-    assert!(
-        link.contains("property%5B0%5D%5Btext%5D=URI%20value"),
-        "link was {link}"
-    );
-    assert!(!link.contains("property[0]"), "link was {link}");
+        let link = header(&answer, "link").unwrap();
+        let (_, query) = link.split_once("/api/items?").expect("a link query");
+        assert!(query.starts_with(&starts_with), "{case}: link was {link}");
+        for part in contains {
+            assert!(query.contains(part), "{case}: link was {link}");
+        }
+        assert!(!link.contains(absent), "{case}: link was {link}");
+    }
 }

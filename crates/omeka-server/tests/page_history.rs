@@ -230,13 +230,13 @@ async fn each_save_is_a_version_and_a_version_answers_its_page_document() {
 #[tokio::test]
 async fn a_save_with_a_stale_modified_is_refused_and_names_who_saved() {
     let scenario = scenario().await;
-    let loaded = scenario
+    let mut loaded = scenario
         .get(Some(&scenario.ben), &scenario.page_path())
         .await
         .json()["o:modified"]
         .clone();
-    // A save in a later second than Ben's load, as a second editor's would be.
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    // Ben's load is older than Ana's save, as it is when a second editor saves in between.
+    loaded["@value"] = json!("2000-01-01T00:00:00+00:00");
     let anas = scenario
         .put(&scenario.ana, scenario.write("Ana's", &["ana"]))
         .await;

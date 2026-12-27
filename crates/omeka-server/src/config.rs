@@ -414,7 +414,8 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(
             file.path(),
-            r#"{"host":"0.0.0.0","port":9100,"log_level":"warn","max_body_bytes":64}"#,
+            r#"{"host":"0.0.0.0","port":9100,"log_level":"warn","max_body_bytes":64,
+                "smtp_host":"relay.example.org","smtp_tls":"none","mail_from":"a@b.example"}"#,
         )
         .unwrap();
         let config = Config::from_sources(
@@ -426,6 +427,10 @@ mod tests {
         assert_eq!(config.port, 9200, "the environment wins over the file");
         assert_eq!(config.log_level, LevelFilter::WARN);
         assert_eq!(config.max_body_bytes, 64);
+        assert_eq!(config.mail.host.as_deref(), Some("relay.example.org"));
+        assert_eq!(config.mail.tls, MailTls::None);
+        assert_eq!(config.mail.port(), 25, "none implies port 25");
+        assert_eq!(config.mail.from, "a@b.example");
         assert_eq!(
             config.base_url.as_str(),
             DEFAULT_BASE_URL,
@@ -453,23 +458,20 @@ mod tests {
 
     #[test]
     fn a_bad_value_names_its_key() {
-        let error = Config::from_sources(|key| (key == PORT_ENV).then(|| "http".to_string()), None)
-            .unwrap_err();
-        let message = error.to_string();
-        assert!(
-            message.contains(PORT_ENV) && message.contains("http"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn an_unknown_log_level_is_rejected() {
-        let error = Config::from_sources(
-            |key| (key == LOG_LEVEL_ENV).then(|| "loud".to_string()),
-            None,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains(LOG_LEVEL_ENV), "{error}");
+        for (case, variable, value, value_is_named) in [
+            ("a port that is not a number", PORT_ENV, "http", true),
+            ("an unknown log level", LOG_LEVEL_ENV, "loud", false),
+            ("an unknown TLS mode", SMTP_TLS_ENV, "ssl", true),
+        ] {
+            let error =
+                Config::from_sources(|key| (key == variable).then(|| value.to_string()), None)
+                    .expect_err(case);
+            let message = error.to_string();
+            assert!(message.contains(variable), "{case}: {message}");
+            if value_is_named {
+                assert!(message.contains(value), "{case}: {message}");
+            }
+        }
     }
 
     #[test]
@@ -517,33 +519,6 @@ mod tests {
         assert_eq!(config.mail.password.as_deref(), Some("secret"));
         assert_eq!(config.mail.tls, MailTls::Tls);
         assert_eq!(config.mail.from, "romeka@example.org");
-    }
-
-    #[test]
-    fn a_file_sets_the_mail_keys_too() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(
-            file.path(),
-            r#"{"smtp_host":"relay.example.org","smtp_tls":"none","mail_from":"a@b.example"}"#,
-        )
-        .unwrap();
-        let config = Config::from_sources(no_env, Some(file.path())).unwrap();
-        assert_eq!(config.mail.host.as_deref(), Some("relay.example.org"));
-        assert_eq!(config.mail.tls, MailTls::None);
-        assert_eq!(config.mail.port(), 25, "none implies port 25");
-        assert_eq!(config.mail.from, "a@b.example");
-    }
-
-    #[test]
-    fn an_unknown_tls_mode_names_its_key() {
-        let error =
-            Config::from_sources(|key| (key == SMTP_TLS_ENV).then(|| "ssl".to_string()), None)
-                .unwrap_err();
-        let message = error.to_string();
-        assert!(
-            message.contains(SMTP_TLS_ENV) && message.contains("ssl"),
-            "{message}"
-        );
     }
 
     #[test]

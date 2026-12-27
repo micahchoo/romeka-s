@@ -42,67 +42,6 @@ async fn get_items_on_an_empty_database_is_an_empty_list() {
     );
 }
 
-#[tokio::test]
-async fn post_nonsense_is_404_shaped() {
-    let answer = send(empty_router().await, request("POST", "/api/nonsense")).await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND);
-    assert_eq!(
-        answer.body,
-        r#"{"errors":{"error":"The API does not support the \"nonsense\" resource."}}"#
-    );
-    assert_eq!(
-        header_value(&answer, "content-type"),
-        Some(JSONLD_CONTENT_TYPE)
-    );
-}
-
-#[tokio::test]
-async fn put_on_a_collection_is_405_with_allow() {
-    let answer = send(empty_router().await, request("PUT", "/api/items")).await;
-    assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(answer.headers.get(header::ALLOW).unwrap(), "GET, POST");
-    assert_eq!(
-        header_value(&answer, "content-type"),
-        Some(JSONLD_CONTENT_TYPE)
-    );
-}
-
-#[tokio::test]
-async fn head_on_a_member_is_405_with_the_member_allow_list() {
-    let answer = send(empty_router().await, request("HEAD", "/api/items/1")).await;
-    assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(
-        answer.headers.get(header::ALLOW).unwrap(),
-        "GET, POST, PUT, PATCH, DELETE"
-    );
-}
-
-#[tokio::test]
-async fn post_on_a_member_routes_to_create() {
-    // Laminas maps POST with an identifier to create. An anonymous caller has
-    // no create grant, so the call reaches the create path and is denied.
-    let answer = send(
-        empty_router().await,
-        json_request("POST", "/api/media/5", "{}"),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::FORBIDDEN);
-    assert_eq!(
-        answer.body,
-        r#"{"errors":{"error":"Permission denied for the current user to create the Omeka\\Api\\Adapter\\MediaAdapter resource."}}"#
-    );
-}
-
-#[tokio::test]
-async fn post_without_a_json_content_type_is_415() {
-    let answer = send(empty_router().await, request("POST", "/api/items")).await;
-    assert_eq!(answer.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    assert_eq!(
-        answer.body,
-        r#"{"errors":{"error":"Invalid Content-Type header. Expecting \"application/json\", got \"none\"."}}"#
-    );
-}
-
 /// `DELETE` on a member reaches the delete handler. An anonymous caller has no
 /// `delete` grant on `UserAdapter`, so the answer is the adapter refusal rather
 /// than the 501 a resource with no handler still gives.
@@ -114,6 +53,82 @@ async fn delete_on_a_member_reaches_the_delete_handler() {
         answer.body,
         r#"{"errors":{"error":"Permission denied for the current user to delete the Omeka\\Api\\Adapter\\UserAdapter resource."}}"#
     );
+}
+
+#[tokio::test]
+async fn a_request_no_route_serves_is_refused_in_the_error_shape() {
+    for (case, request, status, allow, body, is_json_ld) in [
+        (
+            "an unknown resource",
+            request("POST", "/api/nonsense"),
+            StatusCode::NOT_FOUND,
+            None,
+            Some(r#"{"errors":{"error":"The API does not support the \"nonsense\" resource."}}"#),
+            true,
+        ),
+        (
+            "PUT on a collection",
+            request("PUT", "/api/items"),
+            StatusCode::METHOD_NOT_ALLOWED,
+            Some("GET, POST"),
+            None,
+            true,
+        ),
+        (
+            "HEAD on a member",
+            request("HEAD", "/api/items/1"),
+            StatusCode::METHOD_NOT_ALLOWED,
+            Some("GET, POST, PUT, PATCH, DELETE"),
+            None,
+            false,
+        ),
+        // Laminas maps POST with an identifier to create. An anonymous caller has no create
+        // grant, so the call reaches the create path and is denied.
+        (
+            "POST on a member",
+            json_request("POST", "/api/media/5", "{}"),
+            StatusCode::FORBIDDEN,
+            None,
+            Some(
+                r#"{"errors":{"error":"Permission denied for the current user to create the Omeka\\Api\\Adapter\\MediaAdapter resource."}}"#,
+            ),
+            false,
+        ),
+        (
+            "POST without a JSON content type",
+            request("POST", "/api/items"),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            None,
+            Some(
+                r#"{"errors":{"error":"Invalid Content-Type header. Expecting \"application/json\", got \"none\"."}}"#,
+            ),
+            false,
+        ),
+        (
+            "a path outside the routes",
+            request("GET", "/nonsense"),
+            StatusCode::NOT_FOUND,
+            None,
+            Some(r#"{"errors":{"error":"Not Found"}}"#),
+            true,
+        ),
+    ] {
+        let answer = send(empty_router().await, request).await;
+        assert_eq!(answer.status, status, "{case}");
+        if let Some(allow) = allow {
+            assert_eq!(answer.headers.get(header::ALLOW).unwrap(), allow, "{case}");
+        }
+        if let Some(body) = body {
+            assert_eq!(answer.body, body, "{case}");
+        }
+        if is_json_ld {
+            assert_eq!(
+                header_value(&answer, "content-type"),
+                Some(JSONLD_CONTENT_TYPE),
+                "{case}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -140,17 +155,6 @@ async fn api_context_is_the_context_document() {
     assert_eq!(
         document["@context"]["o-time"],
         "http://www.w3.org/2006/time#"
-    );
-}
-
-#[tokio::test]
-async fn outside_paths_are_404_shaped() {
-    let answer = send(empty_router().await, request("GET", "/nonsense")).await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND);
-    assert_eq!(answer.body, r#"{"errors":{"error":"Not Found"}}"#);
-    assert_eq!(
-        header_value(&answer, "content-type"),
-        Some(JSONLD_CONTENT_TYPE)
     );
 }
 
