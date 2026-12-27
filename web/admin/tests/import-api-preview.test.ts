@@ -242,22 +242,15 @@ describe('what a preview parse refuses', () => {
   const raw = loadFixture('import/preview-check.json');
   const rawObject = asRecord(raw, []);
 
-  it('a section the request did not name', () => {
-    expect(() => parsePreview(['records'])(raw)).toThrow(ParseError);
-    expect(() => parsePreview([])(raw)).toThrow(ParseError);
-  });
+  const wrongKind = { ...rawObject, check: { ...asRecord(rawObject['check'], []), canRun: 'yes' } };
 
-  it('a requested section the answer leaves out', () => {
-    expect(() => parsePreview(['check', 'records'])(raw)).toThrow(ParseError);
-  });
-
-  it('a value of the wrong kind, with the path to it', () => {
-    const wrong = { ...rawObject, check: { ...asRecord(rawObject['check'], []), canRun: 'yes' } };
-    expect(() => parsePreview(['check'])(wrong)).toThrow('$.check.canRun');
-  });
-
-  it('a member the client does not know', () => {
-    const extra = { ...rawObject, surprise: 1 };
-    expect(() => parsePreview(['check'])(extra)).toThrow(ParseError);
+  it.each([
+    ['a section the request did not name', ['records'], raw, ParseError],
+    ['a section when none was asked for', [], raw, ParseError],
+    ['a requested section the answer leaves out', ['check', 'records'], raw, ParseError],
+    ['a value of the wrong kind, with the path to it', ['check'], wrongKind, '$.check.canRun'],
+    ['a member the client does not know', ['check'], { ...rawObject, surprise: 1 }, ParseError],
+  ] as const)('%s', (name, sections, answer, refusal) => {
+    expect(() => parsePreview(sections)(answer), name).toThrow(refusal);
   });
 });

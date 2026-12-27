@@ -5,14 +5,15 @@
  * depends on.
  */
 import { describe, expect, it } from 'vitest';
-import { parseLinkHeader } from '../src/api/client';
 import { loadFixture } from './loadFixture';
 import {
   ParseError,
+  assetIdFromParam,
   classIdFromParam,
   isRecord,
   isUnknownArray,
   itemIdFromParam,
+  jobIdFromParam,
   parseApiErrors,
   parseItem,
   parseListOf,
@@ -22,6 +23,7 @@ import {
   templateIdFromParam,
   vocabularyIdFromParam,
 } from '../src/api/parse';
+import { parseLinkHeader } from '../src/api/client';
 
 const at = <T>(values: readonly T[], index: number): T => {
   const value = values[index];
@@ -205,29 +207,20 @@ describe('parseApiErrors', () => {
   });
 });
 
-describe('itemIdFromParam', () => {
-  it('item_id_param_accepts_positive_integers_only', () => {
-    expect(itemIdFromParam('12')).toBe(12);
-    expect(itemIdFromParam('0')).toBeNull();
-    expect(itemIdFromParam('-3')).toBeNull();
-    expect(itemIdFromParam('abc')).toBeNull();
-    expect(itemIdFromParam('')).toBeNull();
-  });
-});
-
-describe('vocabulary family id params', () => {
-  it('vocabulary_property_class_and_template_params_accept_positive_integers_only', () => {
-    expect(vocabularyIdFromParam('3')).toBe(3);
-    expect(propertyIdFromParam('4')).toBe(4);
-    expect(classIdFromParam('13')).toBe(13);
-    expect(templateIdFromParam('2')).toBe(2);
-
-    for (const parse of [vocabularyIdFromParam, propertyIdFromParam, classIdFromParam, templateIdFromParam]) {
-      expect(parse('0')).toBeNull();
-      expect(parse('-3')).toBeNull();
-      expect(parse('1.5')).toBeNull();
-      expect(parse('abc')).toBeNull();
-      expect(parse('')).toBeNull();
+describe('id params', () => {
+  const nonPositive = ['0', '-3', 'abc', ''];
+  it.each([
+    ['item', itemIdFromParam, '12', 12, nonPositive],
+    ['vocabulary', vocabularyIdFromParam, '3', 3, [...nonPositive, '1.5']],
+    ['property', propertyIdFromParam, '4', 4, [...nonPositive, '1.5']],
+    ['class', classIdFromParam, '13', 13, [...nonPositive, '1.5']],
+    ['template', templateIdFromParam, '2', 2, [...nonPositive, '1.5']],
+    ['asset', assetIdFromParam, '12', 12, ['', '0']],
+    ['job', jobIdFromParam, '3', 3, ['1.5', 'abc']],
+  ] as const)('the %s id param accepts positive integers only', (name, parse, text, id, rejected) => {
+    expect(parse(text), name).toBe(id);
+    for (const bad of rejected) {
+      expect(parse(bad), `${name} "${bad}"`).toBeNull();
     }
   });
 });

@@ -45,26 +45,19 @@ describe('the resource page block editor', () => {
     expect(within(shown).getByText('The metadata, field by field.')).toBeInTheDocument();
   });
 
-  it('moves a section down with its arrow button', () => {
+  it.each([
+    ['down with its arrow button', 'Move Values down', []],
+    ['up by its handle and the arrow keys', 'Move Item sets, 2 of 2', ['ArrowUp']],
+  ])('moves a section %s', (name, button, keys) => {
     const onChange = renderField({ items: ['values', 'itemSets'], item_sets: [], media: [] });
 
-    fireEvent.click(within(items()).getByRole('button', { name: 'Move Values down' }));
+    const control = within(items()).getByRole('button', { name: button });
+    fireEvent.click(control);
+    for (const key of keys) {
+      fireEvent.keyDown(control, { key });
+    }
 
-    expect(onChange).toHaveBeenCalledWith({
-      items: ['itemSets', 'values'],
-      item_sets: [],
-      media: [],
-    });
-  });
-
-  it('moves a section up by its handle and the arrow keys', () => {
-    const onChange = renderField({ items: ['values', 'itemSets'], item_sets: [], media: [] });
-
-    const handle = within(items()).getByRole('button', { name: 'Move Item sets, 2 of 2' });
-    fireEvent.click(handle);
-    fireEvent.keyDown(handle, { key: 'ArrowUp' });
-
-    expect(onChange).toHaveBeenCalledWith({
+    expect(onChange, name).toHaveBeenCalledWith({
       items: ['itemSets', 'values'],
       item_sets: [],
       media: [],

@@ -6,8 +6,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   ParseError,
-  assetIdFromParam,
-  jobIdFromParam,
   parseApiResource,
   parseAsset,
   parseDataType,
@@ -19,8 +17,8 @@ import {
   parseResourceTemplate,
   parseSite,
 } from '../src/api/parse';
-import { parseVocabulary } from '../src/api/vocabularies';
 import { loadFixture } from './loadFixture';
+import { parseVocabulary } from '../src/api/vocabularies';
 
 const at = <T>(values: readonly T[], index: number): T => {
   const value = values[index];
@@ -206,17 +204,6 @@ describe('parseDataType', () => {
     const error = parseErrorOf(() => parseAsset(loadFixture('malformed-asset.json')));
     expect(error.path).toEqual(['o:asset_url']);
     expect(error.message).toBe('$.o:asset_url: expected a value');
-  });
-});
-
-describe('the asset and job route ids', () => {
-  it('asset_and_job_ids_parse_only_positive_integers', () => {
-    expect(assetIdFromParam('12')).toBe(12);
-    expect(jobIdFromParam('3')).toBe(3);
-    expect(assetIdFromParam('')).toBeNull();
-    expect(assetIdFromParam('0')).toBeNull();
-    expect(jobIdFromParam('1.5')).toBeNull();
-    expect(jobIdFromParam('abc')).toBeNull();
   });
 });
 

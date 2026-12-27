@@ -18,26 +18,15 @@ describe('readCsv', () => {
     expect(read.count).toBe(4);
   });
 
-  it('drops the byte order mark only at the start', () => {
-    expect(cellsOf('﻿Id\nA﻿')).toEqual([['Id'], ['A﻿']]);
-  });
-
-  it('ends a record at CRLF and LF, and keeps a lone CR in its cell', () => {
-    expect(cellsOf('a,b\r\nc,d\ne\rf,g')).toEqual([
-      ['a', 'b'],
-      ['c', 'd'],
-      ['e\rf', 'g'],
-    ]);
-  });
-
-  it('reads the delimiter it is given, and no other', () => {
-    expect(cellsOf('a;b,c\t"d;e"', ';')).toEqual([['a', 'b,c\t"d', 'e"']]);
-    expect(cellsOf('a\tb;c\t"d\te"', '\t')).toEqual([['a', 'b;c', 'd\te']]);
-    expect(cellsOf('a|"b|c"|', '|')).toEqual([['a', 'b|c', '']]);
-  });
-
-  it('opens a quote only at the start of a cell', () => {
-    expect(cellsOf('5" disk,"x"')).toEqual([['5" disk', 'x']]);
+  it.each([
+    ['drops the byte order mark only at the start', '\uFEFFId\nA\uFEFF', undefined, [['Id'], ['A\uFEFF']]],
+    ['ends a record at CRLF and LF, and keeps a lone CR in its cell', 'a,b\r\nc,d\ne\rf,g', undefined, [['a', 'b'], ['c', 'd'], ['e\rf', 'g']]],
+    ['reads a semicolon delimiter and no other', 'a;b,c\t"d;e"', ';', [['a', 'b,c\t"d', 'e"']]],
+    ['reads a tab delimiter and no other', 'a\tb;c\t"d\te"', '\t', [['a', 'b;c', 'd\te']]],
+    ['reads a bar delimiter and no other', 'a|"b|c"|', '|', [['a', 'b|c', '']]],
+    ['opens a quote only at the start of a cell', '5" disk,"x"', undefined, [['5" disk', 'x']]],
+  ])('%s', (_case, text, delimiter, cells) => {
+    expect(cellsOf(text, delimiter)).toEqual(cells);
   });
 
   it('gives each record the line it starts on', () => {

@@ -177,10 +177,20 @@ describe('the page history panel', () => {
     }
   });
 
-  it('says when a save changed nothing, and when older versions are gone', async () => {
+  it('says when a save changed nothing, and why the oldest kept version has nothing to compare', async () => {
     const kept = [
       { ...VERSION_LIST[0], 'o:changes': NOTHING },
       { ...VERSION_LIST[1], 'o:version': 7, 'o:changes': null },
+      {
+        'o:version': 5,
+        'o:created': at('2024-01-01T09:00:00+00:00'),
+        'o:origin': 'create',
+        'o:user': { 'o:id': 3, 'o:name': 'Ben' },
+        'o:author': 'user',
+        'o:block_count': 1,
+        'o:changes': null,
+      },
+      VERSION_LIST[2],
     ];
     withHandler({ [`GET ${VERSIONS}`]: () => jsonResponse(kept) });
     await renderEditor();
@@ -192,30 +202,11 @@ describe('the page history panel', () => {
     expect(entries.map((entry) => entry.lastElementChild?.textContent)).toEqual([
       'No changes',
       'Older versions are no longer kept',
+      'Created',
+      'First saved version',
     ]);
-  });
-
-  it('says Created for the version a page create made, with who created it', async () => {
-    const created = [
-      VERSION_LIST[0],
-      {
-        'o:version': 1,
-        'o:created': at('2024-01-01T09:00:00+00:00'),
-        'o:origin': 'create',
-        'o:user': { 'o:id': 3, 'o:name': 'Ben' },
-        'o:author': 'user',
-        'o:block_count': 1,
-        'o:changes': null,
-      },
-    ];
-    withHandler({ [`GET ${VERSIONS}`]: () => jsonResponse(created) });
-    await renderEditor();
-
-    fireEvent.click(screen.getByRole('button', { name: 'History' }));
-
-    const panel = await screen.findByRole('region', { name: 'Page history' });
-    const entries = await within(panel).findAllByRole('button', { name: / · / });
-    expect(Array.from(entries[1]?.children ?? [], (line) => line.textContent)).toEqual([
+    // A created page names who created it.
+    expect(Array.from(entries[2]?.children ?? [], (line) => line.textContent)).toEqual([
       'Jan 1, 2024, 9:00 AM · Ben · 1 block',
       'Created',
     ]);

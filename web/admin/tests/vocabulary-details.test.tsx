@@ -6,6 +6,9 @@
 import { render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { AssetsPage } from '../src/pages/assets/page';
+import { ItemsPage } from '../src/pages/items/page';
+import { JobsPage } from '../src/pages/jobs/page';
 import { PropertiesPage } from '../src/pages/properties/page';
 import { ResourceClassesPage } from '../src/pages/resource-classes/page';
 import { ItemTypesPage } from '../src/pages/item-types/page';
@@ -151,22 +154,20 @@ describe('vocabulary family browse rows', () => {
   });
 
   it.each([
-    ['vocabularies', () => <VocabulariesPage param="abc" />, '"abc" is not a valid standard id.'],
-    ['properties', () => <PropertiesPage param="abc" />, '"abc" is not a valid property id.'],
-    [
-      'resource classes',
-      () => <ResourceClassesPage param="abc" />,
-      '"abc" is not a valid class id.',
-    ],
-    [
-      'resource templates',
-      () => <ItemTypesPage param="abc" />,
-      '"abc" is not a valid item type id.',
-    ],
-  ] as const)('%s detail reports an unparseable id', (_name, Page, message) => {
-    installFetch(() => jsonResponse({ errors: { error: 'unexpected' } }, { status: 404 }));
+    ['vocabularies', () => <VocabulariesPage param="abc" />, '"abc" is not a valid standard id.', false],
+    ['properties', () => <PropertiesPage param="abc" />, '"abc" is not a valid property id.', false],
+    ['resource classes', () => <ResourceClassesPage param="abc" />, '"abc" is not a valid class id.', false],
+    ['resource templates', () => <ItemTypesPage param="abc" />, '"abc" is not a valid item type id.', false],
+    ['assets', () => <AssetsPage param="abc" />, '"abc" is not a valid asset id.', false],
+    ['jobs', () => <JobsPage param="abc" />, '"abc" is not a valid job id.', false],
+    ['items', () => <ItemsPage param="abc" />, '"abc" is not a valid item id.', true],
+  ] as const)('%s detail reports an unparseable id', (name, Page, message, unfetched) => {
+    const fetchMock = installFetch(() => jsonResponse({ errors: { error: 'unexpected' } }, { status: 404 }));
     render(<Page />);
 
-    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('alert'), name).toHaveTextContent(message);
+    if (unfetched) {
+      expect(fetchMock, name).not.toHaveBeenCalled();
+    }
   });
 });

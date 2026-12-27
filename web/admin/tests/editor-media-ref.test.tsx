@@ -260,21 +260,23 @@ describe('the hero background from a media of this site', () => {
     expect(heroSettings()).toMatchObject({ focal_x: 25, focal_y: 75 });
   });
 
-  it('keeps a chosen media that turned private and says visitors do not see it', async () => {
-    installFetch(archive(false));
+  it.each([
+    ['private', false],
+    ['public', true],
+  ])('keeps a chosen %s media, and says visitors do not see it only when private', async (name, isPublic) => {
+    const warning = 'This image is private, so visitors do not see it.';
+    installFetch(archive(isPublic));
     render(<HeroForm initial={heroDraft({ background_source: 'media', background_media: 951 })} />);
-    expect(await screen.findByText('This image is private, so visitors do not see it.')).toBeInTheDocument();
-    expect(heroSettings()).toMatchObject({ background_media: 951 });
-  });
-
-  it('says nothing of privacy while the chosen media is public', async () => {
-    installFetch(archive());
-    render(<HeroForm initial={heroDraft({ background_source: 'media', background_media: 951 })} />);
-    // The item's images are listed once its visibility is known.
-    await waitFor(() => {
-      expect(document.querySelector('.media-choice input[type="radio"]')).not.toBeNull();
-    });
-    expect(screen.queryByText('This image is private, so visitors do not see it.')).toBeNull();
+    if (isPublic) {
+      // The item's images are listed once its visibility is known.
+      await waitFor(() => {
+        expect(document.querySelector('.media-choice input[type="radio"]')).not.toBeNull();
+      });
+      expect(screen.queryByText(warning), name).toBeNull();
+    } else {
+      expect(await screen.findByText(warning), name).toBeInTheDocument();
+      expect(heroSettings(), name).toMatchObject({ background_media: 951 });
+    }
   });
 
   it('says a chosen media with no picture cannot take a focal point', async () => {

@@ -11,12 +11,12 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/api/client';
 import { CONFLICT_CODES, conflictOf, seriesRefusalOf } from '../src/api/import-conflict';
 import type { ImportConflict } from '../src/api/import-conflict';
-import { parseImportPlan } from '../src/api/import-plan-tree-read';
 import { ImportApi } from '../src/api/import-routes';
 import { ParseError, asRecord, brandId } from '../src/api/parse';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, noContent, requestBody, requestsFor, route } from './stub';
 import { seriesOf } from '../src/pages/import/series';
+import { parseImportPlan } from '../src/api/import-plan-tree-read';
 
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/import');
 const api = new ImportApi({ baseUrl: '' });
@@ -24,6 +24,7 @@ const ID = brandId<'ImportId'>(1);
 
 const answer = (name: string, status = 200): Response => jsonResponse(loadFixture(`import/${name}`), { status });
 const savedPlan = (): unknown => asRecord(loadFixture('import/import-saved.json'), [])['plan'];
+
 const csv = (name: string): string => readFileSync(resolve(FIXTURES, name), 'utf8');
 const only = <T,>(values: readonly T[]): T => {
   const [value] = values;
@@ -179,12 +180,6 @@ describe('writing', () => {
 });
 
 describe('a plan of several series', () => {
-  const refused = (code: string): Response =>
-    jsonResponse(
-      { errors: { error: 'This plan has several series. Choose the series the list is for.' }, code, series: ['letters', 'photos'] },
-      { status: 400 },
-    );
-
   it('names the series of the downloaded list and of the uploaded one', async () => {
     const fetchMock = installFetch(
       route({
@@ -206,6 +201,12 @@ describe('a plan of several series', () => {
     const searches = requestsFor(fetchMock, '/api/romeka/imports/1/sheets').map((request) => request.url.search);
     expect(searches).toEqual(['?series=photos&replace=list-1', '?replace=list-2']);
   });
+
+  const refused = (code: string): Response =>
+    jsonResponse(
+      { errors: { error: 'This plan has several series. Choose the series the list is for.' }, code, series: ['letters', 'photos'] },
+      { status: 400 },
+    );
 
   it.each(['seriesNeeded', 'unknownSeries', 'unknownList'] as const)('%s is a typed refusal that carries the series ids', async (code) => {
     installFetch(route({ '/api/romeka/imports/1/sheets': () => refused(code), '/api/romeka/imports/1/template.csv': () => refused(code) }));
@@ -241,7 +242,9 @@ describe('the pairs list', () => {
 });
 
 describe('the 409 codes', () => {
-  const CASES: readonly (readonly [string, ImportConflict])[] = [
+  const A_DIGEST: unknown = expect.stringMatching(/^[0-9a-f]{64}$/);
+  const AN_UNKNOWN_TERM: unknown = expect.objectContaining({ kind: 'unknown-term' });
+  const CASES: readonly (readonly [string, { readonly code: ImportConflict['code']; readonly [member: string]: unknown }])[] = [
     ['conflict-stale.json', { code: 'stale', revision: 1 }],
     ['conflict-not-draft.json', { code: 'notDraft', status: 'running' }],
     ['conflict-v1-plan.json', { code: 'v1Plan' }],
@@ -252,6 +255,10 @@ describe('the 409 codes', () => {
     ['conflict-cannot-run.json', { code: 'cannotRun', status: 'done' }],
     ['conflict-cannot-undo.json', { code: 'cannotUndo', status: 'draft' }],
     ['conflict-not-running.json', { code: 'notRunning', status: 'draft' }],
+    // The run found a new digest; no stored revision changed.
+    ['conflict-changed.json', { code: 'changed', digest: A_DIGEST, revision: null }],
+    // The flags that stop the run come with the refusal.
+    ['conflict-blocked.json', { code: 'blocked', blocking: [AN_UNKNOWN_TERM] }],
   ];
 
   it.each(CASES)('%s is a typed conflict with its members', async (name, expected) => {
@@ -261,24 +268,8 @@ describe('the 409 codes', () => {
     expect(conflictOf(error)).toEqual(expected);
   });
 
-  it('changed carries the digest the run found, and no stored revision', async () => {
-    installFetch(route({ '/api/romeka/imports/1/run': () => answer('conflict-changed.json', 409) }));
-    const error = await api.run(ID, { digest: 'x' }).catch((caught: unknown) => caught);
-    const conflict = conflictOf(error);
-    expect(conflict).toMatchObject({ code: 'changed', revision: null });
-    expect(conflict?.code === 'changed' ? conflict.digest : null).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it('blocked carries the flags that stop the run', async () => {
-    installFetch(route({ '/api/romeka/imports/1/run': () => answer('conflict-blocked.json', 409) }));
-    const error = await api.run(ID, { digest: 'x' }).catch((caught: unknown) => caught);
-    const conflict = conflictOf(error);
-    expect(conflict?.code).toBe('blocked');
-    expect(conflict?.code === 'blocked' ? conflict.blocking[0]?.kind : null).toBe('unknown-term');
-  });
-
   it('every code has a fixture, and an error with no code is a plain ApiError', async () => {
-    const covered = new Set([...CASES.map(([, conflict]) => conflict.code), 'blocked', 'changed']);
+    const covered = new Set(CASES.map(([, conflict]) => conflict.code));
     expect(covered).toEqual(new Set(CONFLICT_CODES));
     installFetch(route({ '/api/romeka/imports/1': () => answer('error-not-found.json', 404) }));
     const error = await api.get(ID).catch((caught: unknown) => caught);

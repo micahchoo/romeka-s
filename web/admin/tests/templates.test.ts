@@ -62,6 +62,17 @@ describe('saved templates', () => {
   };
   const settings = { [SAVED_TEMPLATES_KEY]: [stored] };
 
+  const kept = { id: 't1', name: 'Mine', description: '', layout: 'normal', layout_data: {}, blocks: [] };
+
+  it.each([
+    ['returns nothing for no settings', null, []],
+    ['returns nothing for a site with no such row', {}, []],
+    ['returns nothing for a row that is not a list', { [SAVED_TEMPLATES_KEY]: 'nope' }, []],
+    ['drops an entry that is not a template', { [SAVED_TEMPLATES_KEY]: [kept, { nope: true }] }, ['t1']],
+  ])('%s', (name, given, ids) => {
+    expect(savedTemplates(given).map((template) => template.id), name).toEqual(ids);
+  });
+
   it('reads the row the site document carries', () => {
     const templates = savedTemplates(settings);
     expect(templates).toHaveLength(1);
@@ -76,22 +87,6 @@ describe('saved templates', () => {
       data: {},
       layoutData: { grid_column_span: '1' },
     });
-  });
-
-  it('returns nothing for a site with no such row', () => {
-    expect(savedTemplates(null)).toEqual([]);
-    expect(savedTemplates({})).toEqual([]);
-    expect(savedTemplates({ [SAVED_TEMPLATES_KEY]: 'nope' })).toEqual([]);
-  });
-
-  it('drops an entry that is not a template', () => {
-    const templates = savedTemplates({
-      [SAVED_TEMPLATES_KEY]: [
-        { id: 't1', name: 'Mine', description: '', layout: 'normal', layout_data: {}, blocks: [] },
-        { nope: true },
-      ],
-    });
-    expect(templates.map((template) => template.id)).toEqual(['t1']);
   });
 
   it('writes the row shape the site write stores', () => {

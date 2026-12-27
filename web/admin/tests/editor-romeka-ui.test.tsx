@@ -37,19 +37,17 @@ const card = (key: string): HTMLElement => {
   return element;
 };
 
-const editedCarrier = (): PageDraft =>
-  load([
-    rawBlock('html', { html: '<p>changed outside</p>' }, {
-      'o:layout_data': {
-        romeka: {
-          block: 'hero',
-          v: 1,
-          settings: { heading: 'Welcome' },
-          plain_hash: plainHash('<h2>Welcome</h2>'),
-        },
+const editedCarrier = () =>
+  rawBlock('html', { html: '<p>changed outside</p>' }, {
+    'o:layout_data': {
+      romeka: {
+        block: 'hero',
+        v: 1,
+        settings: { heading: 'Welcome' },
+        plain_hash: plainHash('<h2>Welcome</h2>'),
       },
-    }),
-  ]);
+    },
+  });
 
 describe('the block picker and the Romeka carrier', () => {
   it('inserts the upstream carrier carrying the Romeka block', () => {
@@ -74,25 +72,19 @@ describe('the block picker and the Romeka carrier', () => {
 });
 
 describe('a carrier edited outside Romeka', () => {
-  it('shows the badge and restores the Romeka version', () => {
-    const draft = editedCarrier();
+  it('marks only a carrier edited outside Romeka, and restores its version', () => {
+    const plain = '<h2>Welcome</h2>';
+    const matching = rawBlock('html', { html: plain }, {
+      'o:layout_data': {
+        romeka: { block: 'hero', v: 1, settings: { heading: 'Welcome' }, plain_hash: plainHash(plain) },
+      },
+    });
+    const draft = load([editedCarrier(), matching]);
     const key = blockAt(draft.blocks, 0).key;
     render(<Harness initial={draft} />);
     expect(card(key)).toHaveTextContent('Edited outside Romeka');
+    expect(card(blockAt(draft.blocks, 1).key)).not.toHaveTextContent('Edited outside Romeka');
     fireEvent.click(screen.getByRole('button', { name: 'Use the Romeka version' }));
     expect(card(key)).not.toHaveTextContent('Edited outside Romeka');
-  });
-
-  it('leaves a matching carrier unmarked', () => {
-    const plain = '<h2>Welcome</h2>';
-    const draft = load([
-      rawBlock('html', { html: plain }, {
-        'o:layout_data': {
-          romeka: { block: 'hero', v: 1, settings: { heading: 'Welcome' }, plain_hash: plainHash(plain) },
-        },
-      }),
-    ]);
-    render(<Harness initial={draft} />);
-    expect(card(blockAt(draft.blocks, 0).key)).not.toHaveTextContent('Edited outside Romeka');
   });
 });

@@ -186,43 +186,31 @@ describe('the attachments field control', () => {
     });
   });
 
-  it('moving a row swaps it with its neighbour', () => {
+  it('moving a row swaps it with its neighbour, by its button or its handle', () => {
     installFetch(handler);
     const { dispatch, key } = renderAttachments([
       rawAttachment(5, null, 'first'),
       rawAttachment(12, null, 'second'),
     ]);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Move attachment 2 up' }));
-
-    expect(attachmentAction(dispatch)).toEqual({
+    const swapped = {
       type: 'setAttachments',
       blockKey: key,
       attachments: [
         { item: 12, media: null, caption: 'second' },
         { item: 5, media: null, caption: 'first' },
       ],
-    });
-  });
+    };
 
-  it('a row picked up by its handle moves with the arrow keys', () => {
-    installFetch(handler);
-    const { dispatch, key } = renderAttachments([
-      rawAttachment(5, null, 'first'),
-      rawAttachment(12, null, 'second'),
-    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Move attachment 2 up' }));
+    expect(attachmentAction(dispatch), 'by the move button').toEqual(swapped);
 
+    dispatch.mockClear();
     const handle = screen.getByRole('button', { name: 'Move attachment 1, 1 of 2' });
     fireEvent.click(handle);
     fireEvent.keyDown(handle, { key: 'ArrowDown' });
-
-    expect(attachmentAction(dispatch)).toEqual({
-      type: 'setAttachments',
-      blockKey: key,
-      attachments: [
-        { item: 12, media: null, caption: 'second' },
-        { item: 5, media: null, caption: 'first' },
-      ],
+    expect(attachmentAction(dispatch), 'back again, by the handle and the arrow keys').toEqual({
+      ...swapped,
+      attachments: [...swapped.attachments].reverse(),
     });
   });
 

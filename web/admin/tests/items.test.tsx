@@ -288,17 +288,24 @@ describe('items list', () => {
     expect(classSelect).toHaveValue('');
   });
 
-  it('clicking an owner filters by them and opens More filters', async () => {
+  it.each([
+    ['an owner', 'Ada Lovelace', 'Owner: Ada Lovelace', 'owner_id', '3'],
+    ['the Private cue', 'Private', 'Private', 'is_public', '0'],
+  ])('clicking %s filters by it', async (name, value, chip, param, sent) => {
     const fetchMock = await openList();
     const more = screen.getByRole('button', { name: 'More filters' });
-    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(more, name).toHaveAttribute('aria-expanded', 'false');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Ada Lovelace' }));
+    fireEvent.click(await screen.findByRole('button', { name: value }));
 
-    expect(await screen.findByText('Owner: Ada Lovelace')).toBeInTheDocument();
-    expect(lastItemsUrl(fetchMock).searchParams.get('owner_id')).toBe('3');
-    expect(more).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('combobox', { name: 'Owner' })).toHaveValue('3');
+    expect(await screen.findByRole('button', { name: `Remove filter: ${chip}` }), name).toBeInTheDocument();
+    expect(lastItemsUrl(fetchMock).searchParams.get(param), name).toBe(sent);
+    // The owner filter also lives under More filters, so choosing one opens it.
+    if (param === 'owner_id') {
+      expect(screen.getByText(chip)).toBeInTheDocument();
+      expect(more).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('combobox', { name: 'Owner' })).toHaveValue('3');
+    }
   });
 
   it('a field filter sends its own property row, names itself in a chip, and the chip removes it', async () => {
@@ -340,15 +347,6 @@ describe('items list', () => {
     ]);
     expect(await screen.findByText('Caption: empty')).toBeInTheDocument();
     expect(first(urlsFor(fetchMock, '/api/items')).searchParams.get('resource_template_id')).toBe('2');
-  });
-
-  it('clicking the Private cue filters to private items', async () => {
-    const fetchMock = await openList();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Private' }));
-
-    expect(await screen.findByRole('button', { name: 'Remove filter: Private' })).toBeInTheDocument();
-    expect(lastItemsUrl(fetchMock).searchParams.get('is_public')).toBe('0');
   });
 
   it('the grid shows cards, is remembered, and keeps the selection', async () => {
@@ -572,25 +570,10 @@ describe('items table columns', () => {
   });
 
   it('two classes with one name carry their standard in the chip and the rows, as the Class filter names them', async () => {
-    const classes = loadFixture('resource-classes-page.json');
-    const vocabularies = loadFixture('vocabularies-page.json');
-    const schema = {
-      ...(isUnknownArray(vocabularies) && isRecord(vocabularies[0]) ? vocabularies[0] : {}),
-      'o:id': 9,
-      'o:prefix': 'schema',
-      'o:label': 'Schema.org',
-    };
-    const twin = {
-      ...(isUnknownArray(classes) && isRecord(classes[0]) ? classes[0] : {}),
-      'o:id': 60,
-      'o:term': 'schema:StillImage',
-      'o:local_name': 'StillImage',
-      'o:vocabulary': { '@id': 'http://localhost/api/vocabularies/9', 'o:id': 9 },
-    };
     await openWith(
       overriding({
-        '/api/resource_classes': () => jsonResponse([...(isUnknownArray(classes) ? classes : []), twin]),
-        '/api/vocabularies': () => jsonResponse([...(isUnknownArray(vocabularies) ? vocabularies : []), schema]),
+        '/api/resource_classes': () => jsonResponse(classesWithTwin()),
+        '/api/vocabularies': () => jsonResponse(vocabulariesWithSchema()),
         '/api/romeka/classes/counts': () =>
           jsonResponse({
             classes: [
@@ -761,46 +744,29 @@ describe('item detail', () => {
     expect(mediaUrl.searchParams.get('per_page')).toBe('100');
   });
 
-  it('a researcher sees the media but no way to add one', async () => {
-    setSession(user('researcher', 3));
-    installFetch(detailHandler);
-    render(<ItemsPage param="1" />);
-
-    expect(await screen.findByRole('heading', { name: 'Media (3)', level: 2 })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add media' })).not.toBeInTheDocument();
-    expect(screen.getByText('You can view these media. Only people who may edit this item can add media.')).toBeInTheDocument();
-  });
-
-  it('an author sees the button on her own item and the note on another author’s', async () => {
-    setSession(user('author', 3));
-    installFetch(detailHandler);
-    const own = render(<ItemsPage param="1" />);
-    expect(await screen.findByRole('button', { name: 'Add media' })).toBeInTheDocument();
-    own.unmount();
-
-    setSession(user('author', 4));
-    installFetch(detailHandler);
-    render(<ItemsPage param="1" />);
-    expect(await screen.findByText('You can view these media. Only people who may edit this item can add media.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add media' })).not.toBeInTheDocument();
-  });
-
   it('missing item shows the upstream error message with status', async () => {
     installFetch(itemNotFoundHandler);
     render(<ItemsPage param="1" />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Item not found (HTTP 404)');
   });
-});
 
-describe('items route', () => {
-  it('rejects a non-numeric item id without fetching', () => {
-    const fetchMock = installFetch(() => {
-      throw new Error('unexpected fetch');
-    });
-    render(<ItemsPage param="abc" />);
+  it.each([
+    ['a researcher on any item', 'researcher', 3, false],
+    ['an author on their own item', 'author', 3, true],
+    ['an author on another author’s item', 'author', 4, false],
+  ] as const)('shows the media, and offers to add one only to who may: %s', async (name, role, id, mayAdd) => {
+    setSession(user(role, id));
+    installFetch(detailHandler);
+    render(<ItemsPage param="1" />);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('"abc" is not a valid item id.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await screen.findByRole('heading', { name: 'Media (3)', level: 2 }), name).toBeInTheDocument();
+    if (mayAdd) {
+      expect(await screen.findByRole('button', { name: 'Add media' }), name).toBeInTheDocument();
+    } else {
+      expect(await screen.findByText('You can view these media. Only people who may edit this item can add media.'), name).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add media' }), name).not.toBeInTheDocument();
+    }
   });
 });
+

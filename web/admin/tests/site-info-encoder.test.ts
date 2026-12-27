@@ -21,20 +21,19 @@ const info: SiteInfoWrite = {
 };
 
 describe('encodeSiteInfo', () => {
-  it('trims text, turns a blank summary into null and leaves the owner and sync alone', () => {
-    expect(encodeSiteInfo(info)).toEqual({
-      'o:title': 'My site',
-      'o:slug': 'my-site',
-      'o:theme': 'default',
-      'o:summary': null,
-      'o:is_public': true,
-    });
-  });
-
-  it('names the owner and keeps a summary when both are set', () => {
-    const body = encodeSiteInfo({ ...info, summary: ' Hello ', owner: must(userIdFromParam('7')) });
-    expect(body['o:summary']).toBe('Hello');
-    expect(body['o:owner']).toEqual({ 'o:id': 7 });
+  it.each([
+    [
+      'trims text, turns a blank summary into null and leaves the owner and sync alone',
+      info,
+      { 'o:title': 'My site', 'o:slug': 'my-site', 'o:theme': 'default', 'o:summary': null, 'o:is_public': true },
+    ],
+    [
+      'names the owner and keeps a summary when both are set',
+      { ...info, summary: ' Hello ', owner: must(userIdFromParam('7')) },
+      expect.objectContaining({ 'o:summary': 'Hello', 'o:owner': { 'o:id': 7 } }),
+    ],
+  ])('%s', (name, given, body) => {
+    expect(encodeSiteInfo(given), name).toEqual(body);
   });
 });
 

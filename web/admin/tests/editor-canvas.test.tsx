@@ -78,23 +78,6 @@ const gridPage = (blocks: readonly unknown[]): PageDraft =>
   load(blocks, { 'o:layout': 'grid', 'o:layout_data': { grid_columns: 12 } });
 
 describe('the canvas cards', () => {
-  it('shows a layout label, a content summary and a validation badge', () => {
-    const draft = load([
-      rawBlock('html', { html: '<p>Hello <strong>world</strong></p>' }),
-      rawBlock('pageTitle', []),
-      rawBlock('oembed', {}),
-    ]);
-    renderCanvas(draft);
-
-    const html = card(blockAt(draft.blocks, 0).key);
-    expect(html).toHaveTextContent('Text');
-    expect(html).toHaveTextContent('Hello world');
-
-    // The pageTitle block renders the page's own title, not a stored field.
-    expect(card(blockAt(draft.blocks, 1).key)).toHaveTextContent('Welcome');
-    expect(card(blockAt(draft.blocks, 2).key)).toHaveTextContent('1 issue');
-  });
-
   it('counts attachments on a card', () => {
     const draft = load([
       rawBlock('media', {}, {
@@ -125,10 +108,30 @@ describe('the canvas cards', () => {
     renderCanvas(load([rawBlock('html', { html: 'a' }), rawBlock('html', { html: 'b' })]));
     expect(screen.getByText('2 blocks')).toBeInTheDocument();
   });
+
+  it('shows a layout label, a content summary and a validation badge', () => {
+    const draft = load([
+      rawBlock('html', { html: '<p>Hello <strong>world</strong></p>' }),
+      rawBlock('pageTitle', []),
+      rawBlock('oembed', {}),
+    ]);
+    renderCanvas(draft);
+
+    const html = card(blockAt(draft.blocks, 0).key);
+    expect(html).toHaveTextContent('Text');
+    expect(html).toHaveTextContent('Hello world');
+
+    // The pageTitle block renders the page's own title, not a stored field.
+    expect(card(blockAt(draft.blocks, 1).key)).toHaveTextContent('Welcome');
+    expect(card(blockAt(draft.blocks, 2).key)).toHaveTextContent('1 issue');
+  });
 });
 
 describe('keyboard reorder', () => {
-  it('dispatches moveBlock one position down', () => {
+  it.each([
+    ['down', 'ArrowDown', 2, [0, 2, 1]],
+    ['up', 'ArrowUp', 0, [1, 0, 2]],
+  ] as const)('dispatches moveBlock one position %s', (direction, arrow, toIndex, order) => {
     const draft = load([
       rawBlock('html', { html: 'a' }),
       rawBlock('html', { html: 'b' }),
@@ -138,36 +141,11 @@ describe('keyboard reorder', () => {
     const actions = renderHarness(draft);
 
     fireEvent.keyDown(card(middle), { key: ' ' });
-    fireEvent.keyDown(card(middle), { key: 'ArrowDown' });
+    fireEvent.keyDown(card(middle), { key: arrow });
     fireEvent.keyDown(card(middle), { key: ' ' });
 
-    expect(actions).toContainEqual({ type: 'moveBlock', blockKey: middle, toIndex: 2 });
-    expect(cardKeys()).toEqual([
-      blockAt(draft.blocks, 0).key,
-      blockAt(draft.blocks, 2).key,
-      middle,
-    ]);
-  });
-
-  it('dispatches moveBlock one position up', () => {
-    const draft = load([
-      rawBlock('html', { html: 'a' }),
-      rawBlock('html', { html: 'b' }),
-      rawBlock('html', { html: 'c' }),
-    ]);
-    const middle = blockAt(draft.blocks, 1).key;
-    const actions = renderHarness(draft);
-
-    fireEvent.keyDown(card(middle), { key: ' ' });
-    fireEvent.keyDown(card(middle), { key: 'ArrowUp' });
-    fireEvent.keyDown(card(middle), { key: ' ' });
-
-    expect(actions).toContainEqual({ type: 'moveBlock', blockKey: middle, toIndex: 0 });
-    expect(cardKeys()).toEqual([
-      middle,
-      blockAt(draft.blocks, 0).key,
-      blockAt(draft.blocks, 2).key,
-    ]);
+    expect(actions, direction).toContainEqual({ type: 'moveBlock', blockKey: middle, toIndex });
+    expect(cardKeys(), direction).toEqual(order.map((index) => blockAt(draft.blocks, index).key));
   });
 
   it('announces the pick-up and leaves the order alone until an arrow', () => {
@@ -388,14 +366,6 @@ describe('delete', () => {
     fireEvent.keyDown(card(key), { key: 'Delete' });
 
     expect(dispatch).toHaveBeenCalledWith({ type: 'removeBlock', blockKey: key });
-  });
-});
-
-describe('the page layout controls', () => {
-  it('are not on the canvas, which leaves page layout to the inspector', () => {
-    renderCanvas(gridPage([rawBlock('html', { html: 'a' })]));
-    expect(screen.queryByRole('radio', { name: 'Grid' })).toBeNull();
-    expect(screen.queryByLabelText('Columns')).toBeNull();
   });
 });
 

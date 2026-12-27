@@ -22,21 +22,17 @@ import {
 const KEY = 'K3y'.repeat(10);
 
 describe('the auth URL', () => {
-  it('parse_auth_route_reads_the_key_from_every_shape_a_link_can_take', () => {
-    expect(parseAuthRoute(`#/password/${KEY}`, '')).toEqual({ kind: 'password', key: KEY });
-    expect(parseAuthRoute(`#/password?key=${KEY}`, '')).toEqual({ kind: 'password', key: KEY });
-    expect(parseAuthRoute(`#/create-password?key=${KEY}`, '')).toEqual({
-      kind: 'password',
-      key: KEY,
-    });
-    expect(parseAuthRoute('#/items', `?key=${KEY}`)).toEqual({ kind: 'password', key: KEY });
-  });
-
-  it('parse_auth_route_separates_forgot_from_an_admin_route', () => {
-    expect(parseAuthRoute('#/forgot', '')).toEqual({ kind: 'forgot' });
-    expect(parseAuthRoute('#/items', '')).toBeNull();
+  it.each([
+    [`#/password/${KEY}`, '', { kind: 'password', key: KEY }],
+    [`#/password?key=${KEY}`, '', { kind: 'password', key: KEY }],
+    [`#/create-password?key=${KEY}`, '', { kind: 'password', key: KEY }],
+    ['#/items', `?key=${KEY}`, { kind: 'password', key: KEY }],
+    ['#/forgot', '', { kind: 'forgot' }],
+    ['#/items', '', null],
     // A keyless password link is still the set-password page, which says so.
-    expect(parseAuthRoute('#/password', '')).toEqual({ kind: 'password', key: null });
+    ['#/password', '', { kind: 'password', key: null }],
+  ])('parse_auth_route reads %s with search "%s"', (hash, search, route) => {
+    expect(parseAuthRoute(hash, search)).toEqual(route);
   });
 });
 

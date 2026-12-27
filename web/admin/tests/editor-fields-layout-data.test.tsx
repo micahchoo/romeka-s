@@ -5,7 +5,7 @@
  * control over four stored keys; the background image's fit and anchor show
  * once an image is set.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { vi } from 'vitest';
 import type { JsonValue } from '../src/api/types';
@@ -81,16 +81,15 @@ describe('the layout data form', () => {
     expect(onChange).toHaveBeenCalledWith({ class: 'hero' });
   });
 
-  it('disables the grid section with a reason on a page that is not a grid', () => {
+  it('disables the grid section with a reason except on a grid page', () => {
     renderLayout({ grid_column_span: '2' });
 
     const section = screen.getByRole('group', { name: 'Grid position' });
     expect(section).toBeDisabled();
     expect(within(section).getByText('Only on grid pages.')).toBeInTheDocument();
     expect(within(section).getByLabelText('Columns wide')).toHaveValue('2');
-  });
 
-  it('enables the grid section on a grid page', () => {
+    cleanup();
     renderLayout({}, true);
 
     expect(screen.getByRole('group', { name: 'Grid position' })).toBeEnabled();
@@ -150,17 +149,6 @@ describe('the layout data form', () => {
     expect(onChange).toHaveBeenLastCalledWith({ background_color: '', 'romeka.background_role': '' });
   });
 
-  it('hides the image fit and anchors while no background image is set', () => {
-    renderLayout({});
-    expect(screen.queryByLabelText('Image fit')).toBeNull();
-  });
-
-  it('shows the image fit and anchors for a stored background image', () => {
-    renderLayout({ background_image_asset: '4' });
-    expect(screen.getByLabelText('Image fit')).toBeInTheDocument();
-    expect(screen.getByLabelText('Image anchor (vertical)')).toBeInTheDocument();
-  });
-
   it('renders the fields of whatever schema it is given', () => {
     const onChange = vi.fn<(values: Patch) => void>();
     render(
@@ -178,5 +166,15 @@ describe('the layout data form', () => {
     fireEvent.change(screen.getByLabelText('Columns'), { target: { value: '3' } });
 
     expect(onChange).toHaveBeenCalledWith({ grid_columns: 3 });
+  });
+
+  it.each([
+    ['hides', 'while no background image is set', {}, false, ['Image fit']],
+    ['shows', 'for a stored background image', { background_image_asset: '4' }, true, ['Image fit', 'Image anchor (vertical)']],
+  ] as const)('%s the image fit and anchors %s', (_verb, name, values, shown, labels) => {
+    renderLayout(values);
+    for (const label of labels) {
+      expect(screen.queryByLabelText(label) !== null, `${label} ${name}`).toBe(shown);
+    }
   });
 });

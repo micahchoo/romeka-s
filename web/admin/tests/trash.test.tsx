@@ -147,18 +147,6 @@ describe('item trash confirm', () => {
     });
   });
 
-  it('says so when the caller may not delete the media', async () => {
-    installFetch(
-      route({
-        '/api/romeka/bulk': () => jsonResponse(preview({ denied: 1, media: 0, samples: [] }), { status: 201 }),
-        '/api/romeka/links/1': () => jsonResponse({ links: [] }),
-      }),
-    );
-    renderTrash({ of: 'media', id: brandId<'MediaId'>(1) });
-    expect(await screen.findByText('You may not delete this media.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Move to the trash' })).not.toBeInTheDocument();
-  });
-
   it('says nothing links to it when nothing does', async () => {
     installFetch(
       route({
@@ -188,16 +176,19 @@ describe('item trash confirm', () => {
     expect(await screen.findByRole('button', { name: 'Move to the trash' })).toBeEnabled();
   });
 
-  it('says so when the caller may not delete the item', async () => {
+  it.each([
+    ['item', ITEM_TARGET, CREATOR_LINKS],
+    ['media', { of: 'media', id: brandId<'MediaId'>(1) } satisfies TrashTarget, { links: [] }],
+  ])('says so when the caller may not delete the %s', async (kind, target, links) => {
     installFetch(
       route({
         '/api/romeka/bulk': () => jsonResponse(preview({ denied: 1, media: 0, samples: [] }), { status: 201 }),
-        '/api/romeka/links/1': () => jsonResponse(CREATOR_LINKS),
+        '/api/romeka/links/1': () => jsonResponse(links),
       }),
     );
-    renderTrash();
-    expect(await screen.findByText('You may not delete this item.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Move to the trash' })).not.toBeInTheDocument();
+    renderTrash(target);
+    expect(await screen.findByText(`You may not delete this ${kind}.`), kind).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move to the trash' }), kind).not.toBeInTheDocument();
   });
 
   it('says the item is not available when the preview selects nothing, as for one the caller may not see', async () => {

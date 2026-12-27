@@ -351,9 +351,8 @@ describe("an item type's field counts", () => {
       'href',
       '#/items?template=2&field=13%3Aempty',
     );
-  });
-
-  it('words one item and one empty item in the singular', async () => {
+  
+    cleanup();
     await openPhotograph({ '/api/romeka/field-counts': fieldCounts(1, [[1, 1]]) });
     expect(await within(rowOf('Title')).findByText('1 of 1 item has a value.')).toBeInTheDocument();
     expect(within(rowOf('Related to')).getByText('0 of 1 item has a value.')).toBeInTheDocument();

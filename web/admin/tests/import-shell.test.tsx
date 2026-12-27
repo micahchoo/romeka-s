@@ -107,6 +107,8 @@ describe('the frame', () => {
     );
     const { unmount } = render(<ImportPage param="1" rest={['1']} />);
     expect(await screen.findByRole('heading', { name: 'How your archive becomes items and sets' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Next' })).toHaveAttribute('href', '#/import/1/simple/check');
+    expect(screen.queryByRole('link', { name: 'Back' })).not.toBeInTheDocument();
     unmount();
     render(<ImportPage param="6" rest={['6']} />);
     expect(await screen.findByRole('heading', { name: 'Add them' })).toBeInTheDocument();

@@ -461,39 +461,6 @@ describe('validate', () => {
     });
   });
 
-  it('accepts a required field once it has a value', () => {
-    expect(issuesOf([rawBlock('oembed', { url: 'https://example.org' })])).toEqual([]);
-  });
-
-  it('reports an integer below the schema minimum', () => {
-    const state = load([rawBlock('tableOfContents', { depth: 0 })]);
-    expect(validate(state)).toContainEqual({
-      kind: 'min',
-      blockKey: at(state.blocks, 0).key,
-      field: 'depth',
-      min: 1,
-    });
-  });
-
-  it('reports an integer below a zero minimum', () => {
-    const state = load([rawBlock('listOfSites', { limit: -1 })]);
-    expect(validate(state)).toContainEqual({
-      kind: 'min',
-      blockKey: at(state.blocks, 0).key,
-      field: 'limit',
-      min: 0,
-    });
-  });
-
-  it('reports a value that is not a whole number', () => {
-    const state = load([rawBlock('browsePreview', { limit: 'twelve' })]);
-    expect(validate(state)).toContainEqual({
-      kind: 'type',
-      blockKey: at(state.blocks, 0).key,
-      field: 'limit',
-    });
-  });
-
   it('ignores an unknown layout and an unknown data key', () => {
     expect(
       issuesOf([rawBlock('myModuleLayout', { any: 'thing' }), rawBlock('html', { html: 'x' })]),
@@ -506,5 +473,19 @@ describe('validate', () => {
       blockKey: null,
       field: 'title',
     });
+  });
+
+  it.each([
+    ['accepts a required field once it has a value', rawBlock('oembed', { url: 'https://example.org' }), null],
+    ['reports an integer below the schema minimum', rawBlock('tableOfContents', { depth: 0 }), { kind: 'min', field: 'depth', min: 1 }],
+    ['reports an integer below a zero minimum', rawBlock('listOfSites', { limit: -1 }), { kind: 'min', field: 'limit', min: 0 }],
+    ['reports a value that is not a whole number', rawBlock('browsePreview', { limit: 'twelve' }), { kind: 'type', field: 'limit' }],
+  ])('%s', (name, block, issue) => {
+    const state = load([block]);
+    if (issue === null) {
+      expect(validate(state), name).toEqual([]);
+    } else {
+      expect(validate(state), name).toContainEqual({ ...issue, blockKey: at(state.blocks, 0).key });
+    }
   });
 });

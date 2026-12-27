@@ -53,13 +53,13 @@ const terms = (query: string, locale: Locale = 'en') =>
   searchTerms(PROPERTIES, query, termText(locale)).map((found) => found.term);
 
 describe('plain-words search', () => {
-  it('finds the creator from how a person asks for it', () => {
-    expect(terms('who wrote it')[0]).toBe('dcterms:creator');
-    expect(terms('photographer')).toEqual(['dcterms:creator']);
-  });
-
-  it('ranks the page count before the size and cuts what only shares a weak word', () => {
-    expect(terms('how many pages')).toEqual(['bibo:numPages', 'dcterms:extent', 'bibo:pages']);
+  it.each([
+    ['who wrote it', 'en', 1, ['dcterms:creator']],
+    ['photographer', 'en', Infinity, ['dcterms:creator']],
+    // The page count ranks before the size, and what only shares a weak word is cut.
+    ['how many pages', 'en', Infinity, ['bibo:numPages', 'dcterms:extent', 'bibo:pages']],
+  ] as const)('finds terms for “%s” in %s', (query, locale, first, found) => {
+    expect(terms(query, locale).slice(0, first), query).toEqual(found);
   });
 
   it('matches a term or a label exactly before anything else', () => {
@@ -89,5 +89,29 @@ describe('plain-words search', () => {
     expect(plainName(entry('dcterms:provenance', 'Provenance'), termText('en'))).toBe('Where it came from');
     expect(plainName(entry('dcterms:provenance', 'Provenance'), termText('es'))).toBe('Procedencia');
     expect(plainName(entry('local:condition', 'Condition'), termText('en'))).toBe('Condition');
+  });
+});
+
+describe('plain-words search over a few properties', () => {
+  const FEW: readonly Termed[] = [
+    entry('dcterms:title', 'Title', 'A name given to the resource.'),
+    entry('dcterms:creator', 'Creator'),
+    entry('dcterms:description', 'Description'),
+    entry('dcterms:date', 'Date'),
+    entry('dcterms:relation', 'Relation'),
+    entry('bibo:annotates', 'annotates'),
+  ];
+
+  it.each([
+    ['who wrote it', 1, ['dcterms:creator']],
+    // The start of a label, a prefix or a term is enough.
+    ['creat', Infinity, ['dcterms:creator']],
+    ['BIBO:', Infinity, ['bibo:annotates']],
+    ['Annot', Infinity, ['bibo:annotates']],
+    ['  ', Infinity, []],
+    ['zebra', Infinity, []],
+  ] as const)('answers “%s”', (query, first, found) => {
+    const answered = searchTerms(FEW, query, termText('en')).map((match) => match.term);
+    expect(answered.slice(0, first), query).toEqual(found);
   });
 });

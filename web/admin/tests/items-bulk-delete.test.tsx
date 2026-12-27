@@ -225,10 +225,11 @@ describe('items bulk delete', () => {
     expect(within(panel).queryByRole('button', { name: 'Empty the trash…' })).not.toBeInTheDocument();
   });
 
-  it('shows a researcher no way to delete items in bulk', async () => {
+  it('shows a researcher no way to change or delete items in bulk', async () => {
     setSession(person('researcher'));
     installServer([]);
     await openList();
+    expect(screen.queryByRole('button', { name: 'Change items…' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete items…' })).not.toBeInTheDocument();
   });
 });

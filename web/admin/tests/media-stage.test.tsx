@@ -277,48 +277,21 @@ describe('a media the stage can show', () => {
 });
 
 describe('a media the stage cannot show', () => {
-  it('names a 3D model as a file to download, never a viewer', () => {
-    render(
-      <MediaStage media={media({ type: 'model/gltf-binary', filename: 'chair.glb' })} />,
-    );
+  it.each([
+    ['a 3D model', 'model/gltf-binary', 'chair.glb', '3D model', '1,024 bytes'],
+    ['a document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'notes.docx', 'Document', 'DOCX'],
+    ['an unclassified file', 'application/zip', 'box.zip', 'File', null],
+  ])('names %s as a file to download, never a viewer', (name, type, filename, kind, detail) => {
+    render(<MediaStage media={media({ type, filename })} />);
 
-    expect(screen.queryByRole('img')).toBeNull();
-    expect(document.querySelector('model-viewer')).toBeNull();
-    expect(screen.getByText('chair.glb')).toBeInTheDocument();
-    expect(screen.getByText('3D model')).toBeInTheDocument();
-    expect(screen.getByText('1,024 bytes')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Download the file' })).toHaveAttribute(
-      'href',
-      ORIGINAL,
-    );
-  });
-
-  it('names a document as a file to download', () => {
-    render(
-      <MediaStage
-        media={media({
-          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          filename: 'notes.docx',
-        })}
-      />,
-    );
-
-    expect(screen.queryByRole('img')).toBeNull();
-    expect(screen.getByText('notes.docx')).toBeInTheDocument();
-    expect(screen.getByText('Document')).toBeInTheDocument();
-    expect(screen.getByText('DOCX')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Download the file' })).toHaveAttribute(
-      'href',
-      ORIGINAL,
-    );
-  });
-
-  it('names an unclassified file as a file to download', () => {
-    render(<MediaStage media={media({ type: 'application/zip', filename: 'box.zip' })} />);
-
-    expect(screen.getByText('box.zip')).toBeInTheDocument();
-    expect(screen.getByText('File')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Download the file' })).toBeInTheDocument();
+    expect(screen.queryByRole('img'), name).toBeNull();
+    expect(document.querySelector('model-viewer'), name).toBeNull();
+    expect(screen.getByText(filename), name).toBeInTheDocument();
+    expect(screen.getByText(kind), name).toBeInTheDocument();
+    if (detail !== null) {
+      expect(screen.getByText(detail), name).toBeInTheDocument();
+    }
+    expect(screen.getByRole('link', { name: 'Download the file' }), name).toHaveAttribute('href', ORIGINAL);
   });
 
   it('offers the source when an image has no drawable file', () => {

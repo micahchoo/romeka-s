@@ -140,15 +140,14 @@ describe('the o:kind field at the API boundary', () => {
     ...member,
   });
 
-  it('reads a name this server sends', () => {
-    expect(parseMedia(raw({ 'o:kind': 'audio' })).kind).toBe('audio');
-  });
-
   it('keeps an absent field null, which is the fallback path', () => {
     expect(parseMedia(raw({})).kind).toBeNull();
   });
 
-  it('keeps a name this build does not know null instead of failing the document', () => {
-    expect(parseMedia(raw({ 'o:kind': 'video-reel' })).kind).toBeNull();
+  it.each([
+    ['reads a name this server sends', 'audio', 'audio'],
+    ['keeps a name this build does not know null instead of failing the document', 'video-reel', null],
+  ])('%s', (_case, sent, kind) => {
+    expect(parseMedia(raw({ 'o:kind': sent })).kind).toBe(kind);
   });
 });

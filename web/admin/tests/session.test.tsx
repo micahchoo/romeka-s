@@ -14,7 +14,6 @@ import type { User } from '../src/api/types';
 import { isUnknownArray, parseUser } from '../src/api/parse';
 import { AuthBadge } from '../src/app/auth';
 import { signInReturnPath } from '../src/app/router';
-import { Shell } from '../src/app/shell';
 import { loadFixture } from './loadFixture';
 import {
   type Handler,
@@ -26,6 +25,7 @@ import {
   requestsFor,
   route,
 } from './stub';
+import { Shell } from '../src/app/shell';
 
 const IDENTITY = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6';
 const CREDENTIAL = 'q7R8s9T0u1V2w3X4y5Z6a7B8c9D0e1F2';
@@ -187,11 +187,6 @@ describe('sign-out', () => {
 });
 
 describe('the way back after a sign-in', () => {
-  it('the_public_sites_log_in_link_returns_the_reader_to_its_page', () => {
-    expect(signInReturnPath('?redirect=%2Fs%2Fmuseum%2Fpage%2Fwelcome')).toBe('/s/museum/page/welcome');
-    expect(signInReturnPath('?redirect=%2Fs%2Fmuseum%2Fitem%2F7%3Fpage%3D2')).toBe('/s/museum/item/7?page=2');
-  });
-
   it('arriving_from_the_public_log_in_link_opens_the_sign_in_form', () => {
     window.history.replaceState(null, '', '/login?redirect=%2Fs%2Fmuseum');
     try {
@@ -202,17 +197,17 @@ describe('the way back after a sign-in', () => {
     }
   });
 
-  it('a_redirect_off_this_origin_is_ignored', () => {
-    for (const search of [
-      '',
-      '?redirect=',
-      '?redirect=https%3A%2F%2Fevil.example%2F',
-      '?redirect=%2F%2Fevil.example',
-      '?redirect=%2F%5Cevil.example',
-      '?redirect=evil.example',
-      '?redirect=%2Fs%2Fa%20b',
-    ]) {
-      expect(signInReturnPath(search), search).toBeNull();
-    }
+  it.each([
+    ['the public site log-in link returns to a page', '?redirect=%2Fs%2Fmuseum%2Fpage%2Fwelcome', '/s/museum/page/welcome'],
+    ['a return path keeps its query', '?redirect=%2Fs%2Fmuseum%2Fitem%2F7%3Fpage%3D2', '/s/museum/item/7?page=2'],
+    ['no search', '', null],
+    ['an empty redirect', '?redirect=', null],
+    ['another site is ignored', '?redirect=https%3A%2F%2Fevil.example%2F', null],
+    ['a protocol-relative address is ignored', '?redirect=%2F%2Fevil.example', null],
+    ['a backslash address is ignored', '?redirect=%2F%5Cevil.example', null],
+    ['a bare host is ignored', '?redirect=evil.example', null],
+    ['a space in the path is ignored', '?redirect=%2Fs%2Fa%20b', null],
+  ])('%s', (name, search, path) => {
+    expect(signInReturnPath(search), name).toBe(path);
   });
 });

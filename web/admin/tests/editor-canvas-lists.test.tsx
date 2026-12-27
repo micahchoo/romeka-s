@@ -2,7 +2,7 @@
  * A list block's Outline row says "Lists nothing yet" when its query matches
  * nothing on the site, from the same count the inspector reads.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { JsonValue } from '../src/api/types';
 import { PageCanvas } from '../src/pages/sites/editor/canvas';
@@ -72,18 +72,15 @@ describe('a list block row', () => {
   });
 
   it('says nothing when the query matches', async () => {
-    const fetchMock = installFetch(() => listResponse([], 4));
+    installFetch((url) => listResponse([], url.pathname === '/api/items' ? 4 : 0));
+    // The second row's query matches nothing: once it says so, the first row's earlier answer is in.
     const draft = load([
       rawBlock('browsePreview', { resource_type: 'items', query: '', components: [] }),
+      rawBlock('browsePreview', { resource_type: 'item_sets', query: '', components: [] }),
     ]);
     renderCanvas(draft);
 
-    await waitFor(() => {
-      expect(requestsFor(fetchMock, '/api/items').length).toBeGreaterThan(0);
-    });
-    // The answer is read after the request goes out: let it land.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByText('Lists nothing yet')).toBeNull();
+    expect(await screen.findByText('Lists nothing yet')).toBeInTheDocument();
+    expect(card(blockAt(draft.blocks, 0).key)).not.toHaveTextContent('Lists nothing yet');
   });
 });
-

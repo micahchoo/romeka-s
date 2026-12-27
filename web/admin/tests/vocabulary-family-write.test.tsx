@@ -198,35 +198,106 @@ describe('vocabulary edit and delete', () => {
   });
 });
 
-describe('property create, edit and delete', () => {
-  it('property_create_posts_the_member_with_its_vocabulary', async () => {
+describe('property and class create and edit', () => {
+  it.each([
+    {
+      name: 'property_create_posts_the_member_with_its_vocabulary',
+      Page: PropertiesPage,
+      endpoint: '/api/properties',
+      fixture: 'property-1.json',
+      button: 'Add property',
+      typed: { 'Local name': 'isbn', Label: 'ISBN', Comment: 'An identifier.' },
+      sends: {
+        'o:local_name': 'isbn',
+        'o:label': 'ISBN',
+        'o:comment': 'An identifier.',
+        'o:vocabulary': { 'o:id': 2 },
+        'o:owner': undefined,
+      },
+    },
+    {
+      name: 'resource_class_create_posts_the_member_with_its_vocabulary',
+      Page: ResourceClassesPage,
+      endpoint: '/api/resource_classes',
+      fixture: 'resource-class-13.json',
+      button: 'Add class',
+      typed: { 'Local name': 'Photograph', Label: 'Photograph' },
+      // An empty comment field is sent as null.
+      sends: {
+        'o:local_name': 'Photograph',
+        'o:label': 'Photograph',
+        'o:comment': null,
+        'o:vocabulary': { 'o:id': 2 },
+      },
+    },
+  ])('$name', async ({ name, Page, endpoint, fixture, button, typed, sends }) => {
+    const fetchMock = installFetch(
+      withFixture({ ...referenceRoutes, [endpoint]: () => jsonResponse(loadFixture(fixture)) }),
+    );
+    render(<Page param="new" />);
+
+    fireEvent.change(await screen.findByLabelText('Standard'), { target: { value: '2' } });
+    for (const [label, value] of Object.entries(typed)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: button }));
+
+    const post = await waitFor(() => sent(fetchMock, endpoint, 'POST'));
+    const body = requestBody(post);
+    for (const [member, value] of Object.entries(sends)) {
+      expect(body[member], `${name} ${member}`).toEqual(value);
+    }
+  });
+
+  // `vocab_member::hydrate` reads `o:vocabulary` on create only, and the read carries no
+  // owner, so an update sends neither. Both members share one editor; each row says so.
+  it.each([
+    {
+      name: 'property_edit_puts_the_three_members_and_leaves_the_vocabulary_alone',
+      Page: PropertiesPage,
+      param: '1',
+      endpoint: '/api/properties/1',
+      fixture: 'property-1.json',
+      vocabulary: 'vocabulary-1.json',
+      open: 'Edit this property',
+      label: 'Name',
+      keeps: { 'o:local_name': 'title', 'o:comment': 'A name given to the resource.' },
+    },
+    {
+      name: 'resource_class_edit_puts_the_three_members_and_leaves_the_vocabulary_alone',
+      Page: ResourceClassesPage,
+      param: '13',
+      endpoint: '/api/resource_classes/13',
+      fixture: 'resource-class-13.json',
+      vocabulary: 'vocabulary-2.json',
+      open: 'Edit this class',
+      label: 'Photograph',
+      keeps: { 'o:local_name': 'StillImage', 'o:comment': null },
+    },
+  ])('$name', async ({ name, Page, param, endpoint, fixture, vocabulary, open, label, keeps }) => {
     const fetchMock = installFetch(
       withFixture({
         ...referenceRoutes,
-        '/api/properties': () => jsonResponse(loadFixture('property-1.json')),
+        [endpoint]: () => jsonResponse(loadFixture(fixture)),
+        [`/api/vocabularies/${vocabulary.replace(/\D/g, '')}`]: () => jsonResponse(loadFixture(vocabulary)),
       }),
     );
-    render(<PropertiesPage param="new" />);
+    render(<Page param={param} />);
 
-    fireEvent.change(await screen.findByLabelText('Standard'), {
-      target: { value: '2' },
-    });
-    fireEvent.change(screen.getByLabelText('Local name'), { target: { value: 'isbn' } });
-    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'ISBN' } });
-    fireEvent.change(screen.getByLabelText('Comment'), {
-      target: { value: 'An identifier.' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Add property' }));
+    fireEvent.click(await screen.findByRole('button', { name: open }));
+    fireEvent.change(await screen.findByLabelText('Label'), { target: { value: label } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    const post = await waitFor(() => sent(fetchMock, '/api/properties', 'POST'));
-    const body = requestBody(post);
-    expect(body['o:local_name']).toBe('isbn');
-    expect(body['o:label']).toBe('ISBN');
-    expect(body['o:comment']).toBe('An identifier.');
-    expect(body['o:vocabulary']).toEqual({ 'o:id': 2 });
-    expect(body['o:owner']).toBeUndefined();
+    const put = await waitFor(() => sent(fetchMock, endpoint, 'PUT'));
+    const body = requestBody(put);
+    const sends = { ...keeps, 'o:label': label, 'o:vocabulary': undefined, 'o:owner': undefined };
+    for (const [member, value] of Object.entries(sends)) {
+      expect(body[member], `${name} ${member}`).toEqual(value);
+    }
   });
+});
 
+describe('property refusals and delete', () => {
   it('property_create_refuses_a_missing_vocabulary_before_any_request', async () => {
     const fetchMock = installFetch(withFixture(referenceRoutes));
     render(<PropertiesPage param="new" />);
@@ -237,31 +308,6 @@ describe('property create, edit and delete', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('A standard must be set.');
     expect(requestsFor(fetchMock, '/api/properties')).toHaveLength(0);
-  });
-
-  it('property_edit_puts_the_three_members_and_leaves_the_vocabulary_alone', async () => {
-    const fetchMock = installFetch(
-      withFixture({
-        ...referenceRoutes,
-        '/api/properties/1': () => jsonResponse(loadFixture('property-1.json')),
-        '/api/vocabularies/1': () => jsonResponse(loadFixture('vocabulary-1.json')),
-      }),
-    );
-    render(<PropertiesPage param="1" />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit this property' }));
-    fireEvent.change(await screen.findByLabelText('Label'), { target: { value: 'Name' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    const put = await waitFor(() => sent(fetchMock, '/api/properties/1', 'PUT'));
-    const body = requestBody(put);
-    expect(body['o:local_name']).toBe('title');
-    expect(body['o:label']).toBe('Name');
-    expect(body['o:comment']).toBe('A name given to the resource.');
-    // `vocab_member::hydrate` reads `o:vocabulary` on create only, and the read
-    // carries no owner, so an update sends neither.
-    expect(body['o:vocabulary']).toBeUndefined();
-    expect(body['o:owner']).toBeUndefined();
   });
 
   it('property_edit_renders_the_api_validation_message', async () => {
@@ -317,55 +363,7 @@ describe('property create, edit and delete', () => {
   });
 });
 
-describe('resource class create, edit and delete', () => {
-  it('resource_class_create_posts_the_member_with_its_vocabulary', async () => {
-    const fetchMock = installFetch(
-      withFixture({
-        ...referenceRoutes,
-        '/api/resource_classes': () => jsonResponse(loadFixture('resource-class-13.json')),
-      }),
-    );
-    render(<ResourceClassesPage param="new" />);
-
-    fireEvent.change(await screen.findByLabelText('Standard'), { target: { value: '2' } });
-    fireEvent.change(screen.getByLabelText('Local name'), { target: { value: 'Photograph' } });
-    fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Photograph' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add class' }));
-
-    const post = await waitFor(() => sent(fetchMock, '/api/resource_classes', 'POST'));
-    const body = requestBody(post);
-    expect(body['o:local_name']).toBe('Photograph');
-    expect(body['o:label']).toBe('Photograph');
-    expect(body['o:vocabulary']).toEqual({ 'o:id': 2 });
-    expect(body['o:comment']).toBeNull();
-  });
-
-  it('resource_class_edit_puts_the_three_members_and_leaves_the_vocabulary_alone', async () => {
-    const fetchMock = installFetch(
-      withFixture({
-        ...referenceRoutes,
-        '/api/resource_classes/13': () => jsonResponse(loadFixture('resource-class-13.json')),
-        '/api/vocabularies/2': () => jsonResponse(loadFixture('vocabulary-2.json')),
-      }),
-    );
-    render(<ResourceClassesPage param="13" />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit this class' }));
-    fireEvent.change(await screen.findByLabelText('Label'), { target: { value: 'Photograph' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    const put = await waitFor(() => sent(fetchMock, '/api/resource_classes/13', 'PUT'));
-    const body = requestBody(put);
-    expect(body['o:local_name']).toBe('StillImage');
-    expect(body['o:label']).toBe('Photograph');
-    expect(body['o:comment']).toBeNull();
-    // The member editor hydrates `o:vocabulary` on create only, and the read
-    // carries no owner, so an update sends neither. The class path shares the
-    // property path's editor, and this is the test that says so for the class.
-    expect(body['o:vocabulary']).toBeUndefined();
-    expect(body['o:owner']).toBeUndefined();
-  });
-
+describe('resource class delete', () => {
   it('resource_class_delete_sends_delete_and_returns_to_the_list', async () => {
     const fetchMock = installFetch(
       withFixture({

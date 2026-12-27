@@ -49,18 +49,15 @@ describe('a pointer becomes a canvas pixel', () => {
 });
 
 describe('a drag marks a rectangle', () => {
-  it('is a click under four screen pixels', () => {
-    expect(dragRect({ x: 100, y: 100 }, { x: 103, y: 101 }, AT_ONE, CANVAS).gesture).toBe('click');
-  });
+  const ANY_POINT: unknown = expect.anything();
+  const MARKED = { gesture: 'rect', selector: { kind: 'rect', x: 1600, y: 1200, w: 1600, h: 1600 } };
 
-  it('is a rectangle past four screen pixels, from either corner', () => {
-    const forward = dragRect({ x: 300, y: 200 }, { x: 500, y: 400 }, AT_ONE, CANVAS);
-    const backward = dragRect({ x: 500, y: 400 }, { x: 300, y: 200 }, AT_ONE, CANVAS);
-    expect(forward).toEqual({
-      gesture: 'rect',
-      selector: { kind: 'rect', x: 1600, y: 1200, w: 1600, h: 1600 },
-    });
-    expect(backward).toEqual(forward);
+  it.each([
+    ['a move under four screen pixels is a click', { x: 100, y: 100 }, { x: 103, y: 101 }, { gesture: 'click', at: ANY_POINT }],
+    ['a drag past them marks a rectangle', { x: 300, y: 200 }, { x: 500, y: 400 }, MARKED],
+    ['a drag from the other corner marks the same one', { x: 500, y: 400 }, { x: 300, y: 200 }, MARKED],
+  ])('%s', (name, from, to, expected) => {
+    expect(dragRect(from, to, AT_ONE, CANVAS), name).toEqual(expected);
   });
 
   it('never leaves the canvas', () => {
@@ -132,21 +129,16 @@ describe('the picture the overlay draws', () => {
 });
 
 describe('a region typed as numbers', () => {
-  it('takes whole pixels inside the picture', () => {
-    expect(boxFromText({ x: '5', y: '6', width: '10', height: '20' }, CANVAS)).toEqual({
-      kind: 'rect',
-      x: 5,
-      y: 6,
-      w: 10,
-      h: 20,
-    });
-  });
+  const NARROW: CanvasSize = { width: 80, height: 120 };
 
-  it('refuses a region that does not fit, is empty, or is not whole', () => {
-    expect(boxFromText({ x: '70', y: '0', width: '20', height: '20' }, { width: 80, height: 120 })).toBeNull();
-    expect(boxFromText({ x: '0', y: '0', width: '0', height: '10' }, CANVAS)).toBeNull();
-    expect(boxFromText({ x: '1.5', y: '0', width: '10', height: '10' }, CANVAS)).toBeNull();
-    expect(boxFromText({ x: '', y: '0', width: '10', height: '10' }, CANVAS)).toBeNull();
+  it.each([
+    ['takes whole pixels inside the picture', { x: '5', y: '6', width: '10', height: '20' }, CANVAS, { kind: 'rect', x: 5, y: 6, w: 10, h: 20 }],
+    ['refuses a region that does not fit', { x: '70', y: '0', width: '20', height: '20' }, NARROW, null],
+    ['refuses an empty region', { x: '0', y: '0', width: '0', height: '10' }, CANVAS, null],
+    ['refuses a part of a pixel', { x: '1.5', y: '0', width: '10', height: '10' }, CANVAS, null],
+    ['refuses a missing number', { x: '', y: '0', width: '10', height: '10' }, CANVAS, null],
+  ])('%s', (name, typed, size, region) => {
+    expect(boxFromText(typed, size), name).toEqual(region);
   });
 });
 
