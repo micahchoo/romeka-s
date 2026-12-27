@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::backend::Backend;
 use crate::error::DbError;
 use crate::ids::{ItemId, MediaId, PageId, UserId};
-use crate::rows::{NewSitePage, SiteBlockAttachmentRow, SiteBlockRow, SitePageRow};
+use crate::rows::{NewSitePage, Revision, SiteBlockAttachmentRow, SiteBlockRow, SitePageRow};
 
 /// One saved state of a page, never changed afterwards.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,6 +161,9 @@ pub struct PageSave<'a> {
     /// The `modified` the saver last read. When it is given and the stored page differs, the save
     /// writes nothing and answers [`PageSaveOutcome::Stale`].
     pub expected_modified: Option<NaiveDateTime>,
+    /// The state that the save replaces: the number of the page's last version, and its `modified`.
+    /// Checked as `expected_modified` is. It also tells two saves of one second apart.
+    pub replaces: Option<Revision>,
 }
 
 /// One page create: the page row, its blocks, and who creates it.
@@ -180,6 +183,8 @@ pub enum PageSaveOutcome {
     Stale {
         modified: Option<NaiveDateTime>,
         saved_by: Option<UserId>,
+        /// The last version, 0 for a page without one.
+        version: u32,
     },
     /// The page no longer exists.
     Missing,

@@ -5,13 +5,14 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
+use super::revisions::count_save;
 use super::run_again::{CHANGED, Runs};
 use super::settings::SiteSettingRepo;
 use super::{SiteRepo, bind_id};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ItemSetId, PageId, UserId};
-use crate::rows::SiteRow;
+use crate::rows::{Counted, Saver, SiteRow};
 
 /// What an update of a site writes. `None` keeps what is stored.
 #[derive(Debug, Clone, Copy)]
@@ -25,6 +26,7 @@ pub struct SiteSave<'a> {
     pub item_sets: Option<&'a [ItemSetId]>,
     /// The pages that stay.
     pub pages: Option<&'a [PageId]>,
+    pub saver: Saver,
     /// Settings by key. `None` removes one.
     pub settings: &'a [(String, Option<serde_json::Value>)],
 }
@@ -45,7 +47,8 @@ where
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
     /// Store an update whole, or nothing of it. False when the site is gone. One that changed since
-    /// the update read it is [`DbError::Conflict`].
+    /// the update read it is [`DbError::Conflict`], and one that is not what the saver replaces is
+    /// [`DbError::Stale`].
     pub async fn save(&self, save: &SiteSave<'_>) -> Result<bool, DbError> {
         let mut runs = Runs::default();
         loop {
@@ -68,7 +71,9 @@ where
             tx.rollback().await?;
             return Ok(false);
         };
-        if SiteRow::from_db_row::<DB>(&now)? != *save.read {
+        let now = SiteRow::from_db_row::<DB>(&now)?;
+        count_save::<DB>(&mut tx, Counted::Site(id), now.modified, save.saver).await?;
+        if now != *save.read {
             tx.rollback().await?;
             return Err(CHANGED);
         }

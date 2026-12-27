@@ -93,7 +93,9 @@ async fn update_once(
     if !found {
         return Err(not_found(ITEM_SET_CLASS, raw_id));
     }
-    api.read_saved("item_sets", raw_id, &saver).await.map(Some)
+    api.read_saved("item_sets", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete an item set. `item_item_set` and `site_item_set` go with the database

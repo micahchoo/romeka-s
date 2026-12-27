@@ -42,6 +42,13 @@ pub struct SitePage {
     pub created: JsonLdDate,
     #[serde(rename = "o:modified")]
     pub modified: Option<JsonLdDate>,
+    /// The state this is ([`crate::revision`]), when a signed-in read names this one record.
+    #[serde(
+        rename = "romeka_revision",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub revision: Option<String>,
 }
 
 /// One entry of `o:block`, from `SitePageBlockRepresentation::jsonSerialize`.
@@ -109,6 +116,7 @@ mod tests {
             site: ResourceRef::new("http://HOST/api/sites/1", 1),
             created: JsonLdDate::new("2026-10-16T12:00:00+00:00"),
             modified: Some(JsonLdDate::new("2026-10-16T12:00:00+00:00")),
+            revision: None,
         };
         let emitted = crate::jsonld::to_string(&page).unwrap();
         assert!(emitted.contains(r#""o:layout_data":[]"#), "{emitted}");

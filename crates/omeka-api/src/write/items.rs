@@ -194,7 +194,9 @@ async fn update_once(
     if saved.is_none() {
         return Err(not_found(ITEM_CLASS, raw_id));
     }
-    api.read_saved("items", raw_id, &saver).await.map(Some)
+    api.read_saved("items", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete an item, its media and their stored files, and the rows that cascade

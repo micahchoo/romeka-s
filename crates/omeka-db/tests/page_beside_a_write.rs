@@ -162,6 +162,7 @@ fn save(
             blocks: BlockChange::Replace(&[block("new", item)]),
             user: None,
             expected_modified: page.modified,
+            replaces: None,
         };
         let pages = PageVersionRepo::<Db>::new(&pool);
         pages.save(&save, &summary).await

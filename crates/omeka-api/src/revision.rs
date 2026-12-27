@@ -10,7 +10,8 @@
 //! of it back, twice, would otherwise refuse its own second save.
 
 use chrono::NaiveDateTime;
-use omeka_db::repos::{ResourceRepo, RevisionRepo};
+use omeka_db::ids::{PageId, UserId};
+use omeka_db::repos::{PageVersionRepo, ResourceRepo, RevisionRepo, SiteRepo};
 use omeka_db::rows::{Counted, LastSave, Revision, Saver};
 use omeka_db::with_db;
 use serde_json::Value;
@@ -70,6 +71,24 @@ pub(crate) async fn number(
     }
 }
 
+/// [`number`] for a site page. Each save of a page makes a version, whose number counts already, so
+/// a page has no row in `romeka_revision`.
+pub(crate) async fn page_number(
+    api: &Api<'_>,
+    page: PageId,
+    known: Option<u64>,
+) -> Result<Option<u64>, ApiError> {
+    if api.actor().user().is_none() {
+        return Ok(None);
+    }
+    match known {
+        Some(number) => Ok(Some(number)),
+        None => with_db!(api.pool(), |db| PageVersionRepo::new(db).last(page).await)
+            .map(|number| Some(u64::from(number)))
+            .map_err(db_error),
+    }
+}
+
 /// `romeka_revision` of a document with this number.
 pub(crate) fn member(number: Option<u64>, modified: Option<NaiveDateTime>) -> Option<String> {
     number.map(|number| Revision { number, modified }.to_string())
@@ -85,6 +104,32 @@ pub(crate) async fn stale(api: &Api<'_>, record: Counted) -> ApiError {
         Ok(error) => ApiError::Stale(Box::new(error)),
         Err(error) => error,
     }
+}
+
+/// The 409 for a site page: `last` is its last version, `saved_by` who made the stored state.
+pub(crate) async fn stale_page(
+    api: &Api<'_>,
+    modified: Option<NaiveDateTime>,
+    saved_by: Option<UserId>,
+    last: u32,
+) -> ApiError {
+    let user = match saved_by {
+        Some(id) => match crate::page_history::user_ref(api, id).await {
+            Ok(user) => user,
+            Err(error) => return error,
+        },
+        None => None,
+    };
+    ApiError::Stale(Box::new(StaleError {
+        error: messages::PAGE_SAVED_SINCE_OPENED.to_string(),
+        modified: modified.map(jsonld_date),
+        user,
+        revision: Revision {
+            number: last.into(),
+            modified,
+        }
+        .to_string(),
+    }))
 }
 
 async fn describe(api: &Api<'_>, record: Counted) -> Result<StaleError, ApiError> {
@@ -115,6 +160,9 @@ async fn modified(api: &Api<'_>, record: Counted) -> Result<Option<NaiveDateTime
         Counted::Resource(id) => with_db!(api.pool(), |db| ResourceRepo::new(db).get(id).await)
             .map_err(db_error)?
             .and_then(|row| row.modified),
-        Counted::Site(_) | Counted::Template(_) | Counted::TermList(_) => None,
+        Counted::Site(id) => with_db!(api.pool(), |db| SiteRepo::new(db).get(id).await)
+            .map_err(db_error)?
+            .and_then(|row| row.modified),
+        Counted::Template(_) | Counted::TermList(_) => None,
     })
 }

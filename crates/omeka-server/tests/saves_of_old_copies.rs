@@ -147,6 +147,40 @@ async fn a_media_saved_since_is_kept() {
     assert_eq!(saved["o:alt_text"], "mine");
 }
 
+#[tokio::test]
+async fn a_site_saved_since_is_kept() {
+    let office = Office::open().await;
+    let path = format!("/api/sites/{}", office.seed.site);
+    let [kept, saved] = office
+        .both_save(
+            &path,
+            json!({"o:title": "Theirs"}),
+            json!({"o:title": "Mine"}),
+        )
+        .await;
+    assert_eq!(kept["o:title"], "Theirs");
+    assert_eq!(saved["o:title"], "Mine");
+}
+
+/// All of it happens within a second or two, which the date of a page does not tell apart.
+#[tokio::test]
+async fn a_page_saved_since_is_kept() {
+    let office = Office::open().await;
+    let new = json!({"o:site": {"o:id": office.seed.site}, "o:title": "About", "o:slug": "about"});
+    let (status, page) = office.save("POST", "/api/site_pages", &new).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let path = format!("/api/site_pages/{}", page["o:id"]);
+    let [kept, saved] = office
+        .both_save(
+            &path,
+            json!({"o:title": "Theirs"}),
+            json!({"o:title": "Mine"}),
+        )
+        .await;
+    assert_eq!(kept["o:title"], "Theirs");
+    assert_eq!(saved["o:title"], "Mine");
+}
+
 /// A script reads a document once, and sends the whole of it back after each change.
 #[tokio::test]
 async fn a_whole_document_sent_back_twice_is_stored_twice() {

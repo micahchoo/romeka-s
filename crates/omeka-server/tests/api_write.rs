@@ -168,7 +168,7 @@ async fn create_and_update_site() {
     assert_eq!(document["o:owner"]["o:id"], 1);
     let id = document["o:id"].as_u64().unwrap();
 
-    let read = send(app.clone(), common::get(&format!("/api/sites/{id}"), false)).await;
+    let read = send(app.clone(), common::get(&format!("/api/sites/{id}"), true)).await;
     assert_eq!(read.body, created.body, "create and read differ");
 
     let update = r#"{"o:slug":"written-site","o:title":"Renamed site","o:theme":"default"}"#;
@@ -212,7 +212,7 @@ async fn update_site_page_replaces_blocks() {
 
     let read = send(
         app,
-        common::get(&format!("/api/site_pages/{page_id}"), false),
+        common::get(&format!("/api/site_pages/{page_id}"), true),
     )
     .await;
     assert_eq!(read.body, updated.body, "update and read differ");
@@ -269,7 +269,7 @@ async fn update_site_page_stores_block_attachments() {
 
     let read = send(
         app,
-        common::get(&format!("/api/site_pages/{page_id}"), false),
+        common::get(&format!("/api/site_pages/{page_id}"), true),
     )
     .await;
     assert_eq!(read.body, updated.body, "update and read differ");

@@ -111,18 +111,28 @@ where
             return Ok(PageSaveOutcome::Missing);
         };
         let last = latest::<DB>(&mut tx, save.page.id).await?;
-        if let Some(expected) = save.expected_modified
-            && current.modified != Some(expected)
-        {
+        let number = last.as_ref().map_or(0, |last| last.number);
+        let other_date = save
+            .expected_modified
+            .is_some_and(|expected| current.modified != Some(expected));
+        let other_state = save.replaces.is_some_and(|seen| {
+            seen.number != u64::from(number) || seen.modified != current.modified
+        });
+        if other_date || other_state {
+            // A script or Omeka S writes no version: nobody is named rather than the wrong person.
+            let dated = current.modified.unwrap_or(current.created);
             return Ok(PageSaveOutcome::Stale {
                 modified: current.modified,
-                saved_by: last.and_then(|(_, user)| user),
+                saved_by: last
+                    .filter(|last| last.created == dated)
+                    .and_then(|last| last.user),
+                version: number,
             });
         }
         if save.read.is_some_and(|read| *read != current) {
             return Err(CHANGED);
         }
-        let mut version = last.map_or(0, |(version, _)| version);
+        let mut version = number;
         if version == 0 {
             let before = image::<DB>(&mut tx, current).await?;
             let created = before.page.modified.unwrap_or(before.page.created);
@@ -181,6 +191,17 @@ where
         })
     }
 
+    /// The number of a page's last version, 0 for a page without one.
+    pub async fn last(&self, page: PageId) -> Result<u32, DbError> {
+        let last: Option<i64> = sqlx::query_scalar(
+            "SELECT MAX(version) FROM romeka_site_page_version WHERE page_id = ?",
+        )
+        .bind(bind_id(page))
+        .fetch_one(self.pool)
+        .await?;
+        last.map_or(Ok(0), version_number)
+    }
+
     /// Every kept version of a page, newest first.
     pub async fn list(&self, page: PageId) -> Result<Vec<PageVersionRow>, DbError> {
         let rows = sqlx::query(
@@ -224,14 +245,28 @@ where
     row.as_ref().map(SitePageRow::from_db_row::<DB>).transpose()
 }
 
-/// The newest version number and its user, `None` before the first save.
+/// What a save needs of a page's last version.
+struct Last {
+    number: u32,
+    user: Option<UserId>,
+    created: NaiveDateTime,
+}
+
+fn version_number(raw: i64) -> Result<u32, DbError> {
+    u32::try_from(raw).map_err(|_| DbError::Column {
+        column: "version",
+        reason: format!("not a version number: {raw}"),
+    })
+}
+
+/// The last version, `None` before the first save.
 ///
 /// It locks the row although the page is locked: a plain read here would be the first of the save,
 /// before its deletes, and MariaDB would then end the save each time another page changed.
 async fn latest<DB: Backend>(
     tx: &mut Transaction<'static, DB>,
     page: PageId,
-) -> Result<Option<(u32, Option<UserId>)>, DbError>
+) -> Result<Option<Last>, DbError>
 where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
     DB::Arguments: IntoArguments<DB>,
@@ -240,23 +275,20 @@ where
     for<'x> Option<i64>: Decode<'x, DB> + Type<DB>,
 {
     let sql = format!(
-        "SELECT version, user_id FROM romeka_site_page_version WHERE page_id = ?
+        "SELECT version, user_id, created FROM romeka_site_page_version WHERE page_id = ?
          ORDER BY version DESC LIMIT 1{}",
         DB::for_update()
     );
-    let row: Option<(i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(bind_id(page))
         .fetch_optional(&mut **tx)
         .await?;
-    row.map(|(version, user)| {
-        let version = u32::try_from(version).map_err(|_| DbError::Column {
-            column: "version",
-            reason: format!("not a version number: {version}"),
-        })?;
-        let user = user
-            .map(|raw| super::new_id(raw).map(UserId::from))
-            .transpose()?;
-        Ok((version, user))
+    row.map(|row| {
+        Ok(Last {
+            number: version_number(DB::int(&row, "version")?)?,
+            user: DB::opt_id::<UserId>(&row, "user_id")?,
+            created: DB::datetime(&row, "created")?,
+        })
     })
     .transpose()
 }

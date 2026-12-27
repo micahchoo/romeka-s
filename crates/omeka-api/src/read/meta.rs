@@ -11,7 +11,7 @@ use omeka_db::repos::{
     Paging, SiteBlockAttachmentRepo, SiteFilter, SiteRepo, UserFilter, UserRepo, compare_text_ci,
 };
 use omeka_db::rows::{
-    PageImage, PageImageBlock, SiteBlockAttachmentRow, SitePageRow, SiteRow, UserRow,
+    Counted, PageImage, PageImageBlock, SiteBlockAttachmentRow, SitePageRow, SiteRow, UserRow,
 };
 use omeka_db::with_db;
 
@@ -24,6 +24,7 @@ use crate::errors::ApiError;
 use crate::jsonld::{BaseUrl, ContextDocument};
 use crate::read::params::Params;
 use crate::read::response::{ApiResponse, serialize};
+use crate::revision;
 use crate::wire::api_resource::ApiResource;
 use crate::wire::site::{SiteItemSet, SitePermission};
 use crate::wire::{JsonLdType, NavLink};
@@ -180,8 +181,14 @@ pub async fn search_sites(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
     ))
 }
 
-pub async fn read_site(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+/// `saved` is the number of the save that this read answers.
+pub async fn read_site(
+    api: &Api<'_>,
+    raw_id: &str,
+    saved: Option<u64>,
+) -> Result<ApiResponse, ApiError> {
     let id = parse_id(SITE_CLASS, raw_id)?;
+    let number = revision::number(api, Counted::Site(SiteId(id)), saved).await?;
     let Some(row) =
         with_db!(api.pool(), |db| SiteRepo::new(db).get(SiteId(id)).await).map_err(db_error)?
     else {
@@ -194,7 +201,7 @@ pub async fn read_site(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiEr
     {
         return Err(not_found(SITE_CLASS, raw_id));
     }
-    site_document(api, &row, permission).await
+    site_document(api, &row, permission, number).await
 }
 
 /// The `Site` document for a row, as `read_site` answers it. A delete answers
@@ -206,10 +213,11 @@ pub(crate) async fn site_document(
     api: &Api<'_>,
     row: &SiteRow,
     permission: bool,
+    number: Option<u64>,
 ) -> Result<ApiResponse, ApiError> {
-    Ok(ApiResponse::document(serialize(
-        &site_doc(api, row, permission).await?,
-    )?))
+    let mut document = site_doc(api, row, permission).await?;
+    document.revision = revision::member(number, row.modified);
+    Ok(ApiResponse::document(serialize(&document)?))
 }
 
 const SITE_CLASS: &str = "Omeka\\Entity\\Site";
@@ -316,6 +324,7 @@ async fn site_doc(
         owner: resource_ref_opt(base, "users", row.owner_id.map(|id| id.0)),
         created: super::jsonld_date(row.created),
         modified: row.modified.map(super::jsonld_date),
+        revision: None,
         is_public: row.is_public,
         assign_new_items: row.assign_new_items,
         page: pages,
@@ -330,8 +339,14 @@ async fn site_doc(
 
 // ---------------------------------------------------------- site_pages
 
-pub async fn read_site_page(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+/// `saved` is the version that the save which this read answers made.
+pub async fn read_site_page(
+    api: &Api<'_>,
+    raw_id: &str,
+    saved: Option<u64>,
+) -> Result<ApiResponse, ApiError> {
     let id = parse_id(PAGE_CLASS, raw_id)?;
+    let number = revision::page_number(api, PageId(id), saved).await?;
     let Some(row) = with_db!(api.pool(), |db| SiteRepo::new(db)
         .get_page(PageId(id))
         .await)
@@ -346,7 +361,7 @@ pub async fn read_site_page(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, 
     if !site_page_visible(api, &row).await? {
         return Err(not_found(PAGE_CLASS, raw_id));
     }
-    site_page_document(api, &row).await
+    site_page_document(api, &row, number).await
 }
 
 /// The `SitePage` document for a row, as `read_site_page` answers it.
@@ -357,8 +372,10 @@ pub async fn read_site_page(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, 
 pub(crate) async fn site_page_document(
     api: &Api<'_>,
     row: &SitePageRow,
+    number: Option<u64>,
 ) -> Result<ApiResponse, ApiError> {
-    let documents = site_page_docs(api, vec![row.clone()]).await?;
+    let mut documents = site_page_docs(api, vec![row.clone()]).await?;
+    documents[0].revision = revision::member(number, row.modified);
     Ok(ApiResponse::document(serialize(&documents[0])?))
 }
 
@@ -449,6 +466,7 @@ fn page_document(base: &BaseUrl, image: &PageImage) -> crate::wire::site_page::S
         site: resource_ref(base, "sites", row.site_id.0),
         created: super::jsonld_date(row.created),
         modified: row.modified.map(super::jsonld_date),
+        revision: None,
     }
 }
 

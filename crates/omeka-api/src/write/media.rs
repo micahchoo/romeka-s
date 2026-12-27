@@ -662,7 +662,9 @@ async fn update_once(
         .map_err(db_error)?;
     }
     fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
-    api.read_saved("media", raw_id, &saver).await.map(Some)
+    api.read_saved("media", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete a media with its values, then its stored bytes. The text of its item is written anew

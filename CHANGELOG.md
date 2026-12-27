@@ -25,9 +25,9 @@ semantic versioning.
 - Site check names page blocks whose items were deleted.
 - The end of an import says when public items are on no site.
 - A new table, `romeka_revision`, counts the saves of a record. No table of Omeka S changes.
-- The API gives a signed-in client the revision of an item, an item set or a media (`romeka_revision`). A client that
-  sends it back as `romeka_replaces` gets 409 when the record has changed since. A client that sends nothing works as
-  before.
+- The API gives a signed-in client the revision of an item, an item set, a media, a site or a page (`romeka_revision`).
+  A client that sends it back as `romeka_replaces` gets 409 when the record has changed since. A client that sends
+  nothing works as before.
 
 ### Changed
 

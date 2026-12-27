@@ -46,7 +46,6 @@ use omeka_db::DbError;
 use omeka_db::DbPool;
 use omeka_db::ids::{ItemId, ResourceId, SiteId, UserId};
 use omeka_db::repos::RelationRepo;
-use omeka_db::rows::Saver;
 use omeka_db::with_db;
 use omeka_media::store::{FileUrls, Store};
 use omeka_plugin::{AdapterReply, AdapterRequest, Registry};
@@ -231,16 +230,15 @@ impl<'a> Api<'a> {
         self.read_one(resource, id, None).await
     }
 
-    /// The answer to a save by `saver`: the record as [`Self::read_member`] answers it, with the
-    /// number of that save.
+    /// The answer to a save: the record as [`Self::read_member`] answers it, with the number of
+    /// that save where it is known.
     pub(crate) async fn read_saved(
         &self,
         resource: &str,
         id: &str,
-        saver: &Saver,
+        number: Option<u64>,
     ) -> Result<ApiResponse, ApiError> {
-        self.read_one(resource, id, crate::revision::number_after(saver))
-            .await
+        self.read_one(resource, id, number).await
     }
 
     async fn read_one(
@@ -268,8 +266,8 @@ impl<'a> Api<'a> {
             "properties" => vocab::read_property(self, id).await,
             "resource_templates" => vocab::read_template(self, id).await,
             "users" => meta::read_user(self, id).await,
-            "sites" => meta::read_site(self, id).await,
-            "site_pages" => meta::read_site_page(self, id).await,
+            "sites" => meta::read_site(self, id, saved).await,
+            "site_pages" => meta::read_site_page(self, id, saved).await,
             "api_resources" => Ok(meta::read_api_resource(self, id)),
             "data_types" => meta::read_data_type(self, id).await,
             "custom_vocabs" => term_lists::read_custom_vocab(self, id).await,

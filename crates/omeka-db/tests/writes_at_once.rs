@@ -317,6 +317,7 @@ on_both!(
                         blocks: BlockChange::Replace(&own.1),
                         user: None,
                         expected_modified: own.0.modified,
+                        replaces: None,
                     };
                     PageVersionRepo::<Db>::new(&db)
                         .save(&save, &no_snapshot)

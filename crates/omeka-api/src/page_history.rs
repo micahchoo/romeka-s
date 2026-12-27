@@ -7,9 +7,9 @@
 //! version's document.
 //! Both need a signed-in caller who may read the page.
 //!
-//! A save that sends the `o:modified` it loaded is refused with 409 when the page was saved since;
-//! the answer names when and by whom. A save without `o:modified` is never refused, so an upstream
-//! client behaves as it does upstream.
+//! A save that names the revision it replaces ([`crate::revision`]), or sends the `o:modified` it
+//! loaded, is refused with 409 when the page was saved since; the answer names when and by whom. A
+//! save with neither is never refused, so an upstream client behaves as it does upstream.
 
 use chrono::{DateTime, NaiveDateTime};
 use omeka_db::ids::{PageId, SiteId, UserId};
@@ -19,7 +19,7 @@ use omeka_db::with_db;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::errors::{ApiError, SavedBy, StalePageError};
+use crate::errors::{ApiError, SavedBy};
 use crate::messages;
 use crate::page_changes::{self, VersionChanges};
 use crate::read::{Api, ApiResponse, db_error, jsonld_date, not_found, parse_id, serialize};
@@ -41,26 +41,6 @@ pub(crate) fn loaded_modified(payload: &Payload) -> Option<NaiveDateTime> {
     DateTime::parse_from_rfc3339(text)
         .ok()
         .map(|at| at.naive_utc())
-}
-
-/// The 409 for a save that lost the race: when the stored page was saved, and who saved it.
-pub(crate) async fn stale(
-    api: &Api<'_>,
-    modified: Option<NaiveDateTime>,
-    saved_by: Option<UserId>,
-) -> ApiError {
-    let user = match saved_by {
-        Some(id) => match user_ref(api, id).await {
-            Ok(user) => user,
-            Err(error) => return error,
-        },
-        None => None,
-    };
-    ApiError::StalePage(Box::new(StalePageError {
-        error: messages::PAGE_SAVED_SINCE_OPENED.to_string(),
-        modified: modified.map(jsonld_date),
-        user,
-    }))
 }
 
 pub(crate) async fn user_ref(api: &Api<'_>, id: UserId) -> Result<Option<SavedBy>, ApiError> {

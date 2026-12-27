@@ -1050,6 +1050,7 @@ One site page document.
 | `o:site` | `site` | `ResourceRef` |  |
 | `o:created` | `created` | `JsonLdDate` |  |
 | `o:modified` | `modified` | `Option<JsonLdDate>` | null when unset |
+| `romeka_revision` | `revision` | `Option<String>` | omitted when unset |
 
 Response members of `SitePageBlock` (`crates/omeka-api/src/wire/site_page.rs`).
 
@@ -1146,6 +1147,7 @@ One site document. Sites are not resource entities, so the common `o:is_public` 
 | `o:owner` | `owner` | `Option<ResourceRef>` | null when unset |
 | `o:created` | `created` | `JsonLdDate` |  |
 | `o:modified` | `modified` | `Option<JsonLdDate>` | null when unset |
+| `romeka_revision` | `revision` | `Option<String>` | omitted when unset |
 | `o:is_public` | `is_public` | `bool` |  |
 | `o:assign_new_items` | `assign_new_items` | `bool` |  |
 | `o:page` | `page` | `Vec<ResourceRef>` |  |
@@ -1487,8 +1489,7 @@ An error body is `{"errors": {"<field>": "<message>"}}`, or a list of messages f
 | `ApiError::PermissionDenied` | 403 | the caller's role does not hold the operation |
 | `ApiError::NotFound` | 404 | an unknown resource name, or a row the caller may not see |
 | `ApiError::Conflict` | 409 | the request clashes with stored state, such as deleting a job a running import holds |
-| `ApiError::StalePage` | 409 | Romeka: a site page `PUT` or `PATCH` whose `o:modified` is not the stored page's; the error object adds the stored `o:modified` and `o:user` (`o:id`, `o:name`) of who saved it. A body without `o:modified` is never refused |
-| `ApiError::Stale` | 409 | Romeka: a `PUT` or `PATCH` whose `romeka_replaces` is not the stored revision; the error object adds the stored `romeka_revision`, `o:modified` and `o:user` (`o:id`, `o:name`, or `null` when it is not known) of who saved it. A body without the member is never refused |
+| `ApiError::Stale` | 409 | Romeka: a `PUT` or `PATCH` whose `romeka_replaces` is not the stored revision, or a site page one whose `o:modified` is not the stored page's; the error object adds the stored `romeka_revision`, `o:modified` and `o:user` (`o:id`, `o:name`, or `null` when it is not known) of who saved it. A body with neither member is never refused |
 | `ApiError::MethodNotAllowed` | 405 | the method is not routed on that path shape |
 | `ApiError::UnsupportedMediaType` | 415 | a write body whose Content-Type is neither JSON nor multipart |
 | `ApiError::Validation` | 422 | a body member failed validation, keyed by member |
