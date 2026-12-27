@@ -13,7 +13,10 @@
 //! - an upload still unfinished 24 hours after it began is removed, whatever
 //!   its import;
 //! - parts that no upload row names are removed an hour after they were
-//!   written ([`ORPHAN_GRACE`]).
+//!   written ([`ORPHAN_GRACE`]);
+//! - files that no upload row names, which an unpack of a ZIP leaves when it is
+//!   killed, are removed after the same time, but never while an unpack for
+//!   that import runs.
 //!
 //! An import that is running or undoing keeps everything. A draft's last
 //! work is the newest of its creation, its last plan save (`saved`) and its
@@ -132,8 +135,8 @@ pub fn due(
 pub struct Swept {
     /// Imports whose whole staging area went.
     pub imports: usize,
-    /// Unfinished uploads removed on their own, and uploads whose parts
-    /// remained after their row was gone.
+    /// Unfinished uploads removed on their own, and uploads whose parts or
+    /// file no row named.
     pub uploads: usize,
 }
 
@@ -156,6 +159,10 @@ where
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
 {
     let uploads = UploadRepo::new(pool);
@@ -172,6 +179,7 @@ where
     let mut swept = Swept::default();
     for &id in &looked_at {
         swept.uploads += staging::remove_orphan_parts(pool, store, id, before).await?;
+        swept.uploads += staging::remove_orphan_files(pool, store, id, before).await?;
     }
     for id in holders {
         if let Some(import) = imports.get(id).await? {
@@ -198,11 +206,13 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use chrono::NaiveDate;
-    use omeka_db::repos::UploadRepo;
+    use omeka_db::repos::{JobRepo, UploadRepo};
+    use omeka_db::rows::NewJob;
     use serde_json::json;
 
     use super::*;
     use crate::import::staging::tests::{LIMITS, body, site};
+    use crate::import::unzip::UNZIP_JOB;
 
     const RETENTION: Retention = Retention {
         keep_days: 30,
@@ -381,6 +391,47 @@ mod tests {
             1,
             "the part of a live upload stays"
         );
+    }
+
+    /// What a killed unpack leaves goes; what a running one has written so far, however long ago,
+    /// and the file of an upload stay.
+    #[tokio::test]
+    async fn a_sweep_removes_the_files_of_a_killed_unpack_and_not_of_a_running_one() {
+        let site = site().await;
+        let kept = site.upload("a.jpg", b"aaaa").await;
+        let file = |upload: &str| crate::import::staging::file_path(site.import, upload);
+        let left = "f".repeat(40);
+        site.store.put(b"photo", &file(&left), None).unwrap();
+        let job = JobRepo::new(&site.pool)
+            .create(&NewJob {
+                owner_id: None,
+                pid: None,
+                status: Some("in_progress".to_string()),
+                class: UNZIP_JOB.to_string(),
+                args: Some(json!({ "importId": site.import.0, "upload": "zip" })),
+                log: None,
+                started: None,
+            })
+            .await
+            .unwrap();
+        let sweep_after = async |minutes| {
+            let now = chrono::Utc::now().naive_utc() + TimeDelta::minutes(minutes);
+            sweep(&site.pool, &site.store, now, RETENTION)
+                .await
+                .unwrap()
+        };
+
+        assert_eq!(sweep_after(90).await, Swept::default(), "it still runs");
+        JobRepo::new(&site.pool)
+            .finish(job.id, "error")
+            .await
+            .unwrap();
+        assert_eq!(sweep_after(0).await, Swept::default(), "too young");
+        assert!(site.store.exists(&file(&left)).unwrap());
+
+        assert_eq!(sweep_after(90).await.uploads, 1);
+        assert!(!site.store.exists(&file(&left)).unwrap());
+        assert!(site.store.exists(&file(&kept.id)).unwrap());
     }
 
     /// The sweep on a real staging area, with the clock moved forward.

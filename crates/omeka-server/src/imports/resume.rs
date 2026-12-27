@@ -8,6 +8,8 @@
 //! rescan, derive, check, `ImportRepo::start_resume`, a new job. A run the
 //! person stopped never resumes. Each start is the locked transaction a
 //! person's retry is, so a repeat, or a second server, starts nothing twice.
+//!
+//! A ZIP whose unpack was cut off is unpacked again too ([`resume_unzips`]).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -18,9 +20,11 @@ use omeka_api::import::catalog_load::Owners;
 use omeka_api::import::preview::Caches;
 use omeka_api::import::run::RUN_JOB;
 use omeka_api::import::start::{self, Go, Refusal, StartError};
+use omeka_api::import::unzip;
 use omeka_db::DbPool;
 use omeka_db::ids::{ImportId, JobId};
 use omeka_db::repos::{ImportRepo, JobRepo, UserRepo};
+use omeka_db::rows::NewJob;
 use omeka_db::with_db;
 use omeka_media::store::Store;
 
@@ -143,4 +147,41 @@ async fn resume(pool: &DbPool, env: &ResumeEnv, import: ImportId) -> Result<JobI
         return Err(not(&error));
     }
     Ok(job)
+}
+
+/// Unpack again each uploaded ZIP whose unpack a stopped server or a crash cut off
+/// (`omeka_api::import::unzip::cut_off`): only the server can start that job. Call it after [`crate::settle_dead_jobs`], which ends the job
+/// that was cut off.
+pub async fn resume_unzips(pool: &DbPool, jobs: &dyn JobDispatch) {
+    let cut_off = match with_db!(pool, |db| unzip::cut_off(db).await) {
+        Ok(cut_off) => cut_off,
+        Err(error) => {
+            tracing::warn!("cannot read the unpacks that were cut off: {error}");
+            return;
+        }
+    };
+    for old in cut_off {
+        let again = NewJob {
+            owner_id: old.owner_id,
+            pid: None,
+            status: Some("starting".to_string()),
+            class: old.class,
+            args: old.args,
+            log: None,
+            started: None,
+        };
+        let job = match with_db!(pool, |db| JobRepo::new(db).create(&again).await) {
+            Ok(row) => row.id,
+            Err(error) => {
+                tracing::warn!(job = old.id.0, "cannot unpack the ZIP again: {error}");
+                continue;
+            }
+        };
+        if let Err(error) = jobs.start(job) {
+            let _ = with_db!(pool, |db| JobRepo::new(db)
+                .append_log(job, &error.to_string())
+                .await);
+            let _ = with_db!(pool, |db| JobRepo::new(db).finish(job, "error").await);
+        }
+    }
 }

@@ -21,6 +21,11 @@
 //! name equals an earlier one when capitals are ignored is renamed with
 //! `~n` before its extension.
 //!
+//! The rows of the entries are written together once every file is in the
+//! store. An unpack that is killed before that leaves files that no row names,
+//! which the sweep removes, and the ZIP, which the server unpacks again when it
+//! starts ([`cut_off`]).
+//!
 //! Once the entries are in, the ZIP itself is removed. A file of the same
 //! path uploaded earlier is replaced, as a second upload of it would be.
 
@@ -28,15 +33,15 @@
 mod tests;
 mod zip;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::sync::Arc;
 
 use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::ImportId;
-use omeka_db::repos::{ImportRepo, UploadRepo};
-use omeka_db::rows::{ImportStatus, NewUpload, UploadRow};
+use omeka_db::repos::{ImportRepo, JobFilter, JobRepo, Paging, UploadRepo};
+use omeka_db::rows::{ImportStatus, JobRow, NewUpload, UploadRow};
 use omeka_media::store::{Store, StoreError, new_storage_id};
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
 
@@ -62,6 +67,93 @@ pub const BOMB_RATIO: u64 = 100;
 
 /// ... and to more than this many bytes refuses the archive.
 pub const BOMB_FLOOR: u64 = 10 * 1024 * 1024;
+
+/// The import and the upload a job of [`UNZIP_JOB`] works on.
+fn works_on(job: &JobRow) -> Option<(ImportId, &str)> {
+    let args = job.args.as_ref()?;
+    let import = args.get("importId")?.as_u64().map(ImportId)?;
+    Some((import, args.get("upload")?.as_str()?))
+}
+
+/// Whether an unpack for `import` waits or runs.
+///
+/// # Errors
+/// [`DbError`] when the jobs cannot be read.
+pub async fn is_active<DB>(pool: &Pool<DB>, import: ImportId) -> Result<bool, DbError>
+where
+    DB: Backend,
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+{
+    let active = JobRepo::new(pool).active(Some(UNZIP_JOB)).await?;
+    Ok(active
+        .iter()
+        .any(|job| works_on(job).is_some_and(|(of, _)| of == import)))
+}
+
+/// The last failed unpack of each ZIP that is still to unpack: a finished upload of a draft, with
+/// no unpack that waits or runs. An unpack that ends well or refuses its ZIP removes the upload, so
+/// what is left was cut off, or failed on the store or the database.
+///
+/// # Errors
+/// [`DbError`] when the rows cannot be read.
+pub async fn cut_off<DB>(pool: &Pool<DB>) -> Result<Vec<JobRow>, DbError>
+where
+    DB: Backend,
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+{
+    let jobs = JobRepo::new(pool);
+    let failed = JobFilter {
+        class: Some(UNZIP_JOB.to_string()),
+        status: Some("error".to_string()),
+        ..JobFilter::default()
+    };
+    let mut last: BTreeMap<(u64, String), JobRow> = BTreeMap::new();
+    for job in jobs.list(&failed, &Paging::default()).await? {
+        if let Some((import, upload)) = works_on(&job) {
+            last.insert((import.0, upload.to_string()), job);
+        }
+    }
+    for job in jobs.active(Some(UNZIP_JOB)).await? {
+        if let Some((import, upload)) = works_on(&job) {
+            last.remove(&(import.0, upload.to_string()));
+        }
+    }
+    let mut found = Vec::new();
+    for ((import, upload), job) in last {
+        let import = ImportId(import);
+        let row = UploadRepo::new(pool).get(import, &upload).await?;
+        if !row.is_some_and(|row| row.is_complete()) {
+            continue;
+        }
+        let import = ImportRepo::new(pool).get(import).await?;
+        if import.is_some_and(|row| row.status == ImportStatus::Draft) {
+            found.push(job);
+        }
+    }
+    Ok(found)
+}
 
 /// Whether an upload is a ZIP the job unpacks.
 #[must_use]

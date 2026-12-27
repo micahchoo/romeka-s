@@ -78,7 +78,7 @@ mod vocab_import;
 pub use bulk::{purge_due_trash, resume_bulk_runs, settle_bulk_runs};
 pub use config::{Config, ConfigError, MailConfig, MailTls};
 pub use config_store::{StoreConfig, file_store, local_store, store_for};
-pub use imports::{ResumeEnv, resume_imports};
+pub use imports::{ResumeEnv, resume_imports, resume_unzips};
 pub use jobs::{
     DispatchError, JobDispatch, NoDispatch, end_job, settle_dead_jobs, settle_dead_jobs_later,
 };

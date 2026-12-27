@@ -298,6 +298,7 @@ semantic versioning.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.
 - A file uploaded as the derivative worker ends gets its preview at once, not at the next upload or pass.
+- A ZIP whose unpacking a restart cut off is unpacked again when the server starts.
 - An account deleted while its edit is saved answers 404, also when the edit held a user setting.
 - Long MP4 and QuickTime films are now read correctly. A film that browsers play is shown at once, without a needless
   copy. A long film whose sound browsers do not play now gets a copy. The fault began at a length of 14 to 30 minutes.
