@@ -79,6 +79,8 @@ export const hiServer: ServerCatalogue = {
   'server.listNotObjects': 'यह एक सूची होनी चाहिए, और इसकी हर प्रविष्टि एक ऑब्जेक्ट होनी चाहिए।',
   'server.listNotReferences': 'यह एक सूची होनी चाहिए, और इसकी हर प्रविष्टि एक ऑब्जेक्ट या एक id होनी चाहिए।',
   'server.pageNotThisSite': 'सूची की हर प्रविष्टि में इस साइट के किसी पेज का o:id होना चाहिए।',
+  'server.listEntryUnnamed': 'सूची की हर प्रविष्टि के {member} में किसी रिकॉर्ड का o:id होना चाहिए।',
+  'server.sitePermissionIncomplete': 'सूची की हर प्रविष्टि के o:user में किसी उपयोगकर्ता का o:id और o:role में एक भूमिका होनी चाहिए।',
   'server.vocabularyNoFile': 'फ़ाइल आयात रणनीति के लिए कोई फ़ाइल निर्दिष्ट नहीं है।',
   'server.vocabularyNoUrl': 'URL आयात रणनीति के लिए कोई URL निर्दिष्ट नहीं है।',
   'server.vocabularyNotParsed': 'शब्दावली फ़ाइल को पार्स नहीं किया जा सका।',

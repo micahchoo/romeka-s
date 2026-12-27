@@ -295,8 +295,10 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
 /// Upstream acts only when the member is present and is an array, even on a
 /// full `PUT` where every other member resets, so `None` means "leave the
 /// stored permissions alone" and `Some` carries the entries the body retains.
-/// Each entry with a `o:user.o:id` and an `o:role` names that user's role; an
-/// unknown user is a 404, as upstream's `findEntity` throws.
+/// Each entry names a user by `o:user.o:id` and that user's `o:role`. An entry
+/// without one of them is refused, on create too, because no site document has
+/// one; upstream skips it. An unknown user is a 404, as upstream's
+/// `findEntity` throws.
 async fn permissions(
     api: &Api<'_>,
     payload: &Payload,
@@ -307,11 +309,14 @@ async fn permissions(
     let entries = payload.records("o:site_permission")?;
     let mut wanted = Vec::with_capacity(entries.len());
     for entry in entries {
-        let Some(raw_user) = entry.get("o:user").and_then(body::object_id) else {
-            continue;
-        };
-        let Some(role) = entry.get("o:role").and_then(Value::as_str) else {
-            continue;
+        let (Some(raw_user), Some(role)) = (
+            entry.present_ref("o:user"),
+            entry.get("o:role").and_then(Value::as_str),
+        ) else {
+            return Err(body::refused_list(
+                "o:site_permission",
+                messages::SITE_PERMISSION_INCOMPLETE,
+            ));
         };
         let Some(user_id) = ref_row(raw_user) else {
             return Err(ref_not_found(USER_CLASS, raw_user));
@@ -365,7 +370,9 @@ async fn apply_permissions(
 ///
 /// A full `PUT` that omits the member clears every attachment (upstream
 /// defaults the value to `[]`); a `PATCH` that omits it leaves them, which is
-/// `None` here. An unknown item set is a 404.
+/// `None` here. An entry without an `o:item_set.o:id` is refused, on create
+/// too, because no site document has one; upstream skips it. An unknown item
+/// set is a 404.
 async fn site_item_sets(
     api: &Api<'_>,
     payload: &Payload,
@@ -377,8 +384,11 @@ async fn site_item_sets(
     let entries = payload.records("o:site_item_set")?;
     let mut wanted = Vec::with_capacity(entries.len());
     for entry in entries {
-        let Some(raw) = entry.get("o:item_set").and_then(body::object_id) else {
-            continue;
+        let Some(raw) = entry.present_ref("o:item_set") else {
+            return Err(body::refused_list(
+                "o:site_item_set",
+                &messages::list_entry_unnamed("o:item_set"),
+            ));
         };
         let Some(item_set_id) = ref_row(raw) else {
             return Err(ref_not_found("Omeka\\Entity\\ItemSet", raw));

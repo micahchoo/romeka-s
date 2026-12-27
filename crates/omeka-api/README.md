@@ -430,7 +430,10 @@ A list that a write stores as a whole is read with `Payload::records` or
 not an object is a 422 keyed by its list, before anything is written. The
 `o:item_set` and `o:site` of an item go through `body::reference_entries`, which
 also takes a bare id. In a site update, each `o:page` entry must
-also name a page of that site by its `o:id`.
+also name a page of that site by its `o:id`. Each `o:site_item_set` entry must
+have an `o:item_set.o:id`, and each `o:site_permission` entry an `o:user.o:id`
+and an `o:role`. In an item type update, each `o:resource_template_property`
+entry must have an `o:property.o:id`; a create skips an entry without one.
 
 A document read from the API can be changed and sent back. A write ignores the
 `o:` members it does not read, and the members only a read writes

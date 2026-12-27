@@ -79,6 +79,8 @@ export const neServer: ServerCatalogue = {
   'server.listNotObjects': 'यो एउटा सूची हुनुपर्छ, र यसको प्रत्येक प्रविष्टि एउटा अब्जेक्ट हुनुपर्छ।',
   'server.listNotReferences': 'यो एउटा सूची हुनुपर्छ, र यसको प्रत्येक प्रविष्टि एउटा अब्जेक्ट वा एउटा id हुनुपर्छ।',
   'server.pageNotThisSite': 'सूचीको प्रत्येक प्रविष्टिमा यो साइटको कुनै पृष्ठको o:id हुनुपर्छ।',
+  'server.listEntryUnnamed': 'सूचीको प्रत्येक प्रविष्टिको {member} मा कुनै रेकर्डको o:id हुनुपर्छ।',
+  'server.sitePermissionIncomplete': 'सूचीको प्रत्येक प्रविष्टिको o:user मा कुनै प्रयोगकर्ताको o:id र o:role मा एउटा भूमिका हुनुपर्छ।',
   'server.vocabularyNoFile': 'फाइल आयात रणनीतिका लागि कुनै फाइल निर्दिष्ट गरिएको छैन।',
   'server.vocabularyNoUrl': 'URL आयात रणनीतिका लागि कुनै URL निर्दिष्ट गरिएको छैन।',
   'server.vocabularyNotParsed': 'शब्दावली फाइल पार्स गर्न सकिएन।',

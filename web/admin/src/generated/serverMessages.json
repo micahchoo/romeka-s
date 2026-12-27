@@ -61,6 +61,8 @@
     "server.listNotObjects": "This must be a list, and each entry in it must be an object.",
     "server.listNotReferences": "This must be a list, and each entry in it must be an object or an id.",
     "server.pageNotThisSite": "Each entry in the list must name a page of this site by its o:id.",
+    "server.listEntryUnnamed": "Each entry in the list must name a record in {member}, by its o:id.",
+    "server.sitePermissionIncomplete": "Each entry in the list must name a user in o:user, by its o:id, and a role in o:role.",
     "server.vocabularyNoFile": "No file specified for the file import strategy.",
     "server.vocabularyNoUrl": "No URL specified for the URL import strategy.",
     "server.vocabularyNotParsed": "Could not parse vocabulary file.",

@@ -238,6 +238,11 @@ messages! {
         "This must be a list, and each entry in it must be an object or an id.";
     /// A site update whose `o:page` entry names no page of the site.
     const PAGE_NOT_THIS_SITE = "Each entry in the list must name a page of this site by its o:id.";
+    /// A list whose entries hold a reference in `member`, with an entry that holds none.
+    fn list_entry_unnamed(member) = "Each entry in the list must name a record in {member}, by its o:id.";
+    /// A site's `o:site_permission` entry without a user or a role.
+    const SITE_PERMISSION_INCOMPLETE =
+        "Each entry in the list must name a user in o:user, by its o:id, and a role in o:role.";
 
     // Vocabulary import (`Stdlib/RdfImporter`, `Admin/VocabularyController`).
 

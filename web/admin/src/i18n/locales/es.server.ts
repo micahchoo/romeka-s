@@ -78,6 +78,8 @@ export const esServer: ServerCatalogue = {
   'server.listNotObjects': 'Debe ser una lista y cada entrada debe ser un objeto.',
   'server.listNotReferences': 'Debe ser una lista y cada entrada debe ser un objeto o un id.',
   'server.pageNotThisSite': 'Cada entrada de la lista debe indicar una página de este sitio por su o:id.',
+  'server.listEntryUnnamed': 'Cada entrada de la lista debe indicar un registro en {member} por su o:id.',
+  'server.sitePermissionIncomplete': 'Cada entrada de la lista debe indicar un usuario en o:user por su o:id, y un rol en o:role.',
   'server.vocabularyNoFile': 'No se ha indicado ningún archivo para importar.',
   'server.vocabularyNoUrl': 'No se ha indicado ninguna URL para importar.',
   'server.vocabularyNotParsed': 'No se pudo leer el archivo de vocabulario.',

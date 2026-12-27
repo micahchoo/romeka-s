@@ -14,6 +14,10 @@ const NOT_OBJECTS: &str = "This must be a list, and each entry in it must be an 
 const NOT_REFERENCES: &str =
     "This must be a list, and each entry in it must be an object or an id.";
 const NOT_A_PAGE: &str = "Each entry in the list must name a page of this site by its o:id.";
+const NOT_A_SET: &str = "Each entry in the list must name a record in o:item_set, by its o:id.";
+const NOT_A_FIELD: &str = "Each entry in the list must name a record in o:property, by its o:id.";
+const NOT_A_USER: &str =
+    "Each entry in the list must name a user in o:user, by its o:id, and a role in o:role.";
 
 async fn call(app: &Router, method: &str, path: &str, body: &Value) -> Answer {
     let request = json_request(method, &append_key(path), &body.to_string());
@@ -246,6 +250,89 @@ async fn a_site_update_refuses_an_entry_that_names_no_page_of_the_site() {
     let copied = call(app, "POST", "/api/sites", &copy).await;
     assert_eq!(copied.status, StatusCode::OK, "{}", copied.body);
     assert_eq!(read(app, &records.site).await, before);
+}
+
+/// An update keeps the sets, users and fields its list names, so each entry has to name one.
+#[tokio::test]
+async fn an_update_refuses_an_entry_that_names_no_set_user_or_field() {
+    let records = records().await;
+    let app = &records.app;
+    let user = read(app, &records.site).await["o:site_permission"][0]["o:user"].clone();
+    for (path, key, message, wrong) in [
+        (
+            &records.site,
+            "o:site_item_set",
+            NOT_A_SET,
+            vec![
+                json!({}),
+                json!({"o:id": records.set_id}),
+                json!({"o:item_set": null}),
+                json!({"o:item_set": records.set_id}),
+                json!({"o:item_set": {"o:id": null}}),
+            ],
+        ),
+        (
+            &records.site,
+            "o:site_permission",
+            NOT_A_USER,
+            vec![
+                json!({}),
+                json!({"o:user": user}),
+                json!({"o:user": user, "o:role": null}),
+                json!({"o:user": user, "o:role": 1}),
+                json!({"o:role": "admin"}),
+                json!({"o:user": {"o:id": null}, "o:role": "admin"}),
+            ],
+        ),
+        (
+            &records.template,
+            "o:resource_template_property",
+            NOT_A_FIELD,
+            vec![
+                json!({}),
+                json!({"o:id": 1}),
+                json!({"o:alternate_label": "Sample"}),
+                json!({"o:property": {}}),
+                json!({"o:property": {"o:id": null}}),
+                json!({"o:property": {"o:id": ""}}),
+                json!({"o:property": {"o:id": 0}}),
+            ],
+        ),
+    ] {
+        let good = read(app, path).await[key][0].clone();
+        for entry in wrong {
+            for list in [json!([entry]), json!([good, entry])] {
+                refused(app, path, (key, &list), (key, message)).await;
+            }
+        }
+    }
+}
+
+/// No site document has such an entry, so the create of a site refuses it too. An item type is
+/// created without the fields that name no property: upstream imports a type that way.
+#[tokio::test]
+async fn a_create_of_a_site_refuses_an_entry_that_names_no_set_or_user() {
+    let records = records().await;
+    let app = &records.app;
+    let before = read(app, "/api/sites").await;
+    for (key, message) in [
+        ("o:site_item_set", NOT_A_SET),
+        ("o:site_permission", NOT_A_USER),
+    ] {
+        let mut body = json!({"o:title": "Second", "o:slug": "second", "o:theme": "default"});
+        body[key] = json!([{}]);
+        let answer = call(app, "POST", "/api/sites", &body).await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY, "{key}");
+        assert_eq!(answer.json()["errors"], json!({key: [message]}));
+        assert_eq!(read(app, "/api/sites").await, before, "{key}");
+    }
+
+    let good = read(app, &records.template).await["o:resource_template_property"][0].clone();
+    let body = json!({"o:label": "Second", "o:resource_template_property": [{}, good]});
+    let answer = call(app, "POST", "/api/resource_templates", &body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let fields = answer.json()["o:resource_template_property"].clone();
+    assert_eq!(fields.as_array().unwrap().len(), 1);
 }
 
 /// The sets and sites of an item may be named by a bare id too.
