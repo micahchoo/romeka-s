@@ -9,7 +9,6 @@
 //! The probe is blocking: it runs a command. A caller on an async runtime owns
 //! a blocking thread for it.
 
-use std::io::Write as _;
 use std::path::Path;
 
 use serde_json::Value;
@@ -19,11 +18,7 @@ use crate::sample;
 use crate::store::Store;
 use crate::tool::Tools;
 
-/// The pieces a stored original is copied to a temporary file in: an object
-/// store answers in bounded reads, and `ffprobe` opens a file.
-const CHUNK: u64 = 8 * 1024 * 1024;
-
-/// The largest original this copies out, the same 2 GiB the HTTP client will
+/// The largest original this probes, the same 2 GiB the HTTP client will
 /// fetch. A bigger file is not probed; its canvas is left out.
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -56,8 +51,8 @@ pub fn probe_with(tools: &Tools, path: &Path) -> Option<Extent> {
     parse(&tools.probe_json(path).ok()?)
 }
 
-/// The extent of the original at `storage_path`, copied to a temporary file
-/// first. The copy carries `extension`, because `ffprobe` leans on it to pick
+/// The extent of the original at `storage_path`, as [`Store::place`] hands it
+/// over. Its name there carries `extension`, because `ffprobe` leans on it to pick
 /// the demuxer.
 ///
 /// `None` when the file cannot be read, is larger than [`MAX_BYTES`], or
@@ -73,13 +68,16 @@ pub fn probe_stored(
         .filter(|extension| !extension.is_empty())
         .map(|extension| format!(".{extension}"))
         .unwrap_or_default();
-    let mut file = tempfile::Builder::new()
+    if store.size(storage_path).ok()?? > MAX_BYTES {
+        return None;
+    }
+    let dir = tempfile::Builder::new()
         .prefix("romeka-probe")
-        .suffix(&suffix)
-        .tempfile()
+        .tempdir()
         .ok()?;
-    copy(store, storage_path, file.as_file_mut()).ok()?;
-    probe_with(tools, file.path())
+    let file = dir.path().join(format!("source{suffix}"));
+    store.place(storage_path, &file).ok()?;
+    probe_with(tools, &file)
 }
 
 /// The container and stream codecs of the stored original at `storage_path`,
@@ -141,33 +139,6 @@ fn parse_streams(answer: &str) -> Streams {
         }
     }
     streams
-}
-
-/// Copy a stored original into `out` in [`CHUNK`] pieces, so a large video is
-/// never held whole.
-fn copy(store: &dyn Store, storage_path: &str, out: &mut std::fs::File) -> Result<u64, CopyError> {
-    let mut copied = 0;
-    loop {
-        if copied > MAX_BYTES {
-            return Err(CopyError::TooLarge);
-        }
-        let bytes = store
-            .read_range(storage_path, copied..copied + CHUNK)
-            .map_err(|_| CopyError::Unreadable)?;
-        if bytes.is_empty() {
-            return Ok(copied);
-        }
-        copied += bytes.len() as u64;
-        out.write_all(&bytes).map_err(|_| CopyError::Unwritable)?;
-    }
-}
-
-/// Why an original was not copied out. The caller leaves the canvas out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CopyError {
-    Unreadable,
-    Unwritable,
-    TooLarge,
 }
 
 /// The extent in one `ffprobe` answer. A positive duration is required; the
@@ -279,10 +250,9 @@ mod tests {
         assert_eq!(probe_with(&tools, &corpus("audio.mp3")), None);
     }
 
-    /// A copy out of the store is the whole original, probed in a file with
-    /// its extension.
+    /// The probe opens the original under a name with its extension.
     #[test]
-    fn a_stored_original_is_probed_through_a_copy() {
+    fn a_stored_original_is_probed_under_its_extension() {
         let dir = dir();
         let store = crate::store::FileStore::new(dir.path(), "/files");
         let bytes = std::fs::read(corpus("audio.ogg")).expect("the fixture");
@@ -305,7 +275,7 @@ mod tests {
         let recorded = std::fs::read_to_string(&log).expect("args");
         assert!(
             recorded.contains(".ogg"),
-            "the copy keeps the extension: {recorded}"
+            "the name keeps the extension: {recorded}"
         );
     }
 

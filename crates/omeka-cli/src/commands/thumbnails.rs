@@ -9,10 +9,10 @@
 //! It walks every `media` row and hands each to the worker's own
 //! [`make_preview`], so this pass and `Romeka\Job\MediaDerivatives` make the
 //! same derivative with the same reason. An image type is read whole and
-//! decoded. A type no decoder here reads (a video, a PDF, an AVIF, a HEIC) is
-//! streamed out of the store into a temporary file in [`COPY_CHUNK`] pieces and
-//! handed to `ffmpeg` or `pdftoppm`, so a 2 GB video is never in memory, and an
-//! original with no local path is served the same way. Any other type is skipped
+//! decoded. A type no decoder here reads (a video, a PDF, an AVIF, a HEIC) goes
+//! to `ffmpeg` or `pdftoppm` as [`Store::place`] hands it over, so a 2 GB video
+//! is never in memory, and an original with no local path is served the same
+//! way. Any other type is skipped
 //! without a read. A type whose tool is absent is skipped with the tool's name in
 //! the message, matching `TempFile::storeThumbnails`: the tools are optional at
 //! runtime.
@@ -35,10 +35,6 @@ use omeka_media::derivative::{DerivativeWork, PreviewSource, make_preview};
 use omeka_media::store::Store;
 
 use crate::error::CliError;
-
-/// How much of an original is copied out of the store at a time on its way to a
-/// temporary file. Re-exported from the media crate, which owns the copy.
-pub use omeka_media::derivative::COPY_CHUNK;
 
 /// Input for `romeka media thumbnails`.
 #[derive(Debug, Clone)]

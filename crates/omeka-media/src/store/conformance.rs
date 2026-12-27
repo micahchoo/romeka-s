@@ -22,6 +22,7 @@ pub fn check_store(store: &dyn Store) {
     exists_and_delete_report_presence(store);
     rename_moves_the_file_once(store);
     copy_leaves_its_source(store);
+    a_placed_file_is_the_stored_one(store);
     some_files_move_and_go_together(store);
     read_range_clips_to_the_file(store);
     list_names_the_files_directly_in_a_folder(store);
@@ -107,6 +108,23 @@ pub fn copy_leaves_its_source(store: &dyn Store) {
         "copy of nothing"
     ));
     assert_eq!(ok(store.read(to), "read after a copy of nothing"), b"photo");
+}
+
+/// A command gets the whole file at a path of its own, and the stored file
+/// stays when that path goes. A file that is not stored is refused.
+pub fn a_placed_file_is_the_stored_one(store: &dyn Store) {
+    let dir = ok(tempfile::tempdir(), "a temporary folder");
+    let at = dir.path().join("placed.txt");
+    let path = "conformance-place/a.txt";
+    ok(store.put(b"to read", path, None), "put");
+    ok(store.place(path, &at), "place");
+    assert_eq!(ok(std::fs::read(&at), "read the placed file"), b"to read");
+    assert!(store.place(path, &at).is_err(), "something is there");
+    assert_eq!(ok(store.read(path), "read after a refusal"), b"to read");
+    ok(std::fs::remove_file(&at), "remove the placed file");
+    assert_eq!(ok(store.read(path), "read the stored file"), b"to read");
+    assert!(ok(store.delete(path), "delete"));
+    assert!(store.place(path, &at).is_err(), "nothing is stored there");
 }
 
 /// `move_all` moves what is there, leaves a file already at its target, and
@@ -328,7 +346,7 @@ pub fn check_put_stream_memory(store: &dyn Store, len: u64, max_growth: u64) {
     assert!(ok(store.delete(path), "delete"));
 }
 
-fn ok<T>(result: Result<T, StoreError>, what: &str) -> T {
+fn ok<T, E: std::fmt::Display>(result: Result<T, E>, what: &str) -> T {
     match result {
         Ok(value) => value,
         Err(error) => panic!("{what}: {error}"),

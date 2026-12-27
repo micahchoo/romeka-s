@@ -8,10 +8,9 @@
 //! LibreOffice with [`crate::tool::office_pdf_args`]. The image access master is
 //! the image unit's, and a target this module does not run is a typed skip.
 //!
-//! The original is never changed. It is streamed out of the store in
-//! [`crate::derivative::COPY_CHUNK`] pieces to a temporary file, which the
-//! command opens, and the copy is written back through [`crate::store::Store`]
-//! under the `access/` prefix. So an object store and a 2 GB video cost the same
+//! The original is never changed. The command opens it as [`Store::place`]
+//! hands it over, or a copy of it for a document, and the result is written back
+//! through [`crate::store::Store`] under the `access/` prefix. So an object store and a 2 GB video cost the same
 //! memory as a local JPEG, and a reader who may not see the original is refused
 //! the copy the same way.
 //!
@@ -34,8 +33,7 @@ use std::time::Duration;
 
 use crate::access::{AccessTarget, copy_path};
 use crate::av_probe;
-use crate::derivative::copy_to;
-use crate::store::{Store, StorePrefix, storage_path};
+use crate::store::{Store, StorePrefix, copy_out, storage_path};
 use crate::tool::{self, ToolError, Tools, audio_m4a_args, video_mp4_args};
 
 /// The facts of one stored original a copy is made from.
@@ -103,7 +101,7 @@ pub struct Transcode {
 }
 
 impl Transcode {
-    /// Start one copy. The thread copies the original out of the store, runs
+    /// Start one copy. The thread gets the original from the store, runs
     /// `ffmpeg` and stores the result; the caller polls it.
     ///
     /// # Errors
@@ -161,7 +159,7 @@ impl Transcode {
     }
 }
 
-/// The thread's work: copy out, convert, store the copy.
+/// The thread's work: get the original, convert, store the copy.
 fn run(
     store: &dyn Store,
     tools: &Tools,
@@ -211,22 +209,18 @@ fn run(
         .unwrap_or(target.suffix());
     let input = dir.path().join(format!("source.{extension}"));
     let output = dir.path().join(format!("copy.{}", target.suffix()));
-    let mut file = match std::fs::File::create(&input) {
-        Ok(file) => file,
-        Err(error) => {
-            return TranscodeWork::Failed {
-                reason: format!("cannot open a temporary file: {error}"),
-                tool,
-            };
-        }
+    // LibreOffice locks a document beside it, so it gets a copy of its own.
+    let placed = if target == AccessTarget::Pdf {
+        copy_out(store, &original, &input)
+    } else {
+        store.place(&original, &input)
     };
-    if let Err(error) = copy_to(store, &original, &mut file) {
+    if let Err(error) = placed {
         return TranscodeWork::Failed {
             reason: format!("cannot read {original}: {error}"),
             tool,
         };
     }
-    drop(file);
     if target == AccessTarget::Pdf {
         return office_copy(store, tools, source, &input, dir.path(), stop, command);
     }
@@ -341,7 +335,7 @@ fn store_copy(
 }
 
 /// The three thumbnails a copy makes when the original's own still did not: the
-/// copy is streamed out of the store and its frame, or its first page for a PDF,
+/// copy comes from the store and its frame, or its first page for a PDF,
 /// becomes the thumbnails.
 ///
 /// `true` when this run wrote them. A tool that cannot read the copy, or a
@@ -363,13 +357,9 @@ pub fn thumbnails_from_copy(
         return false;
     };
     let input = dir.path().join(format!("copy{}", suffix));
-    let Ok(mut file) = std::fs::File::create(&input) else {
-        return false;
-    };
-    if copy_to(store, copy, &mut file).is_err() {
+    if store.place(copy, &input).is_err() {
         return false;
     }
-    drop(file);
     match crate::thumbnailer::generate_thumbnails_from_path(
         store,
         storage_id,
