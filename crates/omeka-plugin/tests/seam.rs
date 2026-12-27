@@ -315,13 +315,11 @@ fn the_same_plugin_id_twice_is_refused() {
 
 #[test]
 fn a_plugin_cannot_take_over_a_builtin_adapter_name() {
+    let mut registry = Registry::with_builtin_adapters(builtin_adapters());
     let plugin: Arc<dyn Plugin> = Arc::new(AllPoints {
         adapters: vec![Arc::new(TakesOverItems)],
     });
-    let error = RegistryBuilder::with_adapters(builtin_adapters())
-        .install(plugin)
-        .build()
-        .unwrap_err();
+    let error = registry.install(plugin).unwrap_err();
     assert_eq!(
         error,
         PluginError::DuplicateEntry {
@@ -329,16 +327,6 @@ fn a_plugin_cannot_take_over_a_builtin_adapter_name() {
             name: "items".to_string()
         }
     );
-}
-
-#[test]
-fn a_refused_install_leaves_the_registry_unchanged() {
-    let mut registry = Registry::with_builtin_adapters(builtin_adapters());
-    let conflict: Arc<dyn Plugin> = Arc::new(AllPoints {
-        adapters: vec![Arc::new(TakesOverItems)],
-    });
-    let error = registry.install(conflict).unwrap_err();
-    assert!(matches!(error, PluginError::DuplicateEntry { .. }));
     assert!(registry.is_empty(), "the plugin was not added");
     assert_eq!(registry.adapter_names(), ["items", "media"]);
     assert!(
