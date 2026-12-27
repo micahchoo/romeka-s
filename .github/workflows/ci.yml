@@ -280,6 +280,11 @@ jobs:
           file: packaging/Dockerfile
           target: runtime
           push: false
+          # Our crates without optimization, the dependencies as in the real image, so their
+          # layer is the one image.yml keeps. Optimizing took most of the job, and the
+          # image it made is thrown away.
+          build-args: |
+            CRATES_OPT_LEVEL=0
           cache-from: type=gha,scope=runtime
 
   # The one check to wait for. A job that needs a failed job is skipped, and GitHub shows a
