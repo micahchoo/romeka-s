@@ -102,6 +102,8 @@ async fn sqlite_0006_after_0007_reaches_the_fresh_schema() {
 mod mysql {
     use super::*;
 
+    use std::time::Duration;
+
     use sqlx::{AssertSqlSafe, Connection, SqlSafeStr};
 
     async fn versions(pool: &sqlx::MySqlPool) -> Vec<i64> {
@@ -111,99 +113,157 @@ mod mysql {
             .unwrap()
     }
 
-    /// Every column with its type, nullability, default and collation, every index column, and
-    /// every foreign key, sorted. The column position is left out: two migrations that add
-    /// columns to one table in the other order give the same table.
+    /// The lines of `SHOW CREATE TABLE` for every table: its columns, keys, checks and options,
+    /// sorted. Sorted, because two migrations that add columns to one table in the other order give
+    /// the same table.
+    ///
+    /// Not from `information_schema`: MySQL plans a query there from statistics of its own tables,
+    /// which the suite changes all the time by making and dropping databases. With a bad plan the
+    /// query for the foreign keys stood for minutes.
     async fn schema(pool: &sqlx::MySqlPool) -> Vec<String> {
-        let queries = [
-            "SELECT CAST(CONCAT_WS('|', 'column', table_name, column_name, column_type,
-                    is_nullable, IFNULL(column_default, 'NULL'), IFNULL(collation_name, ''), extra)
-                    AS CHAR)
-             FROM information_schema.columns
-             WHERE table_schema = DATABASE() AND table_name != '_sqlx_migrations'",
-            "SELECT CAST(CONCAT_WS('|', 'index', table_name, index_name, non_unique, seq_in_index,
-                    column_name, IFNULL(sub_part, '')) AS CHAR)
-             FROM information_schema.statistics
-             WHERE table_schema = DATABASE() AND table_name != '_sqlx_migrations'",
-            "SELECT CAST(CONCAT_WS('|', 'key', k.table_name, k.constraint_name, k.column_name,
-                    k.referenced_table_name, k.referenced_column_name, r.delete_rule) AS CHAR)
-             FROM information_schema.key_column_usage k
-             JOIN information_schema.referential_constraints r
-               ON r.constraint_schema = k.constraint_schema
-              AND r.constraint_name = k.constraint_name
-             WHERE k.table_schema = DATABASE()",
-            "SELECT CAST(CONCAT_WS('|', 'check', constraint_name, check_clause) AS CHAR)
-             FROM information_schema.check_constraints
-             WHERE constraint_schema = DATABASE()",
-        ];
-        let mut rows = Vec::new();
-        for query in queries {
-            let found: Vec<String> = sqlx::query_scalar(query).fetch_all(pool).await.unwrap();
-            rows.extend(found);
+        let tables: Vec<Vec<u8>> = sqlx::query_scalar("SHOW TABLES")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        let mut lines = Vec::new();
+        for table in tables {
+            let table = String::from_utf8(table).unwrap();
+            if table == "_sqlx_migrations" {
+                continue;
+            }
+            let show = AssertSqlSafe(format!("SHOW CREATE TABLE `{table}`"));
+            let (_, sql): (String, String) = sqlx::query_as(show).fetch_one(pool).await.unwrap();
+            lines.extend(sql.lines().map(|line| {
+                // The next id is of the rows, not of the schema.
+                let words = line.trim().trim_end_matches(',').split(' ');
+                let kept: Vec<&str> = words
+                    .filter(|word| !word.starts_with("AUTO_INCREMENT="))
+                    .collect();
+                format!("{table}: {}", kept.join(" "))
+            }));
         }
-        rows.sort();
-        rows
+        lines.sort();
+        lines
     }
 
-    /// A database where the run of `version` died after its first `done` statements.
-    async fn interrupted(version: i64, done: usize) -> Option<common::MysqlTest> {
-        let db = common::mysql_unmigrated().await?;
-        let mut dying = omeka_db::mysql_migrator(&db.pool).await.unwrap();
-        for one in dying.migrations.to_mut() {
-            if one.version == version {
-                let kept: String = one.sql.as_str().split_inclusive(";\n").take(done).collect();
-                one.sql = AssertSqlSafe(format!("{kept}\nTHE PROCESS DIES;")).into_sql_str();
-            }
-        }
+    /// The migrations of the server up to `version`.
+    async fn migrator_to(pool: &sqlx::MySqlPool, version: i64) -> Migrator {
+        let mut set = omeka_db::mysql_migrator(pool).await.unwrap();
+        set.migrations.to_mut().retain(|one| one.version <= version);
+        set
+    }
+
+    /// Run the migrations up to `version`, and die after the first `done` statements of that one.
+    async fn interrupt(pool: &sqlx::MySqlPool, version: i64, done: usize) {
+        let mut dying = migrator_to(pool, version).await;
+        let last = dying.migrations.to_mut().last_mut().unwrap();
+        let kept: String = last
+            .sql
+            .as_str()
+            .split_inclusive(";\n")
+            .take(done)
+            .collect();
+        last.sql = AssertSqlSafe(format!("{kept}\nTHE PROCESS DIES;")).into_sql_str();
         // Its own connection, because a run that fails keeps sqlx's lock on the one it used.
-        let mut connection = db.pool.acquire().await.unwrap().detach();
+        let mut connection = pool.acquire().await.unwrap().detach();
         dying.run(&mut connection).await.unwrap_err();
         connection.close().await.unwrap();
-        Some(db)
+    }
+
+    /// How many statements the file of a migration has.
+    fn length(migration: &sqlx::migrate::Migration) -> usize {
+        migration.sql.as_str().matches(";\n").count()
+    }
+
+    /// Take a new database through every version. A version with at least `done` statements dies
+    /// after that many, and the next run completes it. Answers the schema after each version that
+    /// died so, or after each version when `done` is 0 and none does.
+    async fn walk(done: usize) -> Vec<(i64, Vec<String>)> {
+        let db = common::mysql_unmigrated().await.unwrap();
+        let mut seen = Vec::new();
+        // The first version is upstream's schema: a database has it before Romeka comes.
+        for (index, migration) in omeka_db::MYSQL_MIGRATOR.iter().enumerate() {
+            let version = migration.version;
+            let dies = index > 0 && done > 0 && done <= length(migration);
+            if dies {
+                interrupt(&db.pool, version, done).await;
+            }
+            let set = migrator_to(&db.pool, version).await;
+            omeka_db::migrate_mysql_to(&db.pool, &set)
+                .await
+                .unwrap_or_else(|error| panic!("{version} after statement {done}: {error}"));
+            if dies || done == 0 {
+                assert_eq!(versions(&db.pool).await, all_versions(&set));
+                seen.push((version, schema(&db.pool).await));
+            }
+        }
+        db.pool.close().await;
+        db.cleanup().await;
+        seen
     }
 
     /// A new migration joins by itself. If it fails here, write each of its statements so that it
     /// can run twice, or give its error to `ALREADY_DONE` in `schema.rs`.
+    ///
+    /// One database for each place in a file, and not one for each statement of each file: database
+    /// 3 dies after the third statement of every version that has one. So a new migration adds its
+    /// own statements to the walks and no walk, unless it is the longest.
     #[tokio::test]
     async fn a_migration_that_died_after_any_of_its_statements_is_completed_by_the_next_run() {
-        let Some(fresh) = common::mysql().await else {
+        if common::mysql_url().is_none() {
             return;
-        };
-        let want = schema(&fresh.pool).await;
-        fresh.cleanup().await;
+        }
+        let stops = omeka_db::MYSQL_MIGRATOR.iter().skip(1).map(length);
+        let (longest, all) =
+            stops.fold((0, 0), |(longest, all), one| (longest.max(one), all + one));
         // sqlx's `Migrator::run` on one connection is not a future that `spawn` takes.
         let here = tokio::task::LocalSet::new();
-        // Each run has a pool, and the other tests take the server's connections too.
+        // Each walk has a pool, and the other tests take the server's connections too.
         let turns = std::rc::Rc::new(tokio::sync::Semaphore::new(4));
-        let mut runs = tokio::task::JoinSet::new();
-        for migration in omeka_db::MYSQL_MIGRATOR.iter().skip(1) {
-            let version = migration.version;
-            for done in 1..=migration.sql.as_str().matches(";\n").count() {
-                let (want, turns) = (want.clone(), turns.clone());
-                let stop = async move {
-                    let _turn = turns.acquire().await.unwrap();
-                    let db = interrupted(version, done).await.unwrap();
-                    let outcome = omeka_db::migrate(&db.pool).await;
-                    let got = (versions(&db.pool).await, schema(&db.pool).await);
-                    db.pool.close().await;
-                    db.cleanup().await;
-                    let place = format!("{version} after statement {done}");
-                    outcome.unwrap_or_else(|error| panic!("{place}: {error}"));
-                    assert_eq!(got.0, all_versions(&omeka_db::MYSQL_MIGRATOR), "{place}");
-                    assert_eq!(got.1, want, "{place}");
-                };
-                runs.spawn_local_on(stop, &here);
+        let mut walks = tokio::task::JoinSet::new();
+        for done in 0..=longest {
+            let turns = turns.clone();
+            let walk = async move {
+                let _turn = turns.acquire().await.unwrap();
+                (done, walk(done).await)
+            };
+            walks.spawn_local_on(walk, &here);
+        }
+        // Far more than it takes. A server that stands still then fails here by name, and does not
+        // hold the run up.
+        let mut walked =
+            tokio::time::timeout(Duration::from_secs(180), here.run_until(walks.join_all()))
+                .await
+                .expect("the walks end");
+        walked.sort_by_key(|(done, _)| *done);
+        let (_, straight) = walked.remove(0);
+        let straight: std::collections::HashMap<i64, Vec<String>> = straight.into_iter().collect();
+        let mut compared = 0;
+        for (done, seen) in walked {
+            for (version, got) in seen {
+                let want = &straight[&version];
+                let lacks: Vec<_> = want.iter().filter(|line| !got.contains(line)).collect();
+                let extra: Vec<_> = got.iter().filter(|line| !want.contains(line)).collect();
+                assert!(
+                    got == *want,
+                    "{version} after statement {done}: lacks {lacks:#?}, has {extra:#?}"
+                );
+                compared += 1;
             }
         }
-        assert!(runs.len() > 14, "every migration was stopped");
-        here.run_until(runs.join_all()).await;
+        assert_eq!(
+            compared, all,
+            "every migration was stopped at every statement"
+        );
+        assert!(all > 14);
     }
 
     #[tokio::test]
     async fn a_stopped_migration_of_another_build_is_refused() {
-        let Some(db) = interrupted(13, 1).await else {
+        let Some(db) = common::mysql_unmigrated().await else {
             return;
         };
+        interrupt(&db.pool, 13, 1).await;
         sqlx::query("UPDATE _sqlx_migrations SET checksum = 'other' WHERE version = 13")
             .execute(&db.pool)
             .await

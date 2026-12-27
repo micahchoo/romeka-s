@@ -48,7 +48,7 @@ pub use pool::{DbPool, Location};
 pub use read_scope::stop_reads_when_dropped;
 pub use schema::{MIGRATOR, SchemaDifference, migrate, refuse_breaking_schema, schema_difference};
 #[cfg(feature = "mysql")]
-pub use schema::{MYSQL_MIGRATOR, mysql_migrator};
+pub use schema::{MYSQL_MIGRATOR, migrate_mysql_to, mysql_migrator};
 pub use worker_lock::{LockAttempt, WorkerLock};
 
 use std::path::Path;

@@ -60,9 +60,20 @@ pub async fn migrate<P: Clone + Into<DbPool>>(pool: &P) -> Result<(), DbError> {
 #[cfg(feature = "mysql")]
 async fn migrate_mysql(pool: &sqlx::MySqlPool) -> Result<(), DbError> {
     let migrator = mysql_migrator(pool).await?;
+    migrate_mysql_to(pool, &migrator).await
+}
+
+/// [`migrate`] with the set of `migrator`, which can end before the newest version. The tests step
+/// through the versions with it.
+///
+/// # Errors
+/// A [`DbError`] for a failed migration.
+#[cfg(feature = "mysql")]
+#[doc(hidden)]
+pub async fn migrate_mysql_to(pool: &sqlx::MySqlPool, migrator: &Migrator) -> Result<(), DbError> {
     let mut connection = pool.acquire().await?;
     let outcome = async {
-        finish_interrupted(&mut connection, &migrator).await?;
+        finish_interrupted(&mut connection, migrator).await?;
         migrator.run(&mut *connection).await
     }
     .await;
