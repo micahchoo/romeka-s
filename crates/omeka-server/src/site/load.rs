@@ -43,8 +43,8 @@ use omeka_db::repos::{
     TemplateRepo, ValueRepo, compare_opt_text_ci, compare_text_ci,
 };
 use omeka_db::rows::{
-    AssetRow, DerivativeKind, DerivativeState, ItemRow, ItemSetRow, MediaRow, ResourceRow,
-    SiteBlockRow, SitePageRow, SiteRow, TemplatePropertyRow, ValueRow,
+    AssetRow, DerivativeKind, DerivativeRow, DerivativeState, ItemRow, ItemSetRow, MediaRow,
+    ResourceRow, SiteBlockRow, SitePageRow, SiteRow, TemplatePropertyRow, ValueRow,
 };
 use omeka_db::with_db;
 use omeka_site::annotation::{self, NoteLine, NotesView, Place, Surface};
@@ -257,8 +257,17 @@ pub(crate) struct Loader<'a> {
     values: Mutex<HashMap<u64, Arc<[ValueRow]>>>,
     /// The records [`Self::learn_links`] read, `None` for one that is gone or hidden.
     links: Mutex<HashMap<u64, Option<(ResourceKind, ResourceRef)>>>,
+    /// What [`Self::learn_files`] read of each file that is no picture.
+    file_facts: Mutex<HashMap<u64, FileFacts>>,
     /// The property that gives an alt text to a media without its own.
     alt_property: tokio::sync::OnceCell<Option<db::PropertyId>>,
+}
+
+/// The copies and the caption languages of one file.
+#[derive(Clone, Default)]
+struct FileFacts {
+    copies: Vec<DerivativeRow>,
+    tracks: Vec<(Option<String>, u32)>,
 }
 
 /// The items and the media a page block names that the caller may see, and the media each item
@@ -438,6 +447,7 @@ impl<'a> Loader<'a> {
             classes: Mutex::default(),
             values: Mutex::default(),
             links: Mutex::default(),
+            file_facts: Mutex::default(),
             alt_property: tokio::sync::OnceCell::new(),
         }
     }
@@ -1031,9 +1041,7 @@ impl<'a> Loader<'a> {
         let rows = if kind == MediaKind::LocalImage {
             Vec::new()
         } else {
-            with_db!(&self.pool, |db| MediaDerivativeRepo::new(db)
-                .for_media(row.id())
-                .await)?
+            self.file_facts(row).await?.copies
         };
         let access = match omeka_api::derivatives::access_copy(
             &rows,
@@ -1336,6 +1344,48 @@ impl<'a> Loader<'a> {
             .collect())
     }
 
+    /// Read together the copies and the caption languages of these files. A picture has neither.
+    async fn learn_files(&self, files: &[MediaRow]) -> Result<(), DbError> {
+        let ids: Vec<db::MediaId> = files
+            .iter()
+            .filter(|row| media_kind(row) != MediaKind::LocalImage)
+            .map(MediaRow::id)
+            .collect();
+        let mut facts: HashMap<u64, FileFacts> =
+            ids.iter().map(|id| (id.0, FileFacts::default())).collect();
+        for chunk in ids.chunks(RECORDS_PER_READ) {
+            for row in with_db!(self.pool, |db| MediaDerivativeRepo::new(db)
+                .for_media_ids(chunk)
+                .await)?
+            {
+                if let Some(facts) = facts.get_mut(&row.media_id.0) {
+                    facts.copies.push(row);
+                }
+            }
+            for (media, lang, cues) in with_db!(self.pool, |db| MediaAnnotationRepo::new(db)
+                .track_langs(chunk)
+                .await)?
+            {
+                if let Some(facts) = facts.get_mut(&media.0) {
+                    facts.tracks.push((lang, cues));
+                }
+            }
+        }
+        kept(&self.file_facts).extend(facts);
+        Ok(())
+    }
+
+    /// What [`Self::learn_files`] knows of a file, read now when nothing asked before.
+    async fn file_facts(&self, row: &MediaRow) -> Result<FileFacts, DbError> {
+        if !kept(&self.file_facts).contains_key(&row.id().0) {
+            self.learn_files(std::slice::from_ref(row)).await?;
+        }
+        Ok(kept(&self.file_facts)
+            .get(&row.id().0)
+            .cloned()
+            .unwrap_or_default())
+    }
+
     /// The caption languages of a recording, as the `<track>` elements the
     /// embed plays. A kind with no timeline asks no question and runs no query.
     async fn caption_tracks(
@@ -1346,13 +1396,7 @@ impl<'a> Loader<'a> {
         if !matches!(kind, MediaKind::Audio | MediaKind::Video) {
             return Ok(Vec::new());
         }
-        let counts = with_db!(self.pool, |db| MediaAnnotationRepo::new(db)
-            .track_langs(&[row.id()])
-            .await)?;
-        let tracks: Vec<(Option<String>, u32)> = counts
-            .into_iter()
-            .map(|(_, lang, cues)| (lang, cues))
-            .collect();
+        let tracks = self.file_facts(row).await?.tracks;
         let iris = Iris::new(self.base.as_str());
         Ok(omeka_site::annotation::tracks(
             &tracks,
@@ -2390,6 +2434,7 @@ impl<'a> Loader<'a> {
         } else {
             self.item_notes(&ids).await?
         };
+        self.learn_files(visible).await?;
         for (entry, file) in visible.iter().zip(&mut view.resource.media) {
             // A kind that paints a canvas gives the item a manifest to share;
             // a PDF without a first page, a model or an embed gives none.
@@ -2424,9 +2469,25 @@ impl<'a> Loader<'a> {
         {
             let page_url = resource_show_url(&self.site.slug, "media", first.id().0);
             let more_url = (summary.total > ITEM_NOTES).then(|| page_url.clone());
-            let view_notes =
-                summary_view(first.id(), media_kind(first), summary, page_url, more_url);
+            let extent = self.extents.extent(first).await;
+            let view_notes = summary_view(
+                first.id(),
+                media_kind(first),
+                summary,
+                extent,
+                page_url,
+                more_url,
+            );
             self.annotate_first(view, &view_notes);
+        }
+        // A list card prints the recorded run time of the item's main file, and a list measures
+        // nothing itself.
+        if let Some(main) = visible
+            .iter()
+            .skip(1)
+            .find(|file| Some(file.id()) == row.primary_media_id && is_recording(media_kind(file)))
+        {
+            self.extents.extent(main).await;
         }
         for page in with_db!(self.pool, |db| SiteRepo::new(db)
             .list_pages_attaching_item(self.db_site_id(), row.id())
@@ -2936,20 +2997,21 @@ fn notes_view(
     )
 }
 
-/// One item's summary of a media as the item page renders it. The summary
-/// carries the media's extent; its kind comes from the media row the item page
-/// read, so an image draws its overlay and a recording its rail.
+/// One item's summary of a media as the item page renders it. Its kind comes
+/// from the media row the item page read, so an image draws its overlay and a
+/// recording its rail.
 fn summary_view(
     media: db::MediaId,
     kind: MediaKind,
     summary: &Summary,
+    extent: omeka_media::kind::Extent,
     page_url: String,
     more_url: Option<String>,
 ) -> NotesView {
     notes_of(
         media.0,
         kind,
-        summary.extent,
+        extent,
         summary.total,
         &summary.first,
         page_url,

@@ -42,7 +42,8 @@ use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::MediaRepo;
 use omeka_db::repos::{
     ChangeOutcome, Cue, InsertOutcome, MediaAnnotationRepo, MediaAnnotationRow,
-    MediaAnnotationWrite, MediaFilter, Paging, QueryFilter, RestoredCue, TrackOutcome, UndoOutcome,
+    MediaAnnotationWrite, MediaFilter, Paging, QueryFilter, RelationRepo, RestoredCue,
+    TrackOutcome, UndoOutcome,
 };
 use omeka_db::rows::MediaRow;
 use omeka_db::{DbPool, with_db};
@@ -97,12 +98,12 @@ pub struct Page {
     pub origins: OriginFilter,
 }
 
-/// What a public page shows without JavaScript: the total and the first N.
+/// What a public page shows without JavaScript: the total and the first N. No file is measured for
+/// it, so the media its notes name have no extent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub total: u32,
     pub first: Vec<Annotation>,
-    pub extent: Extent,
     pub tracks: Vec<TrackRef>,
 }
 
@@ -386,7 +387,12 @@ impl<'a> Annotations<'a> {
         media: &[MediaId],
         first: u32,
     ) -> Result<HashMap<MediaId, Summary>, AnnotationError> {
-        let readable = self.readable(media).await?;
+        let readable: Vec<(MediaRef, Rights)> = self
+            .readable_rows(media)
+            .await?
+            .iter()
+            .map(|(row, rights)| (media_ref(row, Extent::default()), *rights))
+            .collect();
         if readable.is_empty() {
             return Ok(HashMap::new());
         }
@@ -445,7 +451,6 @@ impl<'a> Annotations<'a> {
                 Summary {
                     total: totals.get(&media.id).copied().unwrap_or(0),
                     first: grouped.remove(&media.id).unwrap_or_default(),
-                    extent: media.extent,
                     tracks: tracks.remove(&media.id).unwrap_or_default(),
                 },
             );
@@ -957,18 +962,19 @@ impl<'a> Annotations<'a> {
     ) -> Result<Vec<(MediaRow, Rights)>, AnnotationError> {
         let annotations_public = settings::annotations_public(self.pool).await?;
         let mut seen = HashSet::new();
-        let mut rows = Vec::with_capacity(media.len());
-        for id in media {
-            if !seen.insert(*id) {
-                continue;
-            }
-            let row = with_db!(self.pool, |db| MediaRepo::new(db)
-                .get_visible(*id, media_visibility(self.actor))
-                .await)?;
-            if let Some(row) = row {
-                rows.push(row);
-            }
-        }
+        let ids: Vec<MediaId> = media
+            .iter()
+            .copied()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let mut found: HashMap<MediaId, MediaRow> =
+            with_db!(self.pool, |db| RelationRepo::new(db)
+                .media(&ids, media_visibility(self.actor))
+                .await)?
+            .into_iter()
+            .map(|row| (row.id(), row))
+            .collect();
+        let rows = ids.iter().filter_map(|id| found.remove(id)).collect();
         Ok(self.with_rights(rows, annotations_public))
     }
 

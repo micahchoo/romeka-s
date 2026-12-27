@@ -29,6 +29,7 @@ fn decodes(
     }
     let store = WatchedStore {
         inner,
+        on_range: |_| {},
         on_read: move |_: &str| on_read(),
         on_write: None,
     };

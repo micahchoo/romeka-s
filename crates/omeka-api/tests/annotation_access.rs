@@ -601,18 +601,16 @@ async fn summaries_and_counts_leave_out_a_media_the_caller_cannot_read() {
     .await;
 
     let anonymous_api = api(&seed, Actor::anonymous()).await;
-    let anonymous = Annotations::new(&anonymous_api, &extents);
+    let anonymous = Annotations::new(&anonymous_api, &NoExtents);
     let media = [seed.image, seed.video, seed.private];
     let summaries = anonymous.summaries(&media, 8).await.expect("summaries");
     assert_eq!(summaries.len(), 2, "the private media is absent");
     let image = summaries.get(&seed.image).expect("the image");
     assert_eq!(image.total, 1);
     assert_eq!(image.first.len(), 1);
-    assert_eq!(image.extent.size, Some((4000, 3000)));
     let video = summaries.get(&seed.video).expect("the video");
     assert_eq!(video.total, 0);
     assert!(video.first.is_empty());
-    assert_eq!(video.extent.duration_ms, Some(90_000));
     assert!(!summaries.contains_key(&seed.private));
 
     let counts = anonymous.counts(&media).await.expect("counts");
@@ -621,13 +619,119 @@ async fn summaries_and_counts_leave_out_a_media_the_caller_cannot_read() {
     assert_eq!(counts.get(&seed.private), None);
 }
 
-/// An extent source that fails the test if a count asks it for a file: the
-/// item's counts are one statement about rows, not one open per media.
+/// A note names its file, so a file asked for together with others is found by exactly the callers
+/// who find it alone: the file and its item are each public or the caller's own, or the caller's
+/// role sees everything.
+#[tokio::test]
+async fn files_asked_for_together_are_the_files_each_caller_may_read() {
+    let seed = seed().await;
+    let hidden_item = ItemRepo::new(&seed.pool)
+        .create(&NewItem {
+            resource: NewResource {
+                owner_id: Some(seed.owner),
+                is_public: false,
+                ..NewResource::default()
+            },
+            primary_media_id: None,
+        })
+        .await
+        .expect("item row")
+        .id();
+    let jpeg = "image/jpeg";
+    let of_hidden = media(
+        &seed.pool,
+        hidden_item,
+        seed.owner,
+        "a.jpg",
+        jpeg,
+        true,
+        true,
+    )
+    .await;
+    let theirs_of_hidden = media(
+        &seed.pool,
+        hidden_item,
+        seed.other,
+        "b.jpg",
+        jpeg,
+        true,
+        true,
+    )
+    .await;
+    let private_of_hidden = media(
+        &seed.pool,
+        hidden_item,
+        seed.owner,
+        "c.jpg",
+        jpeg,
+        true,
+        false,
+    )
+    .await;
+    let theirs_private = media(
+        &seed.pool, seed.item, seed.other, "d.jpg", jpeg, true, false,
+    )
+    .await;
+    let all = [
+        private_of_hidden,
+        seed.image,
+        seed.private,
+        of_hidden,
+        theirs_private,
+        theirs_of_hidden,
+        seed.theirs,
+    ];
+    for media in all {
+        insert_note(&seed, media, "commenting").await;
+    }
+    let open = vec![seed.image, seed.theirs];
+    let owners = vec![
+        private_of_hidden,
+        seed.image,
+        seed.private,
+        of_hidden,
+        // The item is the caller's own and the file is public.
+        theirs_of_hidden,
+        seed.theirs,
+    ];
+    let mut cases = vec![
+        ("a visitor", Actor::anonymous(), open.clone()),
+        ("the owner", Actor::new(seed.owner, "author"), owners),
+        (
+            "another author",
+            Actor::new(seed.other, "author"),
+            vec![seed.image, theirs_private, seed.theirs],
+        ),
+    ];
+    let researcher = user(&seed.pool, "reader@example.com", "researcher").await;
+    cases.push(("a researcher", Actor::new(researcher, "researcher"), open));
+    for role in ["reviewer", "editor", "site_admin", "global_admin"] {
+        cases.push((role, Actor::new(seed.editor, role), all.to_vec()));
+    }
+
+    let extents = FakeExtents::of(&seed);
+    for (who, actor, expected) in cases {
+        let api = api(&seed, actor).await;
+        let notes = Annotations::new(&api, &extents);
+        let asked = [all.as_slice(), &all].concat();
+        let summaries = notes.summaries(&asked, 8).await.expect("summaries");
+        let counts = notes.counts(&asked).await.expect("counts");
+        for media in all {
+            let seen = expected.contains(&media).then_some(1);
+            assert_eq!(summaries.get(&media).map(|one| one.total), seen, "{who}");
+            assert_eq!(counts.get(&media).copied(), seen, "{who}");
+        }
+        assert!(notes.summaries(&[], 8).await.expect("none").is_empty());
+    }
+}
+
+/// An extent source that fails the test if a count or a summary asks it for a
+/// file: both are statements about rows, not one open per media.
 struct NoExtents;
 
 impl ExtentSource for NoExtents {
     fn extent<'a>(&'a self, _: &'a MediaRow) -> Pin<Box<dyn Future<Output = Extent> + Send + 'a>> {
-        Box::pin(async { panic!("a note count must not read a file") })
+        Box::pin(async { panic!("a count or a summary must not read a file") })
     }
 }
 
