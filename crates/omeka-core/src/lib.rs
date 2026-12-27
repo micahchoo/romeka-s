@@ -9,10 +9,6 @@
 //!   validation (`Entity/Value.php`, `Api/Adapter/ValueHydrator.php`).
 //! - [`resource`]: `resource`, `item`, `item_set` and `media`
 //!   (`Entity/Resource.php`, `Item.php`, `ItemSet.php`, `Media.php`).
-//! - [`vocabulary`]: `vocabulary`, `resource_class`, `property`
-//!   (`Entity/Vocabulary.php`, `ResourceClass.php`, `Property.php`).
-//! - [`template`]: `resource_template`, `resource_template_property`
-//!   (`Entity/ResourceTemplate.php`, `ResourceTemplateProperty.php`).
 //! - [`site`]: sites, pages, blocks, slugs and block layouts
 //!   (`Entity/Site.php`, `SitePage.php`, `SitePageBlock.php`,
 //!   `Site/BlockLayout/*`, `Api/Adapter/SiteSlugTrait.php`).
@@ -50,8 +46,6 @@ pub mod publication;
 pub mod purify;
 pub mod resource;
 pub mod site;
-pub mod template;
 pub mod term_list;
 pub mod value;
 pub mod value_shape;
-pub mod vocabulary;

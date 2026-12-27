@@ -69,28 +69,6 @@ pub enum ResourceKind {
     Media,
 }
 
-impl ResourceKind {
-    /// The value of the `resource_type` discriminator column.
-    #[must_use]
-    pub const fn discriminator(self) -> &'static str {
-        match self {
-            Self::Item => "Omeka\\Entity\\Item",
-            Self::ItemSet => "Omeka\\Entity\\ItemSet",
-            Self::Media => "Omeka\\Entity\\Media",
-        }
-    }
-
-    /// The resource name the API uses (`Resource::getResourceName`).
-    #[must_use]
-    pub const fn api_name(self) -> &'static str {
-        match self {
-            Self::Item => "items",
-            Self::ItemSet => "item_sets",
-            Self::Media => "media",
-        }
-    }
-}
-
 /// The shared `resource` table columns, parsed into one struct
 /// (`application/src/Entity/Resource.php`, `schema.sql:143`).
 ///
@@ -323,26 +301,6 @@ mod tests {
         );
         assert_eq!(core.clone().with_title("").title, None);
         assert_eq!(core.clone().with_title("   \n\t ").title, None);
-    }
-
-    /// The discriminator values are the keys of `resource_discriminator_map`
-    /// (application/config/module.config.php:76).
-    #[test]
-    fn resource_kind_discriminators_match_upstream_map() {
-        assert_eq!(ResourceKind::Item.discriminator(), "Omeka\\Entity\\Item");
-        assert_eq!(
-            ResourceKind::ItemSet.discriminator(),
-            "Omeka\\Entity\\ItemSet"
-        );
-        assert_eq!(ResourceKind::Media.discriminator(), "Omeka\\Entity\\Media");
-    }
-
-    /// `getResourceName` on the three entities: 'items', 'item_sets', 'media'.
-    #[test]
-    fn resource_kind_api_names_match_upstream_resource_names() {
-        assert_eq!(ResourceKind::Item.api_name(), "items");
-        assert_eq!(ResourceKind::ItemSet.api_name(), "item_sets");
-        assert_eq!(ResourceKind::Media.api_name(), "media");
     }
 
     /// Constructors pin the kind, so an item can never carry the media kind.

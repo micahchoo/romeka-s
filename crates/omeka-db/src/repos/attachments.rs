@@ -111,30 +111,4 @@ where
         }
         Ok(attachments)
     }
-
-    /// Write an attachment's columns. A block layout uses this to reorder or recaption a slot.
-    pub async fn update(&self, row: &SiteBlockAttachmentRow) -> Result<bool, DbError> {
-        let done = sqlx::query(
-            "UPDATE site_block_attachment
-             SET block_id = ?, item_id = ?, media_id = ?, caption = ?, position = ?
-             WHERE id = ?",
-        )
-        .bind(bind_id(row.block_id))
-        .bind(bind_opt_id(row.item_id))
-        .bind(bind_opt_id(row.media_id))
-        .bind(&row.caption)
-        .bind(row.position)
-        .bind(bind_id(row.id))
-        .execute(self.pool)
-        .await?;
-        Ok(DB::rows_affected(&done) > 0)
-    }
-
-    pub async fn delete(&self, id: AttachmentId) -> Result<bool, DbError> {
-        let done = sqlx::query("DELETE FROM site_block_attachment WHERE id = ?")
-            .bind(bind_id(id))
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
-    }
 }

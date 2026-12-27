@@ -104,92 +104,6 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Remove HTML tags, matching PHP's `strip_tags`.
-///
-/// PHP treats `<` as a tag start when a letter, `/`, `!` or `?` follows; the
-/// port follows that rule so a bare `<` in text survives.
-#[must_use]
-pub fn strip_tags(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(start) = rest.find('<') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
-        let is_tag = after
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?');
-        if !is_tag {
-            out.push('<');
-            rest = after;
-            continue;
-        }
-        match after.find('>') {
-            Some(end) => rest = &after[end + 1..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Decode HTML entities, matching `html_entity_decode` with `ENT_HTML5`.
-///
-/// Handles the named entities the crate emits plus numeric references. A
-/// reference the port does not know is left as written, which is what PHP does
-/// for an unknown named entity.
-#[must_use]
-pub fn html_entity_decode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start..];
-        let Some(end) = after.find(';') else {
-            out.push('&');
-            rest = &after[1..];
-            continue;
-        };
-        let entity = &after[1..end];
-        match decode_entity(entity) {
-            Some(decoded) => {
-                out.push_str(&decoded);
-                rest = &after[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &after[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn decode_entity(entity: &str) -> Option<String> {
-    let named = match entity {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        "nbsp" => "\u{a0}",
-        _ => "",
-    };
-    if !named.is_empty() {
-        return Some(named.to_string());
-    }
-    let digits = entity.strip_prefix('#')?;
-    let code = match digits.strip_prefix(['x', 'X']) {
-        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-        None => digits.parse::<u32>().ok()?,
-    };
-    char::from_u32(code).map(String::from)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,24 +163,5 @@ mod tests {
     #[test]
     fn hex_encode_matches_php_bin2hex() {
         assert_eq!(hex_encode(&[0x00, 0xab, 0xff]), "00abff");
-    }
-
-    /// `strip_tags` drops tags and keeps text, and keeps a bare `<`.
-    #[test]
-    fn strip_tags_matches_php_strip_tags() {
-        assert_eq!(strip_tags("<p>a <b>b</b></p>"), "a b");
-        assert_eq!(strip_tags("a < b"), "a < b");
-        assert_eq!(strip_tags("<!-- c -->x"), "x");
-        assert_eq!(strip_tags("trailing <b"), "trailing ");
-    }
-
-    /// `html_entity_decode` decodes the named entities and numeric references.
-    #[test]
-    fn html_entity_decode_matches_php() {
-        assert_eq!(html_entity_decode("a &amp; b &lt;c&gt;"), "a & b <c>");
-        assert_eq!(html_entity_decode("&#039;"), "'");
-        assert_eq!(html_entity_decode("&#x41;"), "A");
-        assert_eq!(html_entity_decode("&unknown;"), "&unknown;");
-        assert_eq!(html_entity_decode("a & b"), "a & b");
     }
 }

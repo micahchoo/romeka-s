@@ -33,7 +33,7 @@ pub use batch_delete::BatchDelete;
 pub use batch_update::BatchUpdate;
 pub use bulk::{BulkRun, BulkUndo};
 pub use dispatcher::{
-    DATABASE_URL_ENV, Dispatcher, Gone, JobCommand, JobContext, ProcessDispatch, compose_job,
+    DATABASE_URL_ENV, Gone, JobCommand, JobContext, ProcessDispatch, compose_job,
 };
 pub use env::{DEFAULT_BASE_URL, JobEnv};
 pub use fixity::FixityCheck;

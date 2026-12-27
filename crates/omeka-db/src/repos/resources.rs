@@ -484,19 +484,6 @@ where
         Ok(())
     }
 
-    pub async fn remove_from_item_set(
-        &self,
-        item_id: ItemId,
-        item_set_id: ItemSetId,
-    ) -> Result<bool, DbError> {
-        let done = sqlx::query("DELETE FROM item_item_set WHERE item_id = ? AND item_set_id = ?")
-            .bind(bind_id(item_id))
-            .bind(bind_id(item_set_id))
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
-    }
-
     pub async fn list_item_sets(&self, item_id: ItemId) -> Result<Vec<ItemSetId>, DbError> {
         let ids: Vec<i64> = sqlx::query_scalar::<DB, i64>(
             "SELECT item_set_id FROM item_item_set WHERE item_id = ? ORDER BY item_set_id",

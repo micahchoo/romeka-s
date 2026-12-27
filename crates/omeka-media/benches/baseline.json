@@ -162,15 +162,6 @@
       "samples": 50,
       "std_dev_ns": 0.06591423986230459
     },
-    "media_render/html_fulltext": {
-      "iterations": 8522100.0,
-      "mean_ns": 372.06861219373167,
-      "median_lower_ns": 310.9985599940155,
-      "median_ns": 355.6432824655895,
-      "median_upper_ns": 404.6119105032797,
-      "samples": 50,
-      "std_dev_ns": 110.82203661189669
-    },
     "media_render/iiif": {
       "iterations": 473025.0,
       "mean_ns": 4630.252136709901,
@@ -468,15 +459,6 @@
       "samples": 50,
       "std_dev_ns": 1.3777097611415094
     },
-    "media_text/html_entity_decode_fragment": {
-      "iterations": 20910000.0,
-      "mean_ns": 96.94569778690239,
-      "median_lower_ns": 96.02451727642277,
-      "median_ns": 96.22982197299652,
-      "median_upper_ns": 97.3134593495935,
-      "samples": 50,
-      "std_dev_ns": 1.973691488843787
-    },
     "media_text/hyperlink_escaped": {
       "iterations": 7620675.0,
       "mean_ns": 265.2917450249102,
@@ -485,15 +467,6 @@
       "median_upper_ns": 266.0820518004201,
       "samples": 50,
       "std_dev_ns": 8.20903979090106
-    },
-    "media_text/strip_tags_fragment": {
-      "iterations": 14129550.0,
-      "mean_ns": 139.18388268044657,
-      "median_lower_ns": 136.9877961509154,
-      "median_ns": 138.19709438729473,
-      "median_upper_ns": 141.37749350105787,
-      "samples": 50,
-      "std_dev_ns": 4.953893443206544
     },
     "media_text/urlencode_url": {
       "iterations": 5316750.0,

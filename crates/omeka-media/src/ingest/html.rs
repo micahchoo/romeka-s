@@ -5,7 +5,7 @@
 
 use crate::data::HtmlData;
 use crate::data::MediaData;
-use crate::ingest::{ErrorStore, IngestEnv, IngestRequest, Ingester, MediaDraft, MutableIngester};
+use crate::ingest::{ErrorStore, IngestEnv, IngestRequest, Ingester, MediaDraft};
 
 /// The HTML ingester.
 #[derive(Debug, Clone, Copy, Default)]
@@ -34,29 +34,6 @@ impl Ingester for Html {
         _errors: &mut ErrorStore,
     ) {
         if let Some(html) = request.string("html") {
-            draft.data = MediaData::Html(HtmlData {
-                html: env.purifier.purify(html),
-            });
-        }
-    }
-}
-
-impl MutableIngester for Html {
-    /// `Ingester/Html.php:73`: an update reads the HTML from
-    /// `o:media.__index__.html`.
-    fn update(
-        &self,
-        draft: &mut MediaDraft,
-        request: &IngestRequest,
-        env: &IngestEnv<'_>,
-        _errors: &mut ErrorStore,
-    ) {
-        let html = request
-            .value("o:media")
-            .and_then(|media| media.get("__index__"))
-            .and_then(|media| media.get("html"))
-            .and_then(serde_json::Value::as_str);
-        if let Some(html) = html {
             draft.data = MediaData::Html(HtmlData {
                 html: env.purifier.purify(html),
             });
@@ -121,25 +98,5 @@ mod tests {
         let mut errors = ErrorStore::default();
         Html.ingest(&mut draft, &request, &env, &mut errors);
         assert_eq!(draft.data, MediaData::None);
-    }
-
-    /// `Ingester/Html.php:73`: an update replaces the payload from
-    /// `o:media.__index__.html`.
-    #[test]
-    fn html_update_reads_the_nested_member() {
-        let harness = Harness::new("html-update");
-        let env = harness.env();
-        let request = IngestRequest::from_value(
-            serde_json::json!({"o:media": {"__index__": {"html": "<p>updated</p>"}}}),
-        );
-        let mut draft = MediaDraft::new(media_row(1, "html", "html"));
-        let mut errors = ErrorStore::default();
-        Html.update(&mut draft, &request, &env, &mut errors);
-        assert_eq!(
-            draft.data,
-            MediaData::Html(HtmlData {
-                html: "<p>updated</p>".to_string()
-            })
-        );
     }
 }

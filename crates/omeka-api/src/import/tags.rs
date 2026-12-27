@@ -252,22 +252,6 @@ pub fn human_size(bytes: u64) -> String {
     }
 }
 
-/// `2019:05:14 11:02:10` as the ISO date `2019-05-14`. `None` for text that
-/// is not an EXIF date, and for the all-zero date cameras write when they
-/// do not know.
-#[must_use]
-pub fn exif_date_to_iso(value: &str) -> Option<String> {
-    let date = value.get(..10)?;
-    let shape = date.bytes().enumerate().all(|(index, byte)| match index {
-        4 | 7 => byte == b':',
-        _ => byte.is_ascii_digit(),
-    });
-    if !shape || date.starts_with("0000") {
-        return None;
-    }
-    Some(date.replace(':', "-"))
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
@@ -427,16 +411,10 @@ mod tests {
     }
 
     #[test]
-    fn sizes_read_like_a_file_manager_and_exif_dates_become_iso() {
+    fn sizes_read_like_a_file_manager() {
         assert_eq!(human_size(812), "812 B");
         assert_eq!(human_size(12_000), "12 KB");
         assert_eq!(human_size(4_100_000), "4.1 MB");
         assert_eq!(human_size(61_000_000), "61 MB");
-        assert_eq!(
-            exif_date_to_iso("2019:05:14 11:02:10").as_deref(),
-            Some("2019-05-14")
-        );
-        assert_eq!(exif_date_to_iso("0000:00:00 00:00:00"), None);
-        assert_eq!(exif_date_to_iso("14/05/2019"), None);
     }
 }

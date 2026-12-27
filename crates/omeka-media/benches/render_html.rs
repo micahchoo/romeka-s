@@ -16,12 +16,9 @@ use std::time::Duration;
 use criterion::{Criterion, criterion_group, criterion_main};
 use omeka_media::data::{HtmlData, MediaData};
 use omeka_media::file_render::{FileRendererRegistry, LinkType, ThumbnailType};
-use omeka_media::render::html::Html;
-use omeka_media::render::{
-    FulltextSearchable, MediaView, RenderEnv, RenderOptions, RendererRegistry, View,
-};
+use omeka_media::render::{MediaView, RenderEnv, RenderOptions, RendererRegistry, View};
 use omeka_media::testing::media_row;
-use omeka_media::text::{escape_html, html_entity_decode, hyperlink, strip_tags, urlencode};
+use omeka_media::text::{escape_html, hyperlink, urlencode};
 
 /// A page of stored HTML, the shape the purifier leaves in `media.data.html`.
 const FRAGMENT: &str = "<h2>About the port</h2>\n<p>Romeka S is a web publication \
@@ -178,7 +175,6 @@ fn render_html(c: &mut Criterion) {
         renderers.render("not_a_renderer", &view, &video, &options),
         ""
     );
-    assert!(!Html.fulltext_text(&html).is_empty());
     assert_eq!(
         MediaView::new(
             media_row(7, "upload", "file"),
@@ -225,10 +221,6 @@ fn render_html(c: &mut Criterion) {
     });
     group.bench_function("unknown_name_fallback", |b| {
         b.iter(|| renderers.render("not_a_renderer", &view, &video, &options))
-    });
-
-    group.bench_function("html_fulltext", |b| {
-        b.iter(|| Html.fulltext_text(black_box(&html)))
     });
 
     group.bench_function("media_view_new/file", |b| {
@@ -278,12 +270,6 @@ fn render_html(c: &mut Criterion) {
     });
     group.bench_function("escape_html/fragment", |b| {
         b.iter(|| escape_html(black_box(FRAGMENT)))
-    });
-    group.bench_function("strip_tags/fragment", |b| {
-        b.iter(|| strip_tags(black_box(FRAGMENT)))
-    });
-    group.bench_function("html_entity_decode/fragment", |b| {
-        b.iter(|| html_entity_decode(black_box(FRAGMENT)))
     });
     group.bench_function("urlencode/url", |b| {
         b.iter(|| {

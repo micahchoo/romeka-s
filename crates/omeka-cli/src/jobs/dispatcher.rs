@@ -16,8 +16,7 @@ use omeka_server::{DispatchError, JobDispatch};
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::status::JobStatus;
-use super::{Job, JobEnv, JobError};
+use super::{JobEnv, JobError};
 
 /// What a job sees: the pool, its own row id, its `args` JSON, and the
 /// process's [`JobEnv`].
@@ -79,7 +78,7 @@ impl JobContext<'_> {
     }
 }
 
-/// Compose a `job` row in `starting` status, as `Dispatcher::dispatch` does.
+/// Compose a `job` row in `starting` status, as upstream's `Dispatcher::dispatch` does.
 ///
 /// # Errors
 /// A database error writing the row.
@@ -180,65 +179,6 @@ impl JobCommand {
             command.arg("--archive-root").arg(root);
         }
         Ok(command)
-    }
-}
-
-/// Starts a composed job in a new process, mirroring
-/// `Omeka\Job\DispatchStrategy\PhpCli`, which runs `perform-job.php` in the
-/// background. `dispatch` returns as soon as the child is started, so the caller
-/// is free even while the job runs.
-pub struct Dispatcher<'a> {
-    pool: &'a DbPool,
-    command: JobCommand,
-}
-
-impl<'a> Dispatcher<'a> {
-    /// A dispatcher that starts `romeka job run <id>` from this executable.
-    #[must_use]
-    pub fn new(pool: &'a DbPool, database: &Location) -> Self {
-        Self {
-            pool,
-            command: JobCommand::new(database.clone()),
-        }
-    }
-
-    /// A dispatcher that starts `job run <id>` with a named program. The
-    /// process tests point this at the built `romeka` binary.
-    #[must_use]
-    pub fn with_program(
-        pool: &'a DbPool,
-        database: &Location,
-        program: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            pool,
-            command: JobCommand {
-                program: Some(program.into()),
-                ..JobCommand::new(database.clone())
-            },
-        }
-    }
-
-    /// Compose a `job` row in `starting` and start it in a new process.
-    ///
-    /// Returns the row id at once. The child writes `in_progress`, the pid and
-    /// the ending, so the caller observes the final status through the row.
-    ///
-    /// # Errors
-    /// A database error composing the row, or [`JobError::Runtime`] when the
-    /// process cannot be started. A start failure leaves the row `error`.
-    pub async fn dispatch(&self, job: &dyn Job, args: Value) -> Result<JobId, JobError> {
-        let id = compose_job(self.pool, job.class(), &args, None).await?;
-        if let Err(error) = self.command.spawn(id) {
-            let _ = with_db!(self.pool, |db| JobRepo::new(db)
-                .append_log(id, &error.to_string())
-                .await);
-            let _ = with_db!(self.pool, |db| JobRepo::new(db)
-                .finish(id, JobStatus::Error.as_str())
-                .await);
-            return Err(error);
-        }
-        Ok(id)
     }
 }
 

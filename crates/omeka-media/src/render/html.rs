@@ -1,7 +1,6 @@
 //! The HTML media renderer (`Media/Renderer/Html.php`).
 //!
-//! Returns the stored `html` member, and supplies its plain text for full-text
-//! search.
+//! Returns the stored `html` member.
 //!
 //! `Renderer/Html.php:13` returns `$data['html']` unchanged, trusting the
 //! ingester's write-time purification. The renderer purifies it too, so a media
@@ -9,8 +8,7 @@
 //! cannot execute.
 
 use crate::data::MediaData;
-use crate::render::{FulltextSearchable, MediaView, RenderOptions, Renderer, View};
-use crate::text::{html_entity_decode, strip_tags};
+use crate::render::{MediaView, RenderOptions, Renderer, View};
 
 /// The HTML renderer.
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,17 +24,6 @@ impl Renderer for Html {
     fn render(&self, _view: &View<'_>, media: &MediaView, _options: &RenderOptions) -> String {
         match &media.data {
             MediaData::Html(data) => omeka_core::purify::purify(&data.html),
-            _ => String::new(),
-        }
-    }
-}
-
-impl FulltextSearchable for Html {
-    /// `Renderer/Html.php:19`:
-    /// `html_entity_decode(strip_tags($data['html']), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8')`.
-    fn fulltext_text(&self, media: &MediaView) -> String {
-        match &media.data {
-            MediaData::Html(data) => html_entity_decode(&strip_tags(&data.html)),
             _ => String::new(),
         }
     }
@@ -62,15 +49,6 @@ mod tests {
             Html.render(&view, &media, &RenderOptions::default()),
             "<p>a &amp; b</p>"
         );
-    }
-
-    /// `getFulltextText` strips tags and decodes entities.
-    #[test]
-    fn html_renderer_fulltext_matches_upstream() {
-        let media = media_view_with_data(MediaData::Html(HtmlData {
-            html: "<p>a &amp; b</p>".to_string(),
-        }));
-        assert_eq!(Html.fulltext_text(&media), "a & b");
     }
 
     /// A row whose payload is not HTML renders nothing.

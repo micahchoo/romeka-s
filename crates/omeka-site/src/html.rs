@@ -42,8 +42,6 @@ pub struct Attr<'a> {
 #[derive(Debug, Clone, Copy)]
 enum AttrValue<'a> {
     Text(&'a str),
-    /// A boolean attribute; `true` renders `name="name"`.
-    Bool(bool),
 }
 
 impl<'a> Attr<'a> {
@@ -56,15 +54,6 @@ impl<'a> Attr<'a> {
         }
     }
 
-    /// A boolean attribute, rendered as `name="name"` when true.
-    #[must_use]
-    pub const fn flag(name: &'a str, value: bool) -> Self {
-        Self {
-            name,
-            value: AttrValue::Bool(value),
-        }
-    }
-
     fn write(&self, out: &mut String) {
         match self.value {
             AttrValue::Text(value) => {
@@ -74,14 +63,6 @@ impl<'a> Attr<'a> {
                 out.push_str(&escape_html(value));
                 out.push('"');
             }
-            AttrValue::Bool(true) => {
-                out.push(' ');
-                out.push_str(self.name);
-                out.push_str("=\"");
-                out.push_str(self.name);
-                out.push('"');
-            }
-            AttrValue::Bool(false) => {}
         }
     }
 }
@@ -312,18 +293,6 @@ mod tests {
             "<a href=\"/s/main?a=1&amp;b=2\" class=\"x&quot;y\">A &amp; B</a>"
         );
         assert_eq!(hyperlink("Home", None, &[]), "<a href=\"\">Home</a>");
-    }
-
-    /// A boolean attribute renders only when true, as Laminas `htmlAttribs` does.
-    #[test]
-    fn boolean_attribute_renders_only_when_true() {
-        assert_eq!(
-            open_tag(
-                "input",
-                &[Attr::flag("checked", true), Attr::flag("disabled", false)]
-            ),
-            "<input checked=\"checked\">"
-        );
     }
 
     /// The pager shows a window, not every page: 38 pages from page 1 read

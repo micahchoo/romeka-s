@@ -16,10 +16,8 @@
 //! it the same way, so a bracket parameter echoes as `id%5B0%5D=149` rather
 //! than the `id[]=149` the port answered.
 //!
-//! [`super::params::Params::browse_pairs`] predates this module and echoes the
-//! caller's raw pairs, a shape `crates/omeka-api/tests/property_boundary.rs`
-//! pins. The `Link` header uses [`link_pairs`] instead, because a repeated name
-//! has one value in the PHP array and an array parameter needs its indices.
+//! The `Link` header uses [`link_pairs`] and not the raw pairs, because a repeated
+//! name has one value in the PHP array and an array parameter needs its indices.
 //!
 //! The numeric helpers mirror the casts the read surface reads a query
 //! parameter through: `is_numeric` with `(int)` for `page`, `per_page`, `limit`

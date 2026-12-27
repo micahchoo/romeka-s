@@ -100,7 +100,6 @@ three `resize_only` rows still time the `image` crate's filter, and the transfor
 | `media_render/file_thumbnail` | 507.88 ns | 506.02 ns to 510.19 ns | 11.45 ns | 50 | 3904050 | the media-type miss, the extension miss, then the thumbnail renderer and its `<img>` assembly |
 | `media_render/file_video` | 454.86 ns | 454.16 ns to 456.61 ns | 8.21 ns | 50 | 4379625 | the media-type alias lookup, then the video renderer's `format!` |
 | `media_render/html` | 7.195 us | 7.190 us to 7.197 us | 16.61 ns | 50 | 276675 | the purifier re-parse of the stored fragment, now the whole cost |
-| `media_render/html_fulltext` | 355.64 ns | 311.00 ns to 404.61 ns | 110.82 ns | 50 | 8522100 | `strip_tags` then `html_entity_decode` over the stored fragment |
 | `media_render/iiif` | 4.300 us | 4.238 us to 4.475 us | 733.36 ns | 50 | 473025 | the info document is re-serialised with sorted keys (a `BTreeMap` build) and escaped; 4.30 us against 0.67 us for a plain `to_string` of the same document |
 | `media_render/iiif_document_serialize` | 665.17 ns | 654.07 ns to 677.21 ns | 184.33 ns | 50 | 2785875 | a plain `to_string` of the 1 KB info document, the floor under the iiif renderer |
 | `media_render/iiif_presentation` | 1.140 us | 1.132 us to 1.153 us | 313.62 ns | 50 | 967725 | `urlencode` of the source and the config, then the iframe `format!` |
@@ -134,9 +133,7 @@ three `resize_only` rows still time the `image` crate's filter, and the transfor
 | `media_store_paths/uri` | 48.55 ns | 48.45 ns to 48.65 ns | 0.79 ns | 50 | 41117475 | one `format!` allocation |
 | `media_text/escape_html_fragment` | 306.23 ns | 305.28 ns to 307.35 ns | 4.37 ns | 50 | 6633825 | one pass over the 400-byte fragment, output `String` |
 | `media_text/escape_html_short` | 61.97 ns | 61.62 ns to 62.45 ns | 1.38 ns | 50 | 32580075 | one pass, output `String` |
-| `media_text/html_entity_decode_fragment` | 96.23 ns | 96.02 ns to 97.31 ns | 1.97 ns | 50 | 20910000 | an entity scan plus the output `String` |
 | `media_text/hyperlink_escaped` | 264.27 ns | 261.61 ns to 266.08 ns | 8.21 ns | 50 | 7620675 | `escape_html` and `html_attribs`, two allocations |
-| `media_text/strip_tags_fragment` | 138.20 ns | 136.99 ns to 141.38 ns | 4.95 ns | 50 | 14129550 | a tag scanner plus the output `String` |
 | `media_text/urlencode_url` | 377.84 ns | 374.00 ns to 380.75 ns | 9.45 ns | 50 | 5316750 | one pass, percent-encoding the reserved characters |
 | `media_thumbnail/decode_only_jpeg_4000x3000` | 27.169 ms | 26.998 ms to 27.494 ms | 415.787 us | 30 | 90 | the `image` crate's JPEG decoder alone |
 | `media_thumbnail/decode_only_png_1000x500` | 3.275 ms | 3.275 ms to 3.276 ms | 7.985 us | 30 | 930 | the `image` crate's PNG decoder alone |

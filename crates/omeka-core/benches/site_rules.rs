@@ -1,9 +1,7 @@
-//! Micro-benches for the slug and template rules.
+//! Micro-benches for the slug and block rules.
 //!
 //! Covers `crates/omeka-core/src/site.rs` (the slug rule from
-//! `SiteSlugTrait`, the block layout names and the block data parse) and
-//! `crates/omeka-core/src/template.rs` (data type normalisation, the required
-//! property check and the unknown data type report).
+//! `SiteSlugTrait`, the block layout names and the block data parse).
 //!
 //! Run with `cargo bench -p omeka-core --bench site_rules`. The numbers, their
 //! limiters and the checks that did not apply are in `crates/omeka-core/README.md`.
@@ -14,10 +12,8 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use omeka_core::datatypes::Registry;
-use omeka_core::ids::{PageId, PropertyId, SiteId, TemplateId};
+use omeka_core::ids::{PageId, SiteId};
 use omeka_core::site::{BlockData, BlockLayout, Slug, is_valid_slug, slugify};
-use omeka_core::template::{ResourceTemplate, TemplateProp, normalize_data_types};
 
 /// A page title that slugifies to a plain dashed string.
 const TITLE: &str = "About the Romeka S Port";
@@ -42,26 +38,8 @@ fn browse_preview_data() -> serde_json::Value {
     })
 }
 
-fn template() -> ResourceTemplate {
-    let props = (1..=10)
-        .map(|index| {
-            let mut prop = TemplateProp::new(PropertyId::new(index))
-                .with_alternate_label(format!("Label {index}"))
-                .with_data_types(["literal", "uri", "literal", " "]);
-            if index % 3 == 0 {
-                prop = prop.required();
-            }
-            prop
-        })
-        .collect();
-    ResourceTemplate::new(TemplateId::new(1), "Base Resource").with_props(props)
-}
-
 fn site_rules(c: &mut Criterion) {
-    let registry = Registry::core();
     let long = long_slug();
-    let template = template();
-    let present = [PropertyId::new(3), PropertyId::new(6), PropertyId::new(2)];
     let browse_preview = browse_preview_data();
     let browse_preview_parsed =
         BlockData::parse(&BlockLayout::BrowsePreview, &browse_preview).unwrap();
@@ -84,17 +62,6 @@ fn site_rules(c: &mut Criterion) {
         BlockLayout::Fallback(_)
     ));
     assert_eq!(BlockLayout::Asset.label(), "Asset");
-    assert_eq!(
-        normalize_data_types(["literal", "uri", "literal", " ", ""]).len(),
-        2
-    );
-    assert_eq!(template.missing_required_props(&present).len(), 1);
-    assert_eq!(
-        template
-            .unknown_data_types(|name| registry.is_registered(name))
-            .len(),
-        0
-    );
 
     let mut group = c.benchmark_group("core/site_rules");
     group
@@ -152,16 +119,6 @@ fn site_rules(c: &mut Criterion) {
     group.bench_function("block_data_parse/html", |b| {
         let data = serde_json::json!({ "html": "<p>A block of HTML.</p>" });
         b.iter(|| BlockData::parse(black_box(&BlockLayout::Html), black_box(&data)))
-    });
-
-    group.bench_function("template_normalize_data_types/with_duplicates", |b| {
-        b.iter(|| normalize_data_types(black_box(vec!["literal", "uri", "literal", "   ", ""])))
-    });
-    group.bench_function("template_missing_required_props", |b| {
-        b.iter(|| template.missing_required_props(black_box(&present)))
-    });
-    group.bench_function("template_unknown_data_types", |b| {
-        b.iter(|| template.unknown_data_types(|name| registry.is_registered(black_box(name))))
     });
 
     let site_slug = Slug::parse("a-site").unwrap();

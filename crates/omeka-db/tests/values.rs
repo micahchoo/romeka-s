@@ -113,10 +113,6 @@ async fn value_roundtrip_keeps_the_object_kind_and_its_column() {
     edited.is_public = false;
     assert!(values.update(&edited).await.unwrap());
     assert_eq!(values.get(literal.id).await.unwrap(), Some(edited));
-
-    assert!(values.delete(uri.id).await.unwrap());
-    assert!(values.get(uri.id).await.unwrap().is_none());
-    assert!(!values.delete(uri.id).await.unwrap(), "already gone");
 }
 
 #[tokio::test]
