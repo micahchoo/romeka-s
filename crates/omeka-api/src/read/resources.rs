@@ -43,23 +43,46 @@ use crate::wire::{JsonLdType, ResourceRef, ThumbnailDisplayUrls, ThumbnailUrls, 
 pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse, ApiError> {
     let window = Window::from_params(params);
     let (total, page) = item_page(api, params).await?;
-    let relations = Relations::load(
-        api,
-        Page::Items,
-        page.iter()
-            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
-    )
-    .await?;
-    let mut documents = Vec::with_capacity(page.len());
-    for row in &page {
-        documents.push(item_doc(api, row, &relations));
-    }
-    let body = serialize(&documents)?;
+    let body = items_body(api, &page).await?;
     Ok(ApiResponse::listing(
         body,
         total,
         link_header(api.base(), "items", params, &window, total),
     ))
+}
+
+/// The JSON array of the documents of `rows`.
+async fn items_body(api: &Api<'_>, rows: &[ItemRow]) -> Result<String, ApiError> {
+    let relations = Relations::load(
+        api,
+        Page::Items,
+        rows.iter()
+            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
+    )
+    .await?;
+    let documents: Vec<_> = rows
+        .iter()
+        .map(|row| item_doc(api, row, &relations))
+        .collect();
+    serialize(&documents)
+}
+
+/// Rows per group in a read of a whole list. What the documents print is read and kept for one
+/// group at a time, so the memory of a read does not follow the length of the list.
+const GROUP: usize = 500;
+
+/// The documents [`search_items`] answers `params` with, as one JSON array per group of rows. One
+/// statement reads the rows, so the list and its order are of one moment.
+pub(crate) async fn item_arrays<E: From<ApiError>>(
+    api: &Api<'_>,
+    params: &Params,
+    mut take: impl FnMut(String) -> Result<(), E>,
+) -> Result<(), E> {
+    let (_, rows) = item_page(api, params).await?;
+    for group in rows.chunks(GROUP) {
+        take(items_body(api, group).await?)?;
+    }
+    Ok(())
 }
 
 /// The rows of the items an items search answers with, and how many it matches.
@@ -82,17 +105,18 @@ pub(crate) async fn item_values<T>(
     params: &Params,
     read: impl Fn(&ValueMap) -> T,
 ) -> Result<Vec<T>, ApiError> {
-    let (_, page) = item_page(api, params).await?;
-    let relations = Relations::load(
-        api,
-        Page::Values,
-        page.iter()
-            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
-    )
-    .await?;
-    Ok(page
-        .iter()
-        .map(|row| {
+    let (_, rows) = item_page(api, params).await?;
+    let mut items = Vec::with_capacity(rows.len());
+    for group in rows.chunks(GROUP) {
+        let relations = Relations::load(
+            api,
+            Page::Values,
+            group
+                .iter()
+                .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
+        )
+        .await?;
+        items.extend(group.iter().map(|row| {
             let resource = &row.resource;
             read(&value_map(
                 api,
@@ -100,8 +124,9 @@ pub(crate) async fn item_values<T>(
                 resource.id,
                 resource.resource_template_id,
             ))
-        })
-        .collect())
+        }));
+    }
+    Ok(items)
 }
 
 /// The list endpoint's in-memory window: every row the filter matches, the
@@ -551,49 +576,71 @@ async fn item_count_page(
 
 pub async fn search_media(api: &Api<'_>, params: &Params) -> Result<ApiResponse, ApiError> {
     let window = Window::from_params(params);
-    let limit = Limit::from_params(params);
-    let sort = ResourceSort::read(api, params).await?;
-    let search = media_search(api, params).await?;
-    let fixity = params.get("romeka_fixity").is_some();
-    let (total, page) = if window::media_eligible(&search, &sort, &limit, fixity) {
-        let read = window::read_media(api, &media_filter(params), &search, &sort, &limit).await?;
-        (read.total, read.rows)
-    } else {
-        let (rows, matches) = matching_media(api, params, &search).await?;
-        match (&matches, params.sort_by_is_default()) {
-            (Some(hits), true) => relevance_page(
-                rows,
-                sort.descending,
-                &limit,
-                |row| row.id().0,
-                |row| hits.get(&row.id().0).copied().unwrap_or(0.0),
-            ),
-            _ => order_page(api, rows, &sort, &limit, |row| &row.resource).await?,
-        }
-    };
-    let mut relations = Relations::load(
-        api,
-        Page::Plain,
-        page.iter()
-            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
-    )
-    .await?;
-    relations
-        .load_owners(api, page.iter().map(|row| row.item_id.0))
-        .await?;
-    relations
-        .load_derivatives(api, page.iter().map(MediaRow::id))
-        .await?;
-    let mut documents = Vec::with_capacity(page.len());
-    for row in &page {
-        documents.push(media_doc(api, row, &relations));
-    }
-    let body = serialize(&documents)?;
+    let (total, page) = media_page(api, params).await?;
+    let body = media_body(api, &page).await?;
     Ok(ApiResponse::listing(
         body,
         total,
         link_header(api.base(), "media", params, &window, total),
     ))
+}
+
+/// The documents [`search_media`] answers `params` with, in groups as [`item_arrays`] gives them.
+pub(crate) async fn media_arrays<E: From<ApiError>>(
+    api: &Api<'_>,
+    params: &Params,
+    mut take: impl FnMut(String) -> Result<(), E>,
+) -> Result<(), E> {
+    let (_, rows) = media_page(api, params).await?;
+    for group in rows.chunks(GROUP) {
+        take(media_body(api, group).await?)?;
+    }
+    Ok(())
+}
+
+/// The rows of the media a media search answers with, and how many it matches.
+async fn media_page(api: &Api<'_>, params: &Params) -> Result<(i64, Vec<MediaRow>), ApiError> {
+    let limit = Limit::from_params(params);
+    let sort = ResourceSort::read(api, params).await?;
+    let search = media_search(api, params).await?;
+    let fixity = params.get("romeka_fixity").is_some();
+    if window::media_eligible(&search, &sort, &limit, fixity) {
+        let read = window::read_media(api, &media_filter(params), &search, &sort, &limit).await?;
+        return Ok((read.total, read.rows));
+    }
+    let (rows, matches) = matching_media(api, params, &search).await?;
+    match (&matches, params.sort_by_is_default()) {
+        (Some(hits), true) => Ok(relevance_page(
+            rows,
+            sort.descending,
+            &limit,
+            |row| row.id().0,
+            |row| hits.get(&row.id().0).copied().unwrap_or(0.0),
+        )),
+        _ => order_page(api, rows, &sort, &limit, |row| &row.resource).await,
+    }
+}
+
+/// The JSON array of the documents of `rows`.
+async fn media_body(api: &Api<'_>, rows: &[MediaRow]) -> Result<String, ApiError> {
+    let mut relations = Relations::load(
+        api,
+        Page::Plain,
+        rows.iter()
+            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
+    )
+    .await?;
+    relations
+        .load_owners(api, rows.iter().map(|row| row.item_id.0))
+        .await?;
+    relations
+        .load_derivatives(api, rows.iter().map(MediaRow::id))
+        .await?;
+    let documents: Vec<_> = rows
+        .iter()
+        .map(|row| media_doc(api, row, &relations))
+        .collect();
+    serialize(&documents)
 }
 
 /// The advanced search half of a media query, as [`item_search`] is for items.

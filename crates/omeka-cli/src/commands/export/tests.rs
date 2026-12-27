@@ -274,3 +274,138 @@ async fn csv_export_creates_a_missing_parent_directory() {
     .expect("export csv");
     assert!(out.is_file());
 }
+
+/// Items `1000001..` with no value, and one file on each: `count` of both, in two statements.
+async fn add_bare_items(pool: &SqlitePool, count: i64) {
+    let numbers =
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO";
+    for insert in [
+        "resource (id, title, is_public, created, resource_type) SELECT 1000000 + i, 'Item ' || i, \
+         1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item' FROM n",
+        "item (id) SELECT 1000000 + i FROM n",
+        "resource (id, title, is_public, created, resource_type) SELECT 2000000 + i, 'File ' || i, \
+         1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Media' FROM n",
+        "media (id, item_id, ingester, renderer, has_original, has_thumbnails, position) \
+         SELECT 2000000 + i, 1000000 + i, 'upload', 'file', 0, 0, 1 FROM n",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("{numbers} {insert}")))
+            .bind(count)
+            .execute(pool)
+            .await
+            .expect("add rows");
+    }
+}
+
+fn items_to(db: &crate::testing::TempDb, out: &Path) -> JsonldOptions {
+    JsonldOptions {
+        database: db.path.clone().into(),
+        out: out.to_path_buf(),
+        resource: "items".to_string(),
+        item_set: None,
+        base_url: "http://example.org".to_string(),
+    }
+}
+
+/// The file is the list endpoint's own array, indented, where the documents are read in groups.
+#[tokio::test]
+async fn jsonld_export_of_several_groups_is_the_list_the_endpoint_serves() {
+    let db = seeded_db().await;
+    let set = new_item_set(&db.pool, "Set").await;
+    add_bare_items(&db.pool, 1001).await;
+    add_item(
+        &db.pool,
+        set,
+        &[("dcterms:title", "Line\nbreak \u{2028} \"quoted\"")],
+    )
+    .await;
+
+    for (resource, count) in [("items", 1002), ("media", 1001)] {
+        let out = db.path.with_file_name(format!("{resource}.json"));
+        let report = run_jsonld(&JsonldOptions {
+            resource: resource.to_string(),
+            ..items_to(&db, &out)
+        })
+        .await
+        .expect("export jsonld");
+        assert_eq!(report.documents, count);
+
+        let pool = omeka_db::DbPool::from(db.pool.clone());
+        let base = BaseUrl::parse("http://example.org").expect("base");
+        let api = Api::load(&pool, base, export_actor()).await.expect("api");
+        let every = Params::parse("per_page=5000");
+        let body = api.search(resource, &every).await.expect("list").body;
+        let list: serde_json::Value = serde_json::from_str(&body).expect("parse list");
+        let expected = format!("{}\n", serde_json::to_string_pretty(&list).expect("indent"));
+        assert!(
+            std::fs::read_to_string(&out).expect("read") == expected,
+            "{resource}: the file differs from the list"
+        );
+    }
+}
+
+#[tokio::test]
+async fn jsonld_export_of_nothing_is_an_empty_array() {
+    let db = seeded_db().await;
+    let out = db.path.with_file_name("none.json");
+    let report = run_jsonld(&items_to(&db, &out)).await.expect("export");
+    assert_eq!(report.documents, 0);
+    assert_eq!(std::fs::read_to_string(&out).expect("read"), "[]\n");
+}
+
+/// Every item and every file of a large archive is in its exports.
+#[tokio::test]
+async fn exports_of_a_large_archive_are_complete() {
+    const ITEMS: usize = 33_000;
+    let db = seeded_db().await;
+    add_bare_items(&db.pool, ITEMS as i64).await;
+
+    for resource in ["items", "media"] {
+        let out = db.path.with_file_name(format!("{resource}.json"));
+        let report = run_jsonld(&JsonldOptions {
+            resource: resource.to_string(),
+            ..items_to(&db, &out)
+        })
+        .await
+        .unwrap_or_else(|error| panic!("{resource}: {error}"));
+        assert_eq!(report.documents, ITEMS, "{resource}");
+    }
+    let report = run_csv(&CsvOptions {
+        database: db.path.clone().into(),
+        out: db.path.with_file_name("items.csv"),
+        item_set: None,
+        columns: Vec::new(),
+    })
+    .await
+    .expect("export csv");
+    assert_eq!(report.items, ITEMS);
+}
+
+/// A read that fails after the first groups leaves the last export as it was, and no file beside it.
+#[tokio::test]
+async fn a_jsonld_export_that_fails_part_way_writes_nothing() {
+    let db = seeded_db().await;
+    add_bare_items(&db.pool, 1001).await;
+    sqlx::query("UPDATE resource SET created = 'no date' WHERE id = 2001001")
+        .execute(&db.pool)
+        .await
+        .expect("spoil the last item's file");
+
+    let folder = db.path.with_file_name("exports");
+    std::fs::create_dir(&folder).expect("folder");
+    let file = folder.join("items.json");
+    std::fs::write(&file, "the last export").expect("last export");
+    for out in [&file, &folder] {
+        run_jsonld(&items_to(&db, out))
+            .await
+            .expect_err("a failed read");
+        let names: Vec<_> = std::fs::read_dir(&folder)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["items.json"]);
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read"),
+            "the last export"
+        );
+    }
+}

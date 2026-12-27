@@ -360,6 +360,24 @@ on_both!(
     }
 );
 
+on_both!(the_records_of_a_long_list_of_ids_are_read, |pool| {
+    let items = ItemRepo::<Db>::new(pool);
+    let first = items.create(&NewItem::default()).await.unwrap().id();
+    let last = items.create(&NewItem::default()).await.unwrap().id();
+
+    let mut ids = vec![ResourceId(first.0)];
+    ids.extend((1_000_000..1_002_500).map(ResourceId));
+    ids.push(ResourceId(last.0));
+    let read: Vec<_> = RelationRepo::<Db>::new(pool)
+        .visible_resources(&ids, MediaVisibility::All)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(read, [ResourceId(first.0), ResourceId(last.0)]);
+});
+
 on_both!(every_membership_is_read_private_sets_included, |pool| {
     let items = ItemRepo::<Db>::new(pool);
     let sets = ItemSetRepo::<Db>::new(pool);

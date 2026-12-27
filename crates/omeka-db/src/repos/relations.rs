@@ -316,11 +316,15 @@ where
         ids: &[ResourceId],
         visibility: MediaVisibility,
     ) -> Result<Vec<ResourceRow>, DbError> {
-        let ids = ids.iter().copied().map(bind_id);
-        let rows = self
-            .seen_rows_in("SELECT * FROM resource WHERE id IN (", ids, visibility)
-            .await?;
-        rows.iter().map(ResourceRow::from_db_row::<DB>).collect()
+        let head = "SELECT * FROM resource WHERE id IN (";
+        let mut seen = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let ids = chunk.iter().copied().map(bind_id);
+            for row in &self.seen_rows_in(head, ids, visibility).await? {
+                seen.push(ResourceRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(seen)
     }
 
     /// The title each resource shows to `visibility` where its stored `title` came from a value

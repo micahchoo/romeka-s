@@ -12,7 +12,9 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, T
 use super::media_item::{Rows, bind_item_seen};
 use super::query::push_row_visibility;
 use super::resources::{insert_resource, update_resource_columns};
-use super::{MediaVisibility, Paging, QueryFilter, Statement, bind_id, fetch_rows, push_paging};
+use super::{
+    MediaVisibility, Paging, QueryFilter, Statement, bind_id, fetch_mapped, fetch_rows, push_paging,
+};
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ClassId, ItemId, MediaId, TemplateId, UserId};
@@ -408,9 +410,12 @@ where
         });
         push_paging(&mut statement, &Paging::new(limit, offset))?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+        let rows = fetch_mapped(sql, arguments, self.pool, |row| {
+            Ok((DB::int(row, "total")?, MediaRow::from_db_row::<DB>(row)?))
+        })
+        .await?;
         let total = match rows.first() {
-            Some(row) => DB::int(row, "total")?,
+            Some((total, _)) => *total,
             None if offset == 0 && limit > 0 => 0,
             None => {
                 let mut statement = Statement::<DB>::new("SELECT COUNT(*) AS total");
@@ -420,10 +425,7 @@ where
                 rows.first().map_or(Ok(0), |row| DB::int(row, "total"))?
             }
         };
-        let rows = rows
-            .iter()
-            .map(MediaRow::from_db_row::<DB>)
-            .collect::<Result<_, _>>()?;
+        let rows = rows.into_iter().map(|(_, row)| row).collect();
         Ok(MediaPage { total, rows })
     }
 }

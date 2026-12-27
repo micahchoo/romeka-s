@@ -1,18 +1,36 @@
 //! The export entry point returns what the list endpoints serve.
 //!
-//! `read::export::documents` opens the list window and reads the served body
-//! back. These tests pin the two properties a caller depends on: every
-//! searchable resource answers (so the export list cannot drift from the
-//! dispatch), and every element of an item export parses back into the read
-//! layer's wire type.
+//! `read::export::arrays` opens the list window and gives the documents a group
+//! at a time; `documents` below joins them. These tests pin the two properties
+//! a caller depends on: every searchable resource answers (so the export list
+//! cannot drift from the dispatch), and every element of an item export parses
+//! back into the read layer's wire type.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
 
+use omeka_api::errors::ApiError;
 use omeka_api::read::export::{self, Selection};
 use omeka_api::wire::item::Item;
 use support::{admin, base, open_seeded};
+
+/// Every document of the arrays an export gives.
+async fn documents(
+    db: &omeka_db::DbPool,
+    user: omeka_db::ids::UserId,
+    selection: &Selection,
+) -> Result<Vec<serde_json::Value>, ApiError> {
+    let mut documents = Vec::new();
+    export::arrays(db, base(), admin(user), selection, |array| {
+        let array: Vec<serde_json::Value> =
+            serde_json::from_str(&array).map_err(ApiError::internal)?;
+        documents.extend(array);
+        Ok::<(), ApiError>(())
+    })
+    .await?;
+    Ok(documents)
+}
 
 #[tokio::test]
 async fn every_export_resource_answers() {
@@ -21,7 +39,7 @@ async fn every_export_resource_answers() {
     let names = export::resources();
     assert_eq!(names.len(), 18);
     for name in names {
-        export::documents(&db, base(), admin(seed.user), &Selection::new(name))
+        documents(&db, seed.user, &Selection::new(name))
             .await
             .unwrap_or_else(|error| panic!("{name}: {error}"));
     }
@@ -31,7 +49,7 @@ async fn every_export_resource_answers() {
 async fn items_export_parses_into_the_wire_type() {
     let (pool, seed) = open_seeded(3).await;
     let db = omeka_db::DbPool::from(pool.clone());
-    let documents = export::documents(&db, base(), admin(seed.user), &Selection::new("items"))
+    let documents = documents(&db, seed.user, &Selection::new("items"))
         .await
         .expect("export items");
     assert_eq!(documents.len(), 3);
@@ -48,13 +66,12 @@ async fn items_export_parses_into_the_wire_type() {
 async fn an_item_set_selection_filters_the_items() {
     let (pool, seed) = open_seeded(3).await;
     let db = omeka_db::DbPool::from(pool.clone());
-    let all = export::documents(&db, base(), admin(seed.user), &Selection::new("items"))
+    let all = documents(&db, seed.user, &Selection::new("items"))
         .await
         .expect("all items");
-    let narrowed = export::documents(
+    let narrowed = documents(
         &db,
-        base(),
-        admin(seed.user),
+        seed.user,
         &Selection::new("items").in_item_set(seed.item_set.0),
     )
     .await
@@ -69,7 +86,7 @@ async fn an_item_set_selection_filters_the_items() {
 async fn a_resources_export_lists_every_kind() {
     let (pool, seed) = open_seeded(3).await;
     let db = omeka_db::DbPool::from(pool.clone());
-    let documents = export::documents(&db, base(), admin(seed.user), &Selection::new("resources"))
+    let documents = documents(&db, seed.user, &Selection::new("resources"))
         .await
         .expect("export resources");
     assert_eq!(documents.len(), 9);
@@ -90,7 +107,7 @@ async fn a_resources_export_lists_every_kind() {
 async fn a_resource_with_no_adapter_is_refused() {
     let (pool, seed) = open_seeded(1).await;
     let db = omeka_db::DbPool::from(pool.clone());
-    let error = export::documents(&db, base(), admin(seed.user), &Selection::new("nonsense"))
+    let error = documents(&db, seed.user, &Selection::new("nonsense"))
         .await
         .expect_err("no adapter registers nonsense");
     assert!(!error.to_string().is_empty());

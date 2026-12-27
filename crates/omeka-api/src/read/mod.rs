@@ -176,6 +176,26 @@ impl<'a> Api<'a> {
         }
     }
 
+    /// The documents [`Self::search`] answers with, as JSON arrays that follow each other in its
+    /// order. Items and media come a group at a time, so a caller that lets each array go never
+    /// holds the whole list; every other resource is one array.
+    pub(crate) async fn search_arrays<E: From<ApiError>>(
+        &self,
+        resource: &str,
+        params: &Params,
+        mut take: impl FnMut(String) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if !matches!(resource, "items" | "media") {
+            return take(self.search(resource, params).await?.body);
+        }
+        self.allow(resource, Operation::Search)?;
+        check_condition_limit(params)?;
+        match resource {
+            "items" => resources::item_arrays(self, params, take).await,
+            _ => resources::media_arrays(self, params, take).await,
+        }
+    }
+
     /// What `read` makes of the values of each item [`Self::search`] lists for the caller, in its
     /// order: the same items and the same values, without the rest of their documents.
     pub(crate) async fn item_values<T>(

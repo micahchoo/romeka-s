@@ -186,6 +186,10 @@ When `--out` is an existing directory, each document goes to its own
 `<resource>-<o:id>.json`. Any other `--out` is a file for one JSON array. The
 command prints the document count.
 
+Nothing is written at `--out` until the last document is read, so an export that
+cannot be read leaves the last one as it was. The documents wait in a temporary
+file on the same disk, which needs about as much free space as the export.
+
 `export csv` writes one row per item and one header cell per value column. It
 is the file the admin downloads from `GET /api/romeka/items.csv`
 (`omeka_api::read::export::items_csv`), so both have one column set. The file
