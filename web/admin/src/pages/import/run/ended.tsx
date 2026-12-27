@@ -5,11 +5,13 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
+import { api } from '../../../api/client';
 import { importApi } from '../../../api/import-routes';
 import type { RunFailure } from '../../../api/import-view';
 import { ErrorNotice } from '../../../app/errors';
 import { formatDateTime } from '../../../app/format';
-import { toError } from '../../../app/useAsync';
+import { toError, useAsync } from '../../../app/useAsync';
+import { itemsHref } from '../../items/browse';
 import { useDraft } from '../draft-context';
 import { PagedList } from '../paged-list';
 import { JobLogLink } from './job-log-link';
@@ -40,6 +42,25 @@ const Failures = ({ failures }: { readonly failures: readonly RunFailure[] }): R
         empty={null}
       />
     </>
+  );
+};
+
+/**
+ * The public items that no visitor finds. A new site takes no new items by itself, so a person's
+ * first import can end with every item on no site.
+ */
+const NoSite = (): ReactElement | null => {
+  const { t, number } = useRunText();
+  const state = useAsync(() => api.listItems({ inSites: 0, isPublic: 1, perPage: 1 }), []);
+  const count = state.status === 'ready' ? state.data.total : 0;
+  if (count === 0) {
+    return null;
+  }
+  return (
+    <p>
+      {count === 1 ? t('run.end.noSiteOne') : t('run.end.noSite', { count: number(count) })}{' '}
+      <a href={itemsHref({ visibility: 'public', site: { kind: 'none' } })}>{t('run.end.noSiteShow')}</a>
+    </p>
   );
 };
 
@@ -112,6 +133,7 @@ export const Ended = ({
       {stage.died === null ? null : <p>{t('run.end.died', { time: formatDateTime(stage.died, locale) })}</p>}
       {stage.interrupted ? <p>{t('run.restarted')}</p> : null}
       {summary.failures.length > 0 ? <Failures failures={summary.failures} /> : null}
+      {stage.stopped ? null : <NoSite />}
       <LeftOut />
       {stage.retry ? <Retry live={live} left={Math.max(total - done, summary.failures.length)} /> : null}
       <UndoPanel live={live} opener={t('run.undo.open')} />

@@ -23,6 +23,7 @@ semantic versioning.
   and when a job failed. The System page shows all three, and `romeka check` prints them. An archive that is saved
   another way says so once on the System page.
 - Site check names page blocks whose items were deleted.
+- The end of an import says when public items are on no site.
 
 ### Changed
 

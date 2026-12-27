@@ -76,6 +76,10 @@ export const es: ImportRunMessages = {
   'run.end.done': 'La importación ha terminado.',
   'run.end.stopped': 'La importación se detuvo antes del final.',
   'run.end.asked': 'Se detuvo porque alguien lo pidió.',
+  'run.end.noSiteOne': '1 elemento público de Omeka no está en ningún sitio, así que los visitantes no lo encuentran.',
+  'run.end.noSite':
+    '{count} elementos públicos de Omeka no están en ningún sitio, así que los visitantes no los encuentran.',
+  'run.end.noSiteShow': 'Mostrar los elementos que no están en ningún sitio',
   'run.end.died': 'El trabajo se detuvo sin terminar. Se encontró detenido a las {time}.',
   'run.end.failed': 'Fallaron {count}:',
   'run.end.failedOne': 'Falló 1:',
