@@ -170,6 +170,16 @@ impl GatedStore {
         }
     }
 
+    fn disk(&self, paths: &[String]) -> Result<(), StoreError> {
+        if self.never_settles.load(Ordering::SeqCst) {
+            return Err(StoreError::Remote {
+                path: paths.join(" "),
+                message: "the disk is broken".to_string(),
+            });
+        }
+        Ok(())
+    }
+
     fn pass(&self, path: &str) -> Result<(), StoreError> {
         if !path.starts_with("original/") {
             return Ok(());
@@ -253,18 +263,17 @@ impl Store for GatedStore {
         self.inner.move_all(moves, spare)
     }
     fn settle(&self, paths: &[String]) -> Result<(), StoreError> {
-        if self.never_settles.load(Ordering::SeqCst) {
-            return Err(StoreError::Remote {
-                path: paths.join(" "),
-                message: "the disk is broken".to_string(),
-            });
-        }
+        self.disk(paths)?;
         let held = self.settling.lock().unwrap().take();
         if let Some((reached, release)) = held {
             let _ = reached.send(());
             let _ = release.recv();
         }
         self.inner.settle(paths)
+    }
+    fn settle_names(&self, paths: &[String]) -> Result<(), StoreError> {
+        self.disk(paths)?;
+        self.inner.settle_names(paths)
     }
     fn exists(&self, path: &str) -> Result<bool, StoreError> {
         self.inner.exists(path)

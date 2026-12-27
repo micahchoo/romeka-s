@@ -1,5 +1,6 @@
 //! [`FileStore`], the local filesystem store (`File/Store/Local.php`).
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -202,6 +203,22 @@ impl Store for FileStore {
                 continue;
             };
             settle(only)?;
+        }
+        Ok(())
+    }
+
+    /// One sync for each folder, however many files moved into it.
+    fn settle_names(&self, paths: &[String]) -> Result<(), StoreError> {
+        let mut folders = BTreeSet::new();
+        for path in paths {
+            folders.extend(self.local_path(path)?.parent().map(Path::to_path_buf));
+        }
+        for folder in folders {
+            match File::open(&folder).and_then(|folder| folder.sync_all()) {
+                // Nothing moved there.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                settled => settled.map_err(io(&folder))?,
+            }
         }
         Ok(())
     }

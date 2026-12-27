@@ -290,6 +290,8 @@ semantic versioning.
   import takes 1 to 10 percent longer on an NVMe disk, and up to twice as long on a spinning disk when the photos are
   small. `romeka backup` also checks that an original is not empty, and `romeka media thumbnails` makes an empty
   thumbnail again.
+- The files of deleted records move, or go, after the disk has the delete, and an undo puts records back after their
+  files.
 
 ### Security
 

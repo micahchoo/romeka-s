@@ -719,7 +719,11 @@ pub(crate) async fn delete_as_seen(
         .await)
     .map_err(db_error)?;
     if done == Deletion::Deleted {
-        let files = drop_files(api, &row);
+        // The row is gone for good before its files are.
+        let files = match api.pool().settle().await {
+            Ok(()) => drop_files(api, &row),
+            Err(error) => Err(db_error(error)),
+        };
         fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
         files?;
     }

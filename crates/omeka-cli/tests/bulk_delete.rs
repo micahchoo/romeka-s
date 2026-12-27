@@ -7,6 +7,7 @@
 use crate::bulk_site;
 use crate::import_site;
 
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use bulk_site::*;
@@ -513,6 +514,80 @@ async fn an_item_whose_id_was_taken_meanwhile_stays_in_the_trash() {
     assert_eq!(undone["status"], "partly_undone", "{undone}");
     assert_eq!(undone["counts"]["kept"], 1, "{undone}");
     assert_eq!(undone["failures"][0]["reason"], "idTaken", "{undone}");
+}
+
+/// An item with one file, and the preview of its delete.
+async fn one_letter(site: &Site) -> (u64, u64) {
+    let anna = item(site, "Letter to Anna", &[]).await;
+    file_media(site, anna, "annascan", PNG).await;
+    let previewed = preview(site, json!({ "id": [anna] }), delete()).await;
+    (anna, previewed["id"].as_u64().unwrap())
+}
+
+/// Start `step` of a run whose job must fail, and wait for the job.
+async fn failing(site: &Site, id: u64, step: &str) {
+    let path = format!("/api/romeka/bulk/{id}/{step}");
+    let (status, started) = admin(site, "POST", &path, Some(json!({}))).await;
+    assert_eq!(status, 200, "{started}");
+    site.jobs_ended().await;
+    // The worker is gone; let its heartbeat age past the dead line.
+    sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00'")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    settled(site, id).await;
+}
+
+/// The files move once the disk has the delete.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_stay_in_place_until_the_disk_has_the_delete() {
+    let site = site().await;
+    let (anna, id) = one_letter(&site).await;
+    let broken = site.log_cannot_settle().await;
+
+    failing(&site, id, "run").await;
+    assert_eq!(status_of(&site, &format!("/api/items/{anna}")).await, 404);
+    assert!(exists(&site, "original/annascan.png"));
+    assert!(exists(&site, "square/annascan.jpg"));
+
+    drop(broken);
+    assert_eq!(undo(&site, id, false).await["status"], "undone");
+    assert_eq!(site.store.read("original/annascan.png").unwrap(), PNG);
+}
+
+/// The other way round: the record waits for its files to be back for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_puts_no_record_back_before_the_disk_has_its_files_in_place() {
+    let site = site().await;
+    let (anna, id) = one_letter(&site).await;
+    assert_eq!(run(&site, id).await["status"], "done");
+    site.store.never_settles.store(true, Ordering::SeqCst);
+
+    failing(&site, id, "undo").await;
+    assert_eq!(status_of(&site, &format!("/api/items/{anna}")).await, 404);
+
+    site.store.never_settles.store(false, Ordering::SeqCst);
+    assert_eq!(undo(&site, id, false).await["status"], "undone");
+    assert_eq!(status_of(&site, &format!("/api/items/{anna}")).await, 200);
+    assert_eq!(site.store.read("original/annascan.png").unwrap(), PNG);
+}
+
+/// Files are deleted only for a record whose end the disk has.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_file_leaves_the_trash_before_the_disk_has_the_end_of_its_record() {
+    let site = site().await;
+    let (_, id) = one_letter(&site).await;
+    assert_eq!(run(&site, id).await["status"], "done");
+    let broken = site.log_cannot_settle().await;
+
+    admin(&site, "POST", "/api/romeka/bulk/trash/purge", None).await;
+    assert!(exists(&site, "trash/original/annascan.png"));
+
+    drop(broken);
+    purge_now(&site).await;
+    assert!(!exists(&site, "trash/original/annascan.png"));
 }
 
 async fn purge_now(site: &Site) -> Value {

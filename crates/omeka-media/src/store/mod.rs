@@ -194,6 +194,16 @@ pub trait Store: Send + Sync + std::fmt::Debug {
         Ok(())
     }
 
+    /// Wait until the files moved to `paths` have those names for good. Their bytes were there
+    /// before the move. A store that moves a file by a copy it answers for has nothing to wait for.
+    ///
+    /// # Errors
+    /// A [`StoreError`] when the disk refused.
+    fn settle_names(&self, paths: &[String]) -> Result<(), StoreError> {
+        let _ = paths;
+        Ok(())
+    }
+
     /// Whether the file at `storage_path` is there and holds something. A file that can be made
     /// again counts as made only then.
     ///

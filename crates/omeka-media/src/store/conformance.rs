@@ -56,6 +56,9 @@ pub fn a_written_file_settles_and_an_empty_one_holds_nothing(store: &dyn Store) 
     }
     ok(store.settle(&paths), "settle");
     ok(store.settle(&[]), "settle nothing");
+    ok(store.settle_names(&paths), "settle the names");
+    let nowhere = ["conformance-nowhere/a.txt".to_string()];
+    ok(store.settle_names(&nowhere), "settle a name nobody moved");
     assert!(ok(store.holds(&paths[0]), "holds"));
     ok(store.put(b"", &paths[0], None), "put nothing");
     assert!(!ok(store.holds(&paths[0]), "holds an empty file"));

@@ -325,15 +325,16 @@ async fn a_run_whose_files_move_slowly_goes_on_beating() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_undo_whose_work_was_closed_puts_no_more_records_back() {
+async fn an_undo_whose_work_was_closed_puts_no_record_back() {
     let (site, bucket, run) = trashed_on_a_bucket(4).await;
     bucket.wait(Duration::from_millis(50));
     start_undo(&site, run).await;
     let began = Instant::now();
-    while left(&site).await.0 == 4 {
+    // The files of all four go back first.
+    while !bucket.keys().iter().any(|key| key.starts_with("original/")) {
         assert!(
             began.elapsed() < Duration::from_secs(30),
-            "no record came back"
+            "no file came back"
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -343,8 +344,7 @@ async fn an_undo_whose_work_was_closed_puts_no_more_records_back() {
         .unwrap();
     assert_eq!(settled(&site, run).await["status"], "partly_undone");
     site.jobs_ended().await;
-    let still = left(&site).await.0;
-    assert!((1..4).contains(&still), "{still} records are in the trash");
+    assert_eq!(left(&site).await.0, 4, "a record came back");
 
     bucket.wait(Duration::ZERO);
     assert_eq!(undo(&site, run, false).await["status"], "undone");
