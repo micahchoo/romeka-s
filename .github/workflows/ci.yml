@@ -193,3 +193,31 @@ jobs:
           target: runtime
           push: false
           cache-from: type=gha,scope=runtime
+
+  # The one check to wait for. A job that needs a failed job is skipped, and GitHub shows a
+  # skipped check as passed, so this one always runs and accepts `success` alone. A job
+  # that may be skipped is named below with the reason.
+  passed:
+    name: ci passed
+    if: always()
+    needs: [rust, storage, admin, e2e, docs, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NEEDS: ${{ toJSON(needs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: every job succeeded
+        run: |
+          # image.yml builds the image on a push.
+          may_skip='[]'
+          if [ "$GITHUB_EVENT_NAME" = push ]; then may_skip='["image"]'; fi
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e --argjson may_skip "$may_skip" '
+            to_entries | all(.value.result == "success" or
+              (.value.result == "skipped" and (.key | IN($may_skip[]))))' <<< "$NEEDS"
+      - name: every job is needed here
+        if: always()
+        run: |
+          diff <(yq '.jobs | keys | .[]' .github/workflows/ci.yml | grep -vx passed | sort) \
+               <(jq -r 'keys[]' <<< "$NEEDS" | sort)
