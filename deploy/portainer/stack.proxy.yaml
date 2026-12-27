@@ -43,6 +43,8 @@ services:
       ROMEKA_MAIL_FROM: ${ROMEKA_MAIL_FROM:-}
       ROMEKA_DB: /db/romeka.db
       ROMEKA_STORE: /data/files
+      # 1 starts the server although the store has none of the stored files.
+      ROMEKA_WITHOUT_FILES: ${ROMEKA_WITHOUT_FILES:-}
       ROMEKA_STORE_BACKEND: ${ROMEKA_STORE_BACKEND:-}
       ROMEKA_S3_ENDPOINT: ${ROMEKA_S3_ENDPOINT:-}
       ROMEKA_S3_BUCKET: ${ROMEKA_S3_BUCKET:-}

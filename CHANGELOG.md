@@ -172,6 +172,8 @@ semantic versioning.
 - A part of a page that does not load says so in its place, with "Try again", and what you typed stays.
 - A request that fails on the server is logged as an error with its reason. What the reason has in quotes is left out.
 - Warnings of background jobs are in the server's log.
+- `romeka serve` does not start when the file store has none of the stored files. `--without-files` starts it anyway, and
+  so does `ROMEKA_WITHOUT_FILES=1` in the container.
 
 ### Fixed
 

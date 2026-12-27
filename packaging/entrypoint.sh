@@ -135,7 +135,15 @@ echo "romeka: serving $HOST:$PORT with base URL $BASE_URL, the origin on :80 and
 # `--store` names the store the import and undo jobs write too: the server
 # starts each job as `romeka job run` with this store, the database and
 # ROMEKA_ARCHIVE_ROOT, so the job and the server read the same files.
-romeka serve "${DB_ARGS[@]}" --host "$HOST" --port "$PORT" --base-url "$BASE_URL" --store "$STORE" &
+#
+# The server refuses to start when the store has none of the files the database
+# names, which is a volume that is not mounted. ROMEKA_WITHOUT_FILES=1 serves anyway.
+SERVE_ARGS=()
+if [ -n "${ROMEKA_WITHOUT_FILES:-}" ]; then
+    SERVE_ARGS=(--without-files)
+fi
+romeka serve "${DB_ARGS[@]}" --host "$HOST" --port "$PORT" --base-url "$BASE_URL" --store "$STORE" \
+    "${SERVE_ARGS[@]}" &
 serve_pid=$!
 
 caddy run --config "$CADDYFILE" --adapter caddyfile &

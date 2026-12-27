@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use omeka_api::import::sweep::SWEEP_JOB;
 use omeka_api::jsonld::BaseUrl;
+use omeka_api::status::Files;
 use omeka_db::DbPool;
 use omeka_db::Location;
 use omeka_db::repos::HEARTBEAT_EVERY;
@@ -50,18 +51,23 @@ const SECOND_LOOK: Duration = Duration::from_secs(60);
 /// (60 s), so the server, not the container runtime, ends them.
 const JOB_GRACE: Duration = Duration::from_secs(50);
 
+/// How many lost originals say that the store itself is not there. Fewer can each be a lost file.
+const LOST_STORE: usize = 3;
+
 /// Bind `host:port` and serve until the process stops. `store` is the file
 /// store root; `files` in the working directory when `None`, as before.
 ///
 /// # Errors
 /// A [`CliError::Message`] when the host, the port, the base URL or the config
-/// is invalid, or when the database cannot be opened.
+/// is invalid, when the database cannot be opened, or when the store has none of the files the
+/// database names and `without_files` is false.
 pub async fn run(
     host: &str,
     port: u16,
     database: &Location,
     base_url: &str,
     store: Option<&Path>,
+    without_files: bool,
 ) -> Result<(), CliError> {
     let address: SocketAddr = format!("{host}:{port}")
         .parse()
@@ -76,6 +82,11 @@ pub async fn run(
     config.set_address(address);
     config.set_base_url(base);
     let store_root = absolute(store.unwrap_or(Path::new(omeka_server::FILES_ROOT)))?;
+    let store = omeka_server::file_store(store_root.clone())
+        .map_err(|error| CliError::message(error.to_string()))?;
+    if !without_files {
+        refuse_a_lost_store(&pool, &store).await?;
+    }
     let (gone, gone_jobs) = tokio::sync::mpsc::unbounded_channel();
     let command = JobCommand {
         program: None,
@@ -83,7 +94,7 @@ pub async fn run(
             Location::File(path) => Location::File(absolute(path)?),
             Location::Url(_) => database.clone(),
         },
-        store: Some(store_root.clone()),
+        store: Some(store_root),
         base_url: Some(base_url.to_string()),
         archive_root: config.archive_root.clone(),
     };
@@ -93,8 +104,6 @@ pub async fn run(
     tokio::spawn(end_gone_jobs(pool.clone(), gone_jobs));
     let jobs: Arc<dyn JobDispatch> = dispatch.clone();
     tokio::spawn(sweep_every(pool.clone(), Arc::clone(&jobs), SWEEP_EVERY));
-    let store = omeka_server::file_store(store_root)
-        .map_err(|error| CliError::message(error.to_string()))?;
     let resume = ResumeEnv {
         jobs: Arc::clone(&jobs),
         store: Arc::clone(&store),
@@ -124,6 +133,21 @@ pub async fn run(
     }
     closing.close().await;
     Ok(served?)
+}
+
+/// Refuse to serve over a store with none of the originals looked for: its disk is not mounted, or
+/// the path is wrong. New files belong beside those that are stored. A store that does not answer now
+/// is not refused, because it may answer soon.
+async fn refuse_a_lost_store(pool: &DbPool, store: &Arc<dyn Store>) -> Result<(), CliError> {
+    match omeka_api::status::files(pool, store).await? {
+        Files::Missing { looked, missing } if missing == looked && looked >= LOST_STORE => {
+            Err(CliError::message(format!(
+                "the file store has none of the {looked} files looked for. Is its disk mounted, and \
+                 is the path right? To serve without the files, start with --without-files"
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// End the row of each job whose process is over and did not write its own ending.
@@ -376,6 +400,7 @@ mod tests {
             &Location::parse(":memory:"),
             "http://localhost",
             None,
+            false,
         )
         .await
         .expect_err("invalid host");
@@ -390,6 +415,7 @@ mod tests {
             &Location::parse(":memory:"),
             "localhost",
             None,
+            false,
         )
         .await
         .expect_err("invalid base url");

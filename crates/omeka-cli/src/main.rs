@@ -507,6 +507,7 @@ fn serve_command() -> Command {
                 .value_name("DIR")
                 .help("File store root; defaults to `files` in the working directory"),
         )
+        .arg(flag("without-files").help("Start although the store has none of the stored files"))
 }
 
 async fn dispatch(matches: &ArgMatches) -> Result<ExitCode, CliError> {
@@ -1275,7 +1276,15 @@ async fn run_serve(args: &ArgMatches) -> Result<ExitCode, CliError> {
         value_of(args, "base-url").map_or_else(|| format!("http://{host}:{port}"), str::to_string);
     println!("serving on {host}:{port} with {database}");
     let store = value_of(args, "store").map(PathBuf::from);
-    commands::serve::run(host, port, &database, &base_url, store.as_deref()).await?;
+    commands::serve::run(
+        host,
+        port,
+        &database,
+        &base_url,
+        store.as_deref(),
+        args.get_flag("without-files"),
+    )
+    .await?;
     Ok(ExitCode::SUCCESS)
 }
 

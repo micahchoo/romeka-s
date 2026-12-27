@@ -424,6 +424,7 @@ beside the database which of them works, and an old version does not hold it.
 | 403 on a save | `ROMEKA_BASE_URL`, then any proxy in front of this one rewriting `Origin` |
 | 502 from the origin | the server is down: `docker compose logs romeka` |
 | No mail | procedure 3, and whether the log transport is in use |
+| The log says `the file store has none of the` files | the files volume is not mounted, or `ROMEKA_STORE` is wrong. Mount it: the container starts by itself. To serve the records without the files, start with `ROMEKA_WITHOUT_FILES=1` |
 | The container restarts in a loop | the first lines of `docker compose logs romeka`: a missing setting exits 1 before the server starts |
 
 A shell in the container, for anything the CLI covers:

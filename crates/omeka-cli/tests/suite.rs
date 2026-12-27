@@ -51,6 +51,7 @@ mod media_sweep;
 mod media_sweep_trash;
 mod office_look;
 mod restore_exit;
+mod serve_lost_store;
 mod test_files;
 mod tiles_go_with_picture;
 mod trash_purge;
