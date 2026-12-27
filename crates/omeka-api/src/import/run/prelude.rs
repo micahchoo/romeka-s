@@ -8,7 +8,9 @@
 
 use omeka_db::Backend;
 use omeka_db::ids::{ItemSetId, PropertyId, TemplateId, UserId};
-use omeka_db::repos::{ImportResourceRepo, ImportWrites, VocabularyRepo};
+use omeka_db::repos::{
+    ImportResourceRepo, ImportWrites, Paging, PropertyFilter, PropertyRepo, VocabularyRepo,
+};
 use omeka_db::rows::{
     ImportChange, ImportTarget, NewImportFields, NewImportItemSet, NewImportResource, NewProperty,
     NewTemplate, NewTemplateProperty, NewVocabulary, ValueContent,
@@ -20,9 +22,9 @@ use crate::import::ledger::{set_key, term_key, type_key};
 use crate::import::plan::{NewTypeFrom, Term};
 use crate::import::starters::starter;
 use crate::import::values::Visibility;
+use crate::local_fields;
 
-/// The vocabulary the plan's new fields go in.
-const LOCAL_PREFIX: &str = "local";
+/// The namespace of the vocabulary the plan's new fields go in, when an import makes it.
 const LOCAL_NAMESPACE: &str = "urn:romeka:local#";
 
 /// One field of a type the run makes.
@@ -90,6 +92,8 @@ where
         Ok(())
     }
 
+    /// The plan names a new field by a term made from its label alone. The stored field may have
+    /// another local name, so the label finds it and the term then stands for it in this run.
     async fn new_terms(&mut self) -> Result<(), RunError> {
         let plan = std::sync::Arc::clone(&self.derived.plan);
         for new in &plan.new_terms {
@@ -101,21 +105,26 @@ where
                 self.lookup.properties.insert(term, id);
                 continue;
             }
-            if self.lookup.properties.contains_key(&term) {
+            let vocabulary = self.local_vocabulary().await?;
+            let fields = PropertyRepo::<DB>::new(self.pool)
+                .list(
+                    &PropertyFilter {
+                        vocabulary_id: Some(vocabulary),
+                        ..PropertyFilter::default()
+                    },
+                    &Paging::default(),
+                )
+                .await?;
+            if let Some(field) = local_fields::labelled(&new.label, &fields) {
+                self.lookup.properties.insert(term, field.id);
                 continue;
             }
-            let vocabulary = self.local_vocabulary().await?;
-            let local_name = term
-                .as_str()
-                .strip_prefix("local:")
-                .unwrap_or(term.as_str())
-                .to_string();
             let mut tx = self.begin().await?;
             let row = ImportWrites::<DB>::new(&mut tx)
                 .create_property(&NewProperty {
                     owner_id: self.default_owner(),
                     vocabulary_id: vocabulary,
-                    local_name,
+                    local_name: local_fields::free_name(&new.label, &fields),
                     label: new.label.clone(),
                     comment: None,
                 })
@@ -129,14 +138,14 @@ where
 
     async fn local_vocabulary(&self) -> Result<omeka_db::ids::VocabularyId, RunError> {
         let vocabularies = VocabularyRepo::<DB>::new(self.pool);
-        if let Some(row) = vocabularies.get_by_prefix(LOCAL_PREFIX).await? {
+        if let Some(row) = vocabularies.get_by_prefix(local_fields::PREFIX).await? {
             return Ok(row.id);
         }
         Ok(vocabularies
             .create(&NewVocabulary {
                 owner_id: self.default_owner(),
                 namespace_uri: LOCAL_NAMESPACE.to_string(),
-                prefix: LOCAL_PREFIX.to_string(),
+                prefix: local_fields::PREFIX.to_string(),
                 label: "Local".to_string(),
                 comment: Some("Fields made by imports.".to_string()),
             })

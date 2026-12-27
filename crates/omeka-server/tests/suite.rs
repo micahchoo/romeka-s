@@ -78,6 +78,7 @@ mod job_lists;
 mod kind_on_wire;
 mod lesson_settings;
 mod list_entries;
+mod local_fields;
 mod media_alt_text;
 mod media_item_visibility;
 mod media_matrix;

@@ -23,6 +23,7 @@ pub mod fixity;
 pub mod import;
 pub mod jsonld;
 pub mod limits;
+pub mod local_fields;
 pub mod login;
 pub mod media_add;
 pub mod messages;

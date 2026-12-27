@@ -291,9 +291,9 @@ const slotOf = (target: Exclude<Target, ''>): SlotName => {
   return localTerm(target.slice('new:'.length));
 };
 
-/** The term the run gives a new field: `local:` and the label in lower camel case (`plan/names.rs`). */
+/** The term by which the plan names a new field: `local:` and the label in lower camel case (`plan/names.rs`). */
 export const localTerm = (label: string): Term => {
-  const words = label.split(/[^\p{Alphabetic}\p{N}]/u).filter((word) => word !== '');
+  const words = label.split(/[^\p{Alphabetic}\p{N}\p{M}]/u).filter((word) => word !== '');
   const camel = words.map((word, index) => {
     const lower = word.toLowerCase();
     return index === 0 ? lower : lower.charAt(0).toUpperCase() + lower.slice(1);

@@ -272,13 +272,7 @@ describe('an item form with a template', () => {
 
   it('creates a new field in the local vocabulary when no standard one fits', async () => {
     const fetchMock = installFetch((url, init) => {
-      if (url.pathname === '/api/vocabularies' && init?.method === 'POST') {
-        return jsonResponse(loadFixture('vocabulary-1.json'));
-      }
-      if (url.pathname === '/api/vocabularies') {
-        return jsonResponse([]);
-      }
-      if (url.pathname === '/api/properties' && init?.method === 'POST') {
+      if (url.pathname === '/api/romeka/fields' && init?.method === 'POST') {
         return jsonResponse({
           ...PROPERTIES[0],
           'o:id': 99,
@@ -298,18 +292,7 @@ describe('an item form with a template', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create a new field “Condition”' }));
     expect(await screen.findByRole('textbox', { name: 'Condition' })).toBeInTheDocument();
-    const vocabulary = requestBody(
-      requestsFor(fetchMock, '/api/vocabularies').find((request) => request.init?.method === 'POST') ??
-        (() => {
-          throw new Error('expected the vocabulary create');
-        })(),
-    );
-    expect(vocabulary['o:prefix']).toBe('local');
-    expect(vocabulary['o:namespace_uri']).toBe(`${window.location.origin}/vocab/local/`);
-    const created = requestsFor(fetchMock, '/api/properties').find((request) => request.init?.method === 'POST');
-    expect(created === undefined ? null : requestBody(created)).toMatchObject({
-      'o:local_name': 'condition',
-      'o:label': 'Condition',
-    });
+    const created = requestsFor(fetchMock, '/api/romeka/fields')[0];
+    expect(created === undefined ? null : requestBody(created)).toEqual({ 'o:label': 'Condition' });
   });
 });

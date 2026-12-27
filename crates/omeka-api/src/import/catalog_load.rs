@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use omeka_db::Backend;
 use omeka_db::DbError;
-use omeka_db::ids::{ImportId, UserId};
+use omeka_db::ids::{ImportId, PropertyId, UserId};
 use omeka_db::repos::{
     ClassFilter, ClassRepo, ImportResourceRepo, ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo,
     MediaFilter, MediaRepo, MediaVisibility, Paging, PropertyFilter, PropertyRepo, RelationRepo,
@@ -27,6 +27,7 @@ use super::catalog::{
 };
 use super::plan::{ImportPlan, MatchKey, NewTypeFrom, Term};
 use super::starters::starter;
+use crate::local_fields::same_label;
 
 /// The template the install calls "Base Resource". Upstream creates it at
 /// install with this label and nothing marks it otherwise.
@@ -139,6 +140,7 @@ where
     let mut properties = BTreeMap::new();
     let mut fields_by_label = BTreeMap::new();
     let mut property_terms = HashMap::new();
+    let mut new_terms: BTreeMap<Term, PropertyId> = BTreeMap::new();
     for row in PropertyRepo::new(pool)
         .list(&PropertyFilter::default(), &all)
         .await?
@@ -148,6 +150,20 @@ where
         }
         if let Some(term) = term_of(row.vocabulary_id, &row.local_name) {
             property_terms.insert(row.id, term.clone());
+            // The plan's "new" field that an earlier import or a form made already: the run writes
+            // to this property, so the plan's term reads its values too.
+            if term.is_local()
+                && let Some(planned) = plan
+                    .new_terms
+                    .iter()
+                    .filter(|new| same_label(&new.label, &row.label))
+                    .find_map(|new| Term::local(&new.label))
+                && planned != term
+                && !new_terms.contains_key(&planned)
+            {
+                new_terms.insert(planned.clone(), row.id);
+                properties.insert(planned, row.label.clone());
+            }
             fields_by_label
                 .entry(label_key(&row.label))
                 .or_insert_with(|| term.clone());
@@ -210,7 +226,8 @@ where
     let mut kinds: HashMap<i64, &'static str> = HashMap::new();
     let wanted = Catalog::terms_needed(plan);
     let rewrites = ValueRewriteRepo::new(pool);
-    for (property, term) in &property_terms {
+    let planned = new_terms.iter().map(|(term, id)| (id, term));
+    for (property, term) in property_terms.iter().chain(planned) {
         if !wanted.contains(term) {
             continue;
         }

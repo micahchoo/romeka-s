@@ -155,6 +155,10 @@ semantic versioning.
   change.
 - The IIIF manifest of an item and the search inside it measure up to 8 files side by side, in the same order. The first
   manifest of an item with many recordings, or with files in an S3 store, comes sooner. The answers do not change.
+- A field of the archive's own (`local:`) is found by its label, and each label has a field of its own, in the item form,
+  the item type form and an import. A new field gets an ASCII name, which Omeka S can read: `local:shelfMark`, or
+  `local:field2` for a label in another script. The label stays as typed. `POST /api/romeka/fields` with an `o:label`
+  finds or makes such a field.
 
 ### Fixed
 

@@ -144,6 +144,12 @@ impl<'a> Api<'a> {
         self.catalog.fill_all(self.pool).await
     }
 
+    /// Read the lookups again, for a request that prints rows of a vocabulary it just made.
+    pub(crate) async fn reload_catalog(&mut self) -> Result<(), ApiError> {
+        self.catalog = Catalog::load_for_read(self.pool).await?;
+        Ok(())
+    }
+
     /// `ApiController::getList` for one resource.
     pub async fn search(&self, resource: &str, params: &Params) -> Result<ApiResponse, ApiError> {
         self.allow(resource, Operation::Search)?;

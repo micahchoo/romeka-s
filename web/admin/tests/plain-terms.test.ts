@@ -4,7 +4,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import { plainName, searchTerms, type Termed } from '../src/app/plain-terms';
-import { localNameFor } from '../src/app/local-fields';
 import { type Locale } from '../src/i18n';
 import { termText } from '../src/i18n/termComments';
 
@@ -90,13 +89,5 @@ describe('plain-words search', () => {
     expect(plainName(entry('dcterms:provenance', 'Provenance'), termText('en'))).toBe('Where it came from');
     expect(plainName(entry('dcterms:provenance', 'Provenance'), termText('es'))).toBe('Procedencia');
     expect(plainName(entry('local:condition', 'Condition'), termText('en'))).toBe('Condition');
-  });
-});
-
-describe('a new local field', () => {
-  it('takes a camel-case local name from its plain name', () => {
-    expect(localNameFor('Number of pages')).toBe('numberOfPages');
-    expect(localNameFor('Estado de conservación')).toBe('estadoDeConservacion');
-    expect(localNameFor('1st owner')).toBe('field1stOwner');
   });
 });

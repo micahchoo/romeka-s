@@ -49,7 +49,7 @@ const useProperties = (
   const [created, setCreated] = useState<readonly Property[]>([]);
   const properties = [...loaded, ...created];
   const create = async (name: string): Promise<Property> => {
-    const property = await createLocalField(name, properties);
+    const property = await createLocalField(name);
     if (!properties.some((entry) => entry.id === property.id)) {
       setCreated((current) => [...current, property]);
     }
