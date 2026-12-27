@@ -277,6 +277,8 @@ semantic versioning.
   shows as running until it ends.
 - An update of a site or a site page is stored whole or not at all, and keeps what another person saved in its other
   fields at the same moment. A list (people, item sets, pages) is replaced whole.
+- An item type and its properties are stored together or not at all, and an update keeps what another person saved in its
+  other fields at the same moment.
 
 ### Security
 
