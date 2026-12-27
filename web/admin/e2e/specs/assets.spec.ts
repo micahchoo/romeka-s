@@ -117,8 +117,10 @@ test('a PDF dropped into an asset block is described and linked publicly', async
   await expect(tile.locator('.media-image-kind')).toHaveText('PDF');
   await expect(tile.locator('img')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Saved.')).toBeVisible();
+  // The description still says "Saved." in the inspector, so look where the page says it.
+  const toolbar = page.getByRole('region', { name: 'Editor actions' });
+  await toolbar.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(toolbar.getByText('Saved.')).toBeVisible();
   await expectClean(diagnostics, 'the asset block with a described PDF');
 
   diagnostics.reset();
