@@ -27,7 +27,7 @@ use chrono::{NaiveDateTime, TimeDelta};
 use omeka_db::Backend;
 use omeka_db::DbError;
 use omeka_db::ids::{ItemId, UserId};
-use omeka_db::repos::{UploadAdvance, UserUploadRepo};
+use omeka_db::repos::{UploadAdvance, UserRepo, UserUploadRepo};
 use omeka_db::rows::{NewUserUpload, UserUploadRow};
 use omeka_media::store::{Store, new_storage_id};
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
@@ -45,10 +45,13 @@ pub const MAX_CHUNK: u64 = 64 * 1024 * 1024;
 /// and its release leaves the upload reclaimable after this bound.
 pub const CLAIM_STALE: TimeDelta = TimeDelta::hours(1);
 
+/// The folder of every user's staged uploads.
+const UPLOADS: &str = "uploads";
+
 /// The folder of a user's staged uploads in the store.
 #[must_use]
 pub fn folder(user: UserId) -> String {
-    format!("uploads/{}", user.0)
+    format!("{UPLOADS}/{}", user.0)
 }
 
 /// The bytes of a complete upload, from its first. An upload that an earlier
@@ -374,7 +377,9 @@ where
 }
 
 /// Remove every upload whose 24 hours have passed. The sweep tick calls this
-/// with the clock of now; the upload's own file and parts go with its row.
+/// with the clock of now; the upload's own file and parts go with its row. A folder in the store
+/// whose user is gone goes too: the rows went with the user, so nothing else names its files. It
+/// counts as one upload, and the next sweep tries again after a store that failed.
 ///
 /// # Errors
 /// [`DbError`] when the rows cannot be read or removed.
@@ -390,6 +395,10 @@ where
     usize: ColumnIndex<DB::Row>,
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
@@ -398,6 +407,17 @@ where
     for row in UserUploadRepo::new(pool).expired(now).await? {
         if remove(pool, store, row.user_id, &row.id).await? {
             removed += 1;
+        }
+    }
+    let folders = blocking_store(store, |store| store.list_folders(UPLOADS)).await;
+    for name in folders.unwrap_or_default() {
+        let Ok(user) = name.parse().map(UserId) else {
+            continue;
+        };
+        if UserRepo::new(pool).get(user).await?.is_none() {
+            let gone = folder(user);
+            let gone = blocking_store(store, move |store| store.delete_folder(&gone)).await;
+            removed += usize::from(gone.is_ok());
         }
     }
     Ok(removed)
