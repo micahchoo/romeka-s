@@ -4,12 +4,13 @@
  * (PERF.md, Decision 25).
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy } from 'react';
+import { Suspense } from 'react';
+import { lazyInPlace } from '../../../../app/lazy-part';
 import { ControlLoading } from './ControlLoading';
 import type { PageListFieldProps } from './PageListField';
 
-const PageListField = lazy(() =>
-  import('./PageListField').then((module) => ({ default: module.PageListField })),
+const PageListField = lazyInPlace(() =>
+  import('./PageListField').then((module) => module.PageListField),
 );
 
 export const LazyPageListField = (props: PageListFieldProps): ReactElement => (

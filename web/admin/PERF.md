@@ -1171,9 +1171,9 @@ its chunk was already there: `React.lazy` suspends for one step on a module it h
 line as ordinary content meanwhile, and then renders the part. No boundary falls back, so nothing is
 held. The panels people open every day use it: the delete question and its Undo notice, an item's
 history, file viewer, add-media panel, notes and links, the bulk change panel, and the page editor's
-block form. A part that failed to load is asked for again after a visit to another page; `React.lazy`
-kept the failure until a reload. After a deployment the old names are gone, so there a reload is
-still the way.
+block form. A part that failed to load says so in its place, and asks again when the person does;
+`React.lazy` kept the failure until a reload. The parts of a form use `lazyInPlace` of the same file,
+which keeps their `Suspense`, so the form stays beside the message.
 
 **Rejected.** Showing the part in a transition is as fast, but React finishes the transitions of one
 commit together: with the preview's chunk held for 3 s, the page editor's outline also waited 3 s.

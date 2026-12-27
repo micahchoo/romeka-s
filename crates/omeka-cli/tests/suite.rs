@@ -43,6 +43,7 @@ mod import_undo_wire;
 mod item_history;
 mod job_term;
 mod jobs;
+mod kept_bundles;
 mod kept_captions_go_with_media;
 mod media_derivatives;
 mod media_sweep;

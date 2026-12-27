@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { lazyInPlace } from '../../app/lazy-part';
 import { api } from '../../api/client';
 import { getMedia, retryMediaAccess } from '../../api/media';
 import type { Media, MediaId, ThumbnailType } from '../../api/types';
@@ -24,13 +25,13 @@ import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
 
 /** The stage loads as its own chunk: the list route never needs a player. */
-const MediaStage = lazy(() =>
-  import('./stage/stage').then((module) => ({ default: module.MediaStage })),
+const MediaStage = lazyInPlace(() =>
+  import('./stage/stage').then((module) => module.MediaStage),
 );
 
 /** The notes panel is a second lazy chunk: its list, form and conflict view. */
-const MediaNotes = lazy(() =>
-  import('./annotations/panel').then((module) => ({ default: module.MediaNotes })),
+const MediaNotes = lazyInPlace(() =>
+  import('./annotations/panel').then((module) => module.MediaNotes),
 );
 
 type DerivativeKind = 'original' | ThumbnailType;

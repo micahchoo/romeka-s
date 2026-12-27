@@ -35,6 +35,9 @@ export const ta: CommonMessages = {
   'action.remove': 'நீக்கு',
   'action.previous': 'முந்தைய',
   'action.next': 'அடுத்த',
+  'part.failed':
+    'இந்தப் பகுதியை ஏற்ற முடியவில்லை. இந்தப் பக்கத்தில் உங்கள் வேலை இன்னும் இங்கே உள்ளது. மீண்டும் முயற்சிக்கவும், அல்லது அதைச் சேமித்து பக்கத்தை மீண்டும் ஏற்றவும்.',
+  'part.again': 'மீண்டும் முயற்சிக்கவும்',
   'list.loading': '{resource} ஏற்றப்படுகிறது...',
   'list.pager': 'பக்கம் {page}/{lastPage} ({total} {resource})',
   'list.empty': 'Romeka-ஆல் {resource} எதையும் கண்டறிய முடியவில்லை.',

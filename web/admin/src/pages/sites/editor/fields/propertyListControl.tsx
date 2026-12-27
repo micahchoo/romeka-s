@@ -4,14 +4,15 @@
  * it, so its field loads as its own chunk (PERF.md, Decision 25).
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy } from 'react';
+import { Suspense } from 'react';
+import { lazyInPlace } from '../../../../app/lazy-part';
 import { ControlLoading } from './ControlLoading';
 import { useEditorText } from '../messages';
 import { asList } from './controlBase';
 import type { ControlProps, FieldOf } from './controlBase';
 
-const PropertyListField = lazy(() =>
-  import('./PropertyListField').then((module) => ({ default: module.PropertyListField })),
+const PropertyListField = lazyInPlace(() =>
+  import('./PropertyListField').then((module) => module.PropertyListField),
 );
 
 export const PropertyListControl = ({

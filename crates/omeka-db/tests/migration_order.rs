@@ -102,6 +102,8 @@ async fn sqlite_0006_after_0007_reaches_the_fresh_schema() {
 mod mysql {
     use super::*;
 
+    use sqlx::{AssertSqlSafe, Connection, SqlSafeStr};
+
     async fn versions(pool: &sqlx::MySqlPool) -> Vec<i64> {
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
             .fetch_all(pool)
@@ -130,6 +132,9 @@ mod mysql {
                ON r.constraint_schema = k.constraint_schema
               AND r.constraint_name = k.constraint_name
              WHERE k.table_schema = DATABASE()",
+            "SELECT CAST(CONCAT_WS('|', 'check', constraint_name, check_clause) AS CHAR)
+             FROM information_schema.check_constraints
+             WHERE constraint_schema = DATABASE()",
         ];
         let mut rows = Vec::new();
         for query in queries {
@@ -138,6 +143,74 @@ mod mysql {
         }
         rows.sort();
         rows
+    }
+
+    /// A database where the run of `version` died after its first `done` statements.
+    async fn interrupted(version: i64, done: usize) -> Option<common::MysqlTest> {
+        let db = common::mysql_unmigrated().await?;
+        let mut dying = omeka_db::mysql_migrator(&db.pool).await.unwrap();
+        for one in dying.migrations.to_mut() {
+            if one.version == version {
+                let kept: String = one.sql.as_str().split_inclusive(";\n").take(done).collect();
+                one.sql = AssertSqlSafe(format!("{kept}\nTHE PROCESS DIES;")).into_sql_str();
+            }
+        }
+        // Its own connection, because a run that fails keeps sqlx's lock on the one it used.
+        let mut connection = db.pool.acquire().await.unwrap().detach();
+        dying.run(&mut connection).await.unwrap_err();
+        connection.close().await.unwrap();
+        Some(db)
+    }
+
+    /// A new migration joins by itself. If it fails here, write each of its statements so that it
+    /// can run twice, or give its error to `ALREADY_DONE` in `schema.rs`.
+    #[tokio::test]
+    async fn a_migration_that_died_after_any_of_its_statements_is_completed_by_the_next_run() {
+        let Some(fresh) = common::mysql().await else {
+            return;
+        };
+        let want = schema(&fresh.pool).await;
+        fresh.cleanup().await;
+        // sqlx's `Migrator::run` on one connection is not a future that `spawn` takes.
+        let here = tokio::task::LocalSet::new();
+        // Each run has a pool, and the other tests take the server's connections too.
+        let turns = std::rc::Rc::new(tokio::sync::Semaphore::new(4));
+        let mut runs = tokio::task::JoinSet::new();
+        for migration in omeka_db::MYSQL_MIGRATOR.iter().skip(1) {
+            let version = migration.version;
+            for done in 1..=migration.sql.as_str().matches(";\n").count() {
+                let (want, turns) = (want.clone(), turns.clone());
+                let stop = async move {
+                    let _turn = turns.acquire().await.unwrap();
+                    let db = interrupted(version, done).await.unwrap();
+                    let outcome = omeka_db::migrate(&db.pool).await;
+                    let got = (versions(&db.pool).await, schema(&db.pool).await);
+                    db.pool.close().await;
+                    db.cleanup().await;
+                    let place = format!("{version} after statement {done}");
+                    outcome.unwrap_or_else(|error| panic!("{place}: {error}"));
+                    assert_eq!(got.0, all_versions(&omeka_db::MYSQL_MIGRATOR), "{place}");
+                    assert_eq!(got.1, want, "{place}");
+                };
+                runs.spawn_local_on(stop, &here);
+            }
+        }
+        assert!(runs.len() > 14, "every migration was stopped");
+        here.run_until(runs.join_all()).await;
+    }
+
+    #[tokio::test]
+    async fn a_stopped_migration_of_another_build_is_refused() {
+        let Some(db) = interrupted(13, 1).await else {
+            return;
+        };
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = 'other' WHERE version = 13")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let outcome = omeka_db::migrate(&db.pool).await;
+        db.cleanup().await;
+        assert!(outcome.unwrap_err().to_string().contains("13"));
     }
 
     #[tokio::test]

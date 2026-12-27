@@ -35,6 +35,9 @@ export const te: CommonMessages = {
   'action.remove': 'తొలగించు',
   'action.previous': 'ముందటి',
   'action.next': 'తదుపరి',
+  'part.failed':
+    'ఈ భాగాన్ని లోడ్ చేయడం సాధ్యపడలేదు. ఈ పేజీలో మీ పని ఇంకా ఇక్కడే ఉంది. మళ్ళీ ప్రయత్నించండి, లేదా దాన్ని సేవ్ చేసి పేజీని మళ్ళీ లోడ్ చేయండి.',
+  'part.again': 'మళ్ళీ ప్రయత్నించండి',
   'list.loading': '{resource} లోడ్ అవుతోంది...',
   'list.pager': 'పేజీ {page}/{lastPage} ({total} {resource})',
   'list.empty': 'Romeka కు ఎటువంటి {resource} దొరకలేదు.',

@@ -84,15 +84,22 @@ impl PageVersionRow {
 
     pub fn from_db_row<DB: Backend>(row: &DB::Row) -> Result<Self, DbError> {
         let version = DB::int(row, "version")?;
+        let version = u32::try_from(version).map_err(|_| DbError::Column {
+            column: "version",
+            reason: format!("not a version number: {version}"),
+        })?;
+        let origin = match PageVersionOrigin::parse(&DB::text(row, "origin")?)? {
+            // No save makes version 1. A server older than 0015 on the migrated database names no
+            // origin, so the state it keeps before a page's first save has the column's default.
+            PageVersionOrigin::Save if version == 1 => PageVersionOrigin::BeforeHistory,
+            origin => origin,
+        };
         Ok(Self {
             page_id: DB::id(row, "page_id")?,
-            version: u32::try_from(version).map_err(|_| DbError::Column {
-                column: "version",
-                reason: format!("not a version number: {version}"),
-            })?,
+            version,
             created: DB::datetime(row, "created")?,
             user_id: DB::opt_id(row, "user_id")?,
-            origin: PageVersionOrigin::parse(&DB::text(row, "origin")?)?,
+            origin,
             snapshot: DB::json(row, "snapshot")?,
         })
     }

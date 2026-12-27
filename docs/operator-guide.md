@@ -132,6 +132,8 @@ romeka serve --host 0.0.0.0 --port 8123 --store /var/lib/romeka/files
   is not, and the server hands the URL to each job process the same way.
 - The URL's user needs `CREATE`, `ALTER`, `INDEX`, `DROP` and the row privileges on that database,
   because `install` applies the migrations. `serve` needs only the row privileges.
+- An `install` that was stopped part way can be run again: it completes the migration that was
+  stopped, then applies the rest.
 - A database server has no folder to put `files` beside, so with no `--store` every command uses
   `files` in its working directory. Give every command the same `--store`.
 - The schema is upstream's own `schema.sql`, created `IF NOT EXISTS`, plus the Romeka tables
@@ -477,7 +479,7 @@ forwards `/api` (which covers `/api-context`), `/health`, `/ready`, `/s/`, `/log
 process. The comments in [`deploy/Caddyfile`](../deploy/Caddyfile) say what each one is. And it
 falls back to `index.html` for an unknown path, because the admin is a hash-routed single page.
 
-Two things to know before you write one.
+Three things to know before you write one.
 
 - **`/assets/` collides.** The bundled theme links its stylesheet at `/assets/css/style.css`, and the
   admin bundle builds its own chunks under `assets/` too. One origin serving both has one URL prefix
@@ -485,6 +487,9 @@ Two things to know before you write one.
   process and the admin's chunks 404. The shipped Caddyfile
   ([`deploy/Caddyfile`](../deploy/Caddyfile)) separates them: a file the bundle ships wins, and
   every other path under `/assets/` goes to the process. An origin you write needs the same rule.
+- **Open pages use the files of the build before.** After an upgrade, a page that was open before it
+  asks for the files of its own build. Keep these files under `/assets/` for some days beside the new
+  ones. The image does this ([`../packaging/keep-bundle.sh`](../packaging/keep-bundle.sh)).
 - **`/files/` needs the access check.** A file of a private item or media is served only to a user
   who may see it. Before it serves a file, the origin sends a `GET /api/romeka/files/allow` to the
   process with the request's `Cookie` header and the original request URI, query string included,

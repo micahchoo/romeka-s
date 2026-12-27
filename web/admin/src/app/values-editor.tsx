@@ -2,8 +2,9 @@
  * The values of one resource, one group per property, laid out by the chosen
  * template (`value-fields.ts` owns the layout and the rules).
  */
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 import type { ReactElement } from 'react';
+import { lazyInPlace } from './lazy-part';
 import type { DataType, Property } from '../api/types';
 import { useTranslator } from '../i18n';
 import { useTermText } from '../i18n/termComments';
@@ -31,8 +32,8 @@ import { isTagField, otherValueType, SubjectTags } from './tags-field';
 import { common } from '../i18n/namespaces/common';
 
 // Most resources hold no term list value, so the picker loads on first use.
-const TermPicker = lazy(() =>
-  import('../pages/term-lists/term-picker').then((module) => ({ default: module.TermPicker })),
+const TermPicker = lazyInPlace(() =>
+  import('../pages/term-lists/term-picker').then((module) => module.TermPicker),
 );
 
 interface Change {

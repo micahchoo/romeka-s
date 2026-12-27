@@ -339,7 +339,7 @@ describe('the first opening of a panel inside a view', () => {
     expect(await screen.findByRole('region', { name: 'Change items' })).toBeInTheDocument();
   });
 
-  it('a_panel_that_failed_opens_after_a_visit_elsewhere', async () => {
+  it('a_panel_that_failed_says_so_in_its_place_and_opens_when_asked_again', async () => {
     let offline = true;
     vi.doMock('../src/pages/trash/confirm', async (original) => {
       if (offline) {
@@ -350,12 +350,15 @@ describe('the first opening of a panel inside a view', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await open('#/items/1');
     await press('Delete this item');
-    expect(await screen.findByText('This page could not load. Check the connection, then reload.')).toBeInTheDocument();
+    expect(await screen.findByText(/^This part did not load\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit this item' })).toBeInTheDocument();
     offline = false;
-    go('#/users');
-    await screen.findByRole('link', { name: 'Ada Lovelace' });
-    go('#/items/1');
-    await press('Delete this item');
+    // Another panel of the page may have its own "Try again".
+    const notice = (await screen.findByText(/^This part did not load/)).closest<HTMLElement>('[role="alert"]');
+    if (notice === null) {
+      throw new Error('expected the notice to be an alert');
+    }
+    fireEvent.click(within(notice).getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 });

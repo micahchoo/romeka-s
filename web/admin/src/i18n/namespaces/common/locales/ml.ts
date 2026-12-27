@@ -35,6 +35,9 @@ export const ml: CommonMessages = {
   'action.remove': 'നീക്കം ചെയ്യുക',
   'action.previous': 'മുൻപത്തെ',
   'action.next': 'അടുത്ത',
+  'part.failed':
+    'ഈ ഭാഗം ലോഡ് ചെയ്യാനായില്ല. ഈ പേജിലെ നിങ്ങളുടെ ജോലി ഇപ്പോഴും ഇവിടെയുണ്ട്. വീണ്ടും ശ്രമിക്കുക, അല്ലെങ്കിൽ അത് സംരക്ഷിച്ച് പേജ് റീലോഡ് ചെയ്യുക.',
+  'part.again': 'വീണ്ടും ശ്രമിക്കുക',
   'list.loading': 'ലോഡ് ചെയ്യുന്നു {resource}...',
   'list.pager': 'പേജ് {page}/{lastPage} ({total} {resource})',
   'list.empty': 'Romeka-യ്ക്ക് {resource} കണ്ടെത്താനായില്ല.',

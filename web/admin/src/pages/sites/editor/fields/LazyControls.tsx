@@ -7,7 +7,8 @@
  * form says it is loading meanwhile.
  */
 import type { ReactElement } from "react";
-import { Suspense, lazy } from "react";
+import { Suspense } from "react";
+import { lazyInPlace } from "../../../../app/lazy-part";
 import { ControlLoading } from "./ControlLoading";
 import type { AssetPickerProps } from "./AssetPicker";
 import type { ContentControlProps } from "./contentControls";
@@ -40,22 +41,20 @@ export const loadControls = async (): Promise<void> => {
   ]);
 };
 
-const ContentControl = lazy(() =>
-  loadContent().then((module) => ({ default: module.ContentControl })),
+const ContentControl = lazyInPlace(() =>
+  loadContent().then((module) => module.ContentControl),
 );
 
-const ManifestSource = lazy(() =>
-  loadManifestSource().then((module) => ({
-    default: module.ManifestSourceField,
-  })),
+const ManifestSource = lazyInPlace(() =>
+  loadManifestSource().then((module) => module.ManifestSourceField),
 );
 
-const AssetPicker = lazy(() =>
-  loadAssetPicker().then((module) => ({ default: module.AssetPicker })),
+const AssetPicker = lazyInPlace(() =>
+  loadAssetPicker().then((module) => module.AssetPicker),
 );
 
-const FocalPoint = lazy(() =>
-  loadFocalPoint().then((module) => ({ default: module.FocalPointControl })),
+const FocalPoint = lazyInPlace(() =>
+  loadFocalPoint().then((module) => module.FocalPointControl),
 );
 
 export const LazyContentControl = (

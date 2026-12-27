@@ -25,6 +25,8 @@
  "action.remove": "Remove",
  "action.previous": "Previous",
  "action.next": "Next",
+ "part.failed": "This part did not load. Your work on this page is still here. Try again, or save it and reload the page.",
+ "part.again": "Try again",
  "list.loading": "Loading {resource}...",
  "list.pager": "Page {page} of {lastPage} ({total} {resource}) ",
  "list.empty": "Romeka could not find any {resource}.",

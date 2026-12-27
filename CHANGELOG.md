@@ -163,6 +163,10 @@ semantic versioning.
 - The admin shows a control only when the server allows it for that role.
 - A slug made from the title of a site or a page drops accents: "Édition née" gives `edition-nee`. Stored slugs do not
   change.
+- A page that is open during an upgrade goes on to work for a week: the image keeps the admin files of the image it
+  replaced in the `romeka-caddy` volume, about 6 MB each. This starts with the upgrade after the one to this version. A
+  deployment with its own copy of `deploy/Caddyfile` takes the new file and restarts the container.
+- A part of a page that does not load says so in its place, with "Try again", and what you typed stays.
 
 ### Fixed
 
@@ -304,6 +308,11 @@ semantic versioning.
   start. One that somebody stopped stays stopped.
 - The old captions of a file are kept before new ones replace them. When they cannot be kept, the import of the new ones
   is refused and the captions stay as they are.
+- The first entry in a page's history says that it is the page as it was before history was kept, also when an older version
+  stored it.
+- The report of a bulk change opens also when it holds a reason that a newer version stored. The record is listed without
+  the reason.
+- On MySQL and MariaDB, a `romeka install` that was stopped part way can be run again and completes.
 
 ### Security
 

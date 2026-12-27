@@ -35,6 +35,9 @@ export const mr: CommonMessages = {
   'action.remove': 'काढून टाका',
   'action.previous': 'मागील',
   'action.next': 'पुढील',
+  'part.failed':
+    'हा भाग लोड होऊ शकला नाही. या पृष्ठावरील तुमचे काम अजूनही येथे आहे. पुन्हा प्रयत्न करा, किंवा ते जतन करा आणि पृष्ठ पुन्हा लोड करा.',
+  'part.again': 'पुन्हा प्रयत्न करा',
   'list.loading': '{resource} लोड होत आहे...',
   'list.pager': '{lastPage} पैकी {page} पान ({total} {resource})',
   'list.empty': 'रोमकाला {resource} सापडले नाही.',

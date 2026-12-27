@@ -35,6 +35,9 @@ export const ne: CommonMessages = {
   'action.remove': 'हटाउनुहोस्',
   'action.previous': 'अघिल्लो',
   'action.next': 'अर्को',
+  'part.failed':
+    'यो भाग लोड हुन सकेन। यस पृष्ठमा तपाईँको काम अझै यहीँ छ। पुनः प्रयास गर्नुहोस्, वा यसलाई सुरक्षित गरेर पृष्ठ रिफ्रेस गर्नुहोस्।',
+  'part.again': 'पुनः प्रयास गर्नुहोस्',
   'list.loading': '{resource} लोड हुँदैछ...',
   'list.pager': '{lastPage} मध्ये पृष्ठ {page} ({total} {resource})',
   'list.empty': 'रोमकाले कुनै पनि {resource} फेला पार्न सकेन।',

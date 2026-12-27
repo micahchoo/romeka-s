@@ -23,9 +23,11 @@ use std::borrow::Cow;
 
 use sqlx::migrate::Migrator;
 #[cfg(feature = "mysql")]
-use sqlx::migrate::{MigrateError, Migration};
+use sqlx::migrate::{Migrate, MigrateError, Migration};
 #[cfg(feature = "mysql")]
-use sqlx::{AssertSqlSafe, SqlSafeStr};
+use sqlx::mysql::{MySqlConnection, MySqlDatabaseError};
+#[cfg(feature = "mysql")]
+use sqlx::{AssertSqlSafe, Executor, SqlSafeStr};
 use sqlx::{Connection, SqlitePool};
 
 use crate::DbPool;
@@ -51,11 +53,117 @@ pub async fn migrate<P: Clone + Into<DbPool>>(pool: &P) -> Result<(), DbError> {
     match pool.clone().into() {
         DbPool::Sqlite(pool) => migrate_sqlite(&pool).await,
         #[cfg(feature = "mysql")]
-        DbPool::MySql(pool) => {
-            mysql_migrator(&pool).await?.run(&pool).await?;
-            Ok(())
+        DbPool::MySql(pool) => migrate_mysql(&pool).await,
+    }
+}
+
+#[cfg(feature = "mysql")]
+async fn migrate_mysql(pool: &sqlx::MySqlPool) -> Result<(), DbError> {
+    let migrator = mysql_migrator(pool).await?;
+    let mut connection = pool.acquire().await?;
+    let outcome = async {
+        finish_interrupted(&mut connection, &migrator).await?;
+        migrator.run(&mut *connection).await
+    }
+    .await;
+    if outcome.is_err() {
+        // The connection still holds sqlx's migration lock, and the next run would wait for it.
+        connection.detach().close().await.ok();
+    }
+    Ok(outcome?)
+}
+
+/// Complete the migration that an earlier run left part way.
+///
+/// MySQL commits each schema statement by itself, so a migration is not one transaction there, and
+/// its row says `success = false` until its last statement is done. Such a file runs again here one
+/// statement at a time, and a statement whose work is there already is passed. A file that this
+/// build does not hold word for word is left for sqlx to refuse.
+///
+/// Each statement of a MySQL migration must therefore be safe to run twice, or fail the second
+/// time with one of [`ALREADY_DONE`]. `migration_order.rs` stops every migration after each of its
+/// statements to prove it.
+#[cfg(feature = "mysql")]
+async fn finish_interrupted(
+    connection: &mut MySqlConnection,
+    migrator: &Migrator,
+) -> Result<(), MigrateError> {
+    let table = &*migrator.table_name;
+    // A run that is still working holds the lock, and its file is not interrupted.
+    connection.lock().await?;
+    connection.ensure_migrations_table(table).await?;
+    if let Some(version) = connection.dirty_version(table).await? {
+        let recorded = connection.list_applied_migrations(table).await?;
+        let same = |one: &&Migration| {
+            one.version == version
+                && recorded
+                    .iter()
+                    .any(|row| row.version == version && row.checksum == one.checksum)
+        };
+        if let Some(migration) = migrator.iter().find(same) {
+            tracing::warn!("migration {version} was stopped part way; completing it");
+            for statement in statements(migration.sql.as_str()) {
+                let drops_table = statement.starts_with("DROP TABLE");
+                match connection.execute(AssertSqlSafe(statement)).await {
+                    Err(error) if !already_done(&error, drops_table) => {
+                        return Err(MigrateError::ExecuteMigration(error, version));
+                    }
+                    _ => {}
+                }
+            }
+            sqlx::query(AssertSqlSafe(format!(
+                "UPDATE {table} SET success = TRUE WHERE version = ?"
+            )))
+            .bind(version)
+            .execute(&mut *connection)
+            .await?;
         }
     }
+    connection.unlock().await
+}
+
+/// The statements of a migration file. Each ends at the end of a line, which a test below holds
+/// every file to.
+#[cfg(feature = "mysql")]
+fn statements(sql: &str) -> Vec<String> {
+    let code: Vec<&str> = sql
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+        .collect();
+    code.join("\n")
+        .split_inclusive(";\n")
+        .map(|one| one.trim().to_string())
+        .filter(|one| !one.is_empty())
+        .collect()
+}
+
+/// The errors of a schema change that is there already. MySQL and MariaDB differ on a `CHECK`.
+#[cfg(feature = "mysql")]
+const ALREADY_DONE: [u16; 6] = [
+    1060, // the column exists
+    1061, // the index exists
+    1091, // the column, index or (MariaDB) constraint to drop is gone
+    1826, // the foreign key or (MariaDB) CHECK exists
+    3821, // the CHECK to drop is gone
+    3822, // the CHECK exists
+];
+
+/// The errors of a `DROP TABLE` on a table that another one references, on MariaDB and MySQL.
+/// 0006 drops the tables of 0005 and makes tables of the same names: once a later statement made
+/// one that references them, the drop was done. Foreign key checks stay on, because without them
+/// a key that rows break would be accepted here.
+#[cfg(feature = "mysql")]
+const REFERENCED: [u16; 2] = [1451, 3730];
+
+#[cfg(feature = "mysql")]
+fn already_done(error: &sqlx::Error, drops_table: bool) -> bool {
+    error
+        .as_database_error()
+        .and_then(|error| error.try_downcast_ref::<MySqlDatabaseError>())
+        .map(MySqlDatabaseError::number)
+        .is_some_and(|code| {
+            ALREADY_DONE.contains(&code) || (drops_table && REFERENCED.contains(&code))
+        })
 }
 
 /// [`MYSQL_MIGRATOR`] as the server behind `pool` can run it.
@@ -150,6 +258,20 @@ mod tests {
                 file.version
             );
             assert_eq!(new.sql != file.sql, file.version == 11);
+        }
+    }
+
+    #[test]
+    fn every_file_divides_into_single_statements() {
+        for file in MYSQL_MIGRATOR.iter() {
+            let statements = statements(file.sql.as_str());
+            assert!(!statements.is_empty(), "version {}", file.version);
+            for one in &statements {
+                let code = one.split_once(" --").map_or(one.as_str(), |(code, _)| code);
+                assert_eq!(code, one, "a comment on a line of its own");
+                assert_eq!(one.matches(';').count(), 1, "one statement: {one}");
+                assert!(one.ends_with(';'), "a `;` at the end: {one}");
+            }
         }
     }
 

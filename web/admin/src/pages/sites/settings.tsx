@@ -15,7 +15,8 @@
  * theme declares none, so this page does not show them.
  */
 import type { ReactElement, ReactNode } from 'react';
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, useState } from 'react';
+import { lazyInPlace } from '../../app/lazy-part';
 import { api } from '../../api/client';
 import { isRecord } from '../../api/parse';
 import { encodeSiteInfo, encodeSiteSettings } from '../../api/write';
@@ -42,8 +43,8 @@ import { SaveBar, useUnsavedTab } from './unsaved';
 type MessageId = MessageKey | KeyOf<typeof common> | KeyOf<typeof sites>;
 
 /** The template manager is its own chunk, loaded when the user opens it. */
-const TemplateManager = lazy(() =>
-  import('./TemplateManager').then((module) => ({ default: module.TemplateManager })),
+const TemplateManager = lazyInPlace(() =>
+  import('./TemplateManager').then((module) => module.TemplateManager),
 );
 
 const storedSettings = (site: Site): Readonly<Record<string, unknown>> => {

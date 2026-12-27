@@ -5,7 +5,8 @@
  * dispatch actions back.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy, useEffect, useReducer, useRef, useState } from 'react';
+import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
+import { lazyInPlace } from '../../../../app/lazy-part';
 import { defaultBaseUrl } from '../../../../api/client';
 import type { JsonValue, PageId, Site, SiteId, SitePage } from '../../../../api/types';
 import { SaveStatus } from '../../../../app/fields';
@@ -38,44 +39,44 @@ import { sites } from '../../../../i18n/namespaces/sites';
 import { EDITOR_NAMESPACES } from '../messages';
 import './shell.css';
 
-const PageCanvas = lazy(() =>
-  import('../canvas').then((module) => ({ default: module.PageCanvas })),
+const PageCanvas = lazyInPlace(() =>
+  import('../canvas').then((module) => module.PageCanvas),
 );
 
 /** The live preview is its own chunk, fetched on the first render beside the Outline. */
-const LivePanel = lazy(() =>
-  import('./LivePanel').then((module) => ({ default: module.LivePanel })),
+const LivePanel = lazyInPlace(() =>
+  import('./LivePanel').then((module) => module.LivePanel),
 );
 
 /** The create screen's chooser is its own chunk, so the editor shell does not
  * carry the built-in template registry until a page is created. */
-const TemplateChooser = lazy(() =>
-  import('./TemplateChooser').then((module) => ({ default: module.TemplateChooser })),
+const TemplateChooser = lazyInPlace(() =>
+  import('./TemplateChooser').then((module) => module.TemplateChooser),
 );
 
 /** The save-as-template dialog is its own chunk, loaded when the user opens it. */
-const SaveTemplateDialog = lazy(() =>
-  import('./SaveTemplateDialog').then((module) => ({ default: module.SaveTemplateDialog })),
+const SaveTemplateDialog = lazyInPlace(() =>
+  import('./SaveTemplateDialog').then((module) => module.SaveTemplateDialog),
 );
 
 /** The history list and the version view share one chunk, loaded on the first
  * press of History. */
-const HistoryPanel = lazy(() =>
-  import('./HistoryPanel').then((module) => ({ default: module.HistoryPanel })),
+const HistoryPanel = lazyInPlace(() =>
+  import('./HistoryPanel').then((module) => module.HistoryPanel),
 );
-const VersionView = lazy(() =>
-  import('./HistoryPanel').then((module) => ({ default: module.VersionView })),
+const VersionView = lazyInPlace(() =>
+  import('./HistoryPanel').then((module) => module.VersionView),
 );
 
 /** The site region inspector carries the Theme page's controls, so it is its own
  * chunk, loaded on the first region selection. */
-const SiteRegionInspector = lazy(() =>
-  import('./SiteRegionInspector').then((module) => ({ default: module.SiteRegionInspector })),
+const SiteRegionInspector = lazyInPlace(() =>
+  import('./SiteRegionInspector').then((module) => module.SiteRegionInspector),
 );
 
 /** The refused-save dialog is its own chunk, loaded only when a save is refused. */
-const ConflictDialog = lazy(() =>
-  import('./ConflictDialog').then((module) => ({ default: module.ConflictDialog })),
+const ConflictDialog = lazyInPlace(() =>
+  import('./ConflictDialog').then((module) => module.ConflictDialog),
 );
 
 /** The history panel is closed, open on its list, or open on one version. */

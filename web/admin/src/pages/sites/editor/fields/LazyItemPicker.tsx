@@ -3,13 +3,14 @@
  * it the first time they show it, so neither pays for it up front.
  */
 import type { ReactElement } from 'react';
-import { Suspense, lazy } from 'react';
+import { Suspense } from 'react';
+import { lazyInPlace } from '../../../../app/lazy-part';
 import { useTranslator } from '../../../../i18n';
 import { sites } from '../../../../i18n/namespaces/sites';
 import type { ItemPickerProps } from './itemPickerModel';
 
-const ItemPicker = lazy(() =>
-  import('./ItemPicker').then((module) => ({ default: module.ItemPicker })),
+const ItemPicker = lazyInPlace(() =>
+  import('./ItemPicker').then((module) => module.ItemPicker),
 );
 
 export type { ItemPickerProps } from './itemPickerModel';
