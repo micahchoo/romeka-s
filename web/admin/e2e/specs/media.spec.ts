@@ -12,6 +12,7 @@ import { join } from 'node:path';
 
 import { expect, expectClean, test } from '../fixtures';
 import { isArray, numberField, record } from '../harness/json';
+import { settled } from '../harness/preview';
 import { MEDIA_FILE, SITE_SLUG } from '../harness/seed';
 import { readHarness, REPO_ROOT } from '../harness/state';
 
@@ -219,6 +220,8 @@ test('a video poster reaches the admin list and the public player', async ({
 }) => {
   const item = await uploadItem(page.request, 'video.mp4', 'video/mp4');
   const media = await mediaIdOf(page.request, item);
+  // The list reads its rows once, and the worker makes the picture after the upload.
+  await settled(page.request, media);
 
   // The admin list shows the square derivative as the row's picture, not the
   // video placeholder.
@@ -297,6 +300,8 @@ test('a ?t= link opens the player there, and a value that is not a number is ign
 test('a PDF first page is the media list thumbnail', async ({ page, diagnostics }) => {
   const item = await uploadItem(page.request, 'doc.pdf', 'application/pdf');
   const media = await mediaIdOf(page.request, item);
+  // The list reads its rows once, and the worker makes the picture after the upload.
+  await settled(page.request, media);
 
   await page.goto('/#/media');
   const row = await rowOf(page, media);
