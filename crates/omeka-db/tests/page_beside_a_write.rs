@@ -157,6 +157,7 @@ fn save(
     };
     async move {
         let save = PageSave {
+            read: None,
             page: &page,
             blocks: BlockChange::Replace(&[block("new", item)]),
             user: None,

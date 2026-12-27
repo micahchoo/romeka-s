@@ -56,6 +56,8 @@ enum UnitError {
     Db(DbError),
     /// The resource a matched record acts on is gone.
     Gone,
+    /// Another worker owns the import now.
+    Lost,
 }
 
 impl From<DbError> for UnitError {
@@ -86,7 +88,7 @@ async fn finish<DB: Backend>(
             drop(tx);
             error
         }
-        Err(UnitError::Gone) => return Some(Err(UnitError::Gone)),
+        Err(other) => return Some(Err(other)),
     };
     match runs.again(ended).await {
         Ok(()) => None,
@@ -162,6 +164,7 @@ where
         tx: &mut Transaction<'static, DB>,
         record: &Record,
     ) -> Result<Wrote, UnitError> {
+        self.still_ours(tx).await?;
         let named = self.named();
         let sites = Named::sites(record);
         let target = match record.fate {
@@ -268,6 +271,7 @@ where
         record: &Record,
         media: &[Media<'_>],
     ) -> Result<Wrote, UnitError> {
+        self.still_ours(tx).await?;
         let named = self.named();
         let mut wrote = Vec::new();
         let (item, position) = match (self.target_of(record.id), record.fate) {
@@ -462,8 +466,18 @@ where
         media: &[Media<'_>],
         record: &Record,
     ) -> Result<Wrote, UnitError> {
+        self.still_ours(tx).await?;
         let position = ImportWrites::<DB>::new(tx).last_position(item).await?;
         self.write_files(tx, item, media, position, record).await
+    }
+
+    /// First in each unit: a worker that lost the import writes nothing.
+    async fn still_ours(&self, tx: &mut Transaction<'static, DB>) -> Result<(), UnitError> {
+        if self.hold(tx).await? {
+            Ok(())
+        } else {
+            Err(UnitError::Lost)
+        }
     }
 
     /// Store the before-image of a resource the record changes, and answer it.
@@ -513,7 +527,7 @@ where
     }
 
     /// Take in a unit that committed, or fail it: remove its bytes unless its rows may be there,
-    /// list it.
+    /// list it. One that another worker's start ended ends the run.
     async fn settle(
         &mut self,
         wrote: Result<Wrote, UnitError>,
@@ -537,6 +551,7 @@ where
                         .map_err(|error| RunError::State(error.to_string()))?;
                 }
                 let (name, detail) = match error {
+                    UnitError::Lost => return Err(RunError::Lost),
                     UnitError::Gone => (
                         "IMPORT_RESOURCE_GONE",
                         messages::IMPORT_RESOURCE_GONE.to_string(),

@@ -4,8 +4,10 @@
 //! `IndexFulltextSearch` rebuilds the whole index in one pass; upstream also
 //! updates one resource on every `api.create.post`, `api.update.post` and
 //! `api.delete.post`, which is what makes a freshly written resource findable.
-//! This module is that second half. The row itself is built in `omeka-db`
-//! (`repos/import_index.rs`), for this writer and every other.
+//! This module is that second half for the pages of a site, for the item of a
+//! file, and for a delete. A save of a record writes its own row with the
+//! record. The row itself is built in `omeka-db` (`repos/import_index.rs`), for
+//! this writer and every other.
 //!
 //! A media delete re-saves the item, because the item's text included that
 //! media (`Module::deleteFulltextMedia`).

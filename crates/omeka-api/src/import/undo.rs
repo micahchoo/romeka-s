@@ -44,10 +44,6 @@ mod shown;
 mod units;
 
 use std::collections::HashMap;
-use std::convert::Infallible;
-use std::future::{Future, poll_fn};
-use std::pin::pin;
-use std::time::Duration;
 
 use omeka_db::Backend;
 use omeka_db::DbError;
@@ -69,6 +65,7 @@ pub use report::{Counts, Force, Kept, Named, Progress, Reason, Stopped, UndoRepo
 
 use self::judge::{Judge, Verdict};
 use self::units::{Unit, units};
+use super::alive::beside;
 use super::pace::Pace;
 use super::person::{Behind, Lapsed};
 use super::touched::Touch;
@@ -79,9 +76,6 @@ pub const UNDO_JOB: &str = "Romeka\\Job\\ImportUndo";
 
 /// The summary member that holds the undo's report, beside the run's.
 pub const UNDO_MEMBER: &str = "undo";
-
-/// How often the job says that it is alive while one delete goes on.
-const ALIVE_EVERY: Duration = Duration::from_secs(10);
 
 /// The states an undo may start from, as `ImportRepo::start_undo` reads them.
 #[must_use]
@@ -353,29 +347,10 @@ where
         target: ImportTarget,
         seen: Option<&Seen>,
     ) -> Result<Removed, UndoError> {
-        let mut removing = self.removal.remove(target, seen);
-        let mut alive = pin!(self.say_alive());
-        // Both go on: on SQLite the heartbeat waits for the transaction of the delete.
-        poll_fn(|context| {
-            let removed = removing.as_mut().poll(context);
-            if removed.is_pending() {
-                let _ = alive.as_mut().poll(context);
-            }
-            removed
-        })
-        .await
-        .map_err(UndoError::State)
-    }
-
-    async fn say_alive(&self) -> Infallible {
-        loop {
-            tokio::time::sleep(ALIVE_EVERY).await;
-            // The pulse after the delete meets the same failure, and ends the undo when the import
-            // is no longer this job's.
-            let _ = ImportRepo::<DB>::new(self.pool)
-                .heartbeat(self.import, self.job)
-                .await;
-        }
+        let removing = self.removal.remove(target, seen);
+        beside(self.pool, self.import, self.job, removing)
+            .await
+            .map_err(UndoError::State)
     }
 
     /// `None` when something changed the resource after it was judged: it is as it was, and the

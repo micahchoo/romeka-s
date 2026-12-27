@@ -354,13 +354,16 @@ async fn a_row_the_database_refuses_leaves_no_file() {
     }
 }
 
-/// A step after the media row fails: the row stays, so its file stays with it. The media after it
-/// have no row, and their files go.
+/// A step after the media row fails, here the index row of the item with its files: the row stays,
+/// so its file stays with it.
 #[tokio::test]
 async fn a_media_row_keeps_its_file_when_a_later_step_fails() {
-    let trigger = "fulltext_search WHEN NEW.resource = 'media' \
-         AND (SELECT source FROM media WHERE id = NEW.id) = 'b'";
-    for (route, rows) in [("/api/media", &["b"][..]), ("/api/items", &["a", "b"][..])] {
+    let trigger = "fulltext_search WHEN NEW.resource = 'items' \
+         AND EXISTS (SELECT 1 FROM media WHERE item_id = NEW.id AND source = 'b')";
+    for (route, rows) in [
+        ("/api/media", &["b"][..]),
+        ("/api/items", &["a", "b", "c"][..]),
+    ] {
         let case = format!("{route}, {trigger}");
         let dir = tempfile::tempdir().unwrap();
         let (pool, seed) = seeded_pool().await;

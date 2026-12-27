@@ -21,6 +21,7 @@
 //! the plan; none of them parses it again.
 
 pub mod access_copies;
+mod alive;
 pub mod archive;
 pub mod catalog;
 pub mod catalog_load;

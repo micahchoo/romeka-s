@@ -59,6 +59,15 @@ where
         self.runner.owner(self.derived.plan.defaults.owner)
     }
 
+    async fn begin(&self) -> Result<sqlx::Transaction<'static, DB>, RunError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        if self.hold(&mut tx).await? {
+            Ok(tx)
+        } else {
+            Err(RunError::Lost)
+        }
+    }
+
     /// Record what `tx` made under `key` and commit both.
     async fn record_made(
         &mut self,
@@ -101,7 +110,7 @@ where
                 .strip_prefix("local:")
                 .unwrap_or(term.as_str())
                 .to_string();
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.begin().await?;
             let row = ImportWrites::<DB>::new(&mut tx)
                 .create_property(&NewProperty {
                     owner_id: self.default_owner(),
@@ -170,7 +179,7 @@ where
                 description_property_id: None,
                 label: new.label.clone(),
             };
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.begin().await?;
             let row = ImportWrites::<DB>::new(&mut tx)
                 .create_template(&new_template, &rows)
                 .await?;
@@ -253,7 +262,7 @@ where
                 is_open: set.is_open,
                 sites: Vec::new(),
             };
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.begin().await?;
             let id: ItemSetId = ImportWrites::<DB>::new(&mut tx)
                 .create_item_set(&new)
                 .await?;

@@ -1,4 +1,5 @@
-//! One item set or media create or update from the API, in one transaction: the row and its values.
+//! One item set or media create or update from the API, in one transaction: the row, its values and
+//! its index row.
 //!
 //! The api layer decides an update from the record as it read it, without a lock. The transaction
 //! locks the record and looks whether it is still that one, so an update never undoes a write it did
@@ -14,10 +15,10 @@ use super::values::replace_values;
 use super::{ItemSetRepo, MediaRepo, bind_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::rows::{AsRead, ItemSetRow, MediaRow, NewItemSet, NewMedia, ValueTree};
+use crate::rows::{AsRead, ImportResource, ItemSetRow, MediaRow, NewItemSet, NewMedia, ValueTree};
 
 macro_rules! save_record {
-    ($repo:ident, $new:ident, $row:ident, $select:expr, $what:literal) => {
+    ($repo:ident, $kind:ident, $new:ident, $row:ident, $select:expr, $what:literal) => {
         impl<DB: Backend> $repo<'_, DB>
         where
             for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
@@ -56,6 +57,8 @@ macro_rules! save_record {
                 let mut tx = self.pool.begin_with(DB::begin_write()).await?;
                 let row = Self::insert(&mut tx, new).await?;
                 replace_values::<DB>(&mut tx, row.resource.id, values).await?;
+                let mut index = ImportWrites::<DB>::new(&mut tx);
+                index.index_row(ImportResource::$kind(row.id())).await?;
                 tx.commit().await?;
                 Ok(row)
             }
@@ -114,6 +117,8 @@ macro_rules! save_record {
                 if let Some(values) = values {
                     replace_values::<DB>(&mut tx, id, values).await?;
                 }
+                let mut index = ImportWrites::<DB>::new(&mut tx);
+                index.index_row(ImportResource::$kind(row.id())).await?;
                 tx.commit().await?;
                 Ok(true)
             }
@@ -123,6 +128,7 @@ macro_rules! save_record {
 
 save_record!(
     ItemSetRepo,
+    ItemSet,
     NewItemSet,
     ItemSetRow,
     ITEM_SET_COLUMNS,
@@ -130,6 +136,7 @@ save_record!(
 );
 save_record!(
     MediaRepo,
+    Media,
     NewMedia,
     MediaRow,
     format_args!("{MEDIA_PROJECTION}{MEDIA_FROM}"),

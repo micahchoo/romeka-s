@@ -278,6 +278,14 @@ semantic versioning.
 - A large file added on an item page is copied into the store once, not twice, so a film is there in about half the time
   after its last byte. The step may take longer than `ROMEKA_REQUEST_TIMEOUT_SECS`, and it goes on when the browser is
   closed. An upload that was started before the update continues.
+- An import or an undo that starts shows as started from its first moment.
+- Only one worker writes for an import, and it says that it is alive also during one long record, so a slow import
+  shows as running until it ends.
+- An update of a site or a site page is stored whole or not at all, and keeps what another person saved in its other
+  fields at the same moment. A list (people, item sets, pages) is replaced whole.
+- An item type and its properties are stored together or not at all, and an update keeps what another person saved in its
+  other fields at the same moment.
+- A record and its search entry are stored together or not at all.
 
 ### Security
 

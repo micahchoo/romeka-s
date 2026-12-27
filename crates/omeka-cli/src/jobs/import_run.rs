@@ -62,9 +62,7 @@ impl Job for ImportRun {
         if outcome.is_err() {
             // The worker is alive and knows it failed; waiting for a reader
             // to find it dead would hold the install's one run slot.
-            let _ = with_db!(context.pool, |db| ImportRepo::new(db)
-                .finish(import, ImportEnding::RunFailed)
-                .await);
+            end_own(context, import, ImportEnding::RunFailed).await;
         }
         let end = outcome?;
         if let RunEnd::Failed(summary) = &end
@@ -111,6 +109,18 @@ impl Job for ImportRun {
         }
         Ok(())
     }
+}
+
+/// End the work of a job that failed. A job ends only its own import: one that another job works on
+/// stays as it is.
+async fn end_own(context: &JobContext<'_>, import: ImportId, ending: ImportEnding) {
+    let _ = with_db!(context.pool, |db| {
+        let imports = ImportRepo::new(db);
+        match imports.heartbeat(import, context.job_id).await {
+            Ok(true) => imports.finish(import, ending).await,
+            other => other,
+        }
+    });
 }
 
 /// Set `interrupt` when the process gets a TERM, which the run reads after
@@ -217,9 +227,7 @@ impl Job for ImportUndo {
         let outcome = undo(context, import, force).await;
         if outcome.is_err() {
             // As for a run: a worker that knows it failed frees the slot now.
-            let _ = with_db!(context.pool, |db| ImportRepo::new(db)
-                .finish(import, ImportEnding::UndoFailed)
-                .await);
+            end_own(context, import, ImportEnding::UndoFailed).await;
         }
         let line = match outcome? {
             UndoEnd::Undone(report) => format!(

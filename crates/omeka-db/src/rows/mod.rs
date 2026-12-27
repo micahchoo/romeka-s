@@ -68,7 +68,9 @@ pub use system::{
     AssetRow, FulltextSearchRow, ItemItemSetRow, ItemSiteRow, JobOutline, JobRow, MigrationRow,
     ModuleRow, NewAsset, NewJob, SessionRow, SettingRow,
 };
-pub use templates::{NewTemplate, NewTemplateProperty, TemplatePropertyRow, TemplateRow};
+pub use templates::{
+    ListedProperty, NewTemplate, NewTemplateProperty, TemplatePropertyRow, TemplateRow,
+};
 pub use trash::{Emptied, IncomingLink, Pointer, TrashImage, TrashKind, TrashRow, TrashedMedia};
 pub use user_uploads::{NewUserUpload, UserUploadRow};
 pub use users::{
