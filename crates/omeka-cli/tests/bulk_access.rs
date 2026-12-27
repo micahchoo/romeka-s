@@ -88,7 +88,7 @@ async fn a_forced_undo_leaves_an_item_the_undoer_may_no_longer_edit() {
     let author = Person::new(&site, "author").await;
     let own = own_item(&author, "Author's letter").await;
     let id = privatised(&site, &author, own).await;
-    next_second().await;
+    site.a_second_later().await;
     let admin_id = user_id(&site, "admin").await;
     let (status, taken) = admin(
         &site,

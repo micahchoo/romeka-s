@@ -7,7 +7,7 @@
 //! - Record keys. A plan of several series keys a group item
 //!   `group:<series>/<key>`, where v2 wrote `group:<key>`. The full keys must
 //!   be unique; the `<series>/` part is then dropped from the v3 side
-//!   (`harness::v3_outcome`).
+//!   (`harness::made_of`).
 //! - File flags of outside files. A file in no series' scope raises no file
 //!   flag. Each pinned flag count is lowered by exactly the flags the v2 run
 //!   raised on the files the v3 plan puts outside, and the v3 text must then
@@ -18,17 +18,11 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{bhc006, run, text, v3_outcome};
-use crate::imports_fixture::fixture;
-
-const BHC006: &str = include_str!("../../../omeka-api/src/import/fixtures/v3/bhc006.json");
+use super::{Shape, bhc006, made_of, text};
 
 /// The flags, as `(kind, policy)` words, that the v2 BHC006 run raised on
 /// these files.
-async fn v2_flags_on(paths: &BTreeSet<String>) -> BTreeMap<(String, String), usize> {
-    let fixture = fixture().await;
-    let shape = bhc006::shape();
-    let preview = run(&fixture, &shape, &bhc006::SLOTS, bhc006::plan_for_bhc006).await;
+fn v2_flags_on(preview: &Value, paths: &BTreeSet<String>) -> BTreeMap<(String, String), usize> {
     let mut counts = BTreeMap::new();
     for entry in preview["entries"].as_array().unwrap() {
         let on_path = entry
@@ -77,21 +71,20 @@ fn without_flags(pinned: &str, gone: &BTreeMap<(String, String), usize>) -> Stri
     out
 }
 
-#[tokio::test]
-async fn v3_plans_match_the_frozen_outcomes() {
+pub fn the_v3_plan_makes_the_v2_outcome(as_v2: &Value, as_v3: &Value, shape: &Shape) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/import_shapes/outcome_pins");
-    let bhc = v3_outcome(&bhc006::shape(), &bhc006::SLOTS, BHC006).await;
+    let bhc = made_of(as_v3, shape, &bhc006::SLOTS);
     assert!(bhc.series_keys > 0, "BHC006's five series name their keys");
-    let extras = bhc006::shape()
+    let extras = shape
         .files
-        .into_iter()
+        .iter()
         .map(|(path, _)| path)
         .filter(|path| path.starts_with("Extras/") || path.starts_with("tiny-iiif/"));
     for path in extras {
-        assert!(bhc.outside.contains(&path), "{path} is in no scope");
+        assert!(bhc.outside.contains(path), "{path} is in no scope");
     }
 
-    let gone = v2_flags_on(&bhc.outside).await;
+    let gone = v2_flags_on(as_v2, &bhc.outside);
     assert_eq!(
         gone,
         BTreeMap::from([(("not-media".to_string(), "leave".to_string()), 276)]),

@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::{Cell, Item, Outcome, Shape, Sheet, kind, outcome_of, run};
+use super::{
+    Cell, Item, Outcome, Shape, Sheet, kind, outcome_of, outcome_pins, placement_of, proposal, run,
+    v3_outcomes, v3_plan, v3_plan_of,
+};
 use crate::imports_fixture::fixture;
 
 const LISTING: &str = include_str!("bhc006.listing");
@@ -260,12 +263,8 @@ pub const SLOTS: [&str; 4] = [
     "dcterms:contributor",
 ];
 
-async fn outcome() -> (Outcome, Value) {
-    let fixture = fixture().await;
-    let shape = shape();
-    let preview = run(&fixture, &shape, &SLOTS, plan_for_bhc006).await;
-    (outcome_of(&preview, &shape, &SLOTS), preview)
-}
+/// The design's v3 plan of the archive.
+pub const V3_PLAN: &str = include_str!("../../../omeka-api/src/import/fixtures/v3/bhc006.json");
 
 fn item<'a>(outcome: &'a Outcome, identifier: &str) -> &'a Item {
     outcome
@@ -297,10 +296,36 @@ fn cell(file: &str, name: &str, column: usize) -> String {
     }
 }
 
+/// The archive is large and nextest gives each test a process of its own, so one test makes the
+/// previews and each check reads them.
 #[tokio::test]
-async fn bhc006_an_object_is_one_item_with_its_views_in_order() {
-    let (outcome, _) = outcome().await;
-    let object = item(&outcome, "BHC006_GMT_AF_010");
+async fn bhc006_keeps_its_outcomes() {
+    let shape = shape();
+    let as_v2 = run(&fixture().await, &shape, &SLOTS, plan_for_bhc006).await;
+    the_archive_imports_as_it_reads(&as_v2, &shape);
+    outcome_pins::the_v2_plan_keeps_its_outcome(&as_v2);
+
+    let frozen = fixture().await;
+    let as_v3 = run(&frozen, &shape, &SLOTS, v3_plan(V3_PLAN)).await;
+    v3_outcomes::the_v3_plan_makes_the_v2_outcome(&as_v2, &as_v3, &shape);
+    let placed = placement_of(&as_v3, &v3_plan_of(V3_PLAN), frozen.archive.path());
+    proposal::placement_of_reads_the_outcome(&placed, &as_v3, &shape);
+    proposal::the_edited_proposal_places_as_the_frozen_plan(&placed, &shape).await;
+}
+
+fn the_archive_imports_as_it_reads(preview: &Value, shape: &Shape) {
+    let outcome = outcome_of(preview, shape, &SLOTS);
+    an_object_is_one_item_with_its_views_in_order(&outcome);
+    an_item_has_its_rows_keywords_each_once(&outcome);
+    each_file_has_its_own_rows_digitizers(&outcome);
+    photo_narratives_pair_past_padding_and_case(&outcome);
+    documents_make_items_without_rows(&outcome);
+    only_the_series_folders_make_items(&outcome);
+    a_row_naming_a_raw_file_is_not_lost(&outcome, preview);
+}
+
+fn an_object_is_one_item_with_its_views_in_order(outcome: &Outcome) {
+    let object = item(outcome, "BHC006_GMT_AF_010");
     assert_eq!(
         object.media_paths(),
         [
@@ -315,10 +340,8 @@ async fn bhc006_an_object_is_one_item_with_its_views_in_order() {
     assert_eq!(object.sets, sets);
 }
 
-#[tokio::test]
-async fn bhc006_an_item_has_its_rows_keywords_each_once() {
-    let (outcome, _) = outcome().await;
-    let lamp = item(&outcome, "BHC006_GMT_AF_010");
+fn an_item_has_its_rows_keywords_each_once(outcome: &Outcome) {
+    let lamp = item(outcome, "BHC006_GMT_AF_010");
     assert_eq!(
         lamp.values.get("dcterms:subject").map(Vec::as_slice),
         Some(&["Back View", "Base", "Front View", "brass", "oil lamp"].map(String::from)[..])
@@ -327,17 +350,15 @@ async fn bhc006_an_item_has_its_rows_keywords_each_once() {
         lamp.values.get("dcterms:dateSubmitted").map(Vec::as_slice),
         Some(&["2017".to_string()][..])
     );
-    let coin = item(&outcome, "BHC006_GMT_AF_011");
+    let coin = item(outcome, "BHC006_GMT_AF_011");
     assert_eq!(
         coin.values.get("dcterms:subject").map(Vec::as_slice),
         Some(&["coin", "copper"].map(String::from)[..])
     );
 }
 
-#[tokio::test]
-async fn bhc006_each_file_has_its_own_rows_digitizers() {
-    let (outcome, _) = outcome().await;
-    for media in &item(&outcome, "BHC006_GMT_AF_010").media {
+fn each_file_has_its_own_rows_digitizers(outcome: &Outcome) {
+    for media in &item(outcome, "BHC006_GMT_AF_010").media {
         let name = media.path.trim_start_matches("Artifacts/");
         assert_eq!(
             media.values.get("dcterms:contributor"),
@@ -367,9 +388,7 @@ fn loose(name: &str) -> String {
     out
 }
 
-#[tokio::test]
-async fn bhc006_photo_narratives_pair_past_padding_and_case() {
-    let (outcome, _) = outcome().await;
+fn photo_narratives_pair_past_padding_and_case(outcome: &Outcome) {
     let rows: BTreeMap<String, String> = rows("BHC006_GMT_PN")
         .into_iter()
         .filter_map(|row| match (&row[IDENTIFIER], &row[DIGITIZED_BY]) {
@@ -394,9 +413,7 @@ async fn bhc006_photo_narratives_pair_past_padding_and_case() {
     assert!(paired > 100, "only {paired} PN files have a row to pair");
 }
 
-#[tokio::test]
-async fn bhc006_documents_make_items_without_rows() {
-    let (outcome, _) = outcome().await;
+fn documents_make_items_without_rows(outcome: &Outcome) {
     let documents: Vec<&Item> = outcome
         .items
         .values()
@@ -413,9 +430,7 @@ async fn bhc006_documents_make_items_without_rows() {
     }
 }
 
-#[tokio::test]
-async fn bhc006_only_the_series_folders_make_items() {
-    let (outcome, _) = outcome().await;
+fn only_the_series_folders_make_items(outcome: &Outcome) {
     for (identifier, item) in &outcome.items {
         assert!(
             !identifier.starts_with("BHC006_CC_"),
@@ -461,12 +476,10 @@ fn problem_on(preview: &Value, kind: &str, path: &str) -> bool {
     })
 }
 
-#[tokio::test]
-async fn bhc006_a_row_naming_a_raw_file_is_not_lost() {
-    let (outcome, preview) = outcome().await;
+fn a_row_naming_a_raw_file_is_not_lost(outcome: &Outcome, preview: &Value) {
     // AF_297's only files are five NEF exposures. Camera RAW is in the default
     // allow list, so the object is an item with all five as its media.
-    let object = item(&outcome, "BHC_006_GMT_AF_297");
+    let object = item(outcome, "BHC_006_GMT_AF_297");
     assert_eq!(
         object.media_paths(),
         [
@@ -479,7 +492,7 @@ async fn bhc006_a_row_naming_a_raw_file_is_not_lost() {
     );
     let named = cell("BHC006_GMT_AF", "BHC_006_GMT_AF_297a.NEF", IDENTIFIER);
     assert!(
-        !problem_on(&preview, NAMED_FILE_REFUSED, &format!("Artifacts/{named}")),
+        !problem_on(preview, NAMED_FILE_REFUSED, &format!("Artifacts/{named}")),
         "a RAW file is stored, so the row that names it is no problem"
     );
     // No NEF in the archive is lost, and none is a file the settings refuse.
@@ -493,7 +506,7 @@ async fn bhc006_a_row_naming_a_raw_file_is_not_lost() {
     for path in nefs {
         assert!(stored.contains(path), "{path} made no media");
         assert!(
-            !problem_on(&preview, NAMED_FILE_REFUSED, path),
+            !problem_on(preview, NAMED_FILE_REFUSED, path),
             "{path} is still a refused file"
         );
     }

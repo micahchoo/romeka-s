@@ -382,8 +382,8 @@ fn a_new_proposal_keeps_the_column_choices_of_its_list() {
     let lists = bhc006_tests::lists();
     let catalog = bhc006_tests::install();
     let evidence = Evidence {
-        index: &index,
-        lists: &lists,
+        index,
+        lists,
         catalog: &catalog,
         sources: &kept.sources,
         structure: &kept.structure,

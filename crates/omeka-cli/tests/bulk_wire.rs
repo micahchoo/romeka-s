@@ -124,8 +124,7 @@ async fn the_admin_fixtures_are_what_the_routes_answer() {
         send(&site, "GET", "/api/romeka/bulk", None, 200).await,
     );
 
-    // Times are whole seconds: the edit must land in a later one to read as "edited since".
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    site.a_second_later().await;
     send(
         &site,
         "PATCH",

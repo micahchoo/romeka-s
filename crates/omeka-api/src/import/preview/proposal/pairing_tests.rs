@@ -85,8 +85,8 @@ fn documents_pair_by_the_last_two_places() {
     let plan = draft();
     let found = lists();
     let evidence = Evidence {
-        index: &index,
-        lists: &found,
+        index,
+        lists: found,
         catalog: &catalog,
         sources: &plan.sources,
         structure: &plan.structure,
@@ -166,7 +166,7 @@ fn taking_the_offer_states_it_as_the_join_fold() {
             Some((list.id.clone(), read.sheet.clone()))
         })
         .collect();
-    let model = derive(&index(), &sheets, &plan, &install(), &NoTags);
+    let model = derive(index(), &sheets, &plan, &install(), &NoTags);
     let paired: Vec<&str> = model
         .kept()
         .filter(|record| record.kind == RecordKind::Media)

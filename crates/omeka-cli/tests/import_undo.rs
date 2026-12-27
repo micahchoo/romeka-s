@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use import_site::{Site, col, jpeg, rule, sheet_plan, site, tiff};
+use import_site::{Site, col, history_row, jpeg, record, rule, sheet_plan, site, tiff};
 use omeka_api::import::undo::{
     ApiRemoval, Force, Removal, Removed, UNDO_JOB, UndoEnd, undo_import,
 };
@@ -132,11 +132,6 @@ fn originals(site: &Site) -> usize {
         .iter()
         .filter(|path| path.starts_with("original/"))
         .count()
-}
-
-/// Wait out the second the import wrote in: times are whole seconds.
-async fn next_second() {
-    tokio::time::sleep(Duration::from_millis(1100)).await;
 }
 
 fn kept_of<'r>(report: &'r Value, kind: &str, id: u64) -> Option<&'r Value> {
@@ -269,7 +264,7 @@ async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     assert_eq!(site.run(id).await.status, ImportStatus::Done);
     let edited = an_artifact(&site).await;
     let pictures = site.view_every_picture().await;
-    next_second().await;
+    site.a_second_later().await;
     let patch = site
         .send(
             "PATCH",
@@ -306,6 +301,7 @@ async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     assert_eq!(report["removed"]["itemSets"], 2);
     assert_eq!(originals(&site), 2, "the removed media's files are gone");
     assert_eq!(site.ledger(id).await.len(), 4);
+    record("kept", history_row(&site, id).await);
 
     let forced = undo(
         &site,
@@ -315,6 +311,7 @@ async fn s10_an_edited_item_is_kept_and_listed_then_forced() {
     .await;
 
     assert_eq!(forced.status, ImportStatus::Undone, "{}", summary(&forced));
+    record("forced", history_row(&site, id).await);
     assert_eq!(
         report_of(&forced)["forced"],
         json!([{ "kind": "item", "id": edited.id().0 }])
@@ -347,7 +344,7 @@ async fn an_undo_keeps_what_a_later_import_changed_and_names_it() {
     bhc_006(&site);
     let first = site.draft(bhc_plan).await;
     assert_eq!(site.run(first).await.status, ImportStatus::Done);
-    next_second().await;
+    site.a_second_later().await;
     let second = revise(&site).await;
     assert_eq!(site.run(second).await.status, ImportStatus::Done);
 
@@ -493,6 +490,7 @@ async fn an_interrupted_undo_converges_on_rerun() {
         .finish(job.id, "error")
         .await
         .unwrap();
+    record("error", history_row(&site, id).await);
 
     let row = undo(&site, id, None).await;
 

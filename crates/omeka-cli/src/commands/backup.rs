@@ -44,7 +44,7 @@ const EXPORT_NAME: &str = "romeka.db";
 /// How often a backup looks for a file that a row names, before it calls the file lost.
 const LOOKS: usize = 5;
 /// The wait before the next look: a delete takes a record's files first and its rows after.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
+const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 250 } else { 1000 });
 /// The half-written archive's name inside the staging directory.
 const ARCHIVE_NAME: &str = "archive.tar";
 
@@ -695,8 +695,8 @@ mod tests {
             let (id, _path) = media_without_file(&db).await;
             deleting = Some(tokio::spawn(async move {
                 begun(&folder, EXPORT_NAME).await;
-                // The copy holds the row by now, and the next copy is a second away.
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                // The copy holds the row by now, and the next copy is a quarter of a second away.
+                tokio::time::sleep(Duration::from_millis(50)).await;
                 MediaRepo::new(&rows.pool).delete(id).await.expect("delete");
             }));
         })

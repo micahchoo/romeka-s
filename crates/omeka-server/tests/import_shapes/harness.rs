@@ -473,6 +473,11 @@ pub struct Made {
 pub async fn v3_outcome(shape: &Shape, slots: &[&str], plan_text: &'static str) -> Made {
     let fixture = fixture().await;
     let preview = run(&fixture, shape, slots, v3_plan(plan_text)).await;
+    made_of(&preview, shape, slots)
+}
+
+/// What the v3 plan that [`run`] ran made of `shape`.
+pub fn made_of(preview: &Value, shape: &Shape, slots: &[&str]) -> Made {
     let outside = preview["entries"]
         .as_array()
         .unwrap()
@@ -481,13 +486,13 @@ pub async fn v3_outcome(shape: &Shape, slots: &[&str], plan_text: &'static str) 
         .filter_map(|entry| entry.pointer("/entry/file/path")?.as_str())
         .map(str::to_string)
         .collect();
-    let mut records = records_of(&preview);
+    let mut records = records_of(preview);
     let series_keys = strip_series(&mut records);
     Made {
-        text: outcome_of_records(&preview, &records),
+        text: outcome_of_records(preview, &records),
         series_keys,
         outside,
-        outcome: outcome_of(&preview, shape, slots),
+        outcome: outcome_of(preview, shape, slots),
     }
 }
 

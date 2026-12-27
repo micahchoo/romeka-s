@@ -114,7 +114,7 @@ fn bhc006_artifacts_cut_after_the_number() {
         ..bhc006_tests::draft()
     };
     let model = derive(
-        &bhc006_tests::index(),
+        bhc006_tests::index(),
         &Sheets::new(),
         &plan,
         &bhc006_tests::install(),
