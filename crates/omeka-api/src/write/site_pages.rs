@@ -274,16 +274,12 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
 }
 
 /// `SitePageAdapter::hydrateBlocks`: every block needs a layout, and an
-/// `o:data` scalar that does not decode to an array is an error.
+/// `o:data` scalar that does not decode to an array is an error. A block that
+/// is no object is refused.
 pub(crate) fn parse_blocks(payload: &Payload) -> Result<Vec<Block>, ApiError> {
-    let Some(array) = payload.get("o:block").and_then(|value| value.as_array()) else {
-        return Ok(Vec::new());
-    };
-    let mut blocks = Vec::with_capacity(array.len());
-    for item in array {
-        let Some(object) = item.as_object() else {
-            continue;
-        };
+    let entries = body::record_entries(payload.get("o:block"), "o:block")?;
+    let mut blocks = Vec::with_capacity(entries.len());
+    for object in entries {
         let layout = object
             .get("o:layout")
             .and_then(Value::as_str)
@@ -306,7 +302,7 @@ pub(crate) fn parse_blocks(payload: &Payload) -> Result<Vec<Block>, ApiError> {
             layout: layout.to_string(),
             data: purify_html_block(layout, data),
             layout_data: object.get("o:layout_data").map(php_json),
-            attachments: parse_attachments(object),
+            attachments: parse_attachments(object)?,
         });
     }
     Ok(blocks)
@@ -346,39 +342,34 @@ async fn carry_blocks(api: &Api<'_>, site: SiteId, blocks: &mut [Block]) -> Resu
     Ok(())
 }
 
-/// `SitePageAdapter::hydrateAttachments` input: every object entry of
-/// `o:attachment`, in order, with the item and media ids unresolved. A
-/// non-object entry is skipped, as `foreach` with `is_array` does.
-fn parse_attachments(object: &serde_json::Map<String, Value>) -> Vec<RawAttachment> {
-    let values: Vec<&Value> = match object.get("o:attachment") {
-        Some(Value::Array(items)) => items.iter().collect(),
-        Some(Value::Object(map)) => map.values().collect(),
-        _ => Vec::new(),
-    };
-    values
+/// `SitePageAdapter::hydrateAttachments` input: the entries of `o:attachment`,
+/// in order, with the item and media ids unresolved. An entry that is no object
+/// is refused.
+fn parse_attachments(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Vec<RawAttachment>, ApiError> {
+    let entries = body::record_entries(object.get("o:attachment"), "o:attachment")?;
+    Ok(entries
         .into_iter()
-        .filter_map(|value| {
-            let entry = value.as_object()?;
-            Some(RawAttachment {
-                // `findEntity` on the item id, with its `NotFoundException`
-                // caught and read as "no item".
-                item: entry
-                    .get("o:item")
-                    .and_then(body::object_id)
-                    .and_then(ref_row),
-                // `$item->getMedia()->get($id)`, the same numeric reading.
-                media: entry
-                    .get("o:media")
-                    .and_then(body::object_id)
-                    .and_then(ref_row),
-                // `SitePageAdapter::hydrateAttachments` (`Api/Adapter/SitePageAdapter.php:326`)
-                // purifies every caption.
-                caption: omeka_core::purify::purify(
-                    entry.get("o:caption").and_then(Value::as_str).unwrap_or(""),
-                ),
-            })
+        .map(|entry| RawAttachment {
+            // `findEntity` on the item id, with its `NotFoundException`
+            // caught and read as "no item".
+            item: entry
+                .get("o:item")
+                .and_then(body::object_id)
+                .and_then(ref_row),
+            // `$item->getMedia()->get($id)`, the same numeric reading.
+            media: entry
+                .get("o:media")
+                .and_then(body::object_id)
+                .and_then(ref_row),
+            // `SitePageAdapter::hydrateAttachments` (`Api/Adapter/SitePageAdapter.php:326`)
+            // purifies every caption.
+            caption: omeka_core::purify::purify(
+                entry.get("o:caption").and_then(Value::as_str).unwrap_or(""),
+            ),
         })
-        .collect()
+        .collect())
 }
 
 /// Resolve the attachments of each block the way a create or save stores them, reading the items

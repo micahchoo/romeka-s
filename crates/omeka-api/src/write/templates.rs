@@ -22,7 +22,7 @@ use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_error};
 use crate::write::access;
-use crate::write::body::{Payload, ref_row};
+use crate::write::body::{self, Payload, ref_row};
 use crate::write::resource;
 use crate::write::resource::not_found as ref_not_found;
 use crate::write::vocab_member;
@@ -56,7 +56,7 @@ struct TemplatePropertyInput {
 pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, ApiError> {
     let request_errors = validate_request(payload);
     let input = hydrate(api, payload, None, false).await?;
-    let properties = property_inputs(api, payload).await?;
+    let properties = property_inputs(api, payload, false).await?;
     validate(api, &input, None, request_errors).await?;
     let taken = taken_or_db_error("o:label", messages::LABEL_TAKEN);
     let row = with_db!(api.pool(), |db| TemplateRepo::new(db)
@@ -94,7 +94,7 @@ pub async fn update(
     // The list is replaced only when the body carries it; a full update that
     // omits `o:resource_template_property` keeps the stored rows.
     let properties = if payload.is_array_like("o:resource_template_property") {
-        Some(property_inputs(api, payload).await?)
+        Some(property_inputs(api, payload, true).await?)
     } else {
         None
     };
@@ -159,14 +159,11 @@ fn validate_request(payload: &Payload) -> ValidationErrors {
         let Some(raw) = entry.present_ref("o:property") else {
             continue;
         };
-        if ids
-            .iter()
-            .any(|other| crate::write::body::same_reference(other, raw))
-        {
+        if ids.iter().any(|other| body::same_reference(other, raw)) {
             vocab_member::push(
                 &mut errors,
                 "o:property",
-                messages::duplicate_template_property(crate::write::body::php_display(raw)),
+                messages::duplicate_template_property(body::php_display(raw)),
             );
         }
         ids.push(raw.clone());
@@ -296,25 +293,39 @@ async fn label_taken(api: &Api<'_>, label: &str, self_id: Option<u64>) -> Result
 
 /// The `o:resource_template_property` entries, in list order.
 ///
-/// An entry with no usable property id is skipped; a property id that does not
-/// exist is the 404 `findEntity` throws.
+/// An entry that is no object is refused. The list of an `update` says which
+/// rows stay, so an entry with no usable property id is refused there. A create
+/// skips it, because upstream's import of an item type sends an entry like that
+/// for a property this installation lacks. A property id that does not exist is
+/// the 404 `findEntity` throws. A member that is no list is ignored, as
+/// upstream does.
 async fn property_inputs(
     api: &Api<'_>,
     payload: &Payload,
+    update: bool,
 ) -> Result<Vec<TemplatePropertyInput>, ApiError> {
     let mut inputs = Vec::new();
+    if !payload.is_array_like("o:resource_template_property") {
+        return Ok(inputs);
+    }
     let mut position = 1;
-    for entry in payload.entries("o:resource_template_property") {
-        // `empty($resTemPropData['o:property']['o:id'])` skips a missing, null,
+    for entry in payload.records("o:resource_template_property")? {
+        // `empty($resTemPropData['o:property']['o:id'])` is a missing, null,
         // empty, zero or false id; every other value is cast with `(int)` and
         // looked up, so `"abc"` reaches `findEntity(0)`.
-        let Some(raw) = entry.present_ref("o:property") else {
+        let named = entry
+            .present_ref("o:property")
+            .filter(|raw| !body::is_empty(raw));
+        let Some(raw) = named else {
+            if update {
+                return Err(body::refused_list(
+                    "o:resource_template_property",
+                    &messages::list_entry_unnamed("o:property"),
+                ));
+            }
             continue;
         };
-        if crate::write::body::is_empty(raw) {
-            continue;
-        }
-        let integer = crate::write::body::cast_int(raw).unwrap_or(0);
+        let integer = body::cast_int(raw).unwrap_or(0);
         let criteria = serde_json::Value::from(integer);
         if integer < 0 {
             return Err(ref_not_found(PROPERTY_CLASS, &criteria));

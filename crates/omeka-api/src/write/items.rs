@@ -83,7 +83,7 @@ pub async fn create(
     let primary = primary_media_on_create(payload)?;
     let item_sets = item_sets(api, payload).await?;
     let sites = sites(api, payload, true, false, &[]).await?;
-    let syncs = payload.get("o:site").and_then(Value::as_array).is_none();
+    let syncs = !payload.is_array_like("o:site");
     // Every inline entry is resolved before the item row is written, so a body
     // whose media cannot ingest leaves no item behind.
     let inline = inline_media(api, payload, files, hydrated.resource.owner_id).await?;
@@ -378,11 +378,8 @@ fn primary_media_on_create(payload: &Payload) -> Result<Option<MediaId>, ApiErro
 /// through `ResourceVisibilityFilter`, so a set the caller cannot see is the
 /// same 404 as a missing one.
 async fn item_sets(api: &Api<'_>, payload: &Payload) -> Result<Vec<ItemSetId>, ApiError> {
-    let Some(array) = payload.get("o:item_set").and_then(|value| value.as_array()) else {
-        return Ok(Vec::new());
-    };
     let mut ids = Vec::new();
-    for item in array {
+    for item in body::reference_entries(payload.get("o:item_set"), "o:item_set")? {
         let Some(raw) = body::entry_ref(item) else {
             continue;
         };
@@ -455,20 +452,21 @@ async fn sites(
     partial: bool,
     existing: &[SiteId],
 ) -> Result<Option<SitePlan>, ApiError> {
-    let named = payload.get("o:site").and_then(Value::as_array);
-    if !is_create && partial && named.is_none() {
+    let entries = body::reference_entries(payload.get("o:site"), "o:site")?;
+    let named = payload.is_array_like("o:site");
+    if !is_create && partial && !named {
         return Ok(None);
     }
     // On CREATE without an `o:site` array, upstream takes every site that
     // assigns new items. Those sites sync against their pool once the item is
     // written (`site_items::attach_on_create`), so the plan attaches none.
-    if is_create && named.is_none() {
+    if is_create && !named {
         return Ok(None);
     }
 
     let mut retained: Vec<SiteId> = Vec::new();
     let mut attach: Vec<SiteId> = Vec::new();
-    for entry in named.into_iter().flatten() {
+    for entry in entries {
         let Some(raw) = body::entry_ref(entry) else {
             continue;
         };
