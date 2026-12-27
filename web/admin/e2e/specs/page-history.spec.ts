@@ -126,7 +126,7 @@ test('two saves are versions; the first one restores and saves again', async ({ 
 test('the heading takes a new title when it is saved, and leaves the focus in the field', async ({ page }) => {
   const { site, id } = await newPage(page, 'history-heading');
   await page.goto(`/#/sites/${String(site)}/pages/${String(id)}`);
-  const heading = page.getByRole('heading', { level: 2 }).first();
+  const heading = page.getByRole('main').getByRole('heading', { level: 2 }).first();
   const crumb = page.getByRole('navigation', { name: 'Breadcrumb' }).locator('[aria-current="page"]');
   await expect(heading).toHaveText('Opening title');
 
