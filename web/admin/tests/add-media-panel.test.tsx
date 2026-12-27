@@ -35,6 +35,7 @@ const makeItem = (title = 'Letter to Anna, 1912'): Item => ({
   title,
   created: '2026-10-21T10:00:00+00:00',
   modified: null,
+  revision: null,
   thumbnailDisplayUrls: {},
   values: new Map(),
   primaryMedia: null,

@@ -148,6 +148,8 @@ export const PageEditor = ({
   const [history, setHistory] = useState<HistoryView>({ kind: 'closed' });
   /** The site's theme settings as last loaded or saved, and the unsaved site-wide change over them. */
   const [storedTheme, setStoredTheme] = useState<JsonValue | null>(site.themeSettings);
+  /** What the next save of the site replaces: the site-wide inspector and the template dialog share it. */
+  const siteClaim = useRef(site.revision);
   const [siteWide, setSiteWide] = useState<SiteWideEdit | null>(null);
   const preview = usePreview(draft, site.slug, siteId, pageId, siteWide?.settings ?? null);
   const inspector = useRef<HTMLDivElement | null>(null);
@@ -492,6 +494,7 @@ export const PageEditor = ({
                 region={selection.region}
                 siteId={siteId}
                 stored={storedTheme}
+                claim={siteClaim}
                 edit={siteWide}
                 onEdit={setSiteWide}
                 onSaved={(settings) => {
@@ -553,8 +556,8 @@ export const PageEditor = ({
       <Suspense fallback={<DialogFallback label={t('loading.page')} />}>
         {saving.conflict === null ? null : (
           <ConflictDialog
-            modified={saving.conflict.modified}
-            author={saving.conflict.author}
+            modified={saving.conflict.at}
+            author={saving.conflict.by}
             busy={saving.resolving}
             onShowTheirs={saving.showTheirs}
             onKeepMine={saving.keepMine}
@@ -565,6 +568,7 @@ export const PageEditor = ({
           <SaveTemplateDialog
             siteId={siteId}
             siteSettings={siteSettings}
+            claim={siteClaim}
             draft={draft}
             onSaved={(settings) => {
               setSiteSettings(settings);

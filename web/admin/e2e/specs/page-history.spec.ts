@@ -154,8 +154,7 @@ test('a save over a newer save names who saved, and Keep mine saves over it', as
   await page.goto(`/#/sites/${String(site)}/pages/${String(id)}`);
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Opening title');
 
-  // Another writer saves in a later second than this editor's load.
-  await page.waitForTimeout(1100);
+  // Another writer saves, maybe within the second of this editor's load.
   const theirs = await page.request.put(`/api/site_pages/${String(id)}`, {
     data: {
       'o:site': { 'o:id': site },

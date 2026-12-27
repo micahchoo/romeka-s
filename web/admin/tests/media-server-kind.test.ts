@@ -22,6 +22,7 @@ const media = (kind: ServerMediaKind | null, fields: Partial<Media> = {}): Media
   title: null,
   created: '2026-10-20T09:00:00+00:00',
   modified: null,
+  revision: null,
   thumbnailDisplayUrls: {},
   values: new Map(),
   ingester: 'upload',

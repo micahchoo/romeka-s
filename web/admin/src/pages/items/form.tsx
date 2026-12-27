@@ -1,12 +1,12 @@
 import type { ReactElement, SyntheticEvent } from 'react';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { api } from '../../api/client';
 import type { Item, ItemSetId, ItemWrite, Site, SiteId } from '../../api/types';
 import { toValueWrites, type ResourceDraft } from '../../app/draft';
-import { CheckboxField, ResourceFields, SaveStatus, SubmitRow } from '../../app/fields';
+import { CheckboxField, ResourceFields, SubmitRow } from '../../app/fields';
 import { ErrorNotice, FormErrors } from '../../app/errors';
 import { loadFormOptions, type FormOptions } from '../../app/options';
-import { useSave } from '../../app/save';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import type { AsyncState } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
@@ -61,7 +61,8 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
     () => item?.sites.map((ref) => ref.id) ?? [],
   );
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(item?.revision ?? null);
+  const { state: saveState, save } = useClaimedSave(claim);
   const may = useMay();
 
   const toggleItemSet = (id: ItemSetId, checked: boolean): void => {
@@ -91,13 +92,16 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
       // A create naming no site leaves `o:site` out, so the synced sites take the item.
       sites: item === null && sites.length === 0 ? null : sites,
     };
-    save(async () => {
+    save(async (replaces) => {
       const saved =
-        item === null ? await api.createItem(write) : await api.updateItem(item.id, write);
+        item === null
+          ? await api.createItem(write)
+          : await api.updateItem(item.id, write, replaces);
       onSaved(saved);
       if (then !== null) {
         window.location.hash = then;
       }
+      return saved;
     });
   };
 
@@ -149,7 +153,7 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
         onChange={setSites}
       />
       <FormErrors errors={formErrors} />
-      <SaveStatus state={saveState} />
+      <ClaimedSaveStatus state={saveState} claim={claim} />
       {item === null ? <p className="field-help">{t('items.addMediaNextPage')}</p> : null}
       <SubmitRow
         label={item === null ? t('items.add') : t('action.save')}

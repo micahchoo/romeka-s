@@ -4,17 +4,16 @@
  * `ResourceTemplateAdapter::hydrate` accepts and sends back what it read for
  * anything the user did not touch.
  */
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import type { ReactElement, SyntheticEvent } from 'react';
 import { useTermText } from '../../i18n/termComments';
 import { api } from '../../api/client';
 import type { FieldCounts } from '../../api/places';
 import type { Property, ResourceTemplate, TemplateId } from '../../api/types';
-import { SaveStatus } from '../../app/fields';
 import { ReorderStatus, useReorderable } from '../../app/reorder/useReorderable';
 import { useMay } from '../../app/may';
 import { createLocalField, isLocalTerm } from '../../app/local-fields';
-import { useSave } from '../../app/save';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { StandardTermPicker } from '../../app/standard-term-picker';
 import { RESOURCE_KINDS, setUsedFor, usedFor, type ResourceKind } from '../../app/type-use';
 import { FieldFill } from './field-fill';
@@ -75,7 +74,8 @@ export const TypeEditor = ({
   const [tab, setTab] = useState<Tab>('fields');
   const [formError, setFormError] = useState<string | null>(null);
   const [properties, createField] = useProperties(options.properties);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(template?.revision ?? null);
+  const { state: saveState, save } = useClaimedSave(claim);
 
   const submit = (event: SyntheticEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -85,13 +85,14 @@ export const TypeEditor = ({
     }
     setFormError(null);
     const write = toTemplateWrite(draft);
-    save(async () => {
+    save(async (replaces) => {
       const saved =
         template === null
           ? await api.createResourceTemplate(write)
-          : await api.updateResourceTemplate(template.id, write);
+          : await api.updateResourceTemplate(template.id, write, replaces);
       setUsedFor(saved.id, kinds);
       onSaved(saved);
+      return saved;
     });
   };
 
@@ -105,7 +106,7 @@ export const TypeEditor = ({
         saving={saveState.status === 'saving'}
       />
       {formError === null ? null : <p role="alert">{formError}</p>}
-      <SaveStatus state={saveState} />
+      <ClaimedSaveStatus state={saveState} claim={claim} form="type-form" />
       <EditorTabs tab={tab} onTab={setTab} />
       <div className="type-editor-panes">
         <form id="type-form" className="type-fields" onSubmit={submit}>

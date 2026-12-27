@@ -342,7 +342,7 @@ export class AddStore {
     this.saved.set(key, { kind: 'saving' });
     this.publish();
     try {
-      const media = await updateMedia(api, state.media.id, mediaWriteOf(state.media, text));
+      const media = await updateMedia(api, state.media.id, mediaWriteOf(state.media, text), state.media.revision);
       this.adds.set(key, { kind: 'added', media, sentAlt: text ?? '' });
       this.saved.set(key, { kind: 'saved' });
     } catch (error) {

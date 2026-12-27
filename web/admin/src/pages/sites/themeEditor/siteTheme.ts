@@ -31,4 +31,5 @@ export const themeSettingsWrite = (
 export const saveThemeSettings = (
   siteId: SiteId,
   settings: Readonly<Record<string, JsonValue>>,
-): Promise<Site> => api.patchSite(siteId, encodeSiteThemeSettings(settings));
+  replaces: string | null,
+): Promise<Site> => api.patchSite(siteId, encodeSiteThemeSettings(settings), replaces);

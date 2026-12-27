@@ -5,19 +5,13 @@
  */
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { api } from '../../../../api/client';
-import { encodeSiteSettings } from '../../../../api/write';
 import type { JsonValue, SiteId } from '../../../../api/types';
 import { SaveStatus, TextField } from '../../../../app/fields';
+import type { Claim } from '../../../../app/saved-since';
 import { useSave } from '../../../../app/save';
 import { useTranslator } from '../../../../i18n';
-import {
-  SAVED_TEMPLATES_KEY,
-  newTemplateId,
-  savedTemplates,
-  savedTemplatesWire,
-  withSavedTemplates,
-} from '../../templates';
+import { changeTemplates } from '../../changeTemplates';
+import { newTemplateId } from '../../templates';
 import { toSavedTemplate } from '../wire';
 import type { PageContent } from '../draft';
 import { common } from '../../../../i18n/namespaces/common';
@@ -28,15 +22,17 @@ export interface SaveTemplateDialogProps {
   readonly siteId: SiteId;
   /** The site settings the editor loaded, so the write appends to what exists. */
   readonly siteSettings: JsonValue | null;
+  readonly claim: Claim;
   readonly draft: PageContent;
   /** The site settings map after the write, so the editor's lists update. */
-  readonly onSaved: (settings: JsonValue) => void;
+  readonly onSaved: (settings: JsonValue | null) => void;
   readonly onClose: () => void;
 }
 
 export const SaveTemplateDialog = ({
   siteId,
   siteSettings,
+  claim,
   draft,
   onSaved,
   onClose,
@@ -54,12 +50,9 @@ export const SaveTemplateDialog = ({
     }
     save(async () => {
       const template = toSavedTemplate(draft, newTemplateId(), trimmed, description.trim());
-      const next = [...savedTemplates(siteSettings), template];
-      await api.patchSite(
-        siteId,
-        encodeSiteSettings({ [SAVED_TEMPLATES_KEY]: savedTemplatesWire(next) }),
+      onSaved(
+        await changeTemplates(siteId, siteSettings, claim, (stored) => [...stored, template]),
       );
-      onSaved(withSavedTemplates(siteSettings, next));
     });
   };
 

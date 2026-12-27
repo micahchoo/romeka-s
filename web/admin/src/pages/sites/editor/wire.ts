@@ -86,7 +86,7 @@ export const toApi = (draft: PageContent): readonly SiteBlockWrite[] =>
     ),
   }));
 
-/** The whole page write, which `api.createSitePage` and `api.updateSitePage` take. */
+/** The whole page write, which `api.createSitePage` and `updateSitePage` take. */
 export const toPageWrite = (draft: PageContent, siteId: SiteId): SitePageWrite => ({
   site: siteId,
   title: draft.title,

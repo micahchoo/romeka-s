@@ -1,13 +1,14 @@
 import type { ReactElement, SyntheticEvent } from 'react';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { api } from '../../api/client';
+import { createItemSet, updateItemSet } from '../../api/item-sets';
 import type { ItemSet, ItemSetId, ItemSetWrite } from '../../api/types';
 import { toValueWrites, type ResourceDraft } from '../../app/draft';
-import { CheckboxField, ResourceFields, SaveStatus, SubmitRow } from '../../app/fields';
+import { CheckboxField, ResourceFields, SubmitRow } from '../../app/fields';
 import { ErrorNotice, FormErrors } from '../../app/errors';
 import { installation } from '../../app/installation';
 import { loadFormOptions, type FormOptions } from '../../app/options';
-import { useSave } from '../../app/save';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
 import { useMay } from '../../app/may';
@@ -53,7 +54,8 @@ const ItemSetEditor = ({
   });
   const [isOpen, setIsOpen] = useState(loaded.itemSet?.isOpen ?? false);
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(loaded.itemSet?.revision ?? null);
+  const { state: saveState, save } = useClaimedSave(claim);
   const may = useMay();
   const stored = loaded.itemSet;
 
@@ -73,13 +75,13 @@ const ItemSetEditor = ({
       isOpen,
       values: toValueWrites(draft.values),
     };
-    save(async () => {
+    save(async (replaces) => {
       if (itemSetId === null) {
-        const created = await api.createItemSet(write);
+        const created = await createItemSet(api, write);
         window.location.hash = setPlaceHref(created.id);
-      } else {
-        await api.updateItemSet(itemSetId, write);
+        return created;
       }
+      return updateItemSet(api, itemSetId, write, replaces);
     });
   };
 
@@ -110,7 +112,7 @@ const ItemSetEditor = ({
           createField={may('create', 'properties') ? createLocalField : undefined}
         />
         <FormErrors errors={formErrors} />
-        <SaveStatus state={saveState} />
+        <ClaimedSaveStatus state={saveState} claim={claim} />
         <SubmitRow
           label={itemSetId === null ? t('itemSets.add') : t('action.save')}
           busy={saveState.status === 'saving'}

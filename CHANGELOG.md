@@ -30,6 +30,8 @@ semantic versioning.
   A client that sends nothing works as before.
 - Release note: while an older version or Omeka S writes to the same database, its changes to item types and term lists
   are not counted.
+- When somebody else saved a record after you opened it, the admin says who and when, and asks before it saves yours
+  over it.
 
 ### Changed
 

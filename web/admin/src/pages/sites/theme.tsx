@@ -18,8 +18,7 @@ import { lazyInPlace } from '../../app/lazy-part';
 import { ApiError, api } from '../../api/client';
 import type { ApiErrors, JsonValue, Site, SiteId, SitePage } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
-import { SaveStatus } from '../../app/fields';
-import { useSave } from '../../app/save';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import { PreviewPanel } from './editor/shell/PreviewPanel';
@@ -184,7 +183,8 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
   const [preview, setPreview] = useState<PreviewState>({ html: null, status: 'idle', message: null });
   const [cssErrors, setCssErrors] = useState<readonly CssRefusal[]>([]);
   const [notice, setNotice] = useState<'imported' | 'importError' | null>(null);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(site.revision);
+  const { state: saveState, save } = useClaimedSave(claim);
 
   const resolved = useMemo(() => resolve(draft), [draft]);
   const checks = useMemo(() => contrastChecks(resolved), [resolved]);
@@ -289,10 +289,11 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
     if (blocked) {
       return;
     }
-    save(async () => {
+    save(async (replaces) => {
       try {
-        await saveThemeSettings(siteId, withBlocks);
+        const saved = await saveThemeSettings(siteId, withBlocks, replaces);
         unsaved.saved();
+        return saved;
       } catch (error: unknown) {
         if (error instanceof ApiError && cssRefusals(error.errors, error.sourceErrors).length > 0) {
           setCssErrors(cssRefusals(error.errors, error.sourceErrors));
@@ -422,7 +423,7 @@ const ThemeEditor = ({ siteId, site }: { readonly siteId: SiteId; readonly site:
             {tt('theme.blocked')}
           </p>
         ) : null}
-        <SaveStatus state={saveState} />
+        <ClaimedSaveStatus state={saveState} claim={claim} />
         <SaveBar dirty={unsaved.dirty}>
           <p className="form-actions">
             <button type="submit" disabled={blocked || saveState.status === 'saving'}>

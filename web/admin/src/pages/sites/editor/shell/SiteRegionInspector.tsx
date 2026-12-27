@@ -12,8 +12,8 @@
 import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 import type { JsonValue, SiteId } from '../../../../api/types';
-import { SaveStatus } from '../../../../app/fields';
-import { useSave } from '../../../../app/save';
+import { ClaimedSaveStatus, useClaimedSave } from '../../../../app/saved-since';
+import type { Claim } from '../../../../app/saved-since';
 import { useTranslator } from '../../../../i18n';
 import { common } from '../../../../i18n/namespaces/common';
 import { editor } from '../../../../i18n/namespaces/editor';
@@ -57,6 +57,7 @@ export interface SiteRegionInspectorProps {
   readonly siteId: SiteId;
   /** The site's theme settings as last loaded or saved. */
   readonly stored: JsonValue | null;
+  readonly claim: Claim;
   readonly edit: SiteWideEdit | null;
   readonly onEdit: (edit: SiteWideEdit | null) => void;
   /** A save stored `settings`; the shell takes them as the new baseline. */
@@ -68,6 +69,7 @@ export const SiteRegionInspector = ({
   region,
   siteId,
   stored,
+  claim,
   edit,
   onEdit,
   onSaved,
@@ -75,7 +77,7 @@ export const SiteRegionInspector = ({
 }: SiteRegionInspectorProps): ReactElement => {
   const { t } = useTranslator(common, sites, editor);
   const access = useSiteAccess();
-  const { state, save } = useSave();
+  const { state, save } = useClaimedSave(claim);
   const storedMap = storedThemeSettings(stored);
   const blocks = useMemo(
     () => resourcePageBlockDrafts(RESOURCE_PAGE_BLOCKS_REGISTRY, storedThemeSettings(stored)),
@@ -101,9 +103,10 @@ export const SiteRegionInspector = ({
     if (edit === null || !edit.dirty) {
       return;
     }
-    save(async () => {
-      const site = await saveThemeSettings(siteId, edit.settings);
+    save(async (replaces) => {
+      const site = await saveThemeSettings(siteId, edit.settings, replaces);
       onSaved(site.themeSettings);
+      return site;
     });
   };
   const canChange = access?.has('changeSite') !== false;
@@ -132,7 +135,7 @@ export const SiteRegionInspector = ({
           </p>
         ) : null}
         <a href={`#/sites/${String(siteId)}/theme`}>{t('region.openTheme')}</a>
-        <SaveStatus state={state} />
+        <ClaimedSaveStatus state={state} claim={claim} onOver={submit} />
       </div>
       <h2>{label}</h2>
       {canChange ? (

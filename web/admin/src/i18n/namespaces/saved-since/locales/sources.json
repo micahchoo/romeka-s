@@ -1,0 +1,8 @@
+{
+ "savedSince.other": "{name} saved this on {time}, after you opened it.",
+ "savedSince.you": "You saved this in another window on {time}, after you opened it here.",
+ "savedSince.unknown": "This was changed on {time}, after you opened it.",
+ "savedSince.kept": "Your changes are not saved yet. They are still in this form.",
+ "savedSince.open": "See the saved version in a new tab",
+ "savedSince.over": "Save mine over it"
+}

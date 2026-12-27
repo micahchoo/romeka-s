@@ -171,16 +171,6 @@ const savedTemplateWire = (template: SavedTemplate): JsonValue => ({
 export const savedTemplatesWire = (templates: readonly SavedTemplate[]): JsonValue =>
   templates.map(savedTemplateWire);
 
-/** The site settings map with `templates` stored under the saved-templates key,
- * keeping every other row a site holds. */
-export const withSavedTemplates = (
-  siteSettings: JsonValue | null,
-  templates: readonly SavedTemplate[],
-): JsonValue => ({
-  ...(siteSettings !== null && isJsonObject(siteSettings) ? siteSettings : {}),
-  [SAVED_TEMPLATES_KEY]: savedTemplatesWire(templates),
-});
-
 let sequence = 0;
 
 /** A new template id, unique within this session. */

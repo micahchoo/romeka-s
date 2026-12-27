@@ -22,6 +22,7 @@ const media = (preview: MediaPreview | null, kind: 'image' | 'video' = 'video'):
   title: 'A reel',
   created: '2026-10-21T09:00:00+00:00',
   modified: null,
+  revision: null,
   thumbnailDisplayUrls: {},
   values: new Map(),
   ingester: 'upload',
