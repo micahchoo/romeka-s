@@ -143,35 +143,21 @@ fn sorted(mut paths: Vec<String>) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_dry_run_lists_exactly_the_old_orphans_and_removes_nothing() {
+async fn a_dry_run_lists_the_old_orphans_and_delete_removes_exactly_them() {
+    let orphans = [
+        "access/orphan.pdf",
+        "large/lost.jpg",
+        "original/lost.png",
+        "square/lost.jpg",
+    ];
     let f = fixture().await;
-    let report = f.sweep(false).await;
-    assert_eq!(
-        sorted(report.orphans),
-        [
-            "access/orphan.pdf",
-            "large/lost.jpg",
-            "original/lost.png",
-            "square/lost.jpg",
-        ]
-    );
-    assert_eq!(report.young, 1);
-    assert!(f.exists("original/lost.png"));
-}
+    let dry = f.sweep(false).await;
+    assert_eq!(sorted(dry.orphans), orphans, "dry run");
+    assert_eq!(dry.young, 1, "dry run");
+    assert!(f.exists("original/lost.png"), "dry run removes nothing");
 
-#[tokio::test]
-async fn delete_removes_exactly_the_old_orphans_and_a_second_run_removes_nothing() {
-    let f = fixture().await;
     let report = f.sweep(true).await;
-    assert_eq!(
-        sorted(report.orphans),
-        [
-            "access/orphan.pdf",
-            "large/lost.jpg",
-            "original/lost.png",
-            "square/lost.jpg",
-        ]
-    );
+    assert_eq!(sorted(report.orphans), orphans);
     assert!(report.failed.is_empty());
     for gone in [
         "access/orphan.pdf",

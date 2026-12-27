@@ -160,40 +160,64 @@ async fn a_type_and_a_set_used_only_by_the_import_are_not_kept_and_are_removed()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_type_used_by_an_item_outside_the_import_is_kept_by_both() {
-    let site = site().await;
-    archive(&site);
-    let id = typed_import(&site).await;
-    assert_eq!(site.run(id).await.status, ImportStatus::Done);
-    let (template, _) = made(&site.ledger(id).await);
-    let outside = site
-        .send(
-            "POST",
-            "/api/items",
-            Some(json!({
+async fn what_an_item_outside_the_import_uses_is_kept_by_both() {
+    for (case, kind, templates_removed) in [
+        ("an item of the made type keeps it", "resourceTemplate", 0),
+        (
+            "a value of the made field keeps the field, and the type still goes",
+            "property",
+            1,
+        ),
+    ] {
+        let site = site().await;
+        archive(&site);
+        let id = typed_import(&site).await;
+        assert_eq!(site.run(id).await.status, ImportStatus::Done, "{case}");
+        let ledger = site.ledger(id).await;
+        let (used, item) = if kind == "property" {
+            let property = property_made(&ledger);
+            let item = json!({
+                "dcterms:title": [{ "type": "literal", "property_id": 1, "@value": "Mine" }],
+                "local:shelfMark": [{ "type": "literal", "property_id": property, "@value": "B3" }]
+            });
+            (property, item)
+        } else {
+            let (template, _) = made(&ledger);
+            let item = json!({
                 "o:resource_template": { "o:id": template },
                 "dcterms:title": [{ "type": "literal", "property_id": 1, "@value": "Mine" }]
-            })),
-        )
-        .await;
-    assert_eq!(outside.status, 200, "{}", outside.body);
+            });
+            (template, item)
+        };
+        let kept_templates = if kind == "resourceTemplate" {
+            vec![used]
+        } else {
+            Vec::new()
+        };
+        let outside = site.send("POST", "/api/items", Some(item)).await;
+        assert_eq!(outside.status, 200, "{case}: {}", outside.body);
 
-    let previewed = preview(&site, id).await;
+        let previewed = preview(&site, id).await;
 
-    assert_eq!(
-        kept_ids(&previewed, "resourceTemplate"),
-        [template],
-        "{previewed}"
-    );
-    assert_eq!(reasons(&previewed, "resourceTemplate", template), ["inUse"]);
-    assert_eq!(previewed["remove"]["templates"], 0);
+        assert_eq!(kept_ids(&previewed, kind), [used], "{case}: {previewed}");
+        assert_eq!(reasons(&previewed, kind, used), ["inUse"], "{case}");
+        assert_eq!(
+            kept_ids(&previewed, "resourceTemplate"),
+            kept_templates,
+            "{case}: {previewed}"
+        );
+        assert_eq!(
+            previewed["remove"]["templates"], templates_removed,
+            "{case}"
+        );
 
-    let row = undo(&site, id).await;
+        let row = undo(&site, id).await;
 
-    assert_eq!(row.status, ImportStatus::PartlyUndone);
-    let report = undo_report(&row);
-    assert_eq!(kept_ids(&report, "resourceTemplate"), [template]);
-    assert_eq!(report["removed"]["templates"], 0);
+        assert_eq!(row.status, ImportStatus::PartlyUndone, "{case}");
+        let report = undo_report(&row);
+        assert_eq!(kept_ids(&report, kind), [used], "{case}");
+        assert_eq!(report["removed"]["templates"], templates_removed, "{case}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -224,39 +248,4 @@ async fn a_set_that_an_item_outside_the_import_joined_is_kept_by_both() {
     assert_eq!(kept_ids(&report, "itemSet"), [set]);
     assert_eq!(report["removed"]["itemSets"], 0);
     assert_eq!(site.item_sets().await.len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_field_used_by_an_item_outside_the_import_is_kept_by_both() {
-    let site = site().await;
-    archive(&site);
-    let id = typed_import(&site).await;
-    assert_eq!(site.run(id).await.status, ImportStatus::Done);
-    let ledger = site.ledger(id).await;
-    let property = property_made(&ledger);
-    let outside = site
-        .send(
-            "POST",
-            "/api/items",
-            Some(json!({
-                "dcterms:title": [{ "type": "literal", "property_id": 1, "@value": "Mine" }],
-                "local:shelfMark": [{ "type": "literal", "property_id": property, "@value": "B3" }]
-            })),
-        )
-        .await;
-    assert_eq!(outside.status, 200, "{}", outside.body);
-
-    let previewed = preview(&site, id).await;
-
-    assert_eq!(kept_ids(&previewed, "property"), [property], "{previewed}");
-    assert_eq!(reasons(&previewed, "property", property), ["inUse"]);
-    assert_eq!(kept_ids(&previewed, "resourceTemplate"), [] as [u64; 0]);
-    assert_eq!(previewed["remove"]["templates"], 1);
-
-    let row = undo(&site, id).await;
-
-    assert_eq!(row.status, ImportStatus::PartlyUndone);
-    let report = undo_report(&row);
-    assert_eq!(kept_ids(&report, "property"), [property]);
-    assert_eq!(report["removed"]["templates"], 1);
 }

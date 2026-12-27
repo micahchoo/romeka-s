@@ -6,7 +6,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bulk_site;
-mod entrypoint;
 mod import_site;
 mod made_s3;
 mod mysql_site;
@@ -22,6 +21,7 @@ mod bulk_wire;
 mod check;
 mod database_url;
 mod default_vocabularies;
+mod entrypoint;
 mod files_before_records;
 mod files_of_unsure_writes;
 mod first_start;
