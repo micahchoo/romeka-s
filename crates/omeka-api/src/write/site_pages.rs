@@ -26,6 +26,7 @@ use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_e
 use crate::routes::Operation;
 use crate::write::body::{self, Payload, php_json, ref_row};
 use crate::write::fulltext;
+use crate::write::resource::decide_and_save;
 use crate::write::resource::not_found as ref_not_found;
 
 pub(crate) const PAGE_CLASS: &str = "Omeka\\Entity\\SitePage";
@@ -147,14 +148,25 @@ pub async fn update(
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
     crate::write::values::collect(api, payload, CONTROL).await?;
+    decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+/// `None` when another write changed the page between the read and the save.
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     let id = parse_id(PAGE_CLASS, raw_id)?;
-    let Some(mut page) = with_db!(api.pool(), |db| SiteRepo::new(db)
+    let Some(read) = with_db!(api.pool(), |db| SiteRepo::new(db)
         .get_page(PageId(id))
         .await)
     .map_err(db_error)?
     else {
         return Err(not_found(PAGE_CLASS, raw_id));
     };
+    let mut page = read.clone();
     let site = with_db!(api.pool(), |db| SiteRepo::new(db).get(page.site_id).await)
         .map_err(db_error)?
         .and_then(|row| row.owner_id);
@@ -199,14 +211,18 @@ pub async fn update(
         .save(
             &PageSave {
                 page: &page,
+                read: Some(&read),
                 blocks: change,
                 user: api.actor().user(),
                 expected_modified,
             },
             &snapshot
         )
-        .await)
-    .map_err(taken_or_db_error(
+        .await);
+    if outcome.as_ref().is_err_and(omeka_db::DbError::is_conflict) {
+        return Ok(None);
+    }
+    let outcome = outcome.map_err(taken_or_db_error(
         "o:slug",
         messages::slug_taken(&page.slug),
     ))?;
@@ -218,7 +234,7 @@ pub async fn update(
         }
     }
     fulltext::reindex(api, "site_pages", ResourceId(page.id.0)).await?;
-    api.read_member("site_pages", raw_id).await
+    api.read_member("site_pages", raw_id).await.map(Some)
 }
 
 /// The blocks as a save stores them, each attachment resolved the way

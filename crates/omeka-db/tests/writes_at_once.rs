@@ -304,6 +304,7 @@ on_both!(
                 (made[person].clone(), blocks_of(&items, person + 1)),
                 |db, person, own| {
                     let save = PageSave {
+                        read: None,
                         page: &own.0,
                         blocks: BlockChange::Replace(&own.1),
                         user: None,

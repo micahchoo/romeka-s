@@ -17,7 +17,7 @@
 
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::{ItemSetId, PageId, SiteId, UserId};
-use omeka_db::repos::{ItemSetRepo, SiteRepo, UserRepo};
+use omeka_db::repos::{ItemSetRepo, SiteRepo, SiteSave, UserRepo};
 use omeka_db::rows::{NewSite, NewWholeSite, SiteRow};
 use omeka_db::with_db;
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_error};
 use crate::write::access;
 use crate::write::body::{self, Payload, ref_row};
-use crate::write::resource::not_found as ref_not_found;
+use crate::write::resource::{self, not_found as ref_not_found};
 use crate::write::site_defaults;
 
 const SITE_CLASS: &str = "Omeka\\Entity\\Site";
@@ -170,12 +170,23 @@ pub async fn update(
     partial: bool,
 ) -> Result<ApiResponse, ApiError> {
     crate::write::values::collect(api, payload, CONTROL).await?;
+    resource::decide_and_save(|| update_once(api, raw_id, payload, partial)).await
+}
+
+/// `None` when another write changed the site between the read and the save.
+async fn update_once(
+    api: &Api<'_>,
+    raw_id: &str,
+    payload: &Payload,
+    partial: bool,
+) -> Result<Option<ApiResponse>, ApiError> {
     let id = parse_id(SITE_CLASS, raw_id)?;
-    let Some(mut row) =
+    let Some(read) =
         with_db!(api.pool(), |db| SiteRepo::new(db).get(SiteId(id)).await).map_err(db_error)?
     else {
         return Err(not_found(SITE_CLASS, raw_id));
     };
+    let mut row = read.clone();
     api.authorize_site_update(row.id, row.owner_id).await?;
     // `SiteAdapter::hydrate` starts with `hydrateOwner` on an update as well.
     row.owner_id =
@@ -249,16 +260,21 @@ pub async fn update(
         payload.get("o:theme_settings"),
     )
     .await?;
-    with_db!(api.pool(), |db| SiteRepo::new(db).update(&row).await)
-        .map_err(taken_or_db_error("o:slug", messages::slug_taken(&row.slug)))?;
-    apply_permissions(api, row.id, permissions.as_deref()).await?;
-    apply_item_sets(api, row.id, item_sets.as_deref()).await?;
-    if let Some(pages) = pages {
-        retain_pages(api, row.id, &pages).await?;
-    }
-    hydrate_theme_settings(api, row.id, &row.theme, payload).await?;
-    hydrate_site_settings(api, row.id, payload).await?;
-    api.read_member("sites", raw_id).await
+    let settings = changed_settings(api, row.id, &row.theme, payload).await?;
+    let save = SiteSave {
+        read: &read,
+        row: &row,
+        permissions: permissions.as_deref(),
+        item_sets: item_sets.as_deref(),
+        pages: pages.as_deref(),
+        settings: &settings,
+    };
+    match with_db!(api.pool(), |db| SiteRepo::new(db).save(&save).await) {
+        Err(error) if error.is_conflict() => return Ok(None),
+        Ok(false) => return Err(not_found(SITE_CLASS, raw_id)),
+        saved => saved.map_err(taken_or_db_error("o:slug", messages::slug_taken(&row.slug)))?,
+    };
+    api.read_member("sites", raw_id).await.map(Some)
 }
 
 /// Delete a site with its pages, blocks and attachments.
@@ -333,39 +349,6 @@ async fn permissions(
     Ok(Some(wanted))
 }
 
-/// `SiteAdapter::hydrate` for `o:site_permission`, the write half: upsert each
-/// retained entry and remove every permission the body does not retain.
-async fn apply_permissions(
-    api: &Api<'_>,
-    site: SiteId,
-    wanted: Option<&[(UserId, String)]>,
-) -> Result<(), ApiError> {
-    let Some(wanted) = wanted else {
-        return Ok(());
-    };
-    let mut retained: Vec<UserId> = Vec::with_capacity(wanted.len());
-    for (user, role) in wanted {
-        with_db!(api.pool(), |db| SiteRepo::new(db)
-            .set_permission(site, *user, role)
-            .await)
-        .map_err(db_error)?;
-        retained.push(*user);
-    }
-    for permission in with_db!(api.pool(), |db| SiteRepo::new(db)
-        .list_permissions(site)
-        .await)
-    .map_err(db_error)?
-    {
-        if !retained.contains(&permission.user_id) {
-            with_db!(api.pool(), |db| SiteRepo::new(db)
-                .remove_permission(site, permission.user_id)
-                .await)
-            .map_err(db_error)?;
-        }
-    }
-    Ok(())
-}
-
 /// `SiteAdapter::hydrate` for `o:site_item_set`, the resolve half.
 ///
 /// A full `PUT` that omits the member clears every attachment (upstream
@@ -405,23 +388,6 @@ async fn site_item_sets(
     Ok(Some(wanted))
 }
 
-/// `SiteAdapter::hydrate` for `o:site_item_set`, the write half: the body's
-/// order is the stored position, so the first entry gets position 1, and an
-/// attachment the body does not name is removed. `None` leaves them all.
-async fn apply_item_sets(
-    api: &Api<'_>,
-    site: SiteId,
-    wanted: Option<&[ItemSetId]>,
-) -> Result<(), ApiError> {
-    let Some(wanted) = wanted else {
-        return Ok(());
-    };
-    with_db!(api.pool(), |db| SiteRepo::new(db)
-        .replace_item_sets(site, wanted)
-        .await)
-    .map_err(db_error)
-}
-
 /// `SiteAdapter::hydrate` for `o:page`, the resolve half: the pages the body
 /// names by `o:id`. An unknown page is the 404 `findEntity` throws.
 ///
@@ -459,43 +425,6 @@ async fn named_pages(
     Ok(wanted)
 }
 
-/// `SiteAdapter::hydrate` for `o:page`, the write half: a full `PUT` (or a
-/// `PATCH` that carries the member) removes every page the body does not name.
-/// Upstream adds nothing here; on create the welcome page is the only one.
-async fn retain_pages(api: &Api<'_>, site: SiteId, wanted: &[PageId]) -> Result<(), ApiError> {
-    for page in
-        with_db!(api.pool(), |db| SiteRepo::new(db).list_pages(site).await).map_err(db_error)?
-    {
-        if !wanted.contains(&page.id) {
-            with_db!(api.pool(), |db| SiteRepo::new(db)
-                .delete_page(page.id)
-                .await)
-            .map_err(db_error)?;
-        }
-    }
-    Ok(())
-}
-
-/// The theme settings member, a port addition.
-///
-/// Upstream edits the map through a server-rendered form and stores it in
-/// `site_setting`. The site write accepts the member when present: an object
-/// writes it, `null` removes the row, an absent member leaves the stored one
-/// alone, so a full `PUT` from the site form does not clear settings it never
-/// shows.
-async fn hydrate_theme_settings(
-    api: &Api<'_>,
-    site: SiteId,
-    theme: &str,
-    payload: &Payload,
-) -> Result<(), ApiError> {
-    let Some(value) = payload.get("o:theme_settings") else {
-        return Ok(());
-    };
-    let value = (!value.is_null()).then_some(value);
-    crate::theme_settings::store(api.pool(), site, theme, value).await
-}
-
 /// `SiteAdapter::hydrate` for `o:homepage`: the named page, checked to exist.
 ///
 /// A member without a numeric `o:id` clears the homepage. An id upstream's
@@ -517,23 +446,27 @@ async fn homepage(api: &Api<'_>, payload: &Payload) -> Result<Option<PageId>, Ap
     Ok(Some(page))
 }
 
-/// The site settings member, a port addition.
+/// The settings members, port additions: upstream saves both through server-rendered forms.
 ///
-/// Upstream saves each field of `SiteSettingsForm` as its own `site_setting`
-/// row and edits them through a server-rendered form. The site write accepts
-/// `o:site_settings` when present: an object upserts each key (a `null` value
-/// removes that key), `null` removes them all, and an absent member leaves the
-/// stored rows alone, so a `PATCH` from one admin form does not clear the rest.
-async fn hydrate_site_settings(
+/// `o:theme_settings` is the map of the site's theme, one row, which `null` removes.
+/// `o:site_settings` is one row for each key ([`crate::site_settings::changes`]). An absent member
+/// leaves its stored rows alone, so a full `PUT` from the site form does not clear settings it never
+/// shows.
+async fn changed_settings(
     api: &Api<'_>,
     site: SiteId,
+    theme: &str,
     payload: &Payload,
-) -> Result<(), ApiError> {
-    let Some(value) = payload.get("o:site_settings") else {
-        return Ok(());
+) -> Result<Vec<(String, Option<Value>)>, ApiError> {
+    let mut changed = match payload.get("o:site_settings") {
+        Some(value) => crate::site_settings::changes(api.pool(), site, value).await?,
+        None => Vec::new(),
     };
-    let value = (!value.is_null()).then_some(value);
-    crate::site_settings::store(api.pool(), site, value).await
+    if let Some(value) = payload.get("o:theme_settings") {
+        let new = (!value.is_null()).then(|| value.clone());
+        changed.push((crate::theme_settings::key(theme), new));
+    }
+    Ok(changed)
 }
 
 /// `SiteAdapter::validateEntity`.

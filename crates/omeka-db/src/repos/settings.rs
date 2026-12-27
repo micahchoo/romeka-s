@@ -132,6 +132,20 @@ where
         Ok(())
     }
 
+    /// [`Self::delete`] on one connection, so a caller's transaction can include it.
+    pub(crate) async fn delete_on(
+        conn: &mut DB::Connection,
+        site_id: SiteId,
+        id: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query("DELETE FROM site_setting WHERE site_id = ? AND id = ?")
+            .bind(bind_id(site_id))
+            .bind(id)
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
     /// Remove one of this site's settings. `false` when no row had that key.
     pub async fn delete(&self, site_id: SiteId, id: &str) -> Result<bool, DbError> {
         let done = sqlx::query("DELETE FROM site_setting WHERE site_id = ? AND id = ?")

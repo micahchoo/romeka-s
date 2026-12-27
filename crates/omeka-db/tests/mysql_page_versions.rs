@@ -87,6 +87,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
     let first = repo
         .save(
             &PageSave {
+                read: None,
                 page: &retitled("Welcome"),
                 blocks: BlockChange::Replace(&[html("one")]),
                 user: Some(ana),
@@ -107,6 +108,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
     let stale = repo
         .save(
             &PageSave {
+                read: None,
                 page: &retitled("Late"),
                 blocks: BlockChange::Keep,
                 user: None,
@@ -135,6 +137,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
     let failed = repo
         .save(
             &PageSave {
+                read: None,
                 page: &retitled("Lost"),
                 blocks: BlockChange::Replace(&[broken]),
                 user: None,

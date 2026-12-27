@@ -120,6 +120,7 @@ mod site_media_ref;
 mod site_preview;
 mod site_private_titles;
 mod site_purify;
+mod site_saved_whole;
 mod site_search;
 mod site_sections;
 mod site_settings;

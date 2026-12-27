@@ -18,7 +18,7 @@ use chrono::NaiveDateTime;
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Transaction, Type};
 
-use super::run_again::Runs;
+use super::run_again::{CHANGED, Runs};
 use super::sites::insert_page;
 use super::{Statement, bind_id, bind_opt_id, insert_id, json_text};
 use crate::DbError;
@@ -118,6 +118,9 @@ where
                 modified: current.modified,
                 saved_by: last.and_then(|(_, user)| user),
             });
+        }
+        if save.read.is_some_and(|read| *read != current) {
+            return Err(CHANGED);
         }
         let mut version = last.map_or(0, |(version, _)| version);
         if version == 0 {

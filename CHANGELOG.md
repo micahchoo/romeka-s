@@ -275,6 +275,8 @@ semantic versioning.
 - An import or an undo that starts shows as started from its first moment.
 - Only one worker writes for an import, and it says that it is alive also during one long record, so a slow import
   shows as running until it ends.
+- An update of a site or a site page is stored whole or not at all, and keeps what another person saved in its other
+  fields at the same moment. A list (people, item sets, pages) is replaced whole.
 
 ### Security
 
