@@ -1119,6 +1119,14 @@ async fn a_session_upsert_and_a_job_log_use_the_mysql_spelling() {
         jobs.outlines().await.expect("outlines"),
         [JobOutline::from(&written)]
     );
+    let day = chrono::TimeDelta::days(1);
+    assert_eq!(
+        jobs.outlines_since(written.started + day)
+            .await
+            .expect("outlines since"),
+        [JobOutline::from(&written)],
+        "a job with no end is always answered"
+    );
     let with_args = jobs
         .create(&NewJob {
             owner_id: None,

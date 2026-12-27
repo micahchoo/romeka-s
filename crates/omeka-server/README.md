@@ -335,6 +335,8 @@ A fourth read gives the dashboard its "Needs attention" counts:
 
 | Route | Response |
 | --- | --- |
+| `GET /api/romeka/status` | 200 `{backup, files, jobs}`, one `state` each, for the two administrator roles (`omeka_api::status`); 403 |
+| `PUT /api/romeka/status/backup` | body `{elsewhere}`: whether the backups are made another way; 200 the new status; 400; 403 |
 | `GET /api/romeka/dashboard` | 200 `{no_item_set, no_resource_template, changed_by_others: {since, items}}` |
 
 Each count is the `Omeka-S-Total-Results` of `GET /api/items` for the same caller with one of

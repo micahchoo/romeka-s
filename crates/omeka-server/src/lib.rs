@@ -69,6 +69,7 @@ mod settings;
 pub mod settings_upgrade;
 mod site;
 mod site_items;
+mod status;
 mod tags;
 mod tus;
 mod uploads;
@@ -110,6 +111,8 @@ pub struct AppState {
     pub(crate) auth_cache: AuthCache,
     /// The login and forgot-password counters, shared by every request.
     pub(crate) limiter: Limiter,
+    /// The last good look at the store, for the status.
+    pub(crate) last_look: status::LastLook,
     /// The transport every message goes through.
     pub(crate) mailer: Mailer,
     /// True when the configured base URL is https, so a session cookie is
@@ -211,6 +214,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         store: services.store,
         auth_cache: AuthCache::new(),
         limiter: Limiter::new(omeka_api::limits::RateLimits::default()),
+        last_look: status::LastLook::default(),
         mailer: Mailer::from_config(&config.mail, base.clone()),
         secure_cookies,
         jobs: services.jobs,
@@ -238,6 +242,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         .merge(site_items::router())
         .merge(bulk::router())
         .merge(place_counts::router())
+        .merge(status::router())
         .merge(item_history::router())
         .merge(items_csv::router())
         .merge(page_versions::router())

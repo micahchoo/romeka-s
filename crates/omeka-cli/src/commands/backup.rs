@@ -24,6 +24,7 @@ use std::io::{BufWriter, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use omeka_api::status::record_backup;
 use omeka_db::repos::DatabaseRepo;
 use omeka_db::{Location, open_file, with_db};
 use sqlx::SqlitePool;
@@ -106,6 +107,29 @@ async fn run_with(
         }
     };
     require_file(database, "database")?;
+    let made = archive(database, options, after_check).await;
+    note(&options.database, made.as_ref().err()).await;
+    made
+}
+
+/// Record how the backup ended, for the status an administrator reads. The archive counts, not the
+/// note: a note that cannot be written is a warning.
+async fn note(database: &Location, failed: Option<&CliError>) {
+    let why = failed.map(ToString::to_string);
+    let noted = async {
+        let pool = database.open().await?;
+        record_backup(&pool, why.as_deref()).await
+    };
+    if let Err(error) = noted.await {
+        eprintln!("warning: how this backup ended was not recorded in the database: {error}");
+    }
+}
+
+async fn archive(
+    database: &Path,
+    options: &BackupOptions,
+    after_check: impl Future<Output = ()>,
+) -> Result<BackupReport, CliError> {
     require_dir(&options.store, "store")?;
     let staging = Staging::new_beside(&options.out, "romeka-backup")?;
     let report = build(database, options, &staging, after_check).await?;

@@ -219,6 +219,15 @@ A nightly backup needs one line in the operator's crontab:
 0 3 * * * cd /srv/romeka-s/deploy && ./backup.sh /srv/backups/romeka-$(date +\%F).tar >> /var/log/romeka-backup.log 2>&1
 ```
 
+The dashboard tells an administrator when a backup failed, when there is no new
+one for 8 days, when stored files are missing, and when a job failed. For a mail
+as well, on a host where cron can send mail, add this line. It says nothing when
+all is well:
+
+```
+0 8 * * * cd /srv/romeka-s/deploy && docker compose exec -T romeka sh -c 'romeka check --database "$ROMEKA_DB" --store "$ROMEKA_STORE"' > /dev/null
+```
+
 `backup.sh` refuses to overwrite an archive, so a repeated name fails loudly
 instead of replacing a good backup.
 

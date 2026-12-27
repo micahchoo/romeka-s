@@ -19,6 +19,9 @@ semantic versioning.
 - The API takes media files in the fields `file[0]`, `file[1]` and so on, as Omeka S documents, and several files in one
   request. The field `file` still works. When one media of a new item is refused, the files already stored for its other
   media are removed.
+- The dashboard tells administrators when the last backup failed or is over 8 days old, when stored files are missing,
+  and when a job failed. The System page shows all three, and `romeka check` prints them. An archive that is saved
+  another way says so once on the System page.
 
 ### Changed
 

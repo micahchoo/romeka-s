@@ -18,6 +18,7 @@ mod bulk_edit;
 mod bulk_keeps_values;
 mod bulk_values;
 mod bulk_wire;
+mod check;
 mod database_url;
 mod default_vocabularies;
 mod files_before_records;

@@ -9,6 +9,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use omeka_db::Location;
 
 use omeka_cli::commands::backup::{self as backup, BackupOptions};
+use omeka_cli::commands::check;
 use omeka_cli::commands::derivatives::{
     self as media_derivatives_cmd, DerivativeOptions, DerivativeReport,
 };
@@ -87,6 +88,7 @@ fn build_app() -> Command {
         .subcommand(export_command())
         .subcommand(media_command())
         .subcommand(fixity_command())
+        .subcommand(check_command())
         .subcommand(backup_cli())
         .subcommand(restore_cli())
         .subcommand(job_command())
@@ -422,6 +424,16 @@ fn store_arg() -> Arg {
         .help("File store root, the directory holding original/ and the thumbnails")
 }
 
+fn check_command() -> Command {
+    Command::new("check")
+        .about(
+            "Say whether the backup is late, stored files are missing or a job failed; exits 1 \
+             when one of them needs a person",
+        )
+        .args(database_args())
+        .arg(optional_store_arg())
+}
+
 fn fixity_command() -> Command {
     group("fixity")
         .about("Check stored files against the SHA-256 their media records")
@@ -506,6 +518,7 @@ async fn dispatch(matches: &ArgMatches) -> Result<ExitCode, CliError> {
         Some(("export", args)) => run_export(args).await,
         Some(("media", args)) => run_media(args).await,
         Some(("fixity", args)) => run_fixity(args).await,
+        Some(("check", args)) => run_check(args).await,
         Some(("backup", args)) => run_backup(args).await,
         Some(("restore", args)) => run_restore(args).await,
         Some(("job", args)) => run_job(args).await,
@@ -1105,6 +1118,23 @@ fn format_counts(counts: &std::collections::BTreeMap<String, i64>) -> String {
         .map(|(table, count)| format!("{table} {count}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+async fn run_check(args: &ArgMatches) -> Result<ExitCode, CliError> {
+    let status = check::run(&check::CheckOptions {
+        database: location(args)?,
+        store: value_of(args, "store").map(PathBuf::from),
+    })
+    .await?;
+    let problems = status.problems();
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    if problems.is_empty() {
+        println!("ok");
+        return Ok(ExitCode::SUCCESS);
+    }
+    Ok(ExitCode::from(1))
 }
 
 async fn run_fixity(args: &ArgMatches) -> Result<ExitCode, CliError> {

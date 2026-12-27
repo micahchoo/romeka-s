@@ -12,6 +12,7 @@ import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import { admin } from '../../i18n/namespaces/admin';
 import { itemsHref, NONE } from '../items/browse';
+import { StatusAlerts } from '../system/status';
 import { FixityLine } from './fixity-line';
 
 interface Line {
@@ -66,6 +67,7 @@ export const NeedsAttention = (): ReactElement => {
   return (
     <section aria-labelledby="needs-attention-title">
       <h2 id="needs-attention-title">{t('dashboard.needsAttention')}</h2>
+      <StatusAlerts />
       {body}
       <FixityLine />
     </section>
