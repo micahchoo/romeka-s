@@ -119,6 +119,7 @@ mod site_download;
 mod site_items;
 mod site_map;
 mod site_media_ref;
+mod site_page_dates;
 mod site_preview;
 mod site_private_titles;
 mod site_purify;

@@ -764,9 +764,10 @@ pub struct RenderContext<'a> {
     pub site: &'a Site,
     /// The current page, `None` on a browse view.
     pub page: Option<&'a SitePage>,
-    /// `site_page.created`, which core leaves to wave 2, `None` when unknown.
+    /// `site_page.created` in the installation's time zone, which the
+    /// `pageDateTime` block prints, `None` when unknown.
     pub page_created: Option<Timestamp>,
-    /// `site_page.modified`, `None` when unknown.
+    /// `site_page.modified`, in the same zone, `None` when unknown.
     pub page_modified: Option<Timestamp>,
     /// The site settings the templates read.
     pub settings: SiteSettings,

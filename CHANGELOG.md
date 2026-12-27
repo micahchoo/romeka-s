@@ -159,6 +159,7 @@ semantic versioning.
   the item type form and an import. A new field gets an ASCII name, which Omeka S can read: `local:shelfMark`, or
   `local:field2` for a label in another script. The label stays as typed. `POST /api/romeka/fields` with an `o:label`
   finds or makes such a field.
+- The page date block of a public page prints its dates in the installation's time zone, as Omeka S does.
 
 ### Fixed
 

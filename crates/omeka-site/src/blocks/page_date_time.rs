@@ -10,8 +10,8 @@
 //!
 //! The stored value is a naive timestamp (`resource.Timestamp` wraps
 //! `NaiveDateTime`), so the port cannot print the timezone abbreviation `T`
-//! that `full` asks for, and does not apply the viewer's timezone as upstream
-//! does. Both are documented gaps, not silent ones.
+//! that `full` asks for, a documented gap. The caller hands the dates over in the
+//! installation's `time_zone`, which upstream applies in `dateFormat`.
 //!
 //! Core's `SitePage` has no `created`/`modified` yet (wave 2 follow-up), so the
 //! dates arrive on [`RenderContext::page_created`] and a missing date renders no
