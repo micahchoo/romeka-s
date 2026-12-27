@@ -130,20 +130,38 @@ mod tests {
     /// `iiif_viewer_theme` maps to Mirador's `selectedTheme`; a theme other than
     /// `dark` is `light`.
     #[test]
-    fn iiif_presentation_reads_the_viewer_theme() {
+    fn iiif_presentation_reads_the_viewer_settings() {
         let site = site();
-        let mut ctx = context(&site, &crate::view::NoResources);
-        ctx.settings = SiteSettings {
-            iiif_viewer_theme: Some("dark".to_string()),
-            ..SiteSettings::default()
-        };
         let stored = block(
             "iiifPresentation",
             json!({"manifest_url": "https://example.org/m"}),
         );
-        let out = IiifPresentation.render(&stored, &ctx);
-        assert!(out.contains("selectedTheme%22%3A%22dark"), "{out}");
-        assert!(!out.contains("<h3>"), "{out} is untitled");
+        for (case, settings, expected) in [
+            (
+                "a dark theme",
+                SiteSettings {
+                    iiif_viewer_theme: Some("dark".to_string()),
+                    ..SiteSettings::default()
+                },
+                "selectedTheme%22%3A%22dark",
+            ),
+            // Romeka: the site's `iiif_viewer_sidebar` opens Mirador's sidebar,
+            // where upstream's block always closes it.
+            (
+                "an open sidebar",
+                SiteSettings {
+                    iiif_viewer_sidebar: Some(true),
+                    ..SiteSettings::default()
+                },
+                "window.sideBarOpen%22%3Atrue",
+            ),
+        ] {
+            let mut ctx = context(&site, &crate::view::NoResources);
+            ctx.settings = settings;
+            let out = IiifPresentation.render(&stored, &ctx);
+            assert!(out.contains(expected), "{case}: {out}");
+            assert!(!out.contains("<h3>"), "{case}: {out} is untitled");
+        }
     }
 
     /// `BlockLayout/IiifPresentation.php::render` returns nothing without a
@@ -156,24 +174,6 @@ mod tests {
             IiifPresentation.render(&block("iiifPresentation", json!({})), &ctx),
             ""
         );
-    }
-
-    /// Romeka: the site's `iiif_viewer_sidebar` opens Mirador's sidebar, where
-    /// upstream's block always closes it.
-    #[test]
-    fn iiif_presentation_reads_the_sidebar_setting() {
-        let site = site();
-        let mut ctx = context(&site, &crate::view::NoResources);
-        ctx.settings = SiteSettings {
-            iiif_viewer_sidebar: Some(true),
-            ..SiteSettings::default()
-        };
-        let stored = block(
-            "iiifPresentation",
-            json!({"manifest_url": "https://example.org/m"}),
-        );
-        let out = IiifPresentation.render(&stored, &ctx);
-        assert!(out.contains("window.sideBarOpen%22%3Atrue"), "{out}");
     }
 
     /// The height a curator picks in `o:layout_data.romeka` sizes the viewer.

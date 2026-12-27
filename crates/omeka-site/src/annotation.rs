@@ -756,17 +756,6 @@ mod tests {
         }
     }
 
-    /// No notes, or no list at all: the renderer's markup comes back as it was,
-    /// so a page with nothing to say is byte for byte the page without this
-    /// unit.
-    #[test]
-    fn a_media_with_no_notes_renders_its_embed_unchanged() {
-        let embed = "<div class=\"media-render file\"><img src=\"/files/large/a.jpg\"></div>";
-        assert_eq!(annotated(embed, None, &EN, "/assets"), embed);
-        let empty = view(Surface::Image, Some((4000, 3000)), Vec::new());
-        assert_eq!(annotated(embed, Some(&empty), &EN, "/assets"), embed);
-    }
-
     /// A marker's percentage is its canvas pixel over the canvas size, and the
     /// overlay is one SVG whose viewBox is that size.
     #[test]
@@ -805,6 +794,17 @@ mod tests {
             html.contains("class=\"annotation-region\" data-note=\"90311\""),
             "{html}"
         );
+    }
+
+    /// No notes, or no list at all: the renderer's markup comes back as it was,
+    /// so a page with nothing to say is byte for byte the page without this
+    /// unit.
+    #[test]
+    fn a_media_with_no_notes_renders_its_embed_unchanged() {
+        let embed = "<div class=\"media-render file\"><img src=\"/files/large/a.jpg\"></div>";
+        assert_eq!(annotated(embed, None, &EN, "/assets"), embed);
+        let empty = view(Surface::Image, Some((4000, 3000)), Vec::new());
+        assert_eq!(annotated(embed, Some(&empty), &EN, "/assets"), embed);
     }
 
     /// The SVG holds no links: the markers are HTML beside it.
@@ -1137,29 +1137,35 @@ mod tests {
     }
 
     #[test]
-    fn the_site_locale_language_is_the_default_track() {
+    fn the_default_track_follows_the_site_locale_then_the_cues() {
         let counts = [(Some("en".to_string()), 9), (Some("fr".to_string()), 214)];
-        let got = tracks(
-            &counts,
-            "fr",
-            "/annotations/media/7/captions.vtt",
-            "Captions",
-        );
-        assert_eq!(got[0], link(Some("fr"), "Français", true, 214));
-        assert_eq!(got[1], link(Some("en"), "English", false, 9));
-    }
-
-    #[test]
-    fn without_the_locale_the_language_with_the_most_cues_is_the_default() {
-        let counts = [(Some("en".to_string()), 9), (Some("fr".to_string()), 214)];
-        let got = tracks(
-            &counts,
-            "de",
-            "/annotations/media/7/captions.vtt",
-            "Captions",
-        );
-        assert_eq!(got[0], link(Some("fr"), "Français", true, 214));
-        assert_eq!(got[1], link(Some("en"), "English", false, 9));
+        for (case, locale, expected) in [
+            (
+                "the site's language wins over more cues",
+                "en",
+                [
+                    link(Some("en"), "English", true, 9),
+                    link(Some("fr"), "Français", false, 214),
+                ],
+            ),
+            (
+                "without the locale the language with the most cues",
+                "de",
+                [
+                    link(Some("fr"), "Français", true, 214),
+                    link(Some("en"), "English", false, 9),
+                ],
+            ),
+        ] {
+            let got = tracks(
+                &counts,
+                locale,
+                "/annotations/media/7/captions.vtt",
+                "Captions",
+            );
+            assert_eq!(got[0], expected[0], "{case}");
+            assert_eq!(got[1], expected[1], "{case}");
+        }
     }
 
     #[test]
@@ -1200,27 +1206,35 @@ mod tests {
     }
 
     #[test]
-    fn the_tracks_land_inside_the_video_element() {
-        let tracks = [link(Some("en"), "English", true, 1)];
-        let html = with_tracks(
-            "<video src=\"/v.mp4\" controls><a href=\"/v.mp4\">v</a></video>",
-            &tracks,
-        );
-        assert_eq!(
-            html,
-            "<video src=\"/v.mp4\" controls><track kind=\"captions\" srclang=\"en\" label=\"English\" src=\"/annotations/media/7/captions.vtt?lang=en\" default><a href=\"/v.mp4\">v</a></video>"
-        );
-    }
-
-    #[test]
-    fn an_audio_element_takes_tracks_and_an_embed_without_a_player_is_unchanged() {
-        let tracks = [link(Some("en"), "English", true, 1)];
-        assert!(with_tracks("<audio src=\"/a.mp3\" controls></audio>", &tracks).contains("<track"));
-        let image = "<img src=\"/i.jpg\">";
-        assert_eq!(with_tracks(image, &tracks), image);
-        assert_eq!(
-            with_tracks("<video src=\"/v.mp4\"></video>", &[]),
-            "<video src=\"/v.mp4\"></video>"
-        );
+    fn the_tracks_land_inside_the_player_element() {
+        let one = [link(Some("en"), "English", true, 1)];
+        for (case, tracks, embed, expected) in [
+            (
+                "a video element",
+                &one[..],
+                "<video src=\"/v.mp4\" controls><a href=\"/v.mp4\">v</a></video>",
+                "<video src=\"/v.mp4\" controls><track kind=\"captions\" srclang=\"en\" label=\"English\" src=\"/annotations/media/7/captions.vtt?lang=en\" default><a href=\"/v.mp4\">v</a></video>",
+            ),
+            (
+                "an audio element",
+                &one[..],
+                "<audio src=\"/a.mp3\" controls></audio>",
+                "<audio src=\"/a.mp3\" controls><track kind=\"captions\" srclang=\"en\" label=\"English\" src=\"/annotations/media/7/captions.vtt?lang=en\" default></audio>",
+            ),
+            (
+                "an embed without a player is unchanged",
+                &one[..],
+                "<img src=\"/i.jpg\">",
+                "<img src=\"/i.jpg\">",
+            ),
+            (
+                "no tracks leave the embed unchanged",
+                &[],
+                "<video src=\"/v.mp4\"></video>",
+                "<video src=\"/v.mp4\"></video>",
+            ),
+        ] {
+            assert_eq!(with_tracks(embed, tracks), expected, "{case}");
+        }
     }
 }

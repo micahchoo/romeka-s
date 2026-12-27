@@ -364,25 +364,18 @@ fn layout_and_labels_render_in_the_site_locale() {
         "{document}"
     );
 
-    let item: ShownResource = item(4, "An item", "/s/main/item/4").into();
-    let document = DefaultTheme.render(&View::Item(&item), &ctx);
+    let shown: ShownResource = item(4, "An item", "/s/main/item/4").into();
+    let document = DefaultTheme.render(&View::Item(&shown), &ctx);
     assert!(
         document.contains(
             "<p class=\"resource-kind-label\">Ficha</p><h2 class=\"resource-title\">An item</h2>"
         ),
         "{document}"
     );
-}
 
-/// The media view's parent line and the browse search link carry the Spanish
-/// catalogue terms too.
-#[test]
-fn media_and_browse_links_render_in_the_site_locale() {
-    let site = site();
-    let resources = TestResources::default();
-    let mut ctx = context(&site, &resources);
+    // The media view's parent line and the browse search link carry the Spanish
+    // catalogue terms too.
     ctx.settings.locale = Some("es".to_string());
-
     let mut media: ShownResource = item(9, "A file", "/s/main/media/9").into();
     media.parent_item = Some(ResourceRef {
         url: "/s/main/item/4".to_string(),
@@ -409,22 +402,6 @@ fn media_and_browse_links_render_in_the_site_locale() {
             notes: 0,
         }),
     });
-    let document = DefaultTheme.render(&View::Media(&media), &ctx);
-    assert!(
-        document.contains(
-            "<p class=\"media-parent-item\">Parte de <a href=\"/s/main/item/4\">An item</a></p>"
-        ),
-        "{document}"
-    );
-    assert!(
-        document.contains(
-            "<span class=\"media-position-count\">Archivo 3 de 5</span>\
-             <a class=\"media-previous\" rel=\"prev\" href=\"/s/main/media/2\">Anterior</a>\
-             <a class=\"media-next\" rel=\"next\" href=\"/s/main/media/4\">Siguiente</a>"
-        ),
-        "{document}"
-    );
-
     let browse = BrowseView {
         kind: ResourceKind::Item,
         title: "Fichas".to_string(),
@@ -434,11 +411,28 @@ fn media_and_browse_links_render_in_the_site_locale() {
         page: 1,
         per_page: 0,
     };
-    let document = DefaultTheme.render(&View::Browse(&browse), &ctx);
-    assert!(
-        document.contains("class=\"advanced-search\">Búsqueda avanzada</a>"),
-        "{document}"
-    );
+    for (case, view, expected) in [
+        (
+            "the media page",
+            View::Media(&media),
+            &[
+                "<p class=\"media-parent-item\">Parte de <a href=\"/s/main/item/4\">An item</a></p>",
+                "<span class=\"media-position-count\">Archivo 3 de 5</span>\
+                 <a class=\"media-previous\" rel=\"prev\" href=\"/s/main/media/2\">Anterior</a>\
+                 <a class=\"media-next\" rel=\"next\" href=\"/s/main/media/4\">Siguiente</a>",
+            ][..],
+        ),
+        (
+            "the browse page",
+            View::Browse(&browse),
+            &["class=\"advanced-search\">Búsqueda avanzada</a>"],
+        ),
+    ] {
+        let document = DefaultTheme.render(&view, &ctx);
+        for fragment in expected {
+            assert!(document.contains(fragment), "{case}: {document}");
+        }
+    }
 }
 
 /// The frame emits the design tokens as custom properties in a `<style>` in

@@ -274,19 +274,15 @@ mod tests {
         assert!((grey - 4.54).abs() < 0.01, "{grey}");
     }
 
-    /// A colour survives the trip through OKLab unchanged.
+    /// A colour survives the trip through OKLab unchanged, and white matches
+    /// OKLab's published reference: L 1 with no chroma.
     #[test]
-    fn oklab_round_trips_every_sampled_colour() {
+    fn oklab_round_trips_and_white_is_lightness_one() {
         for raw in [
             "#000000", "#ffffff", "#6aa9d6", "#ffff00", "#b45309", "#12161a",
         ] {
             assert_eq!(hex(raw).oklab().to_hex(), hex(raw), "{raw}");
         }
-    }
-
-    /// OKLab's published reference: white is L 1 with no chroma.
-    #[test]
-    fn oklab_white_is_lightness_one() {
         let white = hex("#fff").oklab();
         assert!((white.l - 1.0).abs() < 1e-6);
         assert!(white.chroma() < 1e-6);
@@ -314,22 +310,32 @@ mod tests {
     }
 
     /// A failing link on white moves darker just far enough to pass: the ratio
-    /// lands just over the line, not at black.
+    /// lands just over the line, not at black. Against a dark background the
+    /// suggestion moves lighter.
     #[test]
     fn nearest_passing_moves_lightness_just_far_enough() {
-        let start = hex("#6aa9d6");
-        let suggestion = nearest_passing(start, &[hex("#fff")], AA);
-        let ratio = contrast(suggestion, hex("#fff"));
-        assert!((AA..4.8).contains(&ratio), "{suggestion:?} at {ratio}");
-        assert!(suggestion.oklab().l < start.oklab().l);
-    }
-
-    /// Against a dark background the suggestion moves lighter.
-    #[test]
-    fn nearest_passing_moves_lighter_on_a_dark_background() {
-        let dark = hex("#12161a");
-        let suggestion = nearest_passing(hex("#1a5d8f"), &[dark], AA);
-        assert!(suggestion.oklab().l > hex("#1a5d8f").oklab().l);
-        assert!(contrast(suggestion, dark) >= AA);
+        for (case, start, background, under, lighter) in [
+            ("darker on white", "#6aa9d6", "#fff", 4.8, false),
+            (
+                "lighter on a dark background",
+                "#1a5d8f",
+                "#12161a",
+                f64::INFINITY,
+                true,
+            ),
+        ] {
+            let (start, background) = (hex(start), hex(background));
+            let suggestion = nearest_passing(start, &[background], AA);
+            let ratio = contrast(suggestion, background);
+            assert!(
+                (AA..under).contains(&ratio),
+                "{case}: {suggestion:?} at {ratio}"
+            );
+            if lighter {
+                assert!(suggestion.oklab().l > start.oklab().l, "{case}");
+            } else {
+                assert!(suggestion.oklab().l < start.oklab().l, "{case}");
+            }
+        }
     }
 }

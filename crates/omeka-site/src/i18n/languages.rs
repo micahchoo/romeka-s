@@ -130,13 +130,13 @@ mod tests {
     }
 
     #[test]
-    fn a_region_reads_as_its_language() {
-        assert_eq!(autonym("pt-BR"), "Português");
-        assert_eq!(autonym("EN_gb"), "English");
-    }
-
-    #[test]
-    fn an_unknown_tag_is_its_own_label() {
-        assert_eq!(autonym("gom"), "gom");
+    fn a_region_reads_as_its_language_and_an_unknown_tag_as_itself() {
+        for (case, tag, expected) in [
+            ("a region", "pt-BR", "Português"),
+            ("an upper-case tag with an underscore", "EN_gb", "English"),
+            ("an unknown tag is its own label", "gom", "gom"),
+        ] {
+            assert_eq!(autonym(tag), expected, "{case}");
+        }
     }
 }

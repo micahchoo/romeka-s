@@ -33,32 +33,48 @@ fn import_is_refused_in_any_case_and_form() {
 }
 
 #[test]
-fn a_url_to_another_origin_is_refused() {
+fn a_url_outside_the_policy_is_refused() {
     let evil = "https://evil.example/a.png";
-    refused(
-        &format!("body {{ background: url({evil}) }}"),
-        &foreign(evil),
-    );
-    refused(
-        "body { background: url(\"//evil.example/a.png\") }",
-        &foreign("//evil.example/a.png"),
-    );
-    refused(
-        "body { background: url('http://localhost/files/a.png') }",
-        &foreign("http://localhost/files/a.png"),
-    );
-}
-
-#[test]
-fn data_and_script_urls_are_refused() {
-    refused(
-        "body { background: url(data:image/svg+xml;base64,PHN2Zz4=) }",
-        &foreign("data:image/svg+xml;base64,PHN2Zz4="),
-    );
-    refused(
-        "body { background: url('javascript:alert(1)') }",
-        &foreign("javascript:alert(1)"),
-    );
+    for (case, source, url) in [
+        (
+            "another origin",
+            format!("body {{ background: url({evil}) }}"),
+            evil,
+        ),
+        (
+            "a protocol-relative URL",
+            "body { background: url(\"//evil.example/a.png\") }".to_string(),
+            "//evil.example/a.png",
+        ),
+        (
+            "an absolute URL to localhost",
+            "body { background: url('http://localhost/files/a.png') }".to_string(),
+            "http://localhost/files/a.png",
+        ),
+        (
+            "a data URL",
+            "body { background: url(data:image/svg+xml;base64,PHN2Zz4=) }".to_string(),
+            "data:image/svg+xml;base64,PHN2Zz4=",
+        ),
+        (
+            "a script URL",
+            "body { background: url('javascript:alert(1)') }".to_string(),
+            "javascript:alert(1)",
+        ),
+        // An escaped `url(` is the function a browser reads, so it is checked
+        // too.
+        (
+            "an escaped url function",
+            "div { background: \\75rl(\"https://evil.example/x\") }".to_string(),
+            "https://evil.example/x",
+        ),
+    ] {
+        let found = problems(&source);
+        assert!(
+            found.contains(&foreign(url)),
+            "{case}: {source:?} got {found:?}"
+        );
+    }
     // Unquoted, the parenthesis makes the token a bad URL, refused as such.
     assert!(!problems("body { background: url(javascript:alert(1)) }").is_empty());
 }
@@ -76,15 +92,6 @@ fn a_url_that_climbs_out_of_the_store_is_refused() {
     refused(
         "a { background: url('/files/..\\\\api') }",
         &foreign("/files/..\\api"),
-    );
-}
-
-/// An escaped `url(` is the function a browser reads, so it is checked too.
-#[test]
-fn an_escaped_url_function_is_read_as_url() {
-    refused(
-        "div { background: \\75rl(\"https://evil.example/x\") }",
-        &foreign("https://evil.example/x"),
     );
 }
 

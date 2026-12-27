@@ -385,6 +385,17 @@ mod tests {
         assert_eq!(style.text_color, Some(Colour::Token(Role::Brand)));
         assert_eq!(style.background, Some(Role::Surface));
 
+        // A text colour may be a hex colour or a theme role; a background token
+        // is a role only, because a hex background is upstream's own member.
+        let hex = RomekaStyle::parse(&stored(json!({"block": "html", "v": 2, "settings": {
+            "text_color": "#336699",
+            "background_role": "brand",
+        }})));
+        assert_eq!(
+            hex.styles(),
+            ["color: #336699", "background-color: var(--color-brand)"]
+        );
+
         let odd = RomekaStyle::parse(&stored(json!({"block": "html", "v": 2, "settings": {
             "anchor": "Our Story",
             "space_top": "huge",
@@ -419,20 +430,6 @@ mod tests {
         ] {
             assert!(!is_anchor(invalid), "{invalid}");
         }
-    }
-
-    /// A text colour may be a hex colour or a theme role; a background token
-    /// is a role only, because a hex background is upstream's own member.
-    #[test]
-    fn colours_render_as_theme_properties_or_hex() {
-        let style = RomekaStyle::parse(&stored(json!({"block": "html", "v": 2, "settings": {
-            "text_color": "#336699",
-            "background_role": "brand",
-        }})));
-        assert_eq!(
-            style.styles(),
-            ["color: #336699", "background-color: var(--color-brand)"]
-        );
     }
 
     #[test]
