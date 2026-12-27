@@ -272,6 +272,7 @@ semantic versioning.
 - A large file added on an item page is copied into the store once, not twice, so a film is there in about half the time
   after its last byte. The step may take longer than `ROMEKA_REQUEST_TIMEOUT_SECS`, and it goes on when the browser is
   closed. An upload that was started before the update continues.
+- An import or an undo that starts shows as started from its first moment.
 
 ### Security
 

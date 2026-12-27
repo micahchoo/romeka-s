@@ -95,18 +95,20 @@ impl Start {
     }
 
     /// The move. A draft has no `ran_plan`, so `COALESCE` freezes its plan, and a retry keeps the
-    /// plan its first run froze.
+    /// plan its first run froze. The import names no job until the caller links the new one, so a
+    /// reader sees a start and not the job of the last run.
     fn update(self) -> &'static str {
         match self {
             Self::Run(_) | Self::Resume(_) => {
                 "UPDATE romeka_import
-                 SET status = 'running', ran_plan = COALESCE(ran_plan, plan), finished = NULL,
-                     stop_requested = 0, summary = ?
+                 SET status = 'running', job_id = NULL, ran_plan = COALESCE(ran_plan, plan),
+                     finished = NULL, stop_requested = 0, summary = ?
                  WHERE id = ?"
             }
             Self::Undo => {
                 "UPDATE romeka_import
-                 SET status = 'undoing', finished = NULL, stop_requested = 0, summary = ?
+                 SET status = 'undoing', job_id = NULL, finished = NULL, stop_requested = 0,
+                     summary = ?
                  WHERE id = ?"
             }
         }

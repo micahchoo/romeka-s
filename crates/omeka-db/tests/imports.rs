@@ -413,6 +413,36 @@ on_both!(
     }
 );
 
+on_both!(a_start_names_no_job_until_the_new_one_is_linked, |pool| {
+    let imports = ImportRepo::<Db>::new(pool);
+    let jobs = JobRepo::<Db>::new(pool);
+    let id = draft!(pool, "a");
+    imports.start_run(id, 0).await.unwrap();
+    let run = jobs.create(&job("in_progress")).await.unwrap().id;
+    imports.set_job(id, run).await.unwrap();
+    imports.finish(id, ImportEnding::Done).await.unwrap();
+    jobs.finish(run, "completed").await.unwrap();
+
+    imports.start_undo(id).await.unwrap();
+    assert_eq!(imports.settle_dead().await.unwrap(), Vec::<ImportId>::new());
+    let row = imports.get(id).await.unwrap().unwrap();
+    assert_eq!((row.status, row.job_id), (ImportStatus::Undoing, None));
+
+    imports.finish(id, ImportEnding::UndoFailed).await.unwrap();
+    exec_id!(
+        pool,
+        "UPDATE romeka_import SET status = 'run_failed' WHERE id = ?",
+        id.0
+    );
+    imports.set_job(id, run).await.unwrap();
+    imports.start_run(id, 0).await.unwrap();
+    assert_eq!(imports.settle_dead().await.unwrap(), Vec::<ImportId>::new());
+    assert!(
+        !imports.heartbeat(id, run).await.unwrap(),
+        "the job of the last run works on it no more"
+    );
+});
+
 on_both!(a_start_settles_the_dead_import_that_blocked_it, |pool| {
     let imports = ImportRepo::<Db>::new(pool);
     let dead = draft!(pool, "dead");
