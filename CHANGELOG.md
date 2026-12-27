@@ -210,6 +210,10 @@ semantic versioning.
 - The History list of a page shows every save. It missed one that came in the same second as the save before it.
 - A media opened at the moment its pictures were stored could stay without its poster or first page until a reload. The
   API then said that the preview was ready and named no picture; now each answer says one or the other.
+- A public page opened at the moment a new file's pictures were stored could show a video without its poster, while the API
+  and the admin already showed it. Every page, list and API answer now shows a new picture from the same moment. A worker
+  stopped by a power cut at that moment left the public pages without the picture for good; now the next worker ends its
+  work.
 - The heading and the breadcrumb over the page editor show a page's new title as soon as it is saved, not at the next visit.
 - A message under the notes of a media ("Saved.", "Deleted.") stays for its two seconds, also when it follows another
   message.

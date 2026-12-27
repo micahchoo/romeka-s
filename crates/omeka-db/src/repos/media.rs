@@ -71,6 +71,23 @@ pub struct MediaFileOwner {
     pub item_owner_id: Option<UserId>,
 }
 
+/// [`MediaRepo::mark_thumbnails`] on the caller's connection.
+pub(super) async fn mark_thumbnails<DB: Backend>(
+    conn: &mut DB::Connection,
+    id: MediaId,
+) -> Result<bool, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let done = sqlx::query::<DB>("UPDATE media SET has_thumbnails = 1 WHERE id = ?")
+        .bind(bind_id(id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(DB::rows_affected(&done) > 0)
+}
+
 /// `media` rows.
 pub struct MediaRepo<'a, DB: Backend = Sqlite> {
     pub(super) pool: &'a Pool<DB>,
@@ -255,12 +272,8 @@ where
 
     /// Say that the thumbnails of a media are in the store. False when the media is gone.
     pub async fn mark_thumbnails(&self, id: MediaId) -> Result<bool, DbError> {
-        let done = sqlx::query("UPDATE media SET has_thumbnails = ? WHERE id = ?")
-            .bind(true)
-            .bind(bind_id(id))
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
+        let mut conn = self.pool.acquire().await?;
+        mark_thumbnails::<DB>(&mut conn, id).await
     }
 
     /// Delete the media row, its values, its resource row and the values that link to it with their

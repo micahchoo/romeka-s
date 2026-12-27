@@ -34,7 +34,7 @@ use super::{
     Api, THUMBNAIL_TYPES, db_error, empty_thumbnail_urls, jsonld_date, not_found, parse_id,
     resource_ref, resource_ref_opt, system,
 };
-use crate::derivatives::thumbnails_present;
+use crate::derivatives::Unrecorded;
 use crate::errors::ApiError;
 use crate::read::params::Params;
 use crate::read::response::{ApiResponse, serialize};
@@ -56,18 +56,43 @@ pub async fn search_items(api: &Api<'_>, params: &Params) -> Result<ApiResponse,
 
 /// The JSON array of the documents of `rows`.
 async fn items_body(api: &Api<'_>, rows: &[ItemRow]) -> Result<String, ApiError> {
-    let relations = Relations::load(
+    let relations = item_relations(api, rows).await?;
+    let documents: Vec<_> = rows
+        .iter()
+        .map(|row| item_doc(api, row, &relations))
+        .collect();
+    serialize(&documents)
+}
+
+/// What the documents of `rows` read, the pictures of their primary media with it.
+async fn item_relations(api: &Api<'_>, rows: &[ItemRow]) -> Result<Relations, ApiError> {
+    let mut relations = Relations::load(
         api,
         Page::Items,
         rows.iter()
             .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
     )
     .await?;
-    let documents: Vec<_> = rows
+    let unrecorded = rows
         .iter()
-        .map(|row| item_doc(api, row, &relations))
+        .filter_map(|row| item_picture(api, &relations, row))
         .collect();
-    serialize(&documents)
+    relations.look_for_thumbnails(api, unrecorded).await?;
+    Ok(relations)
+}
+
+/// The primary media that an item document shows, when its row does not record thumbnails. An item
+/// with a picture of its own shows none of its media.
+pub(super) fn item_picture(
+    api: &Api<'_>,
+    relations: &Relations,
+    row: &ItemRow,
+) -> Option<Unrecorded> {
+    if row.resource.thumbnail_id.is_some() {
+        return None;
+    }
+    let media = visible_media(api, relations, row.id());
+    primary_media_of(&media, row.primary_media_id).and_then(Unrecorded::of)
 }
 
 /// Rows per group in a read of a whole list. What the documents print is read and kept for one
@@ -347,12 +372,7 @@ pub(crate) async fn item_document(
     row: &ItemRow,
     number: Option<u64>,
 ) -> Result<ApiResponse, ApiError> {
-    let relations = Relations::load(
-        api,
-        Page::Items,
-        [(row.resource.id.0, row.resource.resource_template_id)],
-    )
-    .await?;
+    let relations = item_relations(api, std::slice::from_ref(row)).await?;
     let mut document = item_doc(api, row, &relations);
     document.revision = revision::member(number, row.resource.modified);
     Ok(ApiResponse::document(serialize(&document)?))
@@ -405,7 +425,7 @@ pub(crate) fn item_doc(
         thumbnail: resource_ref_opt(base, "assets", resource.thumbnail_id.map(|id| id.0)),
         title: relations.title(resource),
         thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, || {
-            primary.map(|media| Shown::of(api, media, resource.is_public))
+            primary.map(|media| Shown::of(relations, media, resource.is_public))
         }),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
@@ -462,13 +482,7 @@ pub async fn search_item_sets(api: &Api<'_>, params: &Params) -> Result<ApiRespo
         }
         _ => order_page(api, rows, &sort, &limit, |row| &row.resource).await?,
     };
-    let relations = Relations::load(
-        api,
-        Page::ItemSets,
-        page.iter()
-            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
-    )
-    .await?;
+    let relations = item_set_relations(api, &page).await?;
     let mut documents = Vec::with_capacity(page.len());
     for row in &page {
         documents.push(item_set_doc(api, row, &relations));
@@ -502,18 +516,42 @@ pub async fn read_item_set(
     item_set_document(api, &row, number).await
 }
 
+/// What the documents of `rows` read, as [`item_relations`] is for items.
+async fn item_set_relations(api: &Api<'_>, rows: &[ItemSetRow]) -> Result<Relations, ApiError> {
+    let mut relations = Relations::load(
+        api,
+        Page::ItemSets,
+        rows.iter()
+            .map(|row| (row.resource.id.0, row.resource.resource_template_id)),
+    )
+    .await?;
+    let unrecorded = rows
+        .iter()
+        .filter_map(|row| item_set_picture(api, &relations, row))
+        .collect();
+    relations.look_for_thumbnails(api, unrecorded).await?;
+    Ok(relations)
+}
+
+/// [`item_picture`] for an item set.
+pub(super) fn item_set_picture(
+    api: &Api<'_>,
+    relations: &Relations,
+    row: &ItemSetRow,
+) -> Option<Unrecorded> {
+    if row.resource.thumbnail_id.is_some() {
+        return None;
+    }
+    item_set_primary_media(api, relations, row.id()).and_then(Unrecorded::of)
+}
+
 /// The `ItemSet` document for a row, as `read_item_set` answers it.
 pub(crate) async fn item_set_document(
     api: &Api<'_>,
     row: &ItemSetRow,
     number: Option<u64>,
 ) -> Result<ApiResponse, ApiError> {
-    let relations = Relations::load(
-        api,
-        Page::ItemSets,
-        [(row.resource.id.0, row.resource.resource_template_id)],
-    )
-    .await?;
+    let relations = item_set_relations(api, std::slice::from_ref(row)).await?;
     let mut document = item_set_doc(api, row, &relations);
     document.revision = revision::member(number, row.resource.modified);
     Ok(ApiResponse::document(serialize(&document)?))
@@ -550,7 +588,7 @@ pub(crate) fn item_set_doc(
         title: relations.title(resource),
         thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, || {
             let is_public = |media: &MediaRow| relations.item_is_public(media.item_id.0);
-            primary.map(|media| Shown::of(api, media, is_public(media)))
+            primary.map(|media| Shown::of(relations, media, is_public(media)))
         }),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
@@ -667,6 +705,9 @@ async fn media_body(api: &Api<'_>, rows: &[MediaRow]) -> Result<String, ApiError
     relations
         .load_derivatives(api, rows.iter().map(MediaRow::id))
         .await?;
+    relations
+        .look_for_thumbnails(api, rows.iter().filter_map(Unrecorded::of).collect())
+        .await?;
     let documents: Vec<_> = rows
         .iter()
         .map(|row| media_doc(api, row, &relations))
@@ -763,6 +804,9 @@ pub(crate) async fn media_document(
     .await?;
     relations.load_owners(api, [row.item_id.0]).await?;
     relations.load_derivatives(api, [row.id()]).await?;
+    relations
+        .look_for_thumbnails(api, Unrecorded::of(row).into_iter().collect())
+        .await?;
     let mut document = media_doc(api, row, &relations);
     document.revision = revision::member(number, row.resource.modified);
     Ok(ApiResponse::document(serialize(&document)?))
@@ -778,7 +822,7 @@ pub(crate) fn media_doc(
     let base = api.base();
     let resource = &row.resource;
     let filename = media_filename(row);
-    let shown = Shown::of(api, row, relations.item_is_public(row.item_id.0));
+    let shown = Shown::of(relations, row, relations.item_is_public(row.item_id.0));
     let thumbnail_urls = media_thumbnail_urls(api, shown);
     let original_url = if row.has_original {
         filename.as_ref().map(|name| {
@@ -1074,17 +1118,16 @@ fn thumbnails<'r>(
 pub(crate) struct Shown<'a> {
     media: &'a MediaRow,
     item_is_public: bool,
-    /// Looked up once for the document. The worker can store the pictures between two looks, and
-    /// the document would then say that the preview is ready and name no picture.
+    /// Looked up once for the page, so the preview's state and the URLs agree.
     has_thumbnails: bool,
 }
 
 impl<'a> Shown<'a> {
-    fn of(api: &Api<'_>, media: &'a MediaRow, item_is_public: bool) -> Self {
+    fn of(relations: &Relations, media: &'a MediaRow, item_is_public: bool) -> Self {
         Self {
             media,
             item_is_public,
-            has_thumbnails: thumbnails_present(api.store(), media),
+            has_thumbnails: relations.has_thumbnails(media),
         }
     }
 

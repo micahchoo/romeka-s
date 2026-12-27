@@ -18,17 +18,18 @@
 //! which kind of derivative a media needs, when to queue one, what a media document shows for it,
 //! and where its access copy is.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use omeka_db::ids::JobId;
+use omeka_db::ids::{JobId, MediaId};
 use omeka_db::repos::{ImportRepo, JobRepo, MediaDerivativeRepo, MediaRepo};
 use omeka_db::rows::{
     DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative, NewJob, NewMedia,
     PlannedDerivative,
 };
 use omeka_db::with_db;
-use omeka_db::{DbPool, LockAttempt};
+use omeka_db::{DbError, DbPool, LockAttempt};
 use omeka_media::ThumbnailType;
 use omeka_media::access::{self, Access, AccessTarget, Queue, StoredFile};
 use omeka_media::access_master::{MasterSource, MasterWork, make_master};
@@ -399,29 +400,85 @@ pub async fn queue_worker(
     Ok(row.map(|row| row.id))
 }
 
-/// Whether a media row has thumbnails to show.
+/// A stored media whose row does not say that it has thumbnails.
+pub(crate) struct Unrecorded {
+    media: MediaId,
+    storage_id: String,
+}
+
+impl Unrecorded {
+    /// `None` for a media whose row says it, and for one with no stored file.
+    pub(crate) fn of(row: &MediaRow) -> Option<Self> {
+        if row.has_thumbnails {
+            return None;
+        }
+        Some(Self {
+            media: row.id(),
+            storage_id: row.storage_id.clone()?,
+        })
+    }
+}
+
+/// Those of `media` that have thumbnails to show all the same.
 ///
 /// Upstream reads the stored `has_thumbnails` column
 /// (`MediaRepresentation::thumbnailUrls`, `Entity\Media::$hasThumbnails`). The
 /// port also treats the three files in the store as proof, so a row whose
 /// thumbnails were generated without the flag still serves the derivatives
 /// instead of the full-size original.
-pub(crate) fn thumbnails_present(store: Option<&Arc<dyn Store>>, media: &MediaRow) -> bool {
-    if media.has_thumbnails {
-        return true;
-    }
-    let (Some(store), Some(storage_id)) = (store, media.storage_id.as_deref()) else {
-        return false;
+///
+/// Files that a worker stores now are not that proof yet. It records them when it is done
+/// ([`MediaDerivativeRepo::finish_with_thumbnails`]), and from then on every reader shows them: also
+/// the public pages and the searches, which go by the column alone.
+pub(crate) async fn with_unrecorded_thumbnails(
+    pool: &DbPool,
+    store: Option<&Arc<dyn Store>>,
+    media: Vec<Unrecorded>,
+) -> Result<HashSet<MediaId>, DbError> {
+    let Some(store) = store.filter(|_| !media.is_empty()).cloned() else {
+        return Ok(HashSet::new());
     };
     // A store that cannot answer leaves the row on its original, as a row
     // without the flag already is.
-    thumbnails_stored(store.as_ref(), storage_id).unwrap_or(false)
+    let stored: Vec<MediaId> = tokio::task::spawn_blocking(move || {
+        media
+            .into_iter()
+            .filter(|row| thumbnails_stored(store.as_ref(), &row.storage_id).unwrap_or(false))
+            .map(|row| row.media)
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    // After the look at the files, so a worker that stored them is still at work here or has
+    // recorded them.
+    let mut rows: HashMap<MediaId, Vec<DerivativeRow>> = HashMap::new();
+    for row in with_db!(pool, |db| MediaDerivativeRepo::new(db)
+        .for_media_ids(&stored)
+        .await)?
+    {
+        rows.entry(row.media_id).or_default().push(row);
+    }
+    Ok(stored
+        .into_iter()
+        .filter(|media| !rows.get(media).is_some_and(|rows| being_made(rows)))
+        .collect())
+}
+
+/// Whether a worker makes this media's thumbnails now. A copy makes them too, unless the preview is
+/// already made.
+fn being_made(rows: &[DerivativeRow]) -> bool {
+    let in_state = |row: &DerivativeRow, state| row.state == state;
+    rows.iter()
+        .any(|row| in_state(row, DerivativeState::Running))
+        && !rows
+            .iter()
+            .any(|row| row.kind.is_preview() && in_state(row, DerivativeState::Ready))
 }
 
 /// The `o-module-romeka:preview` member for one media.
 ///
-/// `thumbnails_present` is what the store answers, so a media whose files exist reads ready even
-/// when no row recorded it. Rows a build before this table wrote (the archive import's media)
+/// `thumbnails_present` is whether the document shows them, so a media whose files exist reads ready
+/// even when no row recorded it. Rows a build before this table wrote (the archive import's media)
 /// therefore read the same way: from what the store holds.
 #[must_use]
 pub fn preview(rows: &[DerivativeRow], thumbnails_present: bool) -> MediaPreview {
@@ -659,19 +716,7 @@ async fn settle_image_master(
         remove_image_master(store, &storage_id);
         return Ok(Some(Settled::Gone));
     }
-    with_db!(pool, |db| MediaDerivativeRepo::new(db)
-        .finish(
-            row.media_id,
-            row.kind,
-            state,
-            work.reason().map(str::to_string),
-            work.tool().map(str::to_string),
-        )
-        .await)
-    .map_err(db_error)?;
-    if state == DerivativeState::Ready {
-        mark_thumbnails(pool, row.media_id).await?;
-    }
+    settle_thumbnails(pool, row, state, work.reason(), work.tool()).await?;
     Ok(Some(Settled::State {
         state,
         reason: work.reason().map(str::to_string),
@@ -702,19 +747,7 @@ async fn settle_preview(
         DerivativeWork::Skipped { .. } => DerivativeState::None,
         DerivativeWork::Failed { .. } => DerivativeState::Failed,
     };
-    with_db!(pool, |db| MediaDerivativeRepo::new(db)
-        .finish(
-            row.media_id,
-            row.kind,
-            state,
-            work.reason().map(str::to_string),
-            work.tool().map(str::to_string),
-        )
-        .await)
-    .map_err(db_error)?;
-    if state == DerivativeState::Ready {
-        mark_thumbnails(pool, row.media_id).await?;
-    }
+    settle_thumbnails(pool, row, state, work.reason(), work.tool()).await?;
     Ok(Some(Settled::State {
         state,
         reason: work.reason().map(str::to_string),
@@ -918,13 +951,12 @@ async fn poster_after_copy(
         return Ok(());
     };
     let store = Arc::clone(store);
-    let has_poster = thumbnails_stored(store.as_ref(), &storage_id).unwrap_or(false);
-    if has_poster {
-        return Ok(());
-    }
     let copy = access::copy_path(&storage_id, target);
+    // Stored thumbnails that the media does not say it has are from a worker that stopped between
+    // the two.
     let made = tokio::task::spawn_blocking(move || {
-        thumbnails_from_copy(store.as_ref(), &storage_id, &copy, target)
+        thumbnails_stored(store.as_ref(), &storage_id).unwrap_or(false)
+            || thumbnails_from_copy(store.as_ref(), &storage_id, &copy, target)
     })
     .await
     .map_err(|error| ApiError::internal(format!("the poster did not finish: {error}")))?;
@@ -964,6 +996,24 @@ fn remove_image_master(store: &Arc<dyn Store>, storage_id: &str) {
 async fn requeue(pool: &DbPool, row: &DerivativeRow) -> Result<(), ApiError> {
     with_db!(pool, |db| MediaDerivativeRepo::new(db)
         .requeue(row.media_id, row.kind)
+        .await)
+    .map_err(db_error)?;
+    Ok(())
+}
+
+/// [`settle_row`] for work that stores the media's thumbnails when it is ready.
+async fn settle_thumbnails(
+    pool: &DbPool,
+    row: &DerivativeRow,
+    state: DerivativeState,
+    reason: Option<&str>,
+    tool: Option<&'static str>,
+) -> Result<(), ApiError> {
+    if state != DerivativeState::Ready {
+        return settle_row(pool, row, state, reason.map(str::to_string), tool).await;
+    }
+    with_db!(pool, |db| MediaDerivativeRepo::new(db)
+        .finish_with_thumbnails(row.media_id, row.kind, tool.map(str::to_string))
         .await)
     .map_err(db_error)?;
     Ok(())

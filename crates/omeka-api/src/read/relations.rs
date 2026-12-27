@@ -29,6 +29,7 @@ use omeka_db::with_db;
 use super::query::media_visibility;
 use super::values::MAX_ANNOTATION_DEPTH;
 use super::{Api, db_error};
+use crate::derivatives::{Unrecorded, with_unrecorded_thumbnails};
 use crate::errors::ApiError;
 
 /// Which per-kind relations a page of documents needs.
@@ -68,6 +69,8 @@ pub(crate) struct Relations {
     /// What each page media's derivatives are doing, for
     /// `o-module-romeka:preview`, keyed by media id.
     derivatives: HashMap<u64, Vec<DerivativeRow>>,
+    /// The media with thumbnails to show that their own row does not record.
+    pictured: HashSet<MediaId>,
     /// The title each page or referenced resource shows instead of its stored
     /// one, where the stored title came from a value the caller may not see.
     hidden_titles: HashMap<u64, Option<String>>,
@@ -261,6 +264,24 @@ impl Relations {
     /// The derivative rows of one media, in kind order.
     pub(crate) fn derivatives(&self, media: MediaId) -> &[DerivativeRow] {
         self.derivatives.get(&media.0).map_or(&[], Vec::as_slice)
+    }
+
+    /// Look for the thumbnails of the media whose pictures the page shows. After
+    /// [`Self::load_derivatives`], so a row read as `ready` has its files by now.
+    pub(crate) async fn look_for_thumbnails(
+        &mut self,
+        api: &Api<'_>,
+        media: Vec<Unrecorded>,
+    ) -> Result<(), ApiError> {
+        self.pictured = with_unrecorded_thumbnails(api.pool(), api.store(), media)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Whether a media has thumbnails to show.
+    pub(crate) fn has_thumbnails(&self, media: &MediaRow) -> bool {
+        media.has_thumbnails || self.pictured.contains(&media.id())
     }
 
     /// The title a resource shows to the caller: its stored title, unless that
