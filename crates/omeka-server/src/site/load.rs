@@ -1741,7 +1741,7 @@ impl<'a> Loader<'a> {
         let ranks = match &search.fulltext {
             Some(needle) => Some(
                 with_db!(self.pool, |db| FulltextRepo::new(db)
-                    .search(resource, needle)
+                    .search(resource, needle, MediaVisibility::Actor(None))
                     .await)?
                 .into_iter()
                 .map(|hit| (hit.id.0, hit.score))

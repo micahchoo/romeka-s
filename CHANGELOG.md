@@ -172,6 +172,8 @@ semantic versioning.
 
 - The title of a record follows its item type: it changes when the record gets another type, and when the type or its
   title field changes. Each reader is shown the first title that they may see.
+- A search finds a record by the title of a record that it links to, as that title is now.
+- Rebuild the full-text index once after this update (operator guide, "Upgrade and roll back").
 - The plain text stored for a timeline or map uses the public title of every item. The text is written when a page is
   saved; save a page with a timeline or map again to renew it.
 - The History list of a page shows every save. It missed one that came in the same second as the save before it.

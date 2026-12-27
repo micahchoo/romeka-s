@@ -173,7 +173,7 @@ on_both!(a_merge_leaves_the_rows_a_rebuild_writes, |pool| {
             .find(|row| row.resource == "items" && row.id.0 == id);
         row.unwrap().text.clone().unwrap()
     };
-    assert_eq!(text(holder.0), "Album\nLetter 0\nCork\npage 1");
+    assert_eq!(text(holder.0), "Album\n\nCork\npage 1");
     assert!(
         written
             .iter()

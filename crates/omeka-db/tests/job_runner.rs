@@ -10,8 +10,8 @@ use crate::import_db;
 use import_db::on_both;
 use omeka_db::ids::ResourceId;
 use omeka_db::repos::{
-    AssetFilter, AssetRepo, FulltextRepo, ItemRepo, JobFilter, JobRepo, ModuleRepo, Paging,
-    SettingRepo,
+    AssetFilter, AssetRepo, FulltextRepo, ItemRepo, JobFilter, JobRepo, MediaVisibility,
+    ModuleRepo, Paging, SettingRepo,
 };
 use omeka_db::rows::{FulltextSearchRow, NewAsset, NewItem, NewJob};
 use serde_json::json;
@@ -90,14 +90,27 @@ on_both!(the_fulltext_rebuild_clears_then_saves, |pool| {
     };
     index.save(&row("harbour crane")).await.unwrap();
     index.clear().await.unwrap();
-    assert!(index.search("items", "harbour").await.unwrap().is_empty());
+    assert!(
+        index
+            .search("items", "harbour", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
     index.save(&row("harbour crane")).await.unwrap();
     index.save(&row("lighthouse keeper")).await.unwrap();
     assert!(
-        index.search("items", "harbour").await.unwrap().is_empty(),
+        index
+            .search("items", "harbour", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .is_empty(),
         "a second save replaces the row"
     );
-    let found = index.search("items", "lighthouse").await.unwrap();
+    let found = index
+        .search("items", "lighthouse", MediaVisibility::Actor(None))
+        .await
+        .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, item.resource.id);
     assert_eq!(index.list().await.unwrap(), [row("lighthouse keeper")]);

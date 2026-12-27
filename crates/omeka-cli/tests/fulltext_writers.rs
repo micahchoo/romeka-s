@@ -233,15 +233,7 @@ async fn a_search_finds_a_record_by_the_words_a_visitor_may_read() {
         assert_eq!(row.title.as_deref(), Some("Linker"), "{writer}");
         assert_eq!(
             words(row),
-            [
-                "Linker",
-                "Harbour",
-                "Aside",
-                "Shownlink",
-                "Shownname",
-                "Front",
-                "one"
-            ],
+            ["Linker", "Harbour", "Aside", "Front", "one"],
             "{writer}"
         );
         assert_eq!(
@@ -251,7 +243,7 @@ async fn a_search_finds_a_record_by_the_words_a_visitor_may_read() {
         );
         assert_eq!(
             words(row_of(&index, "item_sets", world.set)),
-            ["Shelf", "Shownlink"],
+            ["Shelf"],
             "{writer}"
         );
         assert_eq!(
@@ -349,7 +341,7 @@ async fn an_import_and_its_undo_write_the_rows_the_job_writes() {
         assert_eq!(row.title.as_deref(), Some(title));
         assert!(!row.text.as_deref().unwrap().contains("Hidden"), "{row:?}");
     }
-    assert_eq!(words(&imported[1]), ["L2", "Showntwo", "Shownone"]);
+    assert_eq!(words(&imported[1]), ["L2", "Showntwo"]);
     assert_job_agrees(&site, "an import").await;
 
     // The first letter goes private, and a second import changes the letter that links to it.

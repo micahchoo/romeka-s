@@ -358,7 +358,7 @@ pub async fn fulltext_matches(
         return Ok(None);
     };
     let matches = with_db!(api.pool(), |db| FulltextRepo::new(db)
-        .search(resource, needle)
+        .search(resource, needle, media_visibility(api.actor()))
         .await)
     .map_err(db_error)?;
     Ok(Some(

@@ -490,27 +490,6 @@ where
     Ok(statement)
 }
 
-/// The title a visitor is shown of each of `ids` that `readers` may open; the others have no row.
-pub(super) fn open_titles_statement<DB: Backend>(
-    ids: &[ResourceId],
-    readers: MediaVisibility,
-) -> Result<Statement<DB>, DbError>
-where
-    for<'x> i64: Encode<'x, DB> + Type<DB>,
-{
-    let visitor = MediaVisibility::Actor(None);
-    let mut statement = Statement::<DB>::new("SELECT r.id AS id, CASE WHEN (1 = 1");
-    bind_title_visible(&mut statement, visitor, "r")?;
-    statement.push(") THEN r.title ELSE ");
-    push_first_title(&mut statement, visitor)?;
-    statement.push(" END AS shown FROM resource r WHERE r.id IN (");
-    push_ids(&mut statement, ids)?;
-    statement.push(")");
-    push_row_visibility(&mut statement, readers, "r")?;
-    bind_item_seen(&mut statement, readers, "r", Rows::Named)?;
-    Ok(statement)
-}
-
 /// The first non-empty value of the title property of `r` that `visibility` may see.
 fn push_first_title<DB: Backend>(
     statement: &mut Statement<DB>,

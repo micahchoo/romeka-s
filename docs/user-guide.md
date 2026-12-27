@@ -425,10 +425,9 @@ A write keeps the fulltext index in step, so a value you save is findable immedi
 index is rebuilt by the `IndexFulltextSearch` job
 ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md), Jobs), which **Rebuild the
 full-text search index** on the settings page starts. The index holds what everyone who
-may open a record may read: not its private values, and not the title of a private record that a
-public one links to. After you change the title or the visibility of records that others link to,
-rebuild the index to bring the linking records up to date. Its ranking is SQLite
-FTS5's, which differs from MySQL's ([`compat.md`](compat.md)).
+may open a record may read, so not its private values. A search also finds the records that link to
+a record with the word in its title, when you may open that record. Its ranking is SQLite FTS5's,
+which differs from MySQL's ([`compat.md`](compat.md)).
 
 ## What is limited, and why
 

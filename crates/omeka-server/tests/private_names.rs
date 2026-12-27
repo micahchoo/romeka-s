@@ -524,3 +524,52 @@ async fn a_page_block_stores_the_public_title_of_an_item() {
     }
     assert!(saved >= 5, "{saved} roles saved a page");
 }
+
+/// Who finds an item by the title of a record it links to: who may open that record now.
+#[tokio::test]
+async fn a_search_by_a_linked_title_follows_the_linked_record() {
+    let _gate = GATE.lock().await;
+    let world = World::new().await;
+    let linked = world.titled("items", true, &[("Firstname", true)]).await;
+    let uri = format!("/api/items/{linked}");
+    let letter = world
+        .create(
+            "items",
+            json!({"dcterms:relation": [{
+                "type": "resource:item", "property_id": world.relation, "value_resource_id": linked,
+            }]}),
+        )
+        .await;
+    let title = |text: &str| json!({"dcterms:title": [{"type": "literal", "property_id": world.title, "@value": text}]});
+    for (step, change, word, open) in [
+        ("as made", Value::Null, "firstname", true),
+        ("renamed", title("Lastname"), "lastname", true),
+        ("the old name", Value::Null, "firstname", false),
+        ("private", json!({"o:is_public": false}), "lastname", false),
+        ("public", json!({"o:is_public": true}), "lastname", true),
+    ] {
+        if !change.is_null() {
+            let saved = ask(&world.app, "PATCH", &uri, world.admin(), &change).await;
+            assert_eq!(saved.status, StatusCode::OK, "{step}: {}", saved.body);
+        }
+        for reader in &world.readers {
+            let role = reader.role;
+            let search = format!("/api/items?fulltext_search={word}");
+            let found = ask(&world.app, "GET", &search, &reader.cookie, &Value::Null).await;
+            let found: Vec<u64> = found
+                .json()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["o:id"].as_u64().unwrap())
+                .collect();
+            let finds = open || (step == "private" && reader.sees_all);
+            assert_eq!(found.contains(&letter), finds, "{step}: {role}");
+        }
+    }
+    let gone = ask(&world.app, "DELETE", &uri, world.admin(), &Value::Null).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    let search = "/api/items?fulltext_search=lastname";
+    let found = ask(&world.app, "GET", search, world.admin(), &Value::Null).await;
+    assert_eq!(found.json(), json!([]), "deleted");
+}

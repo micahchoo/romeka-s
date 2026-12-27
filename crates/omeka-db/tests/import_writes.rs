@@ -12,8 +12,8 @@ use import_db::on_both;
 use import_writes_db::{link, literal, uri, world};
 use omeka_db::ids::ItemId;
 use omeka_db::repos::{
-    FulltextRepo, ImportWrites, ItemRepo, ItemSetRepo, MediaRepo, ResourceRepo, SiteRepo,
-    ValueRepo, ValueRewriteRepo,
+    FulltextRepo, ImportWrites, ItemRepo, ItemSetRepo, MediaRepo, MediaVisibility, ResourceRepo,
+    SiteRepo, ValueRepo, ValueRewriteRepo,
 };
 use omeka_db::rows::{
     BeforeImage, HistorySource, HistoryStamp, ImageMemberships, ImportAction, ImportFields,
@@ -74,15 +74,17 @@ on_both!(a_created_item_carries_every_slot_and_is_found, |pool| {
     assert_eq!(values[3].value_resource_id, Some(w.other.as_resource()));
 
     let found = FulltextRepo::<Db>::new(pool)
-        .search("items", "Ada")
+        .search("items", "Ada", MediaVisibility::Actor(None))
         .await
         .unwrap();
     assert_eq!(
         found.iter().map(|hit| hit.id).collect::<Vec<_>>(),
         [id.as_resource()]
     );
-    let by_link = FulltextRepo::<Db>::new(pool)
-        .search("items", "Linked")
+    let index = FulltextRepo::<Db>::new(pool);
+    index.index(ImportResource::Item(w.other)).await.unwrap();
+    let by_link = index
+        .search("items", "Linked", MediaVisibility::All)
         .await
         .unwrap();
     assert!(by_link.iter().any(|hit| hit.id == id.as_resource()));
@@ -125,7 +127,7 @@ on_both!(a_rolled_back_record_leaves_nothing, |pool| {
     );
     assert_eq!(
         FulltextRepo::<Db>::new(pool)
-            .search("items", "Ghost")
+            .search("items", "Ghost", MediaVisibility::Actor(None))
             .await
             .unwrap(),
         []
@@ -184,10 +186,16 @@ on_both!(a_created_media_names_its_stored_file, |pool| {
     assert_eq!(item_row.primary_media_id, Some(media));
 
     let fulltext = FulltextRepo::<Db>::new(pool);
-    let media_hits = fulltext.search("media", "Page").await.unwrap();
+    let media_hits = fulltext
+        .search("media", "Page", MediaVisibility::Actor(None))
+        .await
+        .unwrap();
     assert_eq!(media_hits.len(), 1);
     // `ItemAdapter::getFulltextText` includes the item's media.
-    let item_hits = fulltext.search("items", "Page").await.unwrap();
+    let item_hits = fulltext
+        .search("items", "Page", MediaVisibility::Actor(None))
+        .await
+        .unwrap();
     assert_eq!(
         item_hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
         [item.as_resource()]
@@ -251,7 +259,7 @@ on_both!(a_created_item_set_joins_its_sites, |pool| {
     );
     assert_eq!(listed[0].position, Some(1));
     let hits = FulltextRepo::<Db>::new(pool)
-        .search("item_sets", "Correspondence")
+        .search("item_sets", "Correspondence", MediaVisibility::Actor(None))
         .await
         .unwrap();
     assert_eq!(
@@ -387,7 +395,7 @@ on_both!(revise_replaces_only_slots_with_values, |pool| {
     assert_eq!(items.list_item_sets(id).await.unwrap(), [w.sets[0]]);
     assert_eq!(items.list_sites(id).await.unwrap(), [w.sites[1]]);
     let hits = FulltextRepo::<Db>::new(pool)
-        .search("items", "Old")
+        .search("items", "Old", MediaVisibility::Actor(None))
         .await
         .unwrap();
     assert!(

@@ -18,8 +18,8 @@ use omeka_db::DbError;
 use omeka_db::DbPool;
 use omeka_db::ids as db;
 use omeka_db::repos::{
-    ClassFilter, ClassRepo, FulltextRepo, ItemSetRepo, Paging, PropertyFilter, PropertyRepo,
-    SiteFilter, SiteRepo,
+    ClassFilter, ClassRepo, FulltextRepo, ItemSetRepo, MediaVisibility, Paging, PropertyFilter,
+    PropertyRepo, SiteFilter, SiteRepo,
 };
 use omeka_db::rows::SitePageRow;
 use omeka_db::with_db;
@@ -167,7 +167,7 @@ async fn page_ranks(pool: &DbPool, needle: &str) -> Result<Option<BTreeMap<u64, 
     }
     Ok(Some(
         with_db!(pool, |db| FulltextRepo::new(db)
-            .search("site_pages", needle)
+            .search("site_pages", needle, MediaVisibility::Actor(None))
             .await)?
         .into_iter()
         .map(|hit| (hit.id.0, hit.score))

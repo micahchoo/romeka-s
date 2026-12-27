@@ -152,20 +152,10 @@ on_both!(
         };
         assert_eq!(
             words(row("items", linker.as_resource())),
-            [
-                "Open",
-                "Pen name",
-                "Outside",
-                "First",
-                "First body",
-                "Second",
-                "Second body"
-            ]
+            ["First", "First body", "Second", "Second body"],
+            "no title of a linked record"
         );
-        assert_eq!(
-            words(row("item_sets", set.as_resource())),
-            ["Open", "Pen name", "Outside"]
-        );
+        assert_eq!(words(row("item_sets", set.as_resource())), [""; 0]);
         let titles: Vec<_> = items
             .iter()
             .map(|id| row("items", id.as_resource()).title.as_deref())
@@ -183,12 +173,12 @@ on_both!(
         // `file` gives every media to the first person, as the secret item is theirs.
         assert_eq!(
             words(row("items", private[0].as_resource())),
-            ["Secret", "Inside", "Draft", "Draft body"]
+            ["Draft", "Draft body"]
         );
         assert_eq!(
             words(row("items", private[1].as_resource())),
             [""; 0],
-            "the owner may open neither the links nor the file"
+            "the owner may not open the file"
         );
 
         index.clear().await.unwrap();

@@ -13,14 +13,18 @@
 //! create or update and `deleteFulltext` after a delete. [`FulltextRepo::index`] and
 //! [`FulltextRepo::index_page`] build the row and save it.
 
+use std::collections::BTreeMap;
+
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
 use crate::DbError;
 use crate::backend::Backend;
 use crate::fulltext::collect_strings;
 use crate::ids::{PageId, ResourceId};
+use crate::repos::media_item::{Rows, bind_item_seen};
+use crate::repos::query::push_row_visibility;
 use crate::repos::run_again::Runs;
-use crate::repos::{ImportWrites, bind_id};
+use crate::repos::{ImportWrites, MediaVisibility, Statement, bind_id};
 use crate::rows::{FulltextSearchRow, ImportResource, SiteBlockRow, SitePageRow, SiteRow};
 
 /// One index match: the resource id and its relevance score.
@@ -87,15 +91,21 @@ where
         Self { pool }
     }
 
-    /// The index rows of one resource name that match `needle`, best first.
+    /// The records of one resource name that match `needle` for a caller, best first: those whose
+    /// index row holds one of its words, and those that link to a record whose title does.
     ///
     /// `Module::searchFulltext` inner-joins the table and keeps rows whose score is above zero, so
-    /// a row with no matching word is absent rather than present with a zero score. The statement
-    /// takes two parameters in order: the match query, then the resource name.
+    /// a row with no matching word is absent rather than present with a zero score.
+    ///
+    /// A row does not hold the titles of the records it links to, as upstream's does. They are read
+    /// here instead, as they are now and only from a linked record that `visibility` may open, so a
+    /// change of one record writes no row of another. Whether the caller may open the hits is for
+    /// the caller to ask.
     pub async fn search(
         &self,
         resource: &str,
         needle: &str,
+        visibility: MediaVisibility,
     ) -> Result<Vec<FulltextMatch>, DbError> {
         let Some(parameter) = DB::fulltext_needle(needle) else {
             return Ok(Vec::new());
@@ -105,14 +115,29 @@ where
             .bind(resource)
             .fetch_all(self.pool)
             .await?;
-        rows.iter()
-            .map(|(id, raw)| {
-                Ok(FulltextMatch {
-                    id: ResourceId(crate::repos::new_id(*id)?),
-                    score: DB::fulltext_score(*raw),
-                })
+        let mut scores: BTreeMap<i64, f64> = rows
+            .into_iter()
+            .map(|(id, raw)| (id, DB::fulltext_score(raw)))
+            .collect();
+        if let Some(statement) = linking_statement::<DB>(resource, needle, visibility)? {
+            let (sql, arguments) = statement.into_parts();
+            let linking: Vec<(i64, f64)> = sqlx::query_as_with::<DB, _, _>(sql, arguments)
+                .fetch_all(self.pool)
+                .await?;
+            for (id, score) in linking {
+                *scores.entry(id).or_default() += score;
+            }
+        }
+        let mut matches = scores
+            .into_iter()
+            .map(|(id, score)| {
+                let id = ResourceId(crate::repos::new_id(id)?);
+                Ok(FulltextMatch { id, score })
             })
-            .collect()
+            .collect::<Result<Vec<_>, DbError>>()?;
+        // Stable, so equal scores stay in id order.
+        matches.sort_by(|a, b| b.score.total_cmp(&a.score));
+        Ok(matches)
     }
 
     /// Write the row of an item, an item set or a media as it is stored now. A record that is
@@ -246,6 +271,69 @@ where
             .await?;
         Ok(())
     }
+}
+
+/// The records of the kind `resource` that link to a record `visibility` may open whose title holds
+/// a word of `needle`, each with its best score. `None` for a kind that links to none.
+///
+/// A link counts when it is public, on the record or on the note of one of its public values. An
+/// item also has the links of its media that `visibility` may open, as its index row has their text.
+fn linking_statement<DB: Backend>(
+    resource: &str,
+    needle: &str,
+    visibility: MediaVisibility,
+) -> Result<Option<Statement<DB>>, DbError>
+where
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    let table = match resource {
+        "items" => "item",
+        "item_sets" => "item_set",
+        "media" => "media",
+        _ => return Ok(None),
+    };
+    let Some((named, words)) = DB::fulltext_named(needle) else {
+        return Ok(None);
+    };
+    let mut statement = Statement::<DB>::new("");
+    for (part, word) in named
+        .split('?')
+        .zip(words.into_iter().map(Some).chain([None]))
+    {
+        statement.push(part);
+        if let Some(word) = word {
+            statement.bind(word)?;
+        }
+    }
+    // `CROSS JOIN` and the plus signs keep SQLite on the few named records.
+    statement.push(
+        ", link (id, score) AS (SELECT v.resource_id, named.score FROM named \
+         CROSS JOIN resource linked ON linked.id = named.id \
+         CROSS JOIN value v ON v.value_resource_id = named.id \
+         WHERE +v.is_public = 1 AND v.type LIKE 'resource%'",
+    );
+    push_row_visibility(&mut statement, visibility, "+linked")?;
+    bind_item_seen(&mut statement, visibility, "linked", Rows::Named)?;
+    statement.push(
+        "), holder (id, score) AS (SELECT id, score FROM link \
+         UNION ALL SELECT noted.resource_id, link.score FROM link \
+         CROSS JOIN value noted ON noted.value_annotation_id = link.id \
+         WHERE +noted.is_public = 1) \
+         SELECT id, MAX(score) FROM (SELECT holder.id, holder.score FROM holder \
+         CROSS JOIN ",
+    );
+    statement.push(table).push(" kind ON kind.id = holder.id");
+    if table == "item" {
+        statement.push(
+            " UNION ALL SELECT media.item_id, holder.score FROM holder \
+             CROSS JOIN media ON media.id = holder.id \
+             CROSS JOIN resource file ON file.id = media.id WHERE 1 = 1",
+        );
+        push_row_visibility(&mut statement, visibility, "+file")?;
+    }
+    statement.push(") hit GROUP BY id");
+    Ok(Some(statement))
 }
 
 #[cfg(test)]

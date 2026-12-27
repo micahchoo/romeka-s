@@ -4,7 +4,6 @@
 
 use serde_json::Value;
 
-use crate::ids::ResourceId;
 use crate::rows::ValueRow;
 
 /// `omeka_core::term_list::DATA_TYPE_PREFIX`; this crate does not depend on the core.
@@ -13,10 +12,11 @@ const CUSTOM_VOCAB: &str = "customvocab:";
 /// One value's fulltext text, as the data type registry gives it.
 ///
 /// `Literal::getFulltextText` is the stored value, `Uri::getFulltextText` is the URI and the label
-/// space separated, and `AbstractResource::getFulltextText` is the referenced resource's title,
-/// the title of [`linked_resource`]. `CustomVocab::getFulltextText` is the
-/// stored value whatever the shape: a term, a URI's label, nothing for an item.
-pub(crate) fn value_text(value: &ValueRow, linked_title: Option<String>) -> String {
+/// space separated. `AbstractResource::getFulltextText` is the referenced resource's title; here a
+/// link has no text, because the search reads that title from the linked record.
+/// `CustomVocab::getFulltextText` is the stored value whatever the shape: a term, a URI's label,
+/// nothing for an item.
+pub(crate) fn value_text(value: &ValueRow) -> String {
     let custom = value
         .r#type
         .strip_prefix(CUSTOM_VOCAB)
@@ -34,17 +34,9 @@ pub(crate) fn value_text(value: &ValueRow, linked_title: Option<String>) -> Stri
         .to_string();
     }
     if value.r#type.starts_with("resource") {
-        return linked_title.unwrap_or_default();
+        return String::new();
     }
     value.value.clone().unwrap_or_default()
-}
-
-/// The resource whose title is the value's text: the linked resource of a resource-typed value.
-/// The caller reads its title and passes it to [`value_text`].
-pub(crate) fn linked_resource(value: &ValueRow) -> Option<ResourceId> {
-    value
-        .value_resource_id
-        .filter(|_| value.r#type.starts_with("resource"))
 }
 
 /// PHP `strip_tags` plus `html_entity_decode` for the entities a body carries. The full HTML5
