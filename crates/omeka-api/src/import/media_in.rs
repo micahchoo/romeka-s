@@ -173,26 +173,58 @@ pub fn arrive_stored(
     size: u64,
     name: &str,
 ) -> Result<Arrived, ArrivalError> {
-    let unreadable =
-        |error: omeka_media::store::StoreError| ArrivalError::Unreadable(error.to_string());
-    if size > WHOLE_LIMIT {
-        let head = store
-            .read_range(stored, 0..SNIFF_BYTES as u64)
-            .map_err(unreadable)?;
-        let reader = StoredReader::new(store, stored.to_string(), 0..size);
-        return stream_file(
-            store,
-            validation,
-            &head,
-            Box::new(reader),
-            Some(size),
-            name,
-            None,
-        )
-        .map(|arrived| arrived.with(FILE_INGESTER, Some(name.to_string())));
+    if size <= WHOLE_LIMIT {
+        let bytes = store
+            .read(stored)
+            .map_err(|error| ArrivalError::Unreadable(error.to_string()))?;
+        return arrive_whole(store, validation, bytes, name);
     }
-    let bytes = store.read(stored).map_err(unreadable)?;
-    arrive_whole(store, validation, bytes, name)
+    let body = StoredReader::new(store, stored.to_string(), 0..size);
+    arrive_read(store, validation, Box::new(body), size, name)
+}
+
+/// Store the file `body` yields, which must hold `size` bytes. `body` is read once.
+///
+/// # Errors
+/// As [`arrive_stored`].
+pub fn arrive_read(
+    store: &dyn Store,
+    validation: &FileValidation,
+    mut body: Box<dyn Read + '_>,
+    size: u64,
+    name: &str,
+) -> Result<Arrived, ArrivalError> {
+    let unreadable = |error: io::Error| ArrivalError::Unreadable(error.to_string());
+    let whole = |found: u64| {
+        if found == size {
+            return Ok(());
+        }
+        let short = format!("the file holds {found} of its {size} bytes");
+        Err(ArrivalError::Unreadable(short))
+    };
+    let mut head = Vec::new();
+    if size <= WHOLE_LIMIT {
+        body.read_to_end(&mut head).map_err(unreadable)?;
+        whole(head.len() as u64)?;
+        return arrive_whole(store, validation, head, name);
+    }
+    (&mut body)
+        .take(SNIFF_BYTES as u64)
+        .read_to_end(&mut head)
+        .map_err(unreadable)?;
+    let body = Cursor::new(head.clone()).chain(body);
+    let arrived = stream_file(
+        store,
+        validation,
+        &head,
+        Box::new(body),
+        Some(size),
+        name,
+        None,
+    )?;
+    let stored = arrived.file.as_ref().and_then(|file| file.size);
+    whole(stored.map_or(0, i64::unsigned_abs)).inspect_err(|_| remove(store, &arrived.stored))?;
+    Ok(arrived.with(FILE_INGESTER, Some(name.to_string())))
 }
 
 /// A file small enough to read whole, through the upload ingester's path.

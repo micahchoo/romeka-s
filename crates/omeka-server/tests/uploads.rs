@@ -947,11 +947,11 @@ async fn the_sweep_removes_an_expired_upload() {
     assert_eq!(tus.head(&location).await.status, StatusCode::NOT_FOUND);
     assert!(
         std::fs::read_dir(fixture.files.path().join("uploads"))
-            .map(|entries| entries
-                .flat_map(|entry| std::fs::read_dir(entry.unwrap().path().join("files")).unwrap())
-                .count())
-            .unwrap_or(0)
+            .unwrap()
+            .flat_map(|user| std::fs::read_dir(user.unwrap().path()).unwrap())
+            .flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap())
+            .count()
             == 0,
-        "the file went with the row"
+        "the bytes went with the row"
     );
 }
