@@ -140,3 +140,32 @@ test('the item page lists its values once by field name and edits them in the sa
   expect(saved['o:title']).toBe(RENAMED);
   await expectClean(diagnostics, 'item read');
 });
+
+test('a field with a Devanagari name is read and edited like any other', async ({ page }) => {
+  const { request } = page;
+  const prefix = `itemread${String(Date.now())}`;
+  const vocabulary = await create(request, 'vocabularies', {
+    'o:namespace_uri': `urn:${prefix}#`,
+    'o:prefix': prefix,
+    'o:label': 'Item read e2e fields',
+  });
+  const author = await create(request, 'properties', {
+    'o:vocabulary': { 'o:id': vocabulary },
+    'o:local_name': 'लेखक',
+    'o:label': 'लेखक',
+  });
+  const id = await create(request, 'items', {
+    'dcterms:title': [{ type: 'literal', property_id: await propertyId(request, 'dcterms:title'), '@value': 'Godan' }],
+    [`${prefix}:लेखक`]: [{ type: 'literal', property_id: author, '@value': 'प्रेमचंद' }],
+  });
+  await page.goto(`/#/items/${String(id)}`);
+  await expect(page.getByText('प्रेमचंद', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit this item' }).click();
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Godaan');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('[role=status]')).toHaveText('Saved.');
+  await expect(page.getByText('प्रेमचंद', { exact: true })).toBeVisible();
+  expect(await (await request.get(`/api/items/${String(id)}`)).text()).toContain('प्रेमचंद');
+  await request.delete(`/api/items/${String(id)}`);
+  await request.delete(`/api/vocabularies/${String(vocabulary)}`);
+});

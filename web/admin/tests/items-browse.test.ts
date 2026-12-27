@@ -111,6 +111,7 @@ describe('browseQuery', () => {
     expect(formatBrowse(state).toString()).toBe('set=4&sort=dcterms%3Aidentifier');
     expect(browseQuery(state)).toMatchObject({ sortBy: 'dcterms:identifier', sortOrder: 'asc' });
     expect(everyMatchQuery(state)).toMatchObject({ sortBy: 'dcterms:identifier', sortOrder: 'asc' });
+    expect(parse('sort=local:लेखक').sort).toBe('local:लेखक');
   });
 
   it('a sort that is neither a column nor a term opens newest first', () => {

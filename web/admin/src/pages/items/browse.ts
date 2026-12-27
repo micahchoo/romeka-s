@@ -56,7 +56,7 @@ export type FieldSort = `${string}:${string}`;
 
 export type Sort = ColumnSort | FieldSort;
 
-const TERM = /^[A-Za-z][\w.-]*:[A-Za-z_][\w.-]*$/;
+const TERM = /^[\w-]+:[^\s:]+$/;
 
 export const isFieldSort = (sort: Sort): sort is FieldSort => sort.includes(':');
 

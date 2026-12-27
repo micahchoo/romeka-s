@@ -103,7 +103,8 @@ const XSD_DATE_TIME = 'http://www.w3.org/2001/XMLSchema#dateTime';
 
 const THUMBNAIL_TYPES: readonly ThumbnailType[] = ['large', 'medium', 'square'];
 
-const TERM_PATTERN = /^[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+$/;
+/** A key with a vocabulary's prefix. The local name may use any script, as on the server. */
+const TERM_PATTERN = /^[\w-]+:/;
 
 /**
  * JSON-LD keys that are not property terms. Anything else matching
