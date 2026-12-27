@@ -345,7 +345,7 @@ programmatic use and as the second way in.
 | Sign out, from the header | `POST /api/logout` | 204, and the session row is revoked |
 | Who is signed in, once per load | `GET /api/me` | the user, or 401 when nobody is signed in |
 | Set a password, from a mail link | `POST /api/password` with `{key, password}` | 200; 404 an unknown or expired key, 422 a password the rules reject |
-| Request a reset, from `#/forgot` | `POST /api/password/forgot` with `{email}` | 204 for a known and an unknown address alike |
+| Request a reset, from `#/forgot` | `POST /api/password/forgot` with `{email}` | 204 for a known and an unknown address alike, 200 for both with no mail relay |
 | Create a password link, from the users page | `POST /api/users/<id>/password-link` | `{key, link, sent}` |
 
 The session half.

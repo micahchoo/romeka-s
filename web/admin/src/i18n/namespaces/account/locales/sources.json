@@ -11,5 +11,6 @@
  "forgot.submit": "Send the reset link",
  "forgot.errorEmpty": "Enter your email address.",
  "forgot.sent": "Check your mail for the reset link.",
+ "forgot.noMail": "This archive sends no mail. Ask an administrator for a new password link.",
  "forgot.hint": "The answer is the same whether or not the address matches an account, so this page never says which addresses exist."
 }

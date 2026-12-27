@@ -19,6 +19,7 @@ export const ForgotPasswordPage = (): ReactElement => {
   const { t } = translator;
   const [email, setEmail] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [mails, setMails] = useState(true);
   const { state: saveState, save } = useSave();
   const titleId = useId();
 
@@ -30,7 +31,7 @@ export const ForgotPasswordPage = (): ReactElement => {
     }
     setFormError(null);
     save(async () => {
-      await api.forgotPassword(email);
+      setMails(await api.forgotPassword(email));
       setEmail('');
     });
   };
@@ -39,7 +40,7 @@ export const ForgotPasswordPage = (): ReactElement => {
     <section className="auth-page" aria-labelledby={titleId}>
       <h1 id={titleId}>{t('forgot.heading')}</h1>
       {saveState.status === 'saved' ? (
-        <p role="status">{t('forgot.sent')}</p>
+        <p role="status">{t(mails ? 'forgot.sent' : 'forgot.noMail')}</p>
       ) : (
         <form aria-labelledby={titleId} onSubmit={submit}>
           <p>

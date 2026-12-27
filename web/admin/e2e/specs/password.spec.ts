@@ -55,5 +55,6 @@ test('a password link with no key says so and offers the request form', async ({
   await page.getByLabel('Email').fill('nobody@example.com');
   await page.getByRole('button', { name: 'Send the reset link' }).click();
 
-  await expect(page.getByText('Check your mail for the reset link.')).toBeVisible();
+  // This installation has no mail relay, and the page says so for every address.
+  await expect(page.getByText(/^This archive sends no mail\./)).toBeVisible();
 });

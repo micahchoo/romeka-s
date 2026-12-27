@@ -175,6 +175,8 @@ semantic versioning.
 - `romeka serve` does not start when the file store has none of the stored files. `--without-files` starts it anyway, and
   so does `ROMEKA_WITHOUT_FILES=1` in the container.
 - A file whose preview an import could not make shows the reason, as an uploaded file does.
+- The forgotten-password page says when an installation sends no mail. `POST /api/password/forgot` then answers 200
+  `{"mail": false}` for every address, and 204 as before when there is a mail relay.
 
 ### Fixed
 

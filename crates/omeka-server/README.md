@@ -150,7 +150,7 @@ flows on the wire, one handler per route:
 | `POST /logout?redirect=<path>` | any body, ignored | 303 to `redirect` when it is a path on this origin, else to `/`; the cookie cleared |
 | `GET /api/me` | | 200 the user document, or 401 |
 | `POST /api/password` | `{key, password}` | 200 the user document; 404, 422 |
-| `POST /api/password/forgot` | `{email}` | 204, or 429 |
+| `POST /api/password/forgot` | `{email}` | 204; 200 `{mail: false}` when the installation has no mail relay; 429 |
 | `POST /api/users/{id}/password-link` | | 200 `{key, link, sent}`; 403, 404 |
 
 The login, `/api/me` and set-password bodies are the `o:` user document, the same
@@ -206,7 +206,7 @@ people: `POST /api/users/{id}/password-link` answers `{key, link, sent}`, where
 `sent` is false on the log transport because nothing left the process.
 
 A send runs on `tokio`'s blocking pool. A mail failure is logged and does not
-change the answer: `forgot` still answers 204, and the password-link route still
+change the answer: `forgot` still answers 204 (200 `{mail: false}` with no relay), and the password-link route still
 returns the link.
 
 ## Public site routes

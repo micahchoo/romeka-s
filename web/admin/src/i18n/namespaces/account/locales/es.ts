@@ -20,6 +20,7 @@ export const es: AccountMessages = {
   'forgot.submit': 'Enviar el enlace',
   'forgot.errorEmpty': 'Introduce tu dirección de correo electrónico.',
   'forgot.sent': 'Consulta tu correo para ver el enlace de restablecimiento.',
+  'forgot.noMail': 'Este archivo no envía correo. Pide a un administrador un nuevo enlace para la contraseña.',
   'forgot.hint':
     'La respuesta es la misma coincida o no la dirección con una cuenta, así que esta página nunca dice qué direcciones existen.',
 };

@@ -450,15 +450,16 @@ async fn a_rejected_password_is_422_with_the_validation_document() {
 }
 
 #[tokio::test]
-async fn forgot_password_action_answers_204_for_a_known_and_an_unknown_email() {
+async fn forgot_password_action_answers_a_known_and_an_unknown_email_alike() {
     let (pool, _seed, _editor, _inactive, _invited) = pool_with_users().await;
     let app = router(pool.clone());
 
     for email in ["editor@example.org", "ghost@example.org"] {
         let body = format!(r#"{{"email":"{email}"}}"#);
         let answer = send(app.clone(), post_json("/api/password/forgot", &body)).await;
-        assert_eq!(answer.status, StatusCode::NO_CONTENT, "{}", answer.body);
-        assert_eq!(answer.body, "", "204 carries no body");
+        // No relay is configured here, so the page can say that no mail comes.
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body, r#"{"mail":false}"#);
     }
     // The known address got a key, the unknown one did not, and the answer did
     // not say which was which.
@@ -628,6 +629,9 @@ async fn the_smtp_transport_is_selected_when_configured() {
     // Building the router builds the SMTP client and dials nothing; a request
     // that sends no mail proves the server answers with a relay configured.
     let app = build_router_with_config(pool, &config);
-    let answer = send(app, request("GET", "/health")).await;
+    let answer = send(app.clone(), request("GET", "/health")).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let ghost = post_json("/api/password/forgot", r#"{"email":"ghost@example.org"}"#);
+    let answer = send(app, ghost).await;
+    assert_eq!(answer.status, StatusCode::NO_CONTENT, "{}", answer.body);
 }
