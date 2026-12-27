@@ -179,6 +179,8 @@ semantic versioning.
 - A file whose preview an import could not make shows the reason, as an uploaded file does.
 - The forgotten-password page says when an installation sends no mail. `POST /api/password/forgot` then answers 200
   `{"mail": false}` for every address, and 204 as before when there is a mail relay.
+- The container restarts a server that stops answering, and its logs have a size limit. The limit is in the compose and
+  stack files: a deployment with its own copy takes the `logging` lines.
 
 ### Fixed
 

@@ -57,3 +57,9 @@ services:
     depends_on:
       - romeka
     restart: unless-stopped
+    # The log keeps five files of 10 MB at most.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

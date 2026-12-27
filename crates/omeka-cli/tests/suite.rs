@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bulk_site;
+mod entrypoint;
 mod import_site;
 mod made_s3;
 mod mysql_site;

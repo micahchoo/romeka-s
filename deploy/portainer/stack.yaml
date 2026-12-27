@@ -67,6 +67,12 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+    # The log keeps five files of 10 MB at most.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
 
   # The office worker (deploy/compose.office.yaml): PDF copies of office
   # documents, and the RAW, 16-bit TIFF and PostScript copies the server image

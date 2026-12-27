@@ -419,6 +419,7 @@ beside the database which of them works, and an old version does not hold it.
 | Symptom | First check |
 | --- | --- |
 | `STATUS` is `unhealthy` | `docker compose logs --follow romeka`, then the `-wal` file in the database volume |
+| The log says `the server gave no answer` | the server hung, so the container ended it and started again: read the lines before |
 | The browser warns about the certificate | procedure 2, and whether `ROMEKA_DOMAIN` is the name in the address bar |
 | Sign-in fails on a page that loads | `ROMEKA_BASE_URL` against the address bar, character for character |
 | 403 on a save | `ROMEKA_BASE_URL`, then any proxy in front of this one rewriting `Origin` |
