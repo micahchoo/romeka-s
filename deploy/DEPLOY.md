@@ -250,7 +250,9 @@ restore replaces the database file and a running server holds it open.
    ./restore.sh backup-20261017T120000Z.tar
    ```
 
-   The script stops the service, verifies every checksum in the archive against
+   The script stops the service (and the office worker, when `COMPOSE_FILE` in
+   `.env` names `compose.office.yaml`; stop it yourself when you name the files
+   with `-f`), verifies every checksum in the archive against
    the bytes it holds, writes the database and the store, and starts the service
    again. The store is mirrored rather than merged, so a file that was uploaded
    after the archive was taken is removed. If the archive lacks a file that a
@@ -440,6 +442,7 @@ beside the database which of them works, and an old version does not hold it.
 | 502 from the origin | the server is down: `docker compose logs romeka` |
 | No mail | procedure 3, and whether the log transport is in use |
 | The log says `the file store has none of the` files | the files volume is not mounted, or `ROMEKA_STORE` is wrong. Mount it: the container starts by itself. To serve the records without the files, start with `ROMEKA_WITHOUT_FILES=1` |
+| The log says that a restore began and did not end | procedure 5, step 2: run `restore.sh` again |
 | The container restarts in a loop | the first lines of `docker compose logs romeka`: a missing setting exits 1 before the server starts, and so does a database that lacks a migration (procedure 6, step 3) |
 
 A shell in the container, for anything the CLI covers:

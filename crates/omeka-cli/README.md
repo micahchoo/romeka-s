@@ -481,6 +481,13 @@ beside the store. The next one names it on stderr and leaves it, because nothing
 proves that it is not in use: every container gives its first process the same
 number.
 
+From before it changes anything until all of it is on the disk, a restore keeps
+the file `<database>.restoring` beside the database. While that file is there
+every other command refuses the database, because the database and the files belong
+together only when the restore has ended. Run the restore again, with the same
+archive or another one; the file goes when it ends. If version 0.2.1 or older did
+a later restore, delete the file by hand.
+
 Measured 2026-10-17: the Gawan Museum Trust sample (949 items, 100 media, a
 386,744,988 byte store) archives to 388,762,112 bytes: the database copy
 1,916,928 bytes, the store 386,744,988 bytes, the rest tar headers and the

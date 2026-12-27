@@ -463,7 +463,9 @@ refuses an occupied target unless `--force`, verifies every checksum against the
 measured after writing. It unpacks the archive beside the store and moves the files in, so it needs
 free space for the files of the archive once; where the store is a mount of its own it copies them,
 and the disk beside it needs that space too. When it says `restored`, the disk holds everything. Exit
-code 3 means that nothing was changed, 1 that it stopped part way: run it again. A restore that was
+code 3 means that nothing was changed, 1 that it stopped part way: run it again. Until a restore
+ends, every other command refuses the database, also after a power cut, because the file
+`<database>.restoring` stands beside it. A restore that was
 killed leaves a folder `.romeka-restore-...` beside the store; the next one names it, and you delete
 it when no other restore runs ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
 
@@ -549,6 +551,7 @@ says what that means for a compatibility claim.
 | Symptom | Cause, and what to do |
 | --- | --- |
 | `romeka serve` stops and says that the database lacks migrations | the database is new, or older than the program: after an upgrade that did not run the migration, or a restore of an older backup. Make a backup, then run `romeka install` against the same database |
+| A command stops and says that a restore began and did not end | the restore was cut short, so the database and the files may not belong together: run the restore again, with the same archive or another one |
 | Every authenticated page answers 403 | the key is missing, malformed, unknown, or its owner is inactive. No route answers 401 ([`api.md`](api.md), Errors) |
 | No administrator can sign in: the account is inactive, or its password is lost | run `romeka user grant-admin -d PATH --email E`, which also activates the account, then `romeka user set-password -d PATH --email E --password P` |
 | Sign-in appears to succeed and the next write is refused | `--base-url` names a different origin than the browser used, so the write fails the same-origin check |

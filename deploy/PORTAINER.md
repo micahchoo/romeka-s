@@ -206,7 +206,9 @@ docker start romeka-romeka-1
 ```
 
 Use the same image tag the stack runs. The restore checks every file in the
-archive against its manifest before it writes anything.
+archive against its manifest before it writes anything. With the office worker,
+stop its container too before the restore. If the restore is cut short, the
+server does not start and its log says so: run the restore again.
 
 ## 9. Volumes
 

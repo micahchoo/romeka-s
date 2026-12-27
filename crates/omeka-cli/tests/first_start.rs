@@ -1,6 +1,6 @@
 //! The container's entrypoint on a first start that was cut short: the next start finishes the
 //! install, and a database that is in use is never installed again. The real script runs, with a
-//! stand-in for Caddy that ends at once and so ends the script.
+//! stand-in for Caddy that ends, at once if no test asks for more, and so ends the script.
 
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -31,7 +31,7 @@ fn deployment() -> tempfile::TempDir {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
     }
     let caddy = dir.path().join("bin/caddy");
-    std::fs::write(&caddy, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::write(&caddy, "#!/bin/sh\nexec sleep \"${CADDY_RUNS:-0}\"\n").unwrap();
     std::fs::set_permissions(&caddy, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_romeka"), dir.path().join("bin/romeka"))
         .unwrap();
@@ -162,4 +162,81 @@ async fn an_install_makes_the_administrator_last() {
     .await;
 
     assert!(installed.unwrap().user_created);
+}
+
+/// A start that must not serve says why, each time in its own words, and installs nothing: with an
+/// administrator in the settings too, and with more than one reason at once.
+#[tokio::test]
+async fn a_refused_start_says_why_and_leaves_the_database_as_it_is() {
+    let dir = deployment();
+    let at = dir.path();
+    let refused = |settings: &[(&str, &str)]| {
+        let before = std::fs::read(database(at)).unwrap();
+        let settings: Vec<_> = settings
+            .iter()
+            .copied()
+            .chain([("CADDY_RUNS", "60")])
+            .collect();
+        let started = start(at, &settings);
+        let said = String::from_utf8(started.stderr).unwrap();
+        assert_eq!(started.status.code(), Some(1), "{said}");
+        assert!(!said.contains("installing"), "{said}");
+        assert!(std::fs::read(database(at)).unwrap() == before, "{said}");
+        said
+    };
+    start(at, &ADMINISTRATOR);
+    let change = async |sql: &'static str| {
+        let pool = open(at).await;
+        sqlx::query(sql).execute(&pool).await.unwrap();
+        pool.close().await;
+    };
+
+    // Three pictures whose files are not in the store.
+    change(
+        "INSERT INTO resource (id, is_public, created, resource_type) VALUES
+           (901, 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Item'),
+           (902, 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Media'),
+           (903, 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Media'),
+           (904, 1, '2026-01-01 00:00:00', 'Omeka\\Entity\\Media');
+         INSERT INTO item (id) VALUES (901);
+         INSERT INTO media (id, item_id, ingester, renderer, has_original, has_thumbnails,
+                            storage_id, extension) VALUES
+           (902, 901, 'upload', 'file', 1, 0, 'one', 'jpg'),
+           (903, 901, 'upload', 'file', 1, 0, 'two', 'jpg'),
+           (904, 901, 'upload', 'file', 1, 0, 'three', 'jpg')",
+    )
+    .await;
+    let said = refused(&ADMINISTRATOR);
+    assert!(said.contains("none of the 3 files"), "{said}");
+
+    // Each reason that follows comes before the one that is there already.
+    change("DELETE FROM _sqlx_migrations WHERE version = 15").await;
+    let said = refused(&ADMINISTRATOR);
+    assert!(said.contains("it lacks migration 15"), "{said}");
+
+    change(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES (9001, 'breaking of a newer version', 1, x'00', 0)",
+    )
+    .await;
+    let said = refused(&ADMINISTRATOR);
+    assert!(said.contains("a newer version changed"), "{said}");
+
+    let marker = at.join("db/romeka.db.restoring");
+    std::fs::write(&marker, "").unwrap();
+    let said = refused(&ADMINISTRATOR);
+    assert!(said.contains("began and did not end"), "{said}");
+    std::fs::remove_file(marker).unwrap();
+
+    std::fs::write(database(at), "this is no database, and it is long enough").unwrap();
+    let said = refused(&ADMINISTRATOR);
+    assert!(said.contains("not a database"), "{said}");
+
+    // An empty file is a new installation, so it needs an administrator.
+    std::fs::write(database(at), "").unwrap();
+    let started = start(at, &[]);
+    let said = String::from_utf8(started.stderr).unwrap();
+    assert!(said.contains("ROMEKA_ADMIN_EMAIL is not set"), "{said}");
+    start(at, &ADMINISTRATOR);
+    assert_eq!(emails(at).await, ["admin@example.org"]);
 }

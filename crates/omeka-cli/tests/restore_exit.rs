@@ -194,3 +194,49 @@ fn a_restore_names_the_folder_that_a_killed_one_left() {
     assert!(said.contains(left), "{said}");
     assert_eq!(hidden(at), [left]);
 }
+
+/// From the first change of a restore until one ends, every other command refuses the database.
+#[cfg(unix)]
+#[test]
+fn a_half_restored_site_is_refused_until_a_restore_ends() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let at = dir.path();
+    backed_up_site(at);
+    // The restore removes this file, and its folder does not allow it.
+    std::fs::write(at.join("files/original/later.txt"), b"later").expect("later");
+    let mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(at.join("files/original"), permissions).expect("mode");
+    };
+    mode(0o555);
+    let stopped = romeka(&RESTORE, at);
+    mode(0o755);
+    assert_eq!(stopped.status.code(), Some(1), "{stopped:?}");
+
+    // A refused archive changes nothing, so the site is as it was: half restored.
+    std::fs::write(at.join("bad.tar"), b"no archive").expect("bad");
+    let mut bad = RESTORE;
+    bad[6] = "bad.tar";
+    assert_eq!(romeka(&bad, at).status.code(), Some(3));
+
+    let backup = "backup -d romeka.db --store files --out new.tar";
+    for command in [
+        backup,
+        "media sweep --delete -d romeka.db",
+        "media derivatives --waiting -d romeka.db",
+        "job run 1 -d romeka.db",
+        "install -d romeka.db --email a@example.org --name A --password made-up-password",
+        "serve -d romeka.db --port 0",
+    ] {
+        let refused = romeka(&command.split(' ').collect::<Vec<_>>(), at);
+        assert_eq!(refused.status.code(), Some(1), "{command}: {refused:?}");
+        let said = String::from_utf8(refused.stderr).expect("text");
+        assert!(said.contains("romeka.db.restoring"), "{command}: {said}");
+    }
+
+    let restored = romeka(&RESTORE, at);
+    assert!(restored.status.success(), "{restored:?}");
+    let made = romeka(&backup.split(' ').collect::<Vec<_>>(), at);
+    assert!(made.status.success(), "{made:?}");
+}
