@@ -132,13 +132,17 @@ impl Location {
     /// Open a pool, creating a SQLite file that does not exist yet.
     ///
     /// # Errors
-    /// A [`DbError`] when the file or the server cannot be opened, or
-    /// [`DbError::Unsupported`] for a server URL in a build without the `mysql` feature.
+    /// A [`DbError`] when the file or the server cannot be opened,
+    /// [`DbError::NewerSchema`] when a newer version changed it so that this one must not work
+    /// with it, or [`DbError::Unsupported`] for a server URL in a build without the `mysql`
+    /// feature.
     pub async fn open(&self) -> Result<DbPool, DbError> {
-        match self {
-            Self::File(path) => Ok(DbPool::Sqlite(crate::open_file(path).await?)),
-            Self::Url(url) => open_url(url).await,
-        }
+        let pool = match self {
+            Self::File(path) => DbPool::Sqlite(crate::open_file(path).await?),
+            Self::Url(url) => open_url(url).await?,
+        };
+        crate::refuse_breaking_schema(&pool).await?;
+        Ok(pool)
     }
 }
 

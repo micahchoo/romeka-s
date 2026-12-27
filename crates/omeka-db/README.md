@@ -207,6 +207,13 @@ a no-op on a second run. It applies any version it has not recorded, including o
 already recorded: the 8124 deploy recorded 0007 before its next build brought 0006
 (`tests/migration_order.rs`, on both engines).
 
+Name a migration `NNNN_breaking_<what>.sql` when the version before it cannot work with the new
+schema: a table or column that it uses goes away or changes its meaning, or a query of its own
+returns other columns. sqlx stores the name in `_sqlx_migrations`, so an older program reads it there
+and `Location::open` refuses the database. A migration that only adds keeps a plain name, and a
+rollback to the version before it goes on to work. Data can break an older program too: an empty
+`breaking` migration says so.
+
 MySQL and MariaDB share `migrations-mysql/`. They differ in one statement: 0011 says `DROP CHECK`,
 which MariaDB does not know. `mysql_migrator` asks the server what it is and gives MariaDB
 `DROP CONSTRAINT` instead, in memory. Never edit an applied migration file to fix such a

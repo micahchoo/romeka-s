@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::{Component, Path, PathBuf};
 
-use omeka_db::open_file;
+use omeka_db::{Location, open_file};
 
 use crate::archive::{
     DATABASE_ENTRY, MANIFEST_ENTRY, Manifest, Staging, StoreFileRef, collect_store_files,
@@ -76,6 +76,9 @@ pub struct RestoreReport {
 pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
     let untouched = |error| CliError::Untouched(Box::new(error));
     let (staging, manifest) = checked(options).map_err(untouched)?;
+    readable(&staging.directory().join(STAGED_DATABASE))
+        .await
+        .map_err(untouched)?;
     let database = copy_database(staging.directory(), options).map_err(untouched)?;
     let copied_into = install(&database, staging.directory(), options)?;
     let (counts, missing) = verify_restored(options).await?;
@@ -278,6 +281,14 @@ fn check_digest(path: &Path, size: u64, sha256: &str) -> Result<(), CliError> {
             digest.sha256
         )));
     }
+    Ok(())
+}
+
+/// Refuse an archive of a newer version that this one cannot work with, while the site still has
+/// its own data.
+async fn readable(database: &Path) -> Result<(), CliError> {
+    let pool = Location::from(database).open().await?;
+    pool.close().await;
     Ok(())
 }
 

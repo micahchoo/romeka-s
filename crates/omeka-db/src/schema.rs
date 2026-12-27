@@ -166,6 +166,100 @@ fn already_done(error: &sqlx::Error, drops_table: bool) -> bool {
         })
 }
 
+/// How the schema of a database differs from the one this build knows, by migration version.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SchemaDifference {
+    /// Migrations of this build that the database does not have, or that stopped part way.
+    pub missing: Vec<i64>,
+    /// Migrations the database has and this build does not know: a newer version made them.
+    pub unknown: Vec<i64>,
+    /// Those of `unknown` that this build must not work beside, because their file names say so:
+    /// [`BREAKING`]. One that stopped part way counts too.
+    pub breaking: Vec<i64>,
+}
+
+/// How the description of a migration begins that older programs must not work beside: the file is
+/// `NNNN_breaking_<what>.sql`. sqlx stores the description in the database, so a program that does
+/// not have the file still reads it there. A migration that only adds has no such name, and the
+/// version before it goes on to work.
+const BREAKING: &str = "breaking ";
+
+/// Compare the migrations `pool`'s database has with the embedded set. It only reads.
+///
+/// # Errors
+/// A [`DbError`] when the database cannot be read.
+pub async fn schema_difference(pool: &DbPool) -> Result<SchemaDifference, DbError> {
+    const APPLIED: &str = "SELECT version, description, success FROM _sqlx_migrations";
+    let (known, recorded): (&Migrator, Vec<(i64, String, bool)>) = match pool {
+        DbPool::Sqlite(pool) => {
+            let recorded: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM sqlite_master WHERE name = '_sqlx_migrations'",
+            )
+            .fetch_one(pool)
+            .await?;
+            let rows = match recorded {
+                0 => Vec::new(),
+                _ => sqlx::query_as(APPLIED).fetch_all(pool).await?,
+            };
+            (&MIGRATOR, rows)
+        }
+        #[cfg(feature = "mysql")]
+        DbPool::MySql(pool) => {
+            let recorded: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM information_schema.tables
+                 WHERE table_schema = DATABASE() AND table_name = '_sqlx_migrations'",
+            )
+            .fetch_one(pool)
+            .await?;
+            let rows = match recorded {
+                0 => Vec::new(),
+                _ => sqlx::query_as(APPLIED).fetch_all(pool).await?,
+            };
+            (&MYSQL_MIGRATOR, rows)
+        }
+    };
+    let known: Vec<i64> = known.iter().map(|migration| migration.version).collect();
+    let applied: Vec<i64> = recorded
+        .iter()
+        .filter(|(_, _, finished)| *finished)
+        .map(|(version, ..)| *version)
+        .collect();
+    let mut unknown: Vec<i64> = applied
+        .iter()
+        .copied()
+        .filter(|version| !known.contains(version))
+        .collect();
+    unknown.sort_unstable();
+    let mut breaking: Vec<i64> = recorded
+        .iter()
+        .filter(|(version, description, _)| {
+            description.starts_with(BREAKING) && !known.contains(version)
+        })
+        .map(|(version, ..)| *version)
+        .collect();
+    breaking.sort_unstable();
+    Ok(SchemaDifference {
+        missing: known
+            .into_iter()
+            .filter(|version| !applied.contains(version))
+            .collect(),
+        unknown,
+        breaking,
+    })
+}
+
+/// Refuse a database that a newer version changed so that this build cannot work with it.
+///
+/// # Errors
+/// [`DbError::NewerSchema`], or the error of a database that cannot be read.
+pub async fn refuse_breaking_schema(pool: &DbPool) -> Result<(), DbError> {
+    let breaking = schema_difference(pool).await?.breaking;
+    if breaking.is_empty() {
+        return Ok(());
+    }
+    Err(DbError::NewerSchema(breaking))
+}
+
 /// [`MYSQL_MIGRATOR`] as the server behind `pool` can run it.
 ///
 /// MySQL 0011 says `DROP CHECK`, which MariaDB does not parse. The file must stay as it is: sqlx

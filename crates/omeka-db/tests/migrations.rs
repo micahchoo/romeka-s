@@ -5,9 +5,9 @@
 use crate::common;
 
 use omeka_db::ids::PropertyId;
-use omeka_db::migrate;
 use omeka_db::repos::{ItemRepo, MediaRepo, PropertyRepo, ValueRepo, VocabularyRepo};
 use omeka_db::rows::{NewItem, NewMedia, NewProperty, NewValue, NewVocabulary};
+use omeka_db::{SchemaDifference, migrate};
 use sqlx::{Row, SqlitePool};
 
 /// The schema as a comparable value: every table, index and trigger definition, sorted.
@@ -173,4 +173,85 @@ async fn a_value_is_never_orphaned_from_its_property() {
         .await
         .unwrap_err();
     assert!(error.is_foreign_key_violation(), "{error}");
+}
+
+#[tokio::test]
+async fn the_schema_difference_names_what_each_side_lacks() {
+    let pool = omeka_db::open_memory().await.unwrap();
+    let all: Vec<i64> = omeka_db::MIGRATOR.iter().map(|one| one.version).collect();
+    let difference = omeka_db::schema_difference(&pool.clone().into())
+        .await
+        .unwrap();
+    assert_eq!(difference.missing, all, "a database without a schema");
+
+    migrate(&pool).await.unwrap();
+    let difference = async || {
+        omeka_db::schema_difference(&pool.clone().into())
+            .await
+            .unwrap()
+    };
+    assert_eq!(difference().await, SchemaDifference::default());
+
+    sqlx::query("UPDATE _sqlx_migrations SET version = 9014 WHERE version = 14")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        difference().await,
+        SchemaDifference {
+            missing: vec![14],
+            unknown: vec![9014],
+            breaking: vec![],
+        }
+    );
+
+    sqlx::query(
+        "UPDATE _sqlx_migrations SET description = 'breaking x', success = 0 WHERE version = 9014",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        difference().await,
+        SchemaDifference {
+            missing: vec![14],
+            unknown: vec![],
+            breaking: vec![9014],
+        },
+        "one that stopped part way"
+    );
+}
+
+#[cfg(feature = "mysql")]
+#[tokio::test]
+async fn the_schema_difference_reads_a_database_server() {
+    let Some(db) = common::mysql_unmigrated().await else {
+        return;
+    };
+    let difference = async || {
+        omeka_db::schema_difference(&db.pool.clone().into())
+            .await
+            .unwrap()
+    };
+    let all: Vec<i64> = omeka_db::MYSQL_MIGRATOR
+        .iter()
+        .map(|one| one.version)
+        .collect();
+    assert_eq!(difference().await.missing, all);
+    migrate(&db.pool).await.unwrap();
+    assert_eq!(difference().await, SchemaDifference::default());
+    // What a migration that stopped part way leaves there.
+    sqlx::query("UPDATE _sqlx_migrations SET success = FALSE WHERE version = 15")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(difference().await.missing, [15]);
+    sqlx::query(
+        "UPDATE _sqlx_migrations SET version = 9015, description = 'breaking x' WHERE version = 15",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(difference().await.breaking, [9015]);
+    db.cleanup().await;
 }

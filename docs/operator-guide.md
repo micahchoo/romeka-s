@@ -94,8 +94,8 @@ access/<storage_id>.<mp4|m4a|jpg|pdf> the access copy, when the original needs o
 asset/<storage_id>.<extension>        an uploaded asset, such as a site logo
 ```
 
-- `romeka install` is what applies the schema and the migrations. `romeka serve` opens the file and
-  does not migrate it, so serving a path with no schema fails on the first query. Running `install`
+- `romeka install` is what applies the schema and the migrations. `romeka serve` does not migrate: it
+  refuses a database that lacks a migration of its version, and names the migrations. Running `install`
   again against an existing database applies anything new and inserts nothing else, which makes it
   the upgrade step too.
 - The server's store root is `--store`, or `files` in the process working directory without it. The
@@ -521,7 +521,11 @@ If the version you come from is 0.2.1 or older, rebuild the search index once af
 the index no longer takes. The job clears the index first, so a search finds less until it ends.
 
 A migration that only adds cannot be undone by the old binary, which is why the rollback step is the
-restore and not just an older binary.
+restore and not just an older binary. An older binary does start on a database that a newer one
+migrated, with a warning in its log that names the migrations it does not know. Use that to be back
+quickly, and restore if something fails. If one of those migrations is not safe for an older binary,
+every command of the older binary refuses the database, except `romeka backup`, and `romeka restore`
+refuses such an archive before it changes anything. To go back to 0.2.1 or older, always restore.
 
 ## Checks on a checkout
 
@@ -544,7 +548,7 @@ says what that means for a compatibility claim.
 
 | Symptom | Cause, and what to do |
 | --- | --- |
-| Every request is a 500 whose body names a missing table | the schema was never applied: run `romeka install` against the same database |
+| `romeka serve` stops and says that the database lacks migrations | the database is new, or older than the program: after an upgrade that did not run the migration, or a restore of an older backup. Make a backup, then run `romeka install` against the same database |
 | Every authenticated page answers 403 | the key is missing, malformed, unknown, or its owner is inactive. No route answers 401 ([`api.md`](api.md), Errors) |
 | No administrator can sign in: the account is inactive, or its password is lost | run `romeka user grant-admin -d PATH --email E`, which also activates the account, then `romeka user set-password -d PATH --email E --password P` |
 | Sign-in appears to succeed and the next write is refused | `--base-url` names a different origin than the browser used, so the write fails the same-origin check |

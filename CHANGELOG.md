@@ -201,6 +201,9 @@ semantic versioning.
   says why.
 - The undo of a move to the trash writes the search entry of a record together with the record. On MySQL such an undo is
   about twice as fast.
+- `romeka serve` says when the database and the program do not fit, and what to do. It stops when the database lacks a
+  migration of its version. It serves a database that a newer version changed with a warning in the log, unless a
+  migration says that older versions must not work with it.
 - The bundled SQLite is now 3.51.3. It has the fix for a rare bug in the write-ahead log that SQLite describes at
   <https://www.sqlite.org/wal.html#walresetbug>. SQLite calls it very unlikely. Building from source now needs Rust 1.94.
 - A title or a description inside a photo that has a stray "&" is read whole. Before, it was left out. The library that

@@ -35,6 +35,13 @@ pub enum DbError {
     /// refuses the write. Nothing was written; the caller reads again and decides.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// A newer version ran these migrations, and their names say that this one must not work here.
+    #[error(
+        "a newer version changed this database (migration {}), and this version cannot work with \
+         it. Use the newer version again, or restore the backup from before the upgrade",
+        .0.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+    )]
+    NewerSchema(Vec<i64>),
 }
 
 impl DbError {
