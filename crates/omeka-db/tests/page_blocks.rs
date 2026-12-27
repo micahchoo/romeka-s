@@ -8,8 +8,11 @@ mod import_db;
 
 use import_db::on_both;
 use omeka_db::ids::PageId;
-use omeka_db::repos::{SiteBlockAttachmentRepo, SiteRepo};
-use omeka_db::rows::{NewSite, NewSiteBlock, NewSiteBlockAttachment, NewSitePage};
+use omeka_db::repos::{PageVersionRepo, SiteBlockAttachmentRepo, SiteRepo};
+use omeka_db::rows::{
+    NewPageAttachment, NewPageBlock, NewSite, NewSiteBlock, NewSiteBlockAttachment, NewSitePage,
+    PageCreate,
+};
 
 on_both!(many_pages_read_as_each_page_alone, |pool| {
     let sites = SiteRepo::<Db>::new(pool);
@@ -76,4 +79,62 @@ on_both!(many_pages_read_as_each_page_alone, |pool| {
 
     assert_eq!(sites.blocks_of_pages(&[]).await.unwrap(), []);
     assert_eq!(attachments.list_for_pages(&[]).await.unwrap(), []);
+});
+
+on_both!(each_block_keeps_its_attachments_in_order, |pool| {
+    let sites = SiteRepo::<Db>::new(pool);
+    let new = NewSite {
+        slug: "museum".into(),
+        ..Default::default()
+    };
+    let site_id = sites.create(&new).await.unwrap().id;
+    // Together more rows than one statement inserts, and a block starts inside a statement.
+    let captions = |block: usize, count: usize| -> Vec<String> {
+        (1..=count).map(|n| format!("{block} \\ '{n}' ?")).collect()
+    };
+    let wanted = [captions(1, 150), captions(2, 0), captions(3, 120)];
+    let blocks: Vec<NewPageBlock> = wanted
+        .iter()
+        .map(|captions| NewPageBlock {
+            layout: "media".into(),
+            data: serde_json::json!({}),
+            layout_data: None,
+            attachments: captions
+                .iter()
+                .map(|caption| NewPageAttachment {
+                    item_id: None,
+                    media_id: None,
+                    caption: caption.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    let page = PageVersionRepo::<Db>::new(pool)
+        .create(
+            &PageCreate {
+                page: &NewSitePage {
+                    site_id,
+                    slug: "long".into(),
+                    ..Default::default()
+                },
+                blocks: &blocks,
+                user: None,
+            },
+            &|_| Ok(serde_json::json!({})),
+        )
+        .await
+        .unwrap();
+
+    let attachments = SiteBlockAttachmentRepo::<Db>::new(pool);
+    let stored = sites.list_blocks(page.id).await.unwrap();
+    assert_eq!(stored.len(), wanted.len());
+    for (block, wanted) in stored.iter().zip(&wanted) {
+        let rows = attachments.list_for_block(block.id).await.unwrap();
+        let read: Vec<(i64, &str)> = rows
+            .iter()
+            .map(|row| (row.position, row.caption.as_str()))
+            .collect();
+        let wanted: Vec<(i64, &str)> = (1..).zip(wanted.iter().map(String::as_str)).collect();
+        assert_eq!(read, wanted);
+    }
 });

@@ -114,8 +114,10 @@ pub async fn preview(api: &Api<'_>, payload: &Payload, site: SiteId) -> Result<P
     };
 
     let mut blocks = if payload.has("o:block") {
-        let mut parsed = Vec::new();
-        for block in parse_blocks(payload)? {
+        let blocks = parse_blocks(payload)?;
+        let attachments = resolve_attachments(api, &blocks).await?;
+        let mut parsed = Vec::with_capacity(blocks.len());
+        for (block, attachments) in blocks.into_iter().zip(attachments) {
             // The same carrier step a write runs, so a preview renders exactly
             // what a save would store: the plain rendering regenerated from the
             // block's own renderer, with its hash recorded.
@@ -127,7 +129,6 @@ pub async fn preview(api: &Api<'_>, payload: &Payload, site: SiteId) -> Result<P
                 block.layout_data,
             )
             .await?;
-            let attachments = resolve_attachments(api, &block.attachments).await?;
             parsed.push(PreviewBlock {
                 layout: block.layout,
                 data,

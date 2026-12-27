@@ -9,10 +9,12 @@
 //! empty data object is stored as an empty array, which
 //! [`crate::write::body::php_json`] reproduces.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use omeka_db::ids::{ItemId, MediaId, PageId, ResourceId, SiteId};
-use omeka_db::repos::{ItemRepo, MediaRepo, PageVersionRepo, SiteRepo};
+use omeka_db::repos::{MediaVisibility, PageVersionRepo, RelationRepo, SiteRepo};
 use omeka_db::rows::{
-    BlockChange, NewPageAttachment, NewPageBlock, NewSitePage, PageCreate, PageSave,
+    BlockChange, ItemRow, NewPageAttachment, NewPageBlock, NewSitePage, PageCreate, PageSave,
     PageSaveOutcome, SitePageRow,
 };
 use omeka_db::with_db;
@@ -222,14 +224,15 @@ pub async fn update(
 /// The blocks as a save stores them, each attachment resolved the way
 /// `SitePageAdapter::hydrateAttachments` resolves it.
 async fn resolve_blocks(api: &Api<'_>, blocks: &[Block]) -> Result<Vec<NewPageBlock>, ApiError> {
-    let mut stored = Vec::with_capacity(blocks.len());
-    for block in blocks {
-        stored.push(NewPageBlock {
+    let attachments = resolve_attachments(api, blocks).await?;
+    Ok(blocks
+        .iter()
+        .zip(attachments)
+        .map(|(block, attachments)| NewPageBlock {
             layout: block.layout.clone(),
             data: block.data.clone(),
             layout_data: block.layout_data.clone(),
-            attachments: resolve_attachments(api, &block.attachments)
-                .await?
+            attachments: attachments
                 .into_iter()
                 .map(|attachment| NewPageAttachment {
                     item_id: attachment.item,
@@ -237,9 +240,8 @@ async fn resolve_blocks(api: &Api<'_>, blocks: &[Block]) -> Result<Vec<NewPageBl
                     caption: attachment.caption,
                 })
                 .collect(),
-        });
-    }
-    Ok(stored)
+        })
+        .collect())
 }
 
 /// Delete a page and its blocks.
@@ -370,8 +372,8 @@ fn parse_attachments(
         .collect())
 }
 
-/// Resolve each attachment's item and media the way a create or save stores
-/// them.
+/// Resolve the attachments of each block the way a create or save stores them, reading the items
+/// and the media of all the blocks together.
 ///
 /// A missing item is stored as a null reference (upstream catches
 /// `NotFoundException` and leaves `$item` null). A media is stored only when the
@@ -379,32 +381,38 @@ fn parse_attachments(
 /// otherwise it is null. Neither case raises an error.
 pub(crate) async fn resolve_attachments(
     api: &Api<'_>,
-    attachments: &[RawAttachment],
-) -> Result<Vec<ResolvedAttachment>, ApiError> {
-    let mut resolved = Vec::with_capacity(attachments.len());
-    for attachment in attachments {
-        let item_id = match attachment.item {
-            Some(raw) => with_db!(api.pool(), |db| ItemRepo::new(db).get(ItemId(raw)).await)
-                .map_err(db_error)?
-                .map(|_| ItemId(raw)),
-            None => None,
-        };
-        let media_id = match (item_id, attachment.media) {
-            (Some(item), Some(raw)) => {
-                with_db!(api.pool(), |db| MediaRepo::new(db).get(MediaId(raw)).await)
-                    .map_err(db_error)?
-                    .filter(|row| row.item_id == item)
-                    .map(|_| MediaId(raw))
-            }
-            _ => None,
-        };
-        resolved.push(ResolvedAttachment {
-            item: item_id,
-            media: media_id,
-            caption: attachment.caption.clone(),
-        });
-    }
-    Ok(resolved)
+    blocks: &[Block],
+) -> Result<Vec<Vec<ResolvedAttachment>>, ApiError> {
+    let named = || blocks.iter().flat_map(|block| &block.attachments);
+    let items: BTreeSet<ItemId> = named().filter_map(|one| one.item).map(ItemId).collect();
+    let media: BTreeSet<MediaId> = named().filter_map(|one| one.media).map(MediaId).collect();
+    let (items, media) = (Vec::from_iter(items), Vec::from_iter(media));
+    let items: HashSet<ItemId> =
+        with_db!(api.pool(), |db| RelationRepo::new(db).items(&items).await)
+            .map_err(db_error)?
+            .iter()
+            .map(ItemRow::id)
+            .collect();
+    let owners: HashMap<MediaId, ItemId> = with_db!(api.pool(), |db| RelationRepo::new(db)
+        .media(&media, MediaVisibility::All)
+        .await)
+    .map_err(db_error)?
+    .iter()
+    .map(|row| (row.id(), row.item_id))
+    .collect();
+    let resolve = |one: &RawAttachment| {
+        let item = one.item.map(ItemId).filter(|id| items.contains(id));
+        let media = one.media.map(MediaId);
+        ResolvedAttachment {
+            item,
+            media: media.filter(|id| owners.get(id).is_some_and(|owner| item == Some(*owner))),
+            caption: one.caption.clone(),
+        }
+    };
+    Ok(blocks
+        .iter()
+        .map(|block| block.attachments.iter().map(resolve).collect())
+        .collect())
 }
 
 /// `SitePageAdapter::validateEntity`.

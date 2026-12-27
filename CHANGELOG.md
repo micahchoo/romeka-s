@@ -37,6 +37,8 @@ semantic versioning.
 - A page with many pictures on a public site asks the database far fewer questions: 32 instead of 78 for 8 pictures. The
   server answers more pages a second when many people visit at once, and a page opens much sooner when the database is on
   another machine. The pages do not change.
+- A save and a preview of a site page ask for all its pictures together, not for each alone. Both answer much sooner for a
+  page with many pictures when the database is on another machine. What is stored and shown does not change.
 - An import that lists more than 50 failed records stores that list once a second and at the end, not after each record.
 - The undo of an import stores a report that lists more than 50 records once a second and at the end, not after each
   record.
@@ -226,6 +228,8 @@ semantic versioning.
   was killed goes on up to two minutes after its last sign of life, not always at once.
 - On a MySQL or MariaDB database, creating or saving records at the same moment as another person could answer an error, and
   an upload could leave a media without its description. Such writes are now stored. SQLite installations were not affected.
+- Two people who save different pages at the same moment both get their page stored on MySQL and MariaDB. One could get an
+  error. The same is true for a new page, a new site, and the delete of a page or a site.
 - Two files sent to an import at the same moment both arrive. One could fail with a file store error.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.
