@@ -24,6 +24,7 @@ semantic versioning.
   another way says so once on the System page.
 - Site check names page blocks whose items were deleted.
 - The end of an import says when public items are on no site.
+- A new table, `romeka_revision`, counts the saves of a record. No table of Omeka S changes.
 
 ### Changed
 

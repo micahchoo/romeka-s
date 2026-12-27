@@ -328,3 +328,18 @@ other row a save. The author follows the origin, so a create or save whose user 
 as a deleted user, never "not recorded". SQLite's `CHECK` refuses a `create` or `before_history`
 row that is not version 1, and a `before_history` row with a user; MySQL 8 refuses a `CHECK` on
 `user_id` (its foreign key sets it to NULL), so there `PageVersionRepo` keeps that rule.
+
+`0016_revision.sql` adds `romeka_revision`, how many times each record was saved. A save names the
+state it replaces (`Revision`: the number, and the record's stored `modified`), and one that is not
+there any more is `DbError::Stale`.
+
+- The number is not a column of `resource`: Omeka S and earlier releases read and write that table,
+  and a new column would change what `SELECT resource.*` answers them.
+- No row is revision 0. `count_save` runs in the transaction of the save, after its lock, and is one
+  statement.
+- A writer that does not count (a bulk run, an import, an undo, a merge, Omeka S) sets `modified`,
+  so a save from before it is refused too. An item type and a term list have no `modified`: each
+  write of ours counts there, and one by Omeka S or an earlier release is not seen.
+- `target_id` has no foreign key, and the row of a deleted record stays, for the reason that
+  `romeka_item_history` gives: an undo brings the record back with its id.
+- A page needs no row: `romeka_site_page_version.version` counts its saves.

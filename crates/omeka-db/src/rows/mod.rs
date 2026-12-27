@@ -21,6 +21,7 @@ pub(crate) mod item_history;
 mod page_versions;
 mod publications;
 mod resources;
+mod revisions;
 mod rewrites;
 mod sites;
 mod system;
@@ -60,6 +61,7 @@ pub use resources::{
     ItemRow, ItemSetRow, MediaRow, NewItem, NewItemSet, NewMedia, NewResource, NewWholeItem,
     NewWholeMedia, ResourceRow, ValueAnnotationRow, resource_type,
 };
+pub use revisions::{Counted, LastSave, NotARevision, Revision, Saver};
 pub use rewrites::{MergeWrite, PromoteList, PromoteWrite, TextValueRow};
 pub use sites::{
     NewFirstPage, NewFirstPageBlock, NewSite, NewSiteBlock, NewSiteBlockAttachment, NewSitePage,

@@ -640,7 +640,7 @@ async fn update_once(
     }
     let values = (!hydrated.keep_stored_values).then_some(hydrated.values.as_slice());
     let saved = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .save(&read, &row, values)
+        .save(&read, &row, values, resource::saver(api))
         .await);
     let Some(found) = resource::unless_changed(saved)? else {
         return Ok(None);

@@ -11,6 +11,7 @@ use super::import_writes::ImportWrites;
 use super::media::{MEDIA_FROM, MEDIA_PROJECTION};
 use super::media_derivatives;
 use super::resources::ITEM_SET_COLUMNS;
+use super::revisions::count_save;
 use super::rewrites::lock_resources;
 use super::run_again::{CHANGED, Runs};
 use super::values::replace_values;
@@ -19,7 +20,8 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::ItemId;
 use crate::rows::{
-    AsRead, ImportResource, ItemSetRow, MediaRow, NewItemSet, NewMedia, NewWholeMedia, ValueTree,
+    AsRead, Counted, ImportResource, ItemSetRow, MediaRow, NewItemSet, NewMedia, NewWholeMedia,
+    Saver, ValueTree,
 };
 
 macro_rules! save_record {
@@ -69,17 +71,18 @@ macro_rules! save_record {
             }
 
             #[doc = concat!("Write one ", $what, " and, unless `values` is `None`, its values. False when it is gone.")]
-            /// One that changed since the update `read` it is [`DbError::Conflict`], and nothing is
-            /// stored.
+            /// One that changed since the update `read` it is [`DbError::Conflict`], one that is not
+            /// what `saver` replaces is [`DbError::Stale`], and nothing is stored.
             pub async fn save(
                 &self,
                 read: &AsRead<$row>,
                 row: &$row,
                 values: Option<&[ValueTree]>,
+                saver: Saver,
             ) -> Result<bool, DbError> {
                 let mut runs = Runs::default();
                 loop {
-                    match self.save_once(read, row, values).await {
+                    match self.save_once(read, row, values, saver).await {
                         Err(error) => runs.again(error).await?,
                         done => return done,
                     }
@@ -91,6 +94,7 @@ macro_rules! save_record {
                 read: &AsRead<$row>,
                 row: &$row,
                 values: Option<&[ValueTree]>,
+                saver: Saver,
             ) -> Result<bool, DbError> {
                 let id = row.resource.id;
                 let mut tx = self.pool.begin_with(DB::begin_write()).await?;
@@ -109,7 +113,10 @@ macro_rules! save_record {
                     tx.rollback().await?;
                     return Ok(false);
                 };
-                let mut same = $row::from_db_row::<DB>(&now)? == read.row;
+                let now = $row::from_db_row::<DB>(&now)?;
+                let modified = now.resource.modified;
+                count_save::<DB>(&mut tx, Counted::Resource(id), modified, saver).await?;
+                let mut same = now == read.row;
                 if let Some(values) = &read.values {
                     let mut stored = ImportWrites::<DB>::new(&mut tx);
                     same = same && stored.image_values(id).await? == *values;

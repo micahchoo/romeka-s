@@ -18,7 +18,7 @@ use omeka_db::ids::{AssetId, ClassId, PropertyId, TemplateId, UserId};
 use omeka_db::repos::{
     AssetRepo, ClassRepo, ImportTouchRepo, PropertyRepo, Seen, TemplateRepo, UserRepo,
 };
-use omeka_db::rows::{ImageValue, ImportTarget, NewResource, ResourceRow, ValueTree};
+use omeka_db::rows::{ImageValue, ImportTarget, NewResource, ResourceRow, Saver, ValueTree};
 use omeka_db::with_db;
 use serde_json::Value;
 
@@ -64,6 +64,14 @@ where
 /// The record as it is now, for a delete that goes on only while it still is that one.
 pub(crate) async fn seen(api: &Api<'_>, target: ImportTarget) -> Result<Seen, ApiError> {
     with_db!(api.pool(), |db| ImportTouchRepo::new(db).seen(target).await).map_err(db_error)
+}
+
+/// Who the request saves as.
+pub(crate) fn saver(api: &Api<'_>) -> Saver {
+    Saver {
+        user: api.actor().user(),
+        replaces: None,
+    }
 }
 
 /// What a save answered, with `None` for a record that changed after it was read.

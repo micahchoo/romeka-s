@@ -42,6 +42,10 @@ pub enum DbError {
         .0.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
     )]
     NewerSchema(Vec<i64>),
+    /// The record was saved after the person who saves it now had read it. Nothing was written, and
+    /// to read and decide again would only undo the other save: the person decides.
+    #[error("the record was saved after it was opened")]
+    Stale,
 }
 
 impl DbError {
@@ -54,6 +58,11 @@ impl DbError {
     /// True for [`DbError::Conflict`].
     pub fn is_conflict(&self) -> bool {
         matches!(self, Self::Conflict(_))
+    }
+
+    /// True for [`DbError::Stale`].
+    pub fn is_stale(&self) -> bool {
+        matches!(self, Self::Stale)
     }
 
     /// True for a foreign-key violation, such as deleting a row another table still references.

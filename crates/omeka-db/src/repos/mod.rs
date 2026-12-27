@@ -55,6 +55,7 @@ mod record_saves;
 mod relations;
 mod resource_reads;
 mod resources;
+mod revisions;
 mod rewrites;
 mod run_again;
 mod sessions;
@@ -114,6 +115,7 @@ pub use resource_reads::{ItemPage, ItemWindow, ListOrder};
 pub use resources::{
     ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, ResourceRepo, SitePool, SortLabel,
 };
+pub use revisions::RevisionRepo;
 pub use rewrites::ValueRewriteRepo;
 pub use run_again::Runs;
 pub use sessions::{NewPassword, SessionRepo};
