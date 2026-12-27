@@ -6,6 +6,7 @@ import type { Media, MediaId, ThumbnailType } from '../../api/types';
 import { formatBytes, formatDateTime } from '../../app/format';
 import { ErrorNotice } from '../../app/errors';
 import { EditPanel } from '../../app/fields';
+import { may } from '../../app/may';
 import { mayEditMedia, mediaName, originalFileUrl } from '../../app/media';
 import { MediaPreviewState } from '../../app/media-image';
 import { useAsync } from '../../app/useAsync';
@@ -290,15 +291,19 @@ export const MediaDetail = ({
         template={templateState.status === 'ready' ? templateState.data : null}
       />
 
-      <EditPanel label={t('media.editLabel')}>
-        <MediaEditForm media={media} onSaved={setEdited} />
-      </EditPanel>
+      {may(user, 'update', 'media', media.owner?.id) ? (
+        <EditPanel label={t('media.editLabel')}>
+          <MediaEditForm media={media} onSaved={setEdited} />
+        </EditPanel>
+      ) : null}
 
-      <TrashOpener
-        label={t('media.deleteLabel')}
-        target={{ of: 'media', id: media.id }}
-        name={mediaName(media) ?? t('common.untitled')}
-      />
+      {may(user, 'delete', 'media', media.owner?.id) ? (
+        <TrashOpener
+          label={t('media.deleteLabel')}
+          target={{ of: 'media', id: media.id }}
+          name={mediaName(media) ?? t('common.untitled')}
+        />
+      ) : null}
     </section>
   );
 };

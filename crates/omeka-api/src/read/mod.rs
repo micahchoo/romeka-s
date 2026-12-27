@@ -378,9 +378,10 @@ impl<'a> Api<'a> {
     /// grants `create` to `editor` only, and the two admin roles hold it
     /// through their blanket allow.
     pub(crate) fn authorize_site_create(&self) -> Result<(), ApiError> {
-        match self.actor.role() {
-            Some("global_admin" | "site_admin" | "editor") => Ok(()),
-            _ => Err(entity_denied("Omeka\\Entity\\Site", Operation::Create)),
+        if access::creates_site(self.actor.role()) {
+            Ok(())
+        } else {
+            Err(entity_denied("Omeka\\Entity\\Site", Operation::Create))
         }
     }
 

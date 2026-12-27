@@ -7,6 +7,7 @@ import { DeleteControl } from '../../app/delete';
 import { ErrorNotice } from '../../app/errors';
 import { EditPanel } from '../../app/fields';
 import { useAsync } from '../../app/useAsync';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { useTermText } from '../../i18n/termComments';
 import type { KeyOf, MessageKey } from '../../i18n';
@@ -140,6 +141,7 @@ export const VocabularyDetail = ({
   const { t } = useTranslator(common, standards);
   const text = useTermText();
   const state = useAsync(() => load(vocabularyId), [vocabularyId]);
+  const may = useMay();
   const [edited, setEdited] = useState<Vocabulary | null>(null);
   const [added, setAdded] = useState<Members>({ properties: [], classes: [] });
   const [reloaded, setReloaded] = useState<Members | null>(null);
@@ -152,7 +154,8 @@ export const VocabularyDetail = ({
   }
 
   const vocabulary = edited ?? state.data.vocabulary;
-  const editable = !isPermanentVocabulary(vocabulary);
+  const permanent = isPermanentVocabulary(vocabulary);
+  const editable = !permanent && may('update', 'vocabularies', vocabulary.owner?.id);
   const stored = reloaded ?? state.data;
   const properties = [...stored.properties, ...added.properties];
   const classes = [...stored.classes, ...added.classes];
@@ -192,7 +195,7 @@ export const VocabularyDetail = ({
         kind={PROPERTY_KIND}
         members={properties}
         emptyKey="detail.noProperties"
-        vocabulary={editable ? vocabulary.id : null}
+        vocabulary={!permanent && may('create', 'properties') ? vocabulary.id : null}
         onAdded={(property) => {
           setAdded((prior) => ({ ...prior, properties: [...prior.properties, property] }));
         }}
@@ -203,7 +206,7 @@ export const VocabularyDetail = ({
         kind={RESOURCE_CLASS_KIND}
         members={classes}
         emptyKey="detail.noClasses"
-        vocabulary={editable ? vocabulary.id : null}
+        vocabulary={!permanent && may('create', 'resource_classes') ? vocabulary.id : null}
         onAdded={(resourceClass) => {
           setAdded((prior) => ({ ...prior, classes: [...prior.classes, resourceClass] }));
         }}
@@ -235,9 +238,8 @@ export const VocabularyDetail = ({
             }}
           />
         </>
-      ) : (
-        <p>{t('vocabularies.permanent')}</p>
-      )}
+      ) : null}
+      {permanent ? <p>{t('vocabularies.permanent')}</p> : null}
     </section>
   );
 };

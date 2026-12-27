@@ -6,6 +6,7 @@ import { listTermLists } from '../../api/term-lists';
 import type { ApiPage, ItemSet, TermList } from '../../api/types';
 import { ownerNameOf, userNames } from '../../app/labels';
 import { ListPage, mapPage } from '../../app/list';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { useTermListText } from './messages';
 import type { TermListMessageKey } from './messages';
@@ -84,15 +85,18 @@ const entries = (row: TermListRow): string | number => {
 export const TermListList = (): ReactElement => {
   const { t } = useTranslator(common);
   const tl = useTermListText();
+  const may = useMay();
   const resource = tl('termLists.resource');
   const [version, setVersion] = useState(0);
   return (
     <div className="term-lists-layout">
       <div>
         <p>{tl('termLists.intro')}</p>
-        <p>
-          <a href="#/term-lists/new">{tl('termLists.add')}</a>
-        </p>
+        {may('create', 'custom_vocabs') ? (
+          <p>
+            <a href="#/term-lists/new">{tl('termLists.add')}</a>
+          </p>
+        ) : null}
         <ListPage<TermListRow>
           key={version}
           resourceLabel={resource}

@@ -10,6 +10,7 @@ import { loadFormOptions, type FormOptions } from '../../app/options';
 import { useSave } from '../../app/save';
 import { useAsync } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
+import { useMay } from '../../app/may';
 import { createLocalField } from '../../app/local-fields';
 import { ValuesEditor } from '../../app/values-editor';
 import { useTranslator } from '../../i18n';
@@ -53,6 +54,7 @@ const ItemSetEditor = ({
   const [isOpen, setIsOpen] = useState(loaded.itemSet?.isOpen ?? false);
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
   const { state: saveState, save } = useSave();
+  const may = useMay();
   const stored = loaded.itemSet;
 
   const submit = (event: SyntheticEvent<HTMLFormElement>): void => {
@@ -105,7 +107,7 @@ const ItemSetEditor = ({
           template={templateById(options.templates, draft.resourceTemplate)}
           properties={options.properties}
           dataTypes={options.dataTypes}
-          createField={createLocalField}
+          createField={may('create', 'properties') ? createLocalField : undefined}
         />
         <FormErrors errors={formErrors} />
         <SaveStatus state={saveState} />

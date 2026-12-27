@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { api } from '../../api/client';
 import { listMediaForItem } from '../../api/media';
 import { currentUser, subscribeSession } from '../../api/session';
-import type { DataType, Item, ItemId, ItemSetId, Media, MediaId, ResourceTemplate, SiteId, User, UserId } from '../../api/types';
+import type { DataType, Item, ItemId, ItemSetId, Media, MediaId, ResourceTemplate, SiteId, UserId } from '../../api/types';
 import { fromBrowserEntry, fromDrop } from '../../app/upload/pick';
 import type { Picked } from '../../app/upload/pick';
 import { formatDateTime } from '../../app/format';
@@ -11,6 +11,7 @@ import { ErrorNotice } from '../../app/errors';
 import { lazyPart } from '../../app/lazy-part';
 import { MediaImage, MediaKindBadge } from '../../app/media-image';
 import { mediaName, previewImageUrl, previewLinkUrl } from '../../app/media';
+import { may } from '../../app/may';
 import { useAsync } from '../../app/useAsync';
 import { writtenItems } from '../../app/written';
 import { hashQuery, useHash } from '../../app/router';
@@ -52,24 +53,6 @@ const ItemHistory = lazyPart(() => import('./history').then((module) => module.d
 
 /** The file viewer: its own chunk, and the media page's stage loads inside it. */
 const MediaViewer = lazyPart(() => import('./preview/viewer').then((module) => module.MediaViewer));
-
-/** The roles whose create the server accepts (`write/access.rs`), before the item check. */
-const ADDING_ROLES: readonly string[] = ['author', 'reviewer', 'editor', 'site_admin', 'global_admin'];
-
-/**
- * The item `PUT`'s check (`write/access.rs`, `authorize_resource`), which a media create
- * (`write/media.rs`'s `item()`) and the history read both ask. An unknown session shows the
- * control, because the server decides and the key may carry the right; a known role answers here.
- */
-const mayUpdateItem = (item: Item, user: User | null): boolean => {
-  if (user === null) {
-    return true;
-  }
-  if (!ADDING_ROLES.includes(user.role)) {
-    return false;
-  }
-  return user.role !== 'author' || item.owner?.id === user.id;
-};
 
 /** The reads the record needs beside it: its media and the labels of its refs. */
 interface ItemReads {
@@ -431,7 +414,8 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
     item.resourceClass === null
       ? null
       : (classNamesById.get(item.resourceClass.id) ?? `#${String(item.resourceClass.id)}`);
-  const adding = mayUpdateItem(item, user);
+  // The item `PUT`'s check, which a media create and the history read both ask.
+  const adding = may(user, 'update', 'items', item.owner?.id);
   const places = placesState.status === 'ready' ? placesState.data : null;
   // A failed read of the names falls back to the ids, so the rows still say where the item is.
   const failed = placesState.status === 'error';
@@ -469,18 +453,20 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
       {walk === null ? null : <WalkLine found={walk} />}
       <div className="item-head">
         <h2>{item.title ?? t('common.untitled')}</h2>
-        <button
-          type="button"
-          ref={editButton}
-          className="edit-toggle"
-          aria-expanded={editing}
-          onClick={() => {
-            setJustSaved(false);
-            setEditing(!editing);
-          }}
-        >
-          {t('items.editLabel')}
-        </button>
+        {adding ? (
+          <button
+            type="button"
+            ref={editButton}
+            className="edit-toggle"
+            aria-expanded={editing}
+            onClick={() => {
+              setJustSaved(false);
+              setEditing(!editing);
+            }}
+          >
+            {t('items.editLabel')}
+          </button>
+        ) : null}
       </div>
       <dl className="item-facts">
         <dt>{t('column.id')}</dt>
@@ -614,11 +600,13 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
 
       {adding ? <HistoryFold item={item.id} onSaved={setEdited} /> : null}
 
-      <TrashOpener
-        label={t('items.deleteLabel')}
-        target={{ of: 'items', id: item.id }}
-        name={item.title ?? t('items.rowName', { id: item.id })}
-      />
+      {may(user, 'delete', 'items', item.owner?.id) ? (
+        <TrashOpener
+          label={t('items.deleteLabel')}
+          target={{ of: 'items', id: item.id }}
+          name={item.title ?? t('items.rowName', { id: item.id })}
+        />
+      ) : null}
     </section>
   );
 };

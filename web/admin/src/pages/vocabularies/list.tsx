@@ -4,6 +4,7 @@ import { installation } from '../../app/installation';
 import { listVocabularies } from '../../api/vocabularies';
 import type { ApiPage, Vocabulary } from '../../api/types';
 import { ListPage } from '../../app/list';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { useTermText } from '../../i18n/termComments';
 import { DefinedTerm } from '../standards/definition';
@@ -48,13 +49,16 @@ export const VocabularyList = (): ReactElement => {
   const { t, number } = useTranslator(common, standards);
   const text = useStandardsText();
   const terms = useTermText();
+  const may = useMay();
   const resource = t('resource.vocabularies');
   return (
     <div>
-      <p className="vocabulary-actions">
-        <a href={standardsHref('vocabularies', 'new')}>{t('vocabularies.add')}</a>
-        <a href={standardsHref('vocabularies', 'import')}>{text('standards.import')}</a>
-      </p>
+      {may('create', 'vocabularies') ? (
+        <p className="vocabulary-actions">
+          <a href={standardsHref('vocabularies', 'new')}>{t('vocabularies.add')}</a>
+          <a href={standardsHref('vocabularies', 'import')}>{text('standards.import')}</a>
+        </p>
+      ) : null}
       <ListPage<VocabularyRow>
         resourceLabel={resource}
         emptyMessage={t('list.empty', { resource })}

@@ -5,6 +5,7 @@ import { installation } from '../../app/installation';
 import { placesApi } from '../../api/places';
 import type { ApiPage, ItemSet } from '../../api/types';
 import { useSession } from '../../app/auth';
+import { useMay } from '../../app/may';
 import { formatDateTime } from '../../app/format';
 import { ownerNameOf, userNames } from '../../app/labels';
 import { ListPage, mapPage } from '../../app/list';
@@ -103,6 +104,7 @@ const CountCell = ({ row }: { readonly row: ItemSetRow }): ReactElement => {
 export const ItemSetList = (): ReactElement => {
   const { t, locale } = useTranslator(common, resources);
   const role = useSession()?.role ?? '';
+  const may = useMay();
   const [chosen, setChosen] = useState<SetSort>('oldest');
   const sortId = useId();
   const resource = t('resource.itemSets');
@@ -119,7 +121,7 @@ export const ItemSetList = (): ReactElement => {
         }}
       />
       <div className="item-sets-head">
-        <a href="#/item-sets/new">{t('itemSets.add')}</a>
+        {may('create', 'item_sets') ? <a href="#/item-sets/new">{t('itemSets.add')}</a> : null}
         {sortable ? (
           <span className="item-sets-sort">
             <label htmlFor={sortId}>{t('browse.sort')}</label>

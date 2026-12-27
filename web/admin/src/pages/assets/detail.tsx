@@ -6,6 +6,7 @@ import { DeleteControl } from '../../app/delete';
 import { ErrorNotice } from '../../app/errors';
 import { EditPanel } from '../../app/fields';
 import { assetKind, fileImageUrl } from '../../app/media';
+import { useMay } from '../../app/may';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import { AssetEditForm } from './form';
@@ -23,6 +24,7 @@ export const AssetDetail = ({ assetId }: { readonly assetId: AssetId }): ReactEl
   const { t } = useTranslator(common, admin);
   const state = useAsync(() => api.getAsset(assetId), [assetId]);
   const [edited, setEdited] = useState<Asset | null>(null);
+  const may = useMay();
 
   if (state.status === 'loading') {
     return <p role="status">{t('loading.asset')}</p>;
@@ -71,18 +73,22 @@ export const AssetDetail = ({ assetId }: { readonly assetId: AssetId }): ReactEl
         </dd>
       </dl>
 
-      <EditPanel label={t('assets.editLabel')}>
-        <AssetEditForm asset={asset} onSaved={setEdited} />
-      </EditPanel>
+      {may('update', 'assets', asset.owner?.id) ? (
+        <EditPanel label={t('assets.editLabel')}>
+          <AssetEditForm asset={asset} onSaved={setEdited} />
+        </EditPanel>
+      ) : null}
 
-      <DeleteControl
-        label={t('assets.deleteLabel')}
-        rowName={asset.name}
-        onConfirm={async () => {
-          await api.deleteAsset(asset.id);
-          window.location.hash = '#/assets';
-        }}
-      />
+      {may('delete', 'assets', asset.owner?.id) ? (
+        <DeleteControl
+          label={t('assets.deleteLabel')}
+          rowName={asset.name}
+          onConfirm={async () => {
+            await api.deleteAsset(asset.id);
+            window.location.hash = '#/assets';
+          }}
+        />
+      ) : null}
     </section>
   );
 };

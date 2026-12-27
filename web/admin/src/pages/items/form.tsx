@@ -10,6 +10,7 @@ import { useSave } from '../../app/save';
 import { useAsync } from '../../app/useAsync';
 import type { AsyncState } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
+import { useMay } from '../../app/may';
 import { createLocalField } from '../../app/local-fields';
 import { ValuesEditor } from '../../app/values-editor';
 import { writtenItems } from '../../app/written';
@@ -61,6 +62,7 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
   );
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
   const { state: saveState, save } = useSave();
+  const may = useMay();
 
   const toggleItemSet = (id: ItemSetId, checked: boolean): void => {
     setItemSets((current) =>
@@ -116,7 +118,7 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
         template={templateById(options.templates, draft.resourceTemplate)}
         properties={options.properties}
         dataTypes={options.dataTypes}
-        createField={createLocalField}
+        createField={may('create', 'properties') ? createLocalField : undefined}
         showLessons
       />
       {locationFields(options.sites, options.properties).map((field) => (

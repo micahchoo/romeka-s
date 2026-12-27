@@ -16,6 +16,9 @@
 //! update by the server.
 
 pub mod access;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod access_file;
 pub mod assets;
 pub mod block_carrier;
 pub mod body;

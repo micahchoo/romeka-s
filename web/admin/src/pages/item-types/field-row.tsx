@@ -54,7 +54,7 @@ export interface FieldRowProps {
   readonly properties: readonly Property[];
   readonly freeProperties: readonly Property[];
   readonly dataTypes: readonly DataType[];
-  readonly createField: (name: string) => Promise<Property>;
+  readonly createField: ((name: string) => Promise<Property>) | undefined;
   readonly termLesson: TermLesson;
   /** How many of the type's items fill this field, when the type is stored and the counts came. */
   readonly fill: ReactNode;
@@ -114,7 +114,7 @@ interface SettingsProps {
   readonly patch: (next: Partial<Omit<FieldDraft, 'key'>>) => void;
   readonly freeProperties: readonly Property[];
   readonly dataTypes: readonly DataType[];
-  readonly createField: (name: string) => Promise<Property>;
+  readonly createField: ((name: string) => Promise<Property>) | undefined;
   readonly termLesson: TermLesson;
   readonly fill: ReactNode;
 }
@@ -161,10 +161,14 @@ const TermLine = ({
             patch({ propertyId: picked.id });
             setChanging(false);
           }}
-          onCreate={async (name) => {
-            patch({ propertyId: (await createField(name)).id });
-            setChanging(false);
-          }}
+          onCreate={
+            createField === undefined
+              ? undefined
+              : async (name) => {
+                  patch({ propertyId: (await createField(name)).id });
+                  setChanging(false);
+                }
+          }
         />
       ) : null}
     </>

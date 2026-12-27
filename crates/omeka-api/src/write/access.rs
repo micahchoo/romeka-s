@@ -246,6 +246,12 @@ pub fn user_entity(
     Ok(())
 }
 
+/// The `create` grant on the `Site` entity (`AclFactory::addRulesForSites`): the
+/// editor role, and both admin roles through their blanket allow.
+pub fn creates_site(role: Option<&str>) -> bool {
+    role == Some("editor") || is_admin_role(role)
+}
+
 /// `Acl::isAdminRole`.
 pub fn is_admin_role(role: Option<&str>) -> bool {
     matches!(role, Some("global_admin" | "site_admin"))

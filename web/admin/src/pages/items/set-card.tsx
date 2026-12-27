@@ -8,6 +8,7 @@ import { Suspense, lazy, useLayoutEffect, useRef, useState } from 'react';
 import type { ItemSet, ItemSetId } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
 import { useAsync } from '../../app/useAsync';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
@@ -113,6 +114,7 @@ export interface SetCardProps {
 
 export const SetCard = ({ place, matching }: SetCardProps): ReactElement | null => {
   const { t, number } = useTranslator(common, resources);
+  const may = useMay();
   if (place.status === 'none') {
     return null;
   }
@@ -180,9 +182,11 @@ export const SetCard = ({ place, matching }: SetCardProps): ReactElement | null 
       {description === null ? null : <Description text={description} />}
       <SetLinks set={set} />
       <div className="set-card-actions">
-        <a className="button-link" href={setEditHref(set.id)}>
-          {t('setPlace.edit')}
-        </a>
+        {may('update', 'item_sets', set.owner?.id) ? (
+          <a className="button-link" href={setEditHref(set.id)}>
+            {t('setPlace.edit')}
+          </a>
+        ) : null}
         <SetDeleteControl set={set} counts={{ status: 'ready', data: place.facts }} />
       </div>
     </section>

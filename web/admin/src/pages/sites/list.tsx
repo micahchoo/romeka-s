@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { installation } from '../../app/installation';
 import { formatDateTime } from '../../app/format';
 import { ListPage } from '../../app/list';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { themeLabel } from './SiteFrame';
 import { common } from '../../i18n/namespaces/common';
@@ -11,12 +12,15 @@ import { sites } from '../../i18n/namespaces/sites';
 /** `SiteAdmin/IndexController::indexAction`: the site browse table. */
 export const SiteList = (): ReactElement => {
   const { t, locale } = useTranslator(common, sites);
+  const may = useMay();
   const resource = t('resource.sites');
   return (
     <div>
-      <p>
-        <a href="#/sites/new">{t('sites.add')}</a>
-      </p>
+      {may('create', 'sites') ? (
+        <p>
+          <a href="#/sites/new">{t('sites.add')}</a>
+        </p>
+      ) : null}
       <ListPage
         resourceLabel={resource}
         emptyMessage={t('list.empty', { resource })}

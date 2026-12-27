@@ -8,12 +8,13 @@
 
 use omeka_core::permissions::SubjectKind;
 use omeka_core::term_list::{self, php_trim};
-use omeka_db::ids::{CustomVocabId, ItemSetId};
+use omeka_db::ids::{CustomVocabId, ItemSetId, UserId};
 use omeka_db::repos::{CustomVocabRepo, ItemSetRepo};
 use omeka_db::rows::{CustomVocabRow, NewCustomVocab};
 use omeka_db::with_db;
 use serde_json::Value;
 
+use crate::auth::Actor;
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{
@@ -94,11 +95,19 @@ pub(crate) fn owner_only(
     row: &CustomVocabRow,
     operation: Operation,
 ) -> Result<(), ApiError> {
-    let actor = api.actor();
+    entity(api.actor(), row.owner_id, operation)
+}
+
+/// [`owner_only`] for a caller that holds the owner and no row.
+pub(crate) fn entity(
+    actor: &Actor,
+    owner: Option<UserId>,
+    operation: Operation,
+) -> Result<(), ApiError> {
     if crate::write::access::is_admin_role(actor.role()) {
         return Ok(());
     }
-    match (actor.user(), row.owner_id) {
+    match (actor.user(), owner) {
         (Some(me), Some(owner)) if me == owner => Ok(()),
         _ => Err(entity_denied(CLASS, operation)),
     }

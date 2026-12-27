@@ -332,7 +332,7 @@ export interface ValuesEditorProps extends Change {
   readonly properties: readonly Property[];
   readonly dataTypes: readonly DataType[];
   /** Makes a new property for "Add another field"; without it none is offered. */
-  readonly createField?: (name: string) => Promise<Property>;
+  readonly createField?: ((name: string) => Promise<Property>) | undefined;
   /** Anchor the item form's lessons here; a preview of the form shows none. */
   readonly showLessons?: boolean;
 }
