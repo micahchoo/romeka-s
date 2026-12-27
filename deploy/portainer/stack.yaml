@@ -42,6 +42,8 @@ services:
       ROMEKA_MAIL_FROM: ${ROMEKA_MAIL_FROM:-}
       ROMEKA_DB: /db/romeka.db
       ROMEKA_STORE: /data/files
+      # 1 starts the server although the store has none of the stored files.
+      ROMEKA_WITHOUT_FILES: ${ROMEKA_WITHOUT_FILES:-}
       ROMEKA_STORE_BACKEND: ${ROMEKA_STORE_BACKEND:-}
       ROMEKA_S3_ENDPOINT: ${ROMEKA_S3_ENDPOINT:-}
       ROMEKA_S3_BUCKET: ${ROMEKA_S3_BUCKET:-}
@@ -65,6 +67,12 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+    # The log keeps five files of 10 MB at most.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
 
   # The office worker (deploy/compose.office.yaml): PDF copies of office
   # documents, and the RAW, 16-bit TIFF and PostScript copies the server image

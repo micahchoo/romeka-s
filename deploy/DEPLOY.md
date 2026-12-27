@@ -219,6 +219,15 @@ A nightly backup needs one line in the operator's crontab:
 0 3 * * * cd /srv/romeka-s/deploy && ./backup.sh /srv/backups/romeka-$(date +\%F).tar >> /var/log/romeka-backup.log 2>&1
 ```
 
+The dashboard tells an administrator when a backup failed, when there is no new
+one for 8 days, when stored files are missing, and when a job failed. For a mail
+as well, on a host where cron can send mail, add this line. It says nothing when
+all is well:
+
+```
+0 8 * * * cd /srv/romeka-s/deploy && docker compose exec -T romeka sh -c 'romeka check --database "$ROMEKA_DB" --store "$ROMEKA_STORE"' > /dev/null
+```
+
 `backup.sh` refuses to overwrite an archive, so a repeated name fails loudly
 instead of replacing a good backup.
 
@@ -410,11 +419,13 @@ beside the database which of them works, and an old version does not hold it.
 | Symptom | First check |
 | --- | --- |
 | `STATUS` is `unhealthy` | `docker compose logs --follow romeka`, then the `-wal` file in the database volume |
+| The log says `the server gave no answer` | the server hung, so the container ended it and started again: read the lines before |
 | The browser warns about the certificate | procedure 2, and whether `ROMEKA_DOMAIN` is the name in the address bar |
 | Sign-in fails on a page that loads | `ROMEKA_BASE_URL` against the address bar, character for character |
 | 403 on a save | `ROMEKA_BASE_URL`, then any proxy in front of this one rewriting `Origin` |
 | 502 from the origin | the server is down: `docker compose logs romeka` |
 | No mail | procedure 3, and whether the log transport is in use |
+| The log says `the file store has none of the` files | the files volume is not mounted, or `ROMEKA_STORE` is wrong. Mount it: the container starts by itself. To serve the records without the files, start with `ROMEKA_WITHOUT_FILES=1` |
 | The container restarts in a loop | the first lines of `docker compose logs romeka`: a missing setting exits 1 before the server starts |
 
 A shell in the container, for anything the CLI covers:

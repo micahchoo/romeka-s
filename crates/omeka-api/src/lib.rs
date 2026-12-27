@@ -38,6 +38,7 @@ pub mod session;
 pub mod settings;
 pub mod site_items;
 pub mod site_settings;
+pub mod status;
 pub mod tagging;
 pub mod theme_settings;
 pub mod time_zones;

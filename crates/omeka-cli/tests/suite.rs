@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bulk_site;
+mod entrypoint;
 mod import_site;
 mod made_s3;
 mod mysql_site;
@@ -18,6 +19,7 @@ mod bulk_edit;
 mod bulk_keeps_values;
 mod bulk_values;
 mod bulk_wire;
+mod check;
 mod database_url;
 mod default_vocabularies;
 mod files_before_records;
@@ -50,6 +52,7 @@ mod media_sweep;
 mod media_sweep_trash;
 mod office_look;
 mod restore_exit;
+mod serve_lost_store;
 mod test_files;
 mod tiles_go_with_picture;
 mod trash_purge;

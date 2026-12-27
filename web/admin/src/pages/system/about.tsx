@@ -6,6 +6,7 @@ import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { admin } from '../../i18n/namespaces/admin';
+import { StatusSection } from './status';
 
 /**
  * `Admin/SystemInfoController::browseAction`. The upstream page reports the
@@ -26,33 +27,36 @@ export const SystemInfoPage = (): ReactElement => {
 
   const info = state.data;
   return (
-    <TableScroll label={t('systemInfo.tableLabel')}>
-      <table>
-        <tbody>
-          <tr>
-            <th scope="rowgroup" colSpan={2}>
-              {t('systemInfo.omeka')}
-            </th>
-          </tr>
-          <tr>
-            <th scope="row">{t('systemInfo.version')}</th>
-            <td>{info.version ?? t('common.unknown')}</td>
-          </tr>
-          <tr>
-            <th scope="rowgroup" colSpan={2}>
-              {t('systemInfo.api')}
-            </th>
-          </tr>
-          <tr>
-            <th scope="row">{t('systemInfo.baseUrl')}</th>
-            <td>{defaultBaseUrl() || t('common.sameOrigin')}</td>
-          </tr>
-          <tr>
-            <th scope="row">{t('systemInfo.resources')}</th>
-            <td>{info.resources.map((resource) => resource.id).join(', ')}</td>
-          </tr>
-        </tbody>
-      </table>
-    </TableScroll>
+    <>
+      <StatusSection />
+      <TableScroll label={t('systemInfo.tableLabel')}>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="rowgroup" colSpan={2}>
+                {t('systemInfo.omeka')}
+              </th>
+            </tr>
+            <tr>
+              <th scope="row">{t('systemInfo.version')}</th>
+              <td>{info.version ?? t('common.unknown')}</td>
+            </tr>
+            <tr>
+              <th scope="rowgroup" colSpan={2}>
+                {t('systemInfo.api')}
+              </th>
+            </tr>
+            <tr>
+              <th scope="row">{t('systemInfo.baseUrl')}</th>
+              <td>{defaultBaseUrl() || t('common.sameOrigin')}</td>
+            </tr>
+            <tr>
+              <th scope="row">{t('systemInfo.resources')}</th>
+              <td>{info.resources.map((resource) => resource.id).join(', ')}</td>
+            </tr>
+          </tbody>
+        </table>
+      </TableScroll>
+    </>
   );
 };

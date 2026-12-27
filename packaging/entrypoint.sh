@@ -135,17 +135,49 @@ echo "romeka: serving $HOST:$PORT with base URL $BASE_URL, the origin on :80 and
 # `--store` names the store the import and undo jobs write too: the server
 # starts each job as `romeka job run` with this store, the database and
 # ROMEKA_ARCHIVE_ROOT, so the job and the server read the same files.
-romeka serve "${DB_ARGS[@]}" --host "$HOST" --port "$PORT" --base-url "$BASE_URL" --store "$STORE" &
+#
+# The server refuses to start when the store has none of the files the database
+# names, which is a volume that is not mounted. ROMEKA_WITHOUT_FILES=1 serves anyway.
+SERVE_ARGS=()
+if [ -n "${ROMEKA_WITHOUT_FILES:-}" ]; then
+    SERVE_ARGS=(--without-files)
+fi
+romeka serve "${DB_ARGS[@]}" --host "$HOST" --port "$PORT" --base-url "$BASE_URL" --store "$STORE" \
+    "${SERVE_ARGS[@]}" &
 serve_pid=$!
 
 caddy run --config "$CADDYFILE" --adapter caddyfile &
 caddy_pid=$!
 
+# A server that runs and answers nothing ends no process, so no restart policy sees it. Ask it, as the
+# image's HEALTHCHECK does, and kill it when it stays silent: only a KILL ends a process that hangs.
+# /health and not /ready, because a restart does not bring back a database or a disk. The count begins
+# with the first answer, so a server that takes long to start is left alone.
+watch_server() {
+    local answered="" misses=0
+    while sleep "${ROMEKA_WATCH_SECS:-30}"; do
+        if curl --silent --fail --noproxy '*' --max-time 10 --output /dev/null "http://$HOST:$PORT/health"; then
+            answered=yes
+            misses=0
+        elif [ -n "$answered" ]; then
+            misses=$((misses + 1))
+        fi
+        if [ "$misses" -ge "${ROMEKA_WATCH_MISSES:-5}" ]; then
+            echo "romeka: the server gave no answer $misses times, so it is stopped" >&2
+            kill -KILL "$serve_pid" 2>/dev/null || true
+            return
+        fi
+    done
+}
+watch_server &
+watch_pid=$!
+
 # The TERM reaches the server, which passes it to each job it started and waits
 # up to 50 s for them (an import run ends after the record in hand), so wait
-# for it: once this script exits, the kernel kills whatever is left.
+# for it: once this script exits, the kernel kills whatever is left. The watch
+# ends first, because a server that stops gives no answers.
 shutdown() {
-    kill "$serve_pid" "$caddy_pid" 2>/dev/null || true
+    kill "$watch_pid" "$serve_pid" "$caddy_pid" 2>/dev/null || true
     wait "$serve_pid" "$caddy_pid" 2>/dev/null || true
 }
 trap shutdown EXIT TERM INT

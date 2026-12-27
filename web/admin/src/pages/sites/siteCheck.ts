@@ -31,11 +31,11 @@ export interface CheckPage {
 }
 
 /**
- * What a line counts. `unwritten`, `templateText`, `emptyLists` and
- * `privateResources` count blocks on public pages; `outsideMenu` counts public
+ * What a line counts. `unwritten`, `templateText`, `emptyLists`,
+ * `privateResources` and `goneResources` count blocks on public pages; `outsideMenu` counts public
  * pages.
  */
-export type CheckKind = 'unwritten' | 'templateText' | 'emptyLists' | 'privateResources' | 'outsideMenu';
+export type CheckKind = 'unwritten' | 'templateText' | 'emptyLists' | 'privateResources' | 'goneResources' | 'outsideMenu';
 
 /** One line of the check: a count above zero and the pages it is on. */
 export interface CheckLine {
@@ -135,7 +135,8 @@ const emptyLists = async (site: ListSite, blocks: readonly Found[]): Promise<rea
 /**
  * The written blocks that name an item or media a visitor cannot see: a
  * private item, a private media, or a media of a private item. An id the
- * server no longer has is not counted.
+ * server does not answer is not counted: it can be a record that this curator
+ * may not see.
  */
 const privateResources = async (blocks: readonly Found[]): Promise<readonly Found[]> => {
   const refs = blocks.map((found) => ({ found, refs: blockRefs(BLOCK_REGISTRY, found.block, found.attachments) }));
@@ -171,6 +172,15 @@ const privateResources = async (blocks: readonly Found[]): Promise<readonly Foun
   return refs.filter((entry) => entry.refs.some(hidden)).map((entry) => entry.found);
 };
 
+/**
+ * The written blocks that lost an item: the database empties an attachment
+ * when its item is deleted, and keeps the row. This needs no request.
+ */
+const goneResources = (blocks: readonly Found[]): readonly Found[] =>
+  blocks.filter((found) =>
+    blockRefs(BLOCK_REGISTRY, found.block, found.attachments).some((ref) => ref.item === null && ref.media === null),
+  );
+
 /** The line for `found`: one per block, its pages each once, in site order. */
 const lineOf = (kind: CheckKind, found: readonly Pick<Found, 'page'>[]): CheckLine => ({
   kind,
@@ -204,6 +214,7 @@ export const readSiteCheck = async (siteId: SiteId): Promise<SiteCheckResult> =>
       lineOf('templateText', templateText),
       lineOf('emptyLists', empty),
       lineOf('privateResources', hidden),
+      lineOf('goneResources', goneResources(written)),
       lineOf('outsideMenu', outside),
     ].filter((line) => line.count > 0),
   };

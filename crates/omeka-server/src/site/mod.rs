@@ -103,7 +103,7 @@ async fn handle(
         Ok(None) => Actor::anonymous(),
         // A storage failure while reading the session is the site layer's
         // generic 500, not the API's JSON error document.
-        Err(_) => return crate::empty_internal_error(),
+        Err(error) => return crate::internal_error(error),
     };
     match dispatch::dispatch(&state, &uri, &actor).await {
         Ok(outcome) => outcome_response(outcome),
@@ -149,7 +149,7 @@ fn method_not_allowed() -> Response {
 fn error_response(uri: &Uri, error: SiteError) -> Response {
     match error {
         SiteError::NotFound => html_response(StatusCode::NOT_FOUND, render_not_found(uri.path())),
-        SiteError::Internal(_) | SiteError::Storage(_) => crate::empty_internal_error(),
+        error @ (SiteError::Internal(_) | SiteError::Storage(_)) => crate::internal_error(error),
     }
 }
 

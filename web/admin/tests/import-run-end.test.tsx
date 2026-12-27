@@ -30,6 +30,20 @@ describe('a run that ended', () => {
     expect(screen.getByRole('link', { name: 'See the log on the Jobs page' })).toHaveAttribute('href', '#/jobs/2');
   });
 
+  it('done, with public items on no site: how many, and the way to them', async () => {
+    const fetchMock = installFetch(runRoutes(6, { reads: [fixture('import-done.json')], onNoSite: 8 }));
+    render(at(6));
+    expect(
+      await screen.findByText(/^8 public items in Omeka are on no site, so visitors do not find them\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Show the items on no site' })).toHaveAttribute(
+      'href',
+      '#/items?visibility=public&site=none',
+    );
+    const [asked] = requestsFor(fetchMock, '/api/items');
+    expect(asked?.url.search).toContain('in_sites=0');
+  });
+
   it('done with failures: each failure with its reason, and a retry that sends a fresh digest', async () => {
     const fetchMock = installFetch(
       runRoutes(6, { reads: [handFixture('import-done-failures.json'), fixture('import-running.json')] }),

@@ -699,10 +699,11 @@ export class ApiClient {
 
   /**
    * `LoginController::forgotPasswordAction`. The route answers 204 for a known
-   * and an unknown address alike, so nothing here distinguishes them.
+   * and an unknown address alike, so nothing here distinguishes them. It answers
+   * 200 when the installation sends no mail: `false` here.
    */
-  async forgotPassword(email: string): Promise<void> {
-    await this.authPost('/api/password/forgot', { email });
+  async forgotPassword(email: string): Promise<boolean> {
+    return (await this.authPost('/api/password/forgot', { email })).status === 204;
   }
 
   /**

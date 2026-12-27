@@ -54,6 +54,14 @@ const mediaBlock = (item: number, media: number): Json => ({
   ],
 });
 
+/** A media block whose first item was deleted: the server keeps the attachment and empties it. */
+const emptiedBlock: Json = {
+  'o:layout': 'media',
+  'o:data': {},
+  'o:layout_data': null,
+  'o:attachment': [{ 'o:item': null, 'o:media': null, 'o:caption': '' }],
+};
+
 const browsePreview = (query: string, resource = 'items'): Json => ({
   'o:layout': 'browsePreview',
   'o:data': { resource_type: resource, query, limit: 12 },
@@ -227,6 +235,17 @@ describe('the site check', () => {
     expect(within(region).getByRole('link', { name: 'Shelf' })).toHaveAttribute('href', '#/sites/1/pages/3');
     expect(urlsFor(fetchMock, '/api/media')).toHaveLength(1);
     expect(urlsFor(fetchMock, '/api/items').filter((url) => url.searchParams.has('id[]'))).toHaveLength(1);
+  });
+
+  it('counts blocks on public pages that lost an item', async () => {
+    const shelf = sitePage(3, 'Shelf', true, [emptiedBlock, mediaBlock(6, 60)]);
+    const draft = sitePage(2, 'Draft', false, [emptiedBlock]);
+    serve({ pages: [welcome, draft, shelf], items: [item(6, true)], media: [media(60, 6, true)] });
+    const region = await runCheck();
+
+    expect(within(region).getByText('1 block points to deleted items, on 1 public page')).toBeInTheDocument();
+    expect(within(region).getByRole('link', { name: 'Shelf' })).toHaveAttribute('href', '#/sites/1/pages/3');
+    expect(region).not.toHaveTextContent('private items');
   });
 
   it('counts a media list as empty when every media it matches belongs to a private item', async () => {

@@ -299,6 +299,38 @@ where
             .collect()
     }
 
+    /// The `(storage_id, extension)` of the `each` newest and the `each` oldest media with a stored
+    /// original, each media once. Both ends of the primary key, so the cost does not grow with the
+    /// archive.
+    pub async fn originals_at_both_ends(
+        &self,
+        each: i64,
+    ) -> Result<Vec<(String, Option<String>)>, DbError> {
+        let mut found: Vec<(String, Option<String>)> = Vec::new();
+        for sql in [
+            "SELECT storage_id, extension FROM media
+             WHERE has_original = ? AND storage_id IS NOT NULL ORDER BY id DESC LIMIT ?",
+            "SELECT storage_id, extension FROM media
+             WHERE has_original = ? AND storage_id IS NOT NULL ORDER BY id LIMIT ?",
+        ] {
+            let rows = sqlx::query(sql)
+                .bind(true)
+                .bind(each)
+                .fetch_all(self.pool)
+                .await?;
+            for row in &rows {
+                let name = (
+                    DB::text(row, "storage_id")?,
+                    DB::opt_text(row, "extension")?,
+                );
+                if !found.contains(&name) {
+                    found.push(name);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// The media that stores its files under `storage_id`, with its own visibility and its item's,
     /// so a file request can be answered without loading the whole row. The comparison follows the
     /// column's collation, as the unique key does.

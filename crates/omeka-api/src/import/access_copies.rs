@@ -6,6 +6,10 @@
 //! created audio, video or stored image gets the same `access_copy` row an API
 //! create would. A PDF or any other type gets none.
 //!
+//! A media whose preview the run could not make gets the preview row an API
+//! create would, so the worker tries once more and records why it failed. The
+//! media page and the media list then show it like any other.
+//!
 //! The pass reads the whole ledger, so a run killed before it and retried
 //! still reaches the first attempt's media. A media that already holds an
 //! `access_copy` row is skipped before its file is probed, so a retry
@@ -19,7 +23,7 @@ use omeka_db::rows::{DerivativeKind, ImportChange, ImportKind, ImportTarget, Med
 use omeka_db::{DbError, DbPool, with_db};
 use omeka_media::store::Store;
 
-use crate::derivatives::enqueue_access;
+use crate::derivatives::{enqueue_access, enqueue_preview};
 
 /// What one pass decided.
 #[derive(Debug, Default)]
@@ -64,6 +68,11 @@ pub async fn queue(
 async fn decide(pool: &DbPool, store: &Arc<dyn Store>, media: MediaId) -> Result<bool, String> {
     let row = with_db!(pool, |db| MediaRepo::new(db).get(media).await)
         .map_err(|error| error.to_string())?;
+    if let Some(bare) = row.as_ref().filter(|row| !row.has_thumbnails) {
+        enqueue_preview(pool, bare)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     let Some(row) = row.filter(playable_kind) else {
         return Ok(false);
     };

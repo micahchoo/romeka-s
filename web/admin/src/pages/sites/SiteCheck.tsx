@@ -42,6 +42,11 @@ const WORDS: Readonly<Record<CheckKind, { readonly one: Key; readonly onePage: K
     onePage: 'siteCheck.privateOnePage',
     other: 'siteCheck.private',
   },
+  goneResources: {
+    one: 'siteCheck.goneOne',
+    onePage: 'siteCheck.goneOnePage',
+    other: 'siteCheck.gone',
+  },
   // A line of pages has as many pages as its count, so it has no "on one page" form.
   outsideMenu: {
     one: 'siteCheck.outsideMenuOne',

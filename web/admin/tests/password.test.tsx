@@ -127,6 +127,19 @@ describe('forgot a password', () => {
     expect(requestBody(request)).toEqual({ email: 'ada@example.org' });
   });
 
+  it('forgot_says_whom_to_ask_when_the_archive_sends_no_mail', async () => {
+    installFetch(route({ '/api/password/forgot': () => jsonResponse({ mail: false }) }));
+    render(<ForgotPasswordPage />);
+
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ada@example.org' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send the reset link' }));
+
+    expect(
+      await screen.findByText('This archive sends no mail. Ask an administrator for a new password link.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Check your mail for the reset link.')).toBeNull();
+  });
+
   it('forgot_refuses_an_empty_address_before_any_request', async () => {
     const fetchMock = installFetch(() => noContent());
     render(<ForgotPasswordPage />);

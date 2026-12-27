@@ -14,6 +14,7 @@ use omeka_db::rows::NewJob;
 use omeka_db::with_db;
 use omeka_server::{DispatchError, JobDispatch};
 use serde_json::Value;
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::status::JobStatus;
 use super::{Job, JobEnv, JobError};
@@ -256,9 +257,21 @@ pub struct ProcessDispatch {
     shared: Arc<Shared>,
 }
 
+/// A job that has no process any more. One that did its work wrote its own ending first; the row of
+/// any other is still active, and nobody but the server that started it knows that it is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gone {
+    pub job: JobId,
+    /// The process it had, when one was started.
+    pub pid: Option<u32>,
+    pub why: String,
+}
+
 struct Shared {
     command: JobCommand,
     limit: usize,
+    /// Who hears of each [`Gone`] job.
+    gone: Option<UnboundedSender<Gone>>,
     state: Mutex<Running>,
 }
 
@@ -281,10 +294,22 @@ impl ProcessDispatch {
     /// A dispatcher that runs at most `limit` jobs at once (at least one).
     #[must_use]
     pub fn with_limit(command: JobCommand, limit: usize) -> Self {
+        Self::build(command, limit, None)
+    }
+
+    /// A dispatcher that tells `gone` of each job whose process ended or could not be started, so
+    /// its row can be ended ([`omeka_server::end_job`]).
+    #[must_use]
+    pub fn telling(command: JobCommand, gone: UnboundedSender<Gone>) -> Self {
+        Self::build(command, MAX_RUNNING_JOBS, Some(gone))
+    }
+
+    fn build(command: JobCommand, limit: usize, gone: Option<UnboundedSender<Gone>>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 command,
                 limit: limit.max(1),
+                gone,
                 state: Mutex::default(),
             }),
         }
@@ -340,21 +365,34 @@ impl Shared {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            // Its warnings, and why it ended when it could not write that to its row, belong in
+            // the log of the server that started it.
+            .stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| DispatchError(format!("cannot start job {}: {error}", job.0)))?;
         let pid = child.id();
         running.live.insert(pid);
         let shared = Arc::clone(self);
         std::thread::spawn(move || {
-            let _ = child.wait();
+            let why = match child.wait() {
+                Ok(status) => {
+                    format!("the job's process {pid} ended before the job did ({status})")
+                }
+                Err(error) => format!("the job's process {pid} was lost: {error}"),
+            };
+            shared.tell(job, Some(pid), why);
             shared.exited(pid);
         });
         Ok(())
     }
 
-    /// Reap `pid` and start the jobs that waited for its slot. A waiting job
-    /// that cannot start keeps its `starting` row; nothing here can write it.
+    fn tell(&self, job: JobId, pid: Option<u32>, why: String) {
+        if let Some(gone) = &self.gone {
+            let _ = gone.send(Gone { job, pid, why });
+        }
+    }
+
+    /// Reap `pid` and start the jobs that waited for its slot.
     fn exited(self: &Arc<Self>, pid: u32) {
         let mut running = self.lock();
         running.live.remove(&pid);
@@ -362,7 +400,9 @@ impl Shared {
             let Some(next) = running.waiting.pop_front() else {
                 break;
             };
-            let _ = self.launch(&mut running, next);
+            if let Err(error) = self.launch(&mut running, next) {
+                self.tell(next, None, error.to_string());
+            }
         }
     }
 }

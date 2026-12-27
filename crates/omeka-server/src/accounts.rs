@@ -241,10 +241,21 @@ async fn forgot_password(
                 // check their email (`forgotPasswordAction:174`).
                 tracing::warn!(target: "romeka::mail", %error, "the reset mail did not go out");
             }
-            no_content()
+            forgot_answer(&state.mailer)
         }
-        Ok(None) => no_content(),
+        Ok(None) => forgot_answer(&state.mailer),
         Err(error) => auth_error(error),
+    }
+}
+
+/// The one answer for every address, known or not: 204 when this installation sends mail, and 200
+/// `{"mail": false}` when it has no relay, so the page does not send a person to an empty mailbox.
+fn forgot_answer(mailer: &crate::mail::Mailer) -> Response {
+    match mailer.kind() {
+        crate::mail::TransportKind::Log => {
+            json(StatusCode::OK, &serde_json::json!({"mail": false}))
+        }
+        crate::mail::TransportKind::Smtp => no_content(),
     }
 }
 
@@ -451,9 +462,6 @@ fn set_cookie(response: &mut Response, value: &str) {
 }
 
 fn auth_error(error: AuthError) -> Response {
-    if matches!(error, AuthError::Internal { .. }) {
-        tracing::error!(target: "romeka::auth", %error, "the login route failed");
-    }
     let status = error.status();
     let mut response = crate::document_response(status, &error.document());
     if let Some(seconds) = error.retry_after_secs()
@@ -461,14 +469,18 @@ fn auth_error(error: AuthError) -> Response {
     {
         response.headers_mut().insert(RETRY_AFTER, value);
     }
-    response
+    match error {
+        AuthError::Internal { message } => crate::logging::failed(response, message),
+        _ => response,
+    }
 }
 
 fn set_password_error(error: SetPasswordError) -> Response {
-    if matches!(error, SetPasswordError::Internal { .. }) {
-        tracing::error!(target: "romeka::auth", %error, "the set-password route failed");
+    let response = crate::document_response(error.status(), &error.document());
+    match error {
+        SetPasswordError::Internal { message } => crate::logging::failed(response, message),
+        _ => response,
     }
-    crate::document_response(error.status(), &error.document())
 }
 
 #[cfg(test)]

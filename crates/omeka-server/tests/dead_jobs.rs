@@ -83,6 +83,45 @@ async fn a_restart_ends_the_jobs_that_cannot_finish_and_keeps_the_rest() {
     );
 }
 
+/// A job that dies just before a restart is younger than the margin of the first look.
+#[tokio::test]
+async fn the_second_look_ends_a_job_composed_just_before_the_restart() {
+    let pool = omeka_db::open_memory().await.unwrap();
+    omeka_db::migrate(&pool).await.unwrap();
+    let compose = async |seconds_ago: i64| {
+        JobRepo::new(&pool)
+            .create(&NewJob {
+                owner_id: None,
+                pid: None,
+                status: Some("starting".to_string()),
+                class: "Omeka\\Job\\BatchUpdate".to_string(),
+                args: None,
+                log: None,
+                started: Some((Utc::now() - Duration::seconds(seconds_ago)).naive_utc()),
+            })
+            .await
+            .unwrap()
+            .id
+    };
+    let died = compose(20).await;
+    omeka_server::settle_dead_jobs(&pool.clone().into()).await;
+    let later = omeka_server::settle_dead_jobs_later(
+        &pool.clone().into(),
+        std::time::Duration::from_millis(1100),
+    );
+    let own = compose(0).await;
+    assert_eq!(status_and_log(&pool, died).await.0, "starting");
+
+    later.await;
+
+    assert_eq!(status_and_log(&pool, died).await.0, "error");
+    assert_eq!(
+        status_and_log(&pool, own).await.0,
+        "starting",
+        "this server composed it, and its own queue may hold it"
+    );
+}
+
 /// An import or a bulk change proves that it lives with its heartbeat. A server that starts while
 /// one runs in another container, where it cannot see the process, leaves it alone, and ends one
 /// whose heartbeat is old.

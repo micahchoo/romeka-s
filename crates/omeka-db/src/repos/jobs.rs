@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use chrono::NaiveDateTime;
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
@@ -94,6 +95,19 @@ where
             sqlx::query("SELECT id, owner_id, status, class, started, ended FROM job ORDER BY id")
                 .fetch_all(self.pool)
                 .await?;
+        rows.iter().map(JobOutline::from_db_row::<DB>).collect()
+    }
+
+    /// [`Self::outlines`] of the jobs that have no end, and of those that ended at `since` or later.
+    /// The rows it answers do not grow with the age of the installation.
+    pub async fn outlines_since(&self, since: NaiveDateTime) -> Result<Vec<JobOutline>, DbError> {
+        let rows = sqlx::query(
+            "SELECT id, owner_id, status, class, started, ended FROM job
+             WHERE ended IS NULL OR ended >= ? ORDER BY id",
+        )
+        .bind(time::format(since))
+        .fetch_all(self.pool)
+        .await?;
         rows.iter().map(JobOutline::from_db_row::<DB>).collect()
     }
 

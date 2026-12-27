@@ -35,6 +35,7 @@ romeka media derivatives -d PATH [--store DIR] [--media ID] [--retry]
 romeka media thumbnails -d PATH [--store DIR] [--force]
 romeka media sweep -d PATH [--store DIR] [--delete]
 romeka fixity check -d PATH [--store DIR]
+romeka check       -d PATH [--store DIR]
 romeka backup      -d PATH --store DIR --out FILE
 romeka restore     -d PATH --store DIR --in FILE [--force]
 romeka serve       -d PATH [--host H] [--port P] [--base-url URL] [--store DIR]
@@ -373,6 +374,21 @@ The file is read through the store in 8 MiB ranges (`omeka_api::fixity::CHUNK`),
 flat whatever the file's size and an object store answers each range with one GET. The result is
 the job's own `args.result`: the media ids of each outcome as runs of consecutive ids. It needs no
 table, and deleting the job deletes it.
+
+## Check
+
+```
+romeka check -d PATH [--store DIR]
+```
+
+`romeka check` says what the dashboard warns an administrator of (`omeka_api::status`): no backup
+in the last 8 days or a last one that failed, stored files that are missing (it looks for at most 20
+originals), and a job that failed in the last 7 days. Each problem is one line on stderr and the exit
+code is 1. With none it prints `ok` and exits 0, so `romeka check > /dev/null` in a crontab sends
+mail only when a person has something to do.
+
+`romeka backup` records how it ended in the `setting` row `romeka_backup`. An archive made
+another way is not seen: an administrator says so once on the System page.
 
 ## Backup and restore
 

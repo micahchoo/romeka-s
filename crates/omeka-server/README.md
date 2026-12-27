@@ -96,7 +96,10 @@ Logs. One `tracing` event per request carries `method`, `path`, `status` and
 `duration_ms`. The path holds no query string, so an API key in `key_credential`
 never reaches the log. The level comes from `log_level`. A request is logged at
 `info`, except `/health` and `/ready` when they answer 2xx: those are logged at
-`debug`, so the default log does not show them. A 503 from `/ready` is at `info`.
+`debug`, so the default log does not show them. A request that ends in a 5xx is at `error`
+with its `reason`, the words of the database or the store without what they put in quotes,
+because a value of a record can stand there. A reader of the public site sees only the
+generic words. A 501 stays at `info`: it names a route that is not built.
 
 Conditional GET. Every read document (an API document, a site page, a theme
 asset) carries a weak `ETag`, a SHA-256 of the body. A request whose
@@ -147,7 +150,7 @@ flows on the wire, one handler per route:
 | `POST /logout?redirect=<path>` | any body, ignored | 303 to `redirect` when it is a path on this origin, else to `/`; the cookie cleared |
 | `GET /api/me` | | 200 the user document, or 401 |
 | `POST /api/password` | `{key, password}` | 200 the user document; 404, 422 |
-| `POST /api/password/forgot` | `{email}` | 204, or 429 |
+| `POST /api/password/forgot` | `{email}` | 204; 200 `{mail: false}` when the installation has no mail relay; 429 |
 | `POST /api/users/{id}/password-link` | | 200 `{key, link, sent}`; 403, 404 |
 
 The login, `/api/me` and set-password bodies are the `o:` user document, the same
@@ -203,7 +206,7 @@ people: `POST /api/users/{id}/password-link` answers `{key, link, sent}`, where
 `sent` is false on the log transport because nothing left the process.
 
 A send runs on `tokio`'s blocking pool. A mail failure is logged and does not
-change the answer: `forgot` still answers 204, and the password-link route still
+change the answer: `forgot` still answers 204 (200 `{mail: false}` with no relay), and the password-link route still
 returns the link.
 
 ## Public site routes
@@ -332,6 +335,8 @@ A fourth read gives the dashboard its "Needs attention" counts:
 
 | Route | Response |
 | --- | --- |
+| `GET /api/romeka/status` | 200 `{backup, files, jobs}`, one `state` each, for the two administrator roles (`omeka_api::status`); 403 |
+| `PUT /api/romeka/status/backup` | body `{elsewhere}`: whether the backups are made another way; 200 the new status; 400; 403 |
 | `GET /api/romeka/dashboard` | 200 `{no_item_set, no_resource_template, changed_by_others: {since, items}}` |
 
 Each count is the `Omeka-S-Total-Results` of `GET /api/items` for the same caller with one of
@@ -399,7 +404,10 @@ A check whose process died would stand for a running check for good. `POST /api/
 first ends as `error` every check that is dead (`omeka_api::dead_jobs`), with a log line that names
 its pid, so the start begins a new check. The derivative queue does the same before it reads its
 one-worker cap, and `romeka serve` does it for every job as it starts (`settle_dead_jobs`), where it
-also ends the `starting` jobs a stopped server's queue still held. A check and a derivative worker
+also ends the `starting` jobs a stopped server's queue still held, and looks again after a minute for
+those composed just before it started. While it runs it waits for each job process it started, and
+ends the row of one that is over with no ending of its own (`end_job`), with the exit status in the
+log. A check and a derivative worker
 hold a lock beside the SQLite database while they run, and a free lock means that none is alive. An
 import and a bulk change are judged by their heartbeat. Every other job, and every one of the first
 two on MySQL and MariaDB, is judged by its pid: only Linux's `/proc` answers whether that lives, for

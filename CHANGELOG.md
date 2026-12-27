@@ -19,6 +19,11 @@ semantic versioning.
 - The API takes media files in the fields `file[0]`, `file[1]` and so on, as Omeka S documents, and several files in one
   request. The field `file` still works. When one media of a new item is refused, the files already stored for its other
   media are removed.
+- The dashboard tells administrators when the last backup failed or is over 8 days old, when stored files are missing,
+  and when a job failed. The System page shows all three, and `romeka check` prints them. An archive that is saved
+  another way says so once on the System page.
+- Site check names page blocks whose items were deleted.
+- The end of an import says when public items are on no site.
 
 ### Changed
 
@@ -60,9 +65,9 @@ semantic versioning.
 - The last use of an API key is stored at most once a minute, and the time of a session at most once in five minutes.
   A session can so end up to five minutes before its 14 idle days are over.
 - `/health` and `/ready` are logged at `debug` when they answer 2xx, so the default log no longer shows them.
-  `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
+  `ROMEKA_LOG=debug` does. A 503 from `/ready` is logged as an error.
 - The question the proxy asks before each stored file (`GET /api/romeka/files/allow`) is logged at `debug` when the
-  answer is yes. A refusal, an unknown file and an error stay at `info`.
+  answer is yes. A refusal and an unknown file stay at `info`.
 - A check of the stored files writes the lines of its log together, at most every five seconds. On a site where many
   files are missing or have no recorded SHA-256 it ends sooner and writes much less to the disk.
   The files that an unpacked ZIP leaves out or renames are also written to the log together.
@@ -167,6 +172,15 @@ semantic versioning.
   replaced in the `romeka-caddy` volume, about 6 MB each. This starts with the upgrade after the one to this version. A
   deployment with its own copy of `deploy/Caddyfile` takes the new file and restarts the container.
 - A part of a page that does not load says so in its place, with "Try again", and what you typed stays.
+- A request that fails on the server is logged as an error with its reason. What the reason has in quotes is left out.
+- Warnings of background jobs are in the server's log.
+- `romeka serve` does not start when the file store has none of the stored files. `--without-files` starts it anyway, and
+  so does `ROMEKA_WITHOUT_FILES=1` in the container.
+- A file whose preview an import could not make shows the reason, as an uploaded file does.
+- The forgotten-password page says when an installation sends no mail. `POST /api/password/forgot` then answers 200
+  `{"mail": false}` for every address, and 204 as before when there is a mail relay.
+- The container restarts a server that stops answering, and its logs have a size limit. The limit is in the compose and
+  stack files: a deployment with its own copy takes the `logging` lines.
 
 ### Fixed
 
@@ -317,6 +331,7 @@ semantic versioning.
 - The report of a bulk change opens also when it holds a reason that a newer version stored. The record is listed without
   the reason.
 - On MySQL and MariaDB, a `romeka install` that was stopped part way can be run again and completes.
+- A background job whose process ends early is marked as failed, with the reason, and the next one can start.
 
 ### Security
 

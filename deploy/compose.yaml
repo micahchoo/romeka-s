@@ -54,6 +54,8 @@ services:
       # mount below is what makes them true.
       ROMEKA_DB: ${ROMEKA_DB:-/db/romeka.db}
       ROMEKA_STORE: ${ROMEKA_STORE:-/data/files}
+      # 1 starts the server although the store has none of the stored files.
+      ROMEKA_WITHOUT_FILES: ${ROMEKA_WITHOUT_FILES:-}
       # Empty means the local store above. Set ROMEKA_STORE_BACKEND=s3 to send
       # files to a bucket; the keys come from deploy/.env, never from this file.
       ROMEKA_STORE_BACKEND: ${ROMEKA_STORE_BACKEND:-}
@@ -89,6 +91,12 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+    # The log keeps five files of 10 MB at most.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
 
   # A MySQL database instead of the SQLite file: uncomment this service and its
   # volume, and give the romeka service

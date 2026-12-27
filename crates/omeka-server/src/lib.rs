@@ -69,6 +69,7 @@ mod settings;
 pub mod settings_upgrade;
 mod site;
 mod site_items;
+mod status;
 mod tags;
 mod tus;
 mod uploads;
@@ -78,8 +79,10 @@ pub use bulk::{purge_due_trash, resume_bulk_runs, settle_bulk_runs};
 pub use config::{Config, ConfigError, MailConfig, MailTls};
 pub use config_store::{StoreConfig, file_store, local_store, store_for};
 pub use imports::{ResumeEnv, resume_imports};
-pub use jobs::{DispatchError, JobDispatch, NoDispatch, settle_dead_jobs};
-pub use logging::init_logging;
+pub use jobs::{
+    DispatchError, JobDispatch, NoDispatch, end_job, settle_dead_jobs, settle_dead_jobs_later,
+};
+pub use logging::{init_job_logging, init_logging, without_values};
 pub use serve::{serve, serve_with_config, serve_with_services, shutdown_signal};
 
 /// The `/api` JSON-LD media type (`ApiJsonStrategy::$formats['jsonld']`).
@@ -108,6 +111,8 @@ pub struct AppState {
     pub(crate) auth_cache: AuthCache,
     /// The login and forgot-password counters, shared by every request.
     pub(crate) limiter: Limiter,
+    /// The last good look at the store, for the status.
+    pub(crate) last_look: status::LastLook,
     /// The transport every message goes through.
     pub(crate) mailer: Mailer,
     /// True when the configured base URL is https, so a session cookie is
@@ -209,6 +214,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         store: services.store,
         auth_cache: AuthCache::new(),
         limiter: Limiter::new(omeka_api::limits::RateLimits::default()),
+        last_look: status::LastLook::default(),
         mailer: Mailer::from_config(&config.mail, base.clone()),
         secure_cookies,
         jobs: services.jobs,
@@ -236,6 +242,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         .merge(site_items::router())
         .merge(bulk::router())
         .merge(place_counts::router())
+        .merge(status::router())
         .merge(item_history::router())
         .merge(items_csv::router())
         .merge(page_versions::router())
@@ -288,7 +295,10 @@ async fn ready(State(state): State<AppState>) -> Response {
         .await)
     {
         Ok(_) => status_response(StatusCode::OK, "ready"),
-        Err(_) => status_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        Err(error) => logging::failed(
+            status_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+            error,
+        ),
     }
 }
 
@@ -600,7 +610,10 @@ pub(crate) fn error_response(error: ApiError) -> Response {
     if let Some(value) = allow {
         response.headers_mut().insert(header::ALLOW, value);
     }
-    response
+    match &error {
+        ApiError::Internal { message } => logging::failed(response, message),
+        _ => response,
+    }
 }
 
 fn allow_header_value(allow: &[ApiMethod]) -> HeaderValue {
@@ -625,6 +638,11 @@ pub(crate) fn document_response(status: StatusCode, document: &ErrorDocument) ->
             .unwrap_or_else(|_| empty_internal_error()),
         Err(_) => empty_internal_error(),
     }
+}
+
+/// The generic 500, with its reason for the log only.
+pub(crate) fn internal_error(reason: impl std::fmt::Display) -> Response {
+    logging::failed(empty_internal_error(), reason)
 }
 
 pub(crate) fn empty_internal_error() -> Response {

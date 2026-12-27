@@ -197,3 +197,40 @@ async fn a_video_queued_for_ffmpeg_gives_the_worker_a_job() {
         "the worker claims a pending ffmpeg access_copy row"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_the_run_could_not_read_waits_for_the_worker_that_says_why() {
+    let site = site().await;
+    site.write_object("photo.jpg", &fixture("image.jpg"));
+    site.write_object("torn.jpg", &fixture("image.jpg")[..200]);
+    let id = site.draft(|_| {}).await;
+
+    run_to_the_end(&site, id).await;
+
+    let media = site.media().await;
+    assert_eq!(media.len(), 2);
+    for row in media {
+        let previews: Vec<DerivativeKind> = MediaDerivativeRepo::new(&site.pool)
+            .for_media(row.id())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|derivative| derivative.kind)
+            .filter(|kind| *kind != DerivativeKind::AccessCopy)
+            .collect();
+        let expected: &[DerivativeKind] = if row.has_thumbnails {
+            &[]
+        } else {
+            &[DerivativeKind::Thumbnail]
+        };
+        assert_eq!(previews, expected, "{:?}", row.source);
+    }
+    assert_eq!(
+        site.media()
+            .await
+            .iter()
+            .filter(|row| row.has_thumbnails)
+            .count(),
+        1
+    );
+}

@@ -582,7 +582,7 @@ are different, in the `romeka_distinct_values` setting.
 | `POST /api/logout` | | 204, the cookie cleared and the session row deleted |
 | `GET /api/me` | | 200 the user document, or 401 |
 | `POST /api/password` | `{key, password}` | 200 the user document; 404 unknown or expired key, 422 a password the rules reject |
-| `POST /api/password/forgot` | `{email}` | 204 always; 429 rate limited |
+| `POST /api/password/forgot` | `{email}` | 204 for every address, 200 `{"mail": false}` with no mail relay; 429 rate limited |
 | `POST /api/users/{id}/password-link` | | 200 `{key, link, sent}`; 403 a caller who is not an administrator or who names their own account |
 
 Login and `GET /api/me` add `o:admin_locale` to the user document, from

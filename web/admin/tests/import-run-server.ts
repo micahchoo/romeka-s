@@ -6,7 +6,7 @@
  */
 import { asRecord } from '../src/api/parse';
 import { loadFixture } from './loadFixture';
-import { jsonResponse, requestBody, route } from './stub';
+import { jsonResponse, listResponse, requestBody, route } from './stub';
 import type { CapturedRequest, Handler } from './stub';
 
 export const fixture = (name: string): Record<string, unknown> => asRecord(loadFixture(`import/${name}`), []);
@@ -46,6 +46,8 @@ export interface RunRoutes {
   readonly undo?: () => Response;
   readonly undoPreview?: () => Response;
   readonly left?: () => Response;
+  /** How many public items are on no site. */
+  readonly onNoSite?: number;
 }
 
 export const runRoutes = (id: number, routes: RunRoutes): Handler => {
@@ -65,6 +67,7 @@ export const runRoutes = (id: number, routes: RunRoutes): Handler => {
       reads += 1;
       return jsonResponse(answer);
     },
+    '/api/items': () => listResponse([], routes.onNoSite ?? 0),
     [`${path}/preview`]: (_url, init) => {
       const include = asRecord(JSON.parse(typeof init?.body === 'string' ? init.body : '{}'), [])['include'];
       const check = fixture(routes.check ?? 'preview-check.json');
