@@ -84,8 +84,12 @@ async fn a_member_answers_the_document_its_kind_owns() {
         )
         .await;
         assert_eq!(generic.status, StatusCode::OK, "{}", generic.body);
+        // `/api/resources` takes no save, so its documents have no revision.
+        let mut specific = specific.json();
+        specific.as_object_mut().unwrap().remove("romeka_revision");
         assert_eq!(
-            generic.body, specific.body,
+            generic.json(),
+            specific,
             "the {resource} document differs from /api/resources/{id}"
         );
     }

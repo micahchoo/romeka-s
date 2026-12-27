@@ -33,6 +33,7 @@ pub mod page_history;
 pub mod password;
 pub mod publish;
 pub mod read;
+pub mod revision;
 pub mod routes;
 pub mod session;
 pub mod settings;

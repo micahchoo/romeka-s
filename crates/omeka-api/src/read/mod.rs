@@ -46,6 +46,7 @@ use omeka_db::DbError;
 use omeka_db::DbPool;
 use omeka_db::ids::{ItemId, ResourceId, SiteId, UserId};
 use omeka_db::repos::RelationRepo;
+use omeka_db::rows::Saver;
 use omeka_db::with_db;
 use omeka_media::store::{FileUrls, Store};
 use omeka_plugin::{AdapterReply, AdapterRequest, Registry};
@@ -227,6 +228,27 @@ impl<'a> Api<'a> {
 
     /// `ApiController::get` for one member of one resource.
     pub async fn read_member(&self, resource: &str, id: &str) -> Result<ApiResponse, ApiError> {
+        self.read_one(resource, id, None).await
+    }
+
+    /// The answer to a save by `saver`: the record as [`Self::read_member`] answers it, with the
+    /// number of that save.
+    pub(crate) async fn read_saved(
+        &self,
+        resource: &str,
+        id: &str,
+        saver: &Saver,
+    ) -> Result<ApiResponse, ApiError> {
+        self.read_one(resource, id, crate::revision::number_after(saver))
+            .await
+    }
+
+    async fn read_one(
+        &self,
+        resource: &str,
+        id: &str,
+        saved: Option<u64>,
+    ) -> Result<ApiResponse, ApiError> {
         self.allow(resource, Operation::Read)?;
         if let Some(reply) =
             self.plugin_read(resource, Operation::Read, Some(id), &Params::default())
@@ -234,7 +256,7 @@ impl<'a> Api<'a> {
             return plugin_response(reply);
         }
         match resource {
-            "items" => resources::read_item(self, id).await,
+            "items" => resources::read_item(self, id, saved).await,
             "item_sets" => resources::read_item_set(self, id).await,
             "media" => resources::read_media(self, id).await,
             "value_annotations" => resources::read_value_annotation(self, id).await,

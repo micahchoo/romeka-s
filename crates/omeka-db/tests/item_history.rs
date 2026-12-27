@@ -81,6 +81,7 @@ async fn create(pool: &SqlitePool, values: &[ValueTree]) -> ItemRow {
             item_sets: Membership::default(),
             sites: Membership::default(),
             stamp: EDIT,
+            replaces: None,
         })
         .await
         .unwrap()
@@ -104,6 +105,7 @@ async fn update(
             item_sets: Membership::default(),
             sites: Membership::default(),
             stamp: EDIT,
+            replaces: None,
         })
         .await
         .map(|_| ())

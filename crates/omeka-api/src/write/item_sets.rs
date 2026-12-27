@@ -7,11 +7,12 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::ItemSetId;
 use omeka_db::repos::ItemSetRepo;
-use omeka_db::rows::{AsRead, ItemSetRow, NewItemSet};
+use omeka_db::rows::{AsRead, Counted, ItemSetRow, NewItemSet};
 use omeka_db::with_db;
 
 use crate::errors::ApiError;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
+use crate::revision;
 use crate::write::access;
 use crate::write::body::Payload;
 use crate::write::fulltext;
@@ -81,10 +82,12 @@ async fn update_once(
         row.is_open = payload.bool_member("o:is_open", false);
     }
     let values = (!hydrated.keep_stored_values).then_some(hydrated.values.as_slice());
+    let saver = revision::saver(api, payload)?;
     let saved = with_db!(api.pool(), |db| ItemSetRepo::new(db)
-        .save(&read, &row, values, resource::saver(api))
+        .save(&read, &row, values, saver)
         .await);
-    let Some(found) = resource::unless_changed(saved)? else {
+    let record = Counted::Resource(row.resource.id);
+    let Some(found) = resource::unless_changed(api, record, saved).await? else {
         return Ok(None);
     };
     if !found {

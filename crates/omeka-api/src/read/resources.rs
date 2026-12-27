@@ -12,7 +12,9 @@ use omeka_db::repos::{
     ItemFilter, ItemRepo, ItemSetRepo, MediaRepo, MediaVisibility, Paging, RelationRepo,
     ResourceRepo, ValueQuery,
 };
-use omeka_db::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ValueAnnotationRow, resource_type};
+use omeka_db::rows::{
+    AssetRow, Counted, ItemRow, ItemSetRow, MediaRow, ValueAnnotationRow, resource_type,
+};
 use omeka_db::with_db;
 use omeka_media::kind::{KindInput, MediaKind};
 use omeka_media::store::{Download, FileKind};
@@ -36,6 +38,7 @@ use crate::derivatives::thumbnails_present;
 use crate::errors::ApiError;
 use crate::read::params::Params;
 use crate::read::response::{ApiResponse, serialize};
+use crate::revision;
 use crate::wire::{JsonLdType, ResourceRef, ThumbnailDisplayUrls, ThumbnailUrls, ValueMap};
 
 // ---------------------------------------------------------------- items
@@ -317,8 +320,14 @@ pub(crate) async fn matching_item_count(api: &Api<'_>, params: &Params) -> Resul
     .map_err(db_error)
 }
 
-pub async fn read_item(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
+/// `saved` is the number of the save that this read answers.
+pub async fn read_item(
+    api: &Api<'_>,
+    raw_id: &str,
+    saved: Option<u64>,
+) -> Result<ApiResponse, ApiError> {
     let id = parse_id(ITEM_CLASS, raw_id)?;
+    let number = revision::number(api, Counted::Resource(ResourceId(id)), saved).await?;
     let Some(row) =
         with_db!(api.pool(), |db| ItemRepo::new(db).get(ItemId(id)).await).map_err(db_error)?
     else {
@@ -327,22 +336,26 @@ pub async fn read_item(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiEr
     if !api.sees(row.resource.is_public, row.resource.owner_id) {
         return Err(not_found(ITEM_CLASS, raw_id));
     }
-    item_document(api, &row).await
+    item_document(api, &row, number).await
 }
 
 /// The `Item` document for a row, as `read_item` answers it. A delete answers
 /// with the row it removed (`Api\Manager::finalize` renders the representation),
 /// and it has already passed the entity authorization a read applies.
-pub(crate) async fn item_document(api: &Api<'_>, row: &ItemRow) -> Result<ApiResponse, ApiError> {
+pub(crate) async fn item_document(
+    api: &Api<'_>,
+    row: &ItemRow,
+    number: Option<u64>,
+) -> Result<ApiResponse, ApiError> {
     let relations = Relations::load(
         api,
         Page::Items,
         [(row.resource.id.0, row.resource.resource_template_id)],
     )
     .await?;
-    Ok(ApiResponse::document(serialize(&item_doc(
-        api, row, &relations,
-    ))?))
+    let mut document = item_doc(api, row, &relations);
+    document.revision = revision::member(number, row.resource.modified);
+    Ok(ApiResponse::document(serialize(&document)?))
 }
 
 const ITEM_CLASS: &str = "Omeka\\Entity\\Item";
@@ -396,6 +409,7 @@ pub(crate) fn item_doc(
         }),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
+        revision: None,
         // `ItemRepresentation::primaryMedia`: the stored primary media when it
         // is visible, otherwise the first visible media.
         primary_media: primary.map(|media| resource_ref(base, "media", media.id().0)),

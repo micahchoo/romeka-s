@@ -49,6 +49,8 @@ export const esServer: ServerCatalogue = {
   'server.jobHeld':
     'Esta tarea pertenece a una importación de archivo o a un cambio masivo que se está ejecutando o deshaciendo. Elimínala cuando haya terminado.',
   'server.pageSavedSinceOpened': 'Otra persona guardó esta página después de que la abriera.',
+  'server.recordSavedSinceOpened': 'Esto se cambió después de que usted lo abriera. No se guardó nada.',
+  'server.notARevision': 'Esta no es una revisión que haya dado una lectura.',
   'server.recordKeepsChanging':
     'Otras personas están guardando este registro en este momento. No se guardó nada. Inténtelo de nuevo.',
   'server.noFileUploaded': 'No se ha subido ningún archivo',

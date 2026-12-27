@@ -50,6 +50,8 @@ export const teServer: ServerCatalogue = {
   'server.jobHeld':
     'ఈ జాబ్ రన్ అవుతున్న లేదా అన్డూ అవుతున్న ఒక ఆర్కైవ్ ఇంపోర్ట్ కి లేదా బల్క్ మార్పుకి చెందినది. అది పూర్తయిన తర్వాత దీనిని డిలీట్ చేయండి.',
   'server.pageSavedSinceOpened': 'మీరు ఈ పేజీని తెరిచిన తర్వాత ఎవరో ఒకరు దీనిని సేవ్ చేశారు.',
+  'server.recordSavedSinceOpened': 'మీరు దీన్ని తెరిచిన తర్వాత ఇది మార్చబడింది. ఏమీ సేవ్ చేయబడలేదు.',
+  'server.notARevision': 'ఇది చదివినప్పుడు వచ్చిన సవరణ కాదు.',
   'server.recordKeepsChanging': 'ఇతరులు ఇప్పుడు ఈ రికార్డును సేవ్ చేస్తున్నారు. ఏదీ సేవ్ కాలేదు. మళ్ళీ ప్రయత్నించండి.',
   'server.noFileUploaded': 'ఎటువంటి ఫైల్ అప్‌లోడ్ చేయబడలేదు',
   'server.assetMediaType':

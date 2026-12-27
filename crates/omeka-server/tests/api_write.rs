@@ -38,7 +38,7 @@ async fn create_item_then_read_back() {
     assert_eq!(document["o:owner"]["o:id"], seed.user.0);
     let id = document["o:id"].as_u64().unwrap();
 
-    let read = send(app, common::get(&format!("/api/items/{id}"), false)).await;
+    let read = send(app, common::get(&format!("/api/items/{id}"), true)).await;
     assert_eq!(read.body, created.body, "create and read differ");
 }
 
@@ -59,7 +59,7 @@ async fn update_item_replaces_values_and_reads_back() {
 
     let read = send(
         app,
-        common::get(&format!("/api/items/{}", seed.item.0), false),
+        common::get(&format!("/api/items/{}", seed.item.0), true),
     )
     .await;
     assert_eq!(read.body, updated.body, "update and read differ");

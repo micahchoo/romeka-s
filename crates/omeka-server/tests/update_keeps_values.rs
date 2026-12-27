@@ -281,10 +281,10 @@ impl World {
     }
 }
 
-/// A document without the time of the last write.
+/// A document without the time and the revision of the last write.
 fn document(mut document: Value) -> Value {
     let members = document.as_object_mut().unwrap();
-    members.retain(|name, _| name != "o:modified");
+    members.retain(|name, _| name != "o:modified" && name != "romeka_revision");
     document
 }
 

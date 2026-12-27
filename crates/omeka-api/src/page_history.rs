@@ -63,7 +63,7 @@ pub(crate) async fn stale(
     }))
 }
 
-async fn user_ref(api: &Api<'_>, id: UserId) -> Result<Option<SavedBy>, ApiError> {
+pub(crate) async fn user_ref(api: &Api<'_>, id: UserId) -> Result<Option<SavedBy>, ApiError> {
     Ok(with_db!(api.pool(), |db| UserRepo::new(db).get(id).await)
         .map_err(db_error)?
         .map(|row| SavedBy {

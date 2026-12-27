@@ -103,7 +103,7 @@ test('an item type field accepts a term list and its value renders on the site',
   const itemId = Number(/#\/items\/(\d+)$/.exec(page.url())?.[1]);
   const stored = async (): Promise<Record<string, unknown>> => {
     const document = record(await (await page.request.get(`/api/items/${String(itemId)}`)).json(), 'item');
-    return Object.fromEntries(Object.entries(document).filter(([key]) => key !== 'o:modified'));
+    return Object.fromEntries(Object.entries(document).filter(([key]) => key !== 'o:modified' && key !== 'romeka_revision'));
   };
   const before = await stored();
   expect(before['dcterms:spatial']).toMatchObject([

@@ -80,8 +80,9 @@ impl ErrorDocument {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ErrorPayload {
-    /// First, because an untagged read tries the variants in order and a stale-page document
-    /// also has the `error` member a general one has.
+    /// The two conflicts are first, the one with more members before the other: an untagged read
+    /// tries the variants in order, and both also have the `error` member a general one has.
+    Stale(StaleError),
     StalePage(StalePageError),
     General(GeneralError),
     Validation(ValidationErrors),
@@ -100,7 +101,23 @@ pub struct StalePageError {
     pub user: Option<SavedBy>,
 }
 
-/// The user a [`StalePageError`] names.
+/// The 409 body for a save that names a revision which is not the stored one (a Romeka addition,
+/// [`crate::revision`]): what is stored now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleError {
+    pub error: String,
+    /// When the stored state was saved, as far as that is known.
+    #[serde(rename = "o:modified")]
+    pub modified: Option<JsonLdDate>,
+    /// Who saved it. `null` when a bulk change, an import or another program did.
+    #[serde(rename = "o:user")]
+    pub user: Option<SavedBy>,
+    /// The stored revision: a save that names it replaces that state.
+    #[serde(rename = "romeka_revision")]
+    pub revision: String,
+}
+
+/// The user a [`StalePageError`] or a [`StaleError`] names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedBy {
     #[serde(rename = "o:id")]
@@ -160,6 +177,8 @@ pub enum ApiError {
     Conflict { message: String },
     #[error("conflict: {}", .0.error)]
     StalePage(Box<StalePageError>),
+    #[error("conflict: {}", .0.error)]
+    Stale(Box<StaleError>),
     #[error("method not allowed")]
     MethodNotAllowed { allow: Vec<Method> },
     #[error("unsupported media type: {message}")]
@@ -205,6 +224,7 @@ impl ApiError {
             Self::NotFound { .. } => StatusCode::NOT_FOUND,
             Self::Conflict { .. } => StatusCode::CONFLICT,
             Self::StalePage(_) => StatusCode::CONFLICT,
+            Self::Stale(_) => StatusCode::CONFLICT,
             Self::MethodNotAllowed { .. } => StatusCode::METHOD_NOT_ALLOWED,
             Self::UnsupportedMediaType { .. } => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -225,6 +245,9 @@ impl ApiError {
             | Self::Internal { message } => ErrorDocument::general(message.clone()),
             Self::StalePage(stale) => ErrorDocument {
                 errors: ErrorPayload::StalePage(stale.as_ref().clone()),
+            },
+            Self::Stale(stale) => ErrorDocument {
+                errors: ErrorPayload::Stale(stale.as_ref().clone()),
             },
             Self::MethodNotAllowed { .. } => ErrorDocument::general(messages::METHOD_NOT_ALLOWED),
             Self::Validation(errors) => ErrorDocument::validation(errors.clone()),

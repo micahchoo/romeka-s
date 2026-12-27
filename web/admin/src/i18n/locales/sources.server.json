@@ -35,6 +35,8 @@
  "server.mediaItemRequired": "Media must belong to an item.",
  "server.jobHeld": "This job belongs to an archive import or a bulk change that is running or undoing. Delete it once that has ended.",
  "server.pageSavedSinceOpened": "Someone saved this page after you opened it.",
+ "server.recordSavedSinceOpened": "This was changed after you opened it. Nothing was saved.",
+ "server.notARevision": "This is not a revision that a read answered.",
  "server.recordKeepsChanging": "Other people are saving this record now. Nothing was saved. Try again.",
  "server.noFileUploaded": "No file was uploaded",
  "server.assetMediaType": "Error validating \"{file}\". Cannot store files with the media type \"{media}\".",

@@ -121,13 +121,13 @@ test('the server refuses an item that misses a required template value', async (
   });
 });
 
-/** The stored document, without the timestamp a save is meant to move. */
+/** The stored document, without what a save is meant to move. */
 const storedItem = async (request: APIRequestContext, id: number): Promise<Json> => {
   const document = await getJson(request, `/api/items/${String(id)}`);
   if (!isJson(document)) {
     throw new Error('expected an item document');
   }
-  return Object.fromEntries(Object.entries(document).filter(([key]) => key !== 'o:modified'));
+  return Object.fromEntries(Object.entries(document).filter(([key]) => key !== 'o:modified' && key !== 'romeka_revision'));
 };
 
 test('an item with values outside its template saves unchanged from the admin', async ({

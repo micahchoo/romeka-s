@@ -11,6 +11,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 use super::import_writes::ImportWrites;
 use super::record_saves::insert_whole;
 use super::resources::{SitePool, selects, touch_modified, update_resource_columns};
+use super::revisions::count_save;
 use super::run_again::{CHANGED, Runs};
 use super::values::replace_values;
 use super::{ItemRepo, bind_id, bind_opt_id};
@@ -18,8 +19,8 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, SiteId};
 use crate::rows::{
-    AsRead, BeforeImage, HistoryStamp, ImageMemberships, ImageValue, ImportResource, ItemRow,
-    NewItem, NewWholeMedia, ResourceRow, ValueTree,
+    AsRead, BeforeImage, Counted, HistoryStamp, ImageMemberships, ImageValue, ImportResource,
+    ItemRow, NewItem, NewWholeMedia, ResourceRow, Revision, Saver, ValueTree,
 };
 
 /// The row half of a save.
@@ -66,6 +67,8 @@ pub struct ItemSave<'a> {
     pub item_sets: Membership<ItemSetId>,
     pub sites: Membership<SiteId>,
     pub stamp: HistoryStamp,
+    /// The state that an update by the person of `stamp` replaces, `None` for whatever is stored.
+    pub replaces: Option<Revision>,
 }
 
 /// Whether an item is still what an update read.
@@ -98,7 +101,8 @@ where
 {
     /// Write one item and record its history entry. Answers the row as written, or `None` when
     /// the item to update is gone. An item that changed since the update read it is
-    /// [`DbError::Conflict`], and nothing is stored.
+    /// [`DbError::Conflict`], one that is not what the save replaces is [`DbError::Stale`], and
+    /// nothing is stored.
     pub async fn save(&self, save: &ItemSave<'_>) -> Result<Option<ItemRow>, DbError> {
         let mut runs = Runs::default();
         loop {
@@ -122,6 +126,12 @@ where
                     tx.rollback().await?;
                     return Ok(None);
                 };
+                let saver = Saver {
+                    user: save.stamp.user,
+                    replaces: save.replaces,
+                };
+                let record = Counted::Resource(now.id);
+                count_save::<DB>(&mut tx, record, now.modified, saver).await?;
                 if !is_as_read(read, &now, &before) {
                     tx.rollback().await?;
                     return Err(CHANGED);

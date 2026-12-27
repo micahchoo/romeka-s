@@ -54,6 +54,7 @@ fn save<'a>(write: ItemWrite<'a>, values: &'a [ValueTree]) -> ItemSave<'a> {
         item_sets: Membership::default(),
         sites: Membership::default(),
         stamp: EDIT,
+        replaces: None,
     }
 }
 

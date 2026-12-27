@@ -50,6 +50,8 @@ export const knServer: ServerCatalogue = {
   'server.jobHeld':
     'ಈ ಕೆಲಸವು ಚಾಲನೆಯಲ್ಲಿರುವ ಅಥವಾ ರದ್ದುಗೊಳಿಸುತ್ತಿರುವ ಆರ್ಕೈವ್ ಇಂಪೋರ್ಟ್‌ಗೆ ಅಥವಾ ಬಲ್ಕ್ ಬದಲಾವಣೆಗೆ ಸೇರಿದೆ. ಅದು ಮುಗಿದ ನಂತರ ಇದನ್ನು ಅಳಿಸಿ.',
   'server.pageSavedSinceOpened': 'ನೀವು ಇದನ್ನು ತೆರೆದ ನಂತರ ಯಾರೋ ಈ ಪುಟವನ್ನು ಉಳಿಸಿದ್ದಾರೆ.',
+  'server.recordSavedSinceOpened': 'ನೀವು ಇದನ್ನು ತೆರೆದ ನಂತರ ಇದನ್ನು ಬದಲಾಯಿಸಲಾಗಿದೆ. ಏನನ್ನೂ ಉಳಿಸಲಾಗಿಲ್ಲ.',
+  'server.notARevision': 'ಇದು ಓದಿದಾಗ ದೊರೆತ ಪರಿಷ್ಕರಣೆಯಲ್ಲ.',
   'server.recordKeepsChanging': 'ಇತರರು ಈಗ ಈ ದಾಖಲೆಯನ್ನು ಉಳಿಸುತ್ತಿದ್ದಾರೆ. ಏನನ್ನೂ ಉಳಿಸಲಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
   'server.noFileUploaded': 'ಯಾವುದೇ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಆಗಿಲ್ಲ',
   'server.assetMediaType':

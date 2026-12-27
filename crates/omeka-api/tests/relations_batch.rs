@@ -347,6 +347,13 @@ async fn item_titles_run_two_queries_for_a_set_larger_than_a_page() {
 
 // --------------------------------------------------------- the same document
 
+/// The document of a member read without its revision, which a list does not have.
+fn read_alone(body: &str) -> serde_json::Value {
+    let mut document: serde_json::Value = serde_json::from_str(body).unwrap();
+    document.as_object_mut().unwrap().remove("romeka_revision");
+    document
+}
+
 /// A listed item carries the same document as the member endpoint, with media,
 /// memberships, a resource value, an annotation, a reverse reference and a
 /// template in play.
@@ -365,7 +372,7 @@ async fn a_listed_item_document_equals_its_single_read() {
         let single = api.read_member("items", &item.0.to_string()).await.unwrap();
         assert_eq!(
             document_with_id(&listed.body, item.0),
-            serde_json::from_str::<serde_json::Value>(&single.body).unwrap(),
+            read_alone(&single.body),
             "item {} differs between the list and the member read",
             item.0
         );
@@ -392,7 +399,7 @@ async fn a_listed_item_set_document_equals_its_single_read() {
         .unwrap();
     assert_eq!(
         document_with_id(&listed.body, seed.item_set.0),
-        serde_json::from_str::<serde_json::Value>(&single.body).unwrap()
+        read_alone(&single.body)
     );
     pool.close().await;
 }
@@ -416,7 +423,7 @@ async fn listed_media_and_annotations_equal_their_single_reads() {
             .unwrap();
         assert_eq!(
             document_with_id(&listed.body, media.0),
-            serde_json::from_str::<serde_json::Value>(&single.body).unwrap(),
+            read_alone(&single.body),
             "media {} differs between the list and the member read",
             media.0
         );
@@ -432,7 +439,7 @@ async fn listed_media_and_annotations_equal_their_single_reads() {
         .unwrap();
     assert_eq!(
         document_with_id(&listed.body, seed.annotation.0),
-        serde_json::from_str::<serde_json::Value>(&single.body).unwrap(),
+        read_alone(&single.body),
         "annotation {} differs between the list and the member read",
         seed.annotation.0
     );
