@@ -357,15 +357,9 @@ pub(crate) fn item_doc(
         ),
         thumbnail: resource_ref_opt(base, "assets", resource.thumbnail_id.map(|id| id.0)),
         title: relations.title(resource),
-        thumbnail_display_urls: thumbnails(
-            api,
-            relations,
-            resource.thumbnail_id,
-            primary.map(|media| Shown {
-                media,
-                item_is_public: resource.is_public,
-            }),
-        ),
+        thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, || {
+            primary.map(|media| Shown::of(api, media, resource.is_public))
+        }),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
         // `ItemRepresentation::primaryMedia`: the stored primary media when it
@@ -499,15 +493,10 @@ pub(crate) fn item_set_doc(
         ),
         thumbnail: resource_ref_opt(base, "assets", resource.thumbnail_id.map(|id| id.0)),
         title: relations.title(resource),
-        thumbnail_display_urls: thumbnails(
-            api,
-            relations,
-            resource.thumbnail_id,
-            primary.map(|media| Shown {
-                media,
-                item_is_public: relations.item_is_public(media.item_id.0),
-            }),
-        ),
+        thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, || {
+            let is_public = |media: &MediaRow| relations.item_is_public(media.item_id.0);
+            primary.map(|media| Shown::of(api, media, is_public(media)))
+        }),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
         is_open: row.is_open,
@@ -701,10 +690,7 @@ pub(crate) fn media_doc(
     let base = api.base();
     let resource = &row.resource;
     let filename = media_filename(row);
-    let shown = Shown {
-        media: row,
-        item_is_public: relations.item_is_public(row.item_id.0),
-    };
+    let shown = Shown::of(api, row, relations.item_is_public(row.item_id.0));
     let thumbnail_urls = media_thumbnail_urls(api, shown);
     let original_url = if row.has_original {
         filename.as_ref().map(|name| {
@@ -734,7 +720,7 @@ pub(crate) fn media_doc(
         ),
         thumbnail: resource_ref_opt(base, "assets", resource.thumbnail_id.map(|id| id.0)),
         title: relations.title(resource),
-        thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, Some(shown)),
+        thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, || Some(shown)),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
         ingester: row.ingester.clone(),
@@ -742,7 +728,7 @@ pub(crate) fn media_doc(
         item: resource_ref(base, "items", row.item_id.0),
         source: row.source.clone(),
         media_type: row.media_type.clone(),
-        kind: Some(media_kind(api, row).name().to_string()),
+        kind: Some(media_kind(shown).name().to_string()),
         sha256: row.sha256.clone(),
         size: row.size.and_then(|size| u64::try_from(size).ok()),
         filename,
@@ -751,7 +737,7 @@ pub(crate) fn media_doc(
         original_url,
         preview: Some(crate::derivatives::preview(
             relations.derivatives(row.id()),
-            has_thumbnails(api, row),
+            shown.has_thumbnails,
         )),
         access: crate::derivatives::access_copy(
             relations.derivatives(row.id()),
@@ -929,7 +915,7 @@ pub(crate) fn value_annotation_doc(
         title: relations.title(resource),
         // `AbstractRepresentation::thumbnailDisplayUrl`: a custom asset when one
         // is set, and a value annotation has no primary media to fall back to.
-        thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, None),
+        thumbnail_display_urls: thumbnails(api, relations, resource.thumbnail_id, || None),
         created: jsonld_date(resource.created),
         modified: resource.modified.map(jsonld_date),
         values: value_map(api, relations, resource.id, resource.resource_template_id),
@@ -966,11 +952,11 @@ fn jsonld_type(api: &Api<'_>, primary: &str, class: Option<ClassId>) -> JsonLdTy
 /// `AbstractRepresentation::thumbnailDisplayUrl` for a resource entity: the
 /// custom thumbnail asset when one is set, otherwise the primary media's
 /// display URL for each type, otherwise nothing.
-fn thumbnails(
+fn thumbnails<'r>(
     api: &Api<'_>,
     relations: &Relations,
     custom: Option<AssetId>,
-    primary: Option<Shown<'_>>,
+    primary: impl FnOnce() -> Option<Shown<'r>>,
 ) -> ThumbnailDisplayUrls {
     if let Some(id) = custom {
         // `AssetRepresentation::thumbnail` returns the asset itself, so every
@@ -987,7 +973,7 @@ fn thumbnails(
             square: Some(url),
         };
     }
-    match primary {
+    match primary() {
         Some(media) => media_display_urls(api, media),
         None => empty_thumbnail_urls(),
     }
@@ -999,9 +985,20 @@ fn thumbnails(
 pub(crate) struct Shown<'a> {
     media: &'a MediaRow,
     item_is_public: bool,
+    /// Looked up once for the document. The worker can store the pictures between two looks, and
+    /// the document would then say that the preview is ready and name no picture.
+    has_thumbnails: bool,
 }
 
-impl Shown<'_> {
+impl<'a> Shown<'a> {
+    fn of(api: &Api<'_>, media: &'a MediaRow, item_is_public: bool) -> Self {
+        Self {
+            media,
+            item_is_public,
+            has_thumbnails: has_thumbnails(api, media),
+        }
+    }
+
     fn thumbnail(self) -> FileKind {
         FileKind::Thumbnail {
             public: self.media.resource.is_public && self.item_is_public,
@@ -1032,7 +1029,7 @@ fn media_display_urls(api: &Api<'_>, media: Shown<'_>) -> ThumbnailDisplayUrls {
 
 fn media_display_url(api: &Api<'_>, shown: Shown<'_>, kind: &str) -> String {
     let media = shown.media;
-    if has_thumbnails(api, media)
+    if shown.has_thumbnails
         && let Some(storage) = &media.storage_id
     {
         return api
@@ -1048,7 +1045,7 @@ fn media_display_url(api: &Api<'_>, shown: Shown<'_>, kind: &str) -> String {
 fn media_thumbnail_urls(api: &Api<'_>, shown: Shown<'_>) -> ThumbnailUrls {
     let media = shown.media;
     let mut urls = ThumbnailUrls::empty();
-    if !has_thumbnails(api, media) {
+    if !shown.has_thumbnails {
         return urls;
     }
     let Some(storage) = &media.storage_id else {
@@ -1067,13 +1064,14 @@ fn media_thumbnail_urls(api: &Api<'_>, shown: Shown<'_>) -> ThumbnailUrls {
 /// The port's kind for a media row, from the same table the SQL filter mirrors.
 /// A row whose derivatives are in the store counts as having them, as its
 /// thumbnail URLs do.
-fn media_kind(api: &Api<'_>, row: &MediaRow) -> MediaKind {
+fn media_kind(shown: Shown<'_>) -> MediaKind {
+    let row = shown.media;
     MediaKind::of(&KindInput {
         renderer: &row.renderer,
         ingester: &row.ingester,
         media_type: row.media_type.as_deref(),
         extension: row.extension.as_deref(),
-        has_thumbnails: has_thumbnails(api, row),
+        has_thumbnails: shown.has_thumbnails,
     })
 }
 
