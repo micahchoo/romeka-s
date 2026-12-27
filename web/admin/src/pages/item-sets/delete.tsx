@@ -7,6 +7,7 @@ import type { ReactElement } from 'react';
 import type { ItemSet, ItemSetId } from '../../api/types';
 import { useAsync } from '../../app/useAsync';
 import type { AsyncState } from '../../app/useAsync';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
@@ -59,8 +60,12 @@ export const SetDeleteControl = ({
 }: {
   readonly set: ItemSet;
   readonly counts: AsyncState<SetCounts>;
-}): ReactElement => {
+}): ReactElement | null => {
   const { t } = useTranslator(common, resources);
+  const may = useMay();
+  if (!may('delete', 'item_sets', set.owner?.id)) {
+    return null;
+  }
   return (
     <TrashOpener
       label={t('itemSets.deleteLabel')}

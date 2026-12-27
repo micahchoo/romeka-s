@@ -168,8 +168,10 @@ never through SQL collation, so SQLite and MySQL answer the same.
 - **New types from the mapping** get one field per term that a record using the type writes;
   `dcterms:title` is required (`foaf:name` when the class is `foaf:Person`).
 - **New fields.** A slot rule may name a term in `newTerms`; the run creates it in the `local`
-  vocabulary. Its term is `local:` plus the lower camel case of its label (letters and digits of any
-  script). Two labels that give one term are refused at the boundary.
+  vocabulary. Its name in the plan is `local:` plus the lower camel case of its label (letters and
+  digits of any script). Two labels that give one name are refused at the boundary. The stored field
+  is found by its label, else made: an English label keeps the name of the plan, and a label with
+  other letters gives an ASCII name, such as `local:field2`, because Omeka S reads no other term.
 - **Dates.** `date-form` applies to values of the nine Dublin Core date terms and of template
   fields whose data type is a date. A value that is not EDTF level 0–1 is kept as written and
   flagged; an EDTF value is stored as written.

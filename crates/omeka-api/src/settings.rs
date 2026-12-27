@@ -533,6 +533,16 @@ pub async fn trash_days(pool: &DbPool) -> Result<u64, DbError> {
         .unwrap_or(TRASH_DAYS_DEFAULT))
 }
 
+/// The `time_zone` setting, or `UTC` when the stored value is none of [`TIME_ZONES`].
+///
+/// # Errors
+/// [`DbError`] when the setting row cannot be read.
+pub async fn time_zone(pool: &DbPool) -> Result<String, DbError> {
+    Ok(non_empty(setting(pool, TIME_ZONE).await?)
+        .filter(|zone| TIME_ZONES.contains(&zone.as_str()))
+        .unwrap_or_else(|| TIME_ZONE_DEFAULT.to_string()))
+}
+
 /// The four settings that shape screens outside the Settings page, as they
 /// apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -550,13 +560,10 @@ pub struct Installation {
 /// # Errors
 /// [`DbError`] when a setting row cannot be read.
 pub async fn installation(pool: &DbPool) -> Result<Installation, DbError> {
-    let time_zone = non_empty(setting(pool, TIME_ZONE).await?)
-        .filter(|zone| TIME_ZONES.contains(&zone.as_str()))
-        .unwrap_or_else(|| TIME_ZONE_DEFAULT.to_string());
     Ok(Installation {
         title: installation_title(pool).await?,
         per_page: pagination_per_page(pool).await?,
-        time_zone,
+        time_zone: time_zone(pool).await?,
         default_private_item_sets: setting(pool, DEFAULT_TO_PRIVATE_ITEM_SETS)
             .await?
             .is_some_and(|value| php_truthy(&value)),

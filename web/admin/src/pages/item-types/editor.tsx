@@ -12,6 +12,7 @@ import type { FieldCounts } from '../../api/places';
 import type { Property, ResourceTemplate, TemplateId } from '../../api/types';
 import { SaveStatus } from '../../app/fields';
 import { ReorderStatus, useReorderable } from '../../app/reorder/useReorderable';
+import { useMay } from '../../app/may';
 import { createLocalField, isLocalTerm } from '../../app/local-fields';
 import { useSave } from '../../app/save';
 import { StandardTermPicker } from '../../app/standard-term-picker';
@@ -45,17 +46,18 @@ export interface TypeEditorProps {
 /** The properties a create added during this visit, beside the loaded ones. */
 const useProperties = (
   loaded: readonly Property[],
-): readonly [readonly Property[], (name: string) => Promise<Property>] => {
+): readonly [readonly Property[], ((name: string) => Promise<Property>) | undefined] => {
   const [created, setCreated] = useState<readonly Property[]>([]);
+  const may = useMay();
   const properties = [...loaded, ...created];
   const create = async (name: string): Promise<Property> => {
-    const property = await createLocalField(name, properties);
+    const property = await createLocalField(name);
     if (!properties.some((entry) => entry.id === property.id)) {
       setCreated((current) => [...current, property]);
     }
     return property;
   };
-  return [properties, create];
+  return [properties, may('create', 'properties') ? create : undefined];
 };
 
 export const TypeEditor = ({
@@ -123,9 +125,13 @@ export const TypeEditor = ({
             onPick={(property) => {
               setDraft(addField(draft, property, ['literal']));
             }}
-            onCreate={async (fieldName) => {
-              setDraft(addField(draft, await createField(fieldName), ['literal']));
-            }}
+            onCreate={
+              createField === undefined
+                ? undefined
+                : async (fieldName) => {
+                    setDraft(addField(draft, await createField(fieldName), ['literal']));
+                  }
+            }
           />
           <TypeSettings
             draft={draft}
@@ -152,7 +158,7 @@ interface FieldListProps {
   readonly onChange: (draft: TypeDraft) => void;
   readonly properties: readonly Property[];
   readonly options: TypeOptions;
-  readonly createField: (name: string) => Promise<Property>;
+  readonly createField: ((name: string) => Promise<Property>) | undefined;
   readonly fill: { readonly template: TemplateId; readonly counts: FieldCounts } | null;
 }
 

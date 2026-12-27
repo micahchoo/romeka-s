@@ -155,7 +155,8 @@ newFields, progress: { done, total } }`.
 - `columns[].sources` entries are `"type"`, `"csv:<header>"` or `"tag:<tag>"`; the admin translates them.
 - `error.key` is one of `patternMissing`, `patternSyntax`, `patternIdentifier`, `csvParse`, `delimiter`,
   `headerRow`, `joinColumn`, `csvUnreadable`, `templateMissing`; any of them makes `canRun` false.
-- A new field's term is `local:` + lower camel case of its label (any script's letters and digits).
+- A new field's term in the plan is `local:` + lower camel case of its label (any script's letters
+  and digits). The stored field has an ASCII name and is found by its label.
   The admin reads the term from `columns`, never derives it.
 - Starter field lists live on the server (`import/catalog.rs`); an item with no `typeFor` entry gets
   the catalog's default template (Base Resource).

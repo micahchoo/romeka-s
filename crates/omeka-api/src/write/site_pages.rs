@@ -477,25 +477,7 @@ pub(crate) fn slug_or_auto(payload: &Payload, title: &str) -> String {
     if !slug.is_empty() {
         return slug.to_string();
     }
-    slugify(title)
-}
-
-fn slugify(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut pending = false;
-    for ch in input.chars() {
-        let lower = ch.to_ascii_lowercase();
-        if lower.is_ascii_alphanumeric() {
-            if pending {
-                out.push('-');
-            }
-            pending = false;
-            out.push(lower);
-        } else {
-            pending = true;
-        }
-    }
-    out
+    omeka_core::site::slugify(title)
 }
 
 fn validation(key: &str, message: &str) -> ApiError {

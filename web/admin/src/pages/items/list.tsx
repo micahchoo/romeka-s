@@ -9,12 +9,15 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import { placesApi } from '../../api/places';
 import type { ApiPage, Item, ItemId } from '../../api/types';
+import { useSession } from '../../app/auth';
 import { ErrorNotice } from '../../app/errors';
 import { Pager } from '../../app/list';
 import { hashQuery, parseHash, replaceHashQuery } from '../../app/router';
 import { useAsync } from '../../app/useAsync';
 import type { AsyncState } from '../../app/useAsync';
 import { useSettled } from '../../app/useSettled';
+import { useMay } from '../../app/may';
+import { offeredTo, PAGES } from '../../app/pages';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
@@ -153,6 +156,8 @@ type Emptiness = 'set' | 'filtered' | 'none';
 
 const EmptyList = ({ emptiness, onClearAll }: { readonly emptiness: Emptiness; readonly onClearAll: () => void }): ReactElement => {
   const { t } = useTranslator(common, resources);
+  const may = useMay();
+  const role = useSession()?.role ?? null;
   if (emptiness === 'set') {
     return <SetEmpty />;
   }
@@ -165,8 +170,8 @@ const EmptyList = ({ emptiness, onClearAll }: { readonly emptiness: Emptiness; r
     </p>
   ) : (
     <p className="items-empty">
-      {t('browse.noItems')} <a href="#/items/new">{t('items.add')}</a>{' '}
-      <a href="#/import">{t('browse.import')}</a>
+      {t('browse.noItems')} {may('create', 'items') ? <a href="#/items/new">{t('items.add')}</a> : null}{' '}
+      {offeredTo(PAGES.import, role) ? <a href="#/import">{t('browse.import')}</a> : null}
     </p>
   );
 };
@@ -215,6 +220,7 @@ export const ItemsList = (): ReactElement => {
   const optionsState = useAsync(loadBrowseOptions, []);
   const query = browseQuery(state);
   /** Bumped when a bulk change ends, so the page shows what it wrote. */
+  const may = useMay();
   const [revision, setRevision] = useState(0);
   // A bulk change can change classes, so the used classes follow the revision.
   const usedClassesState = useAsync(() => placesApi.classCounts('items'), [revision]);
@@ -289,9 +295,11 @@ export const ItemsList = (): ReactElement => {
       />
       <SetCard place={place} matching={narrowed && shown !== null ? shown.total : null} />
       <LinksCard links={links} place={linksPlace} matching={linksNarrowed && shown !== null ? shown.total : null} />
-      <p>
-        <a href="#/items/new">{t('items.add')}</a>
-      </p>
+      {may('create', 'items') ? (
+        <p>
+          <a href="#/items/new">{t('items.add')}</a>
+        </p>
+      ) : null}
       <FilterBar
         state={state}
         draft={draft}

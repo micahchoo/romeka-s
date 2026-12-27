@@ -10,6 +10,7 @@ import type { ApiPage, ResourceClass, ResourceTemplate } from '../../api/types';
 import { ALL_PAGES_PER_PAGE, allPages } from '../../app/all-pages';
 import { ListPage, mapPage } from '../../app/list';
 import { plainName } from '../../app/plain-terms';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { useTermLabels } from '../../i18n/termText';
 import { useItemTypesText } from './messages';
@@ -38,14 +39,17 @@ export const TypeList = (): ReactElement => {
   const t = useItemTypesText();
   const { number } = useTranslator();
   const text = useTermLabels();
+  const may = useMay();
   return (
     <div className="type-list">
       <p className="type-lede">{t('list.lede')}</p>
-      <p>
-        <a className="button-link button-link--primary" href="#/resource-templates/new">
-          {t('list.new')}
-        </a>
-      </p>
+      {may('create', 'resource_templates') ? (
+        <p>
+          <a className="button-link button-link--primary" href="#/resource-templates/new">
+            {t('list.new')}
+          </a>
+        </p>
+      ) : null}
       <ListPage<TypeRow>
         resourceLabel={t('list.resource')}
         emptyMessage={t('itemTypes.listEmpty')}

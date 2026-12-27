@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { installation } from '../../app/installation';
 import { formatDateTime } from '../../app/format';
 import { ListPage } from '../../app/list';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { admin } from '../../i18n/namespaces/admin';
@@ -10,12 +11,15 @@ import { admin } from '../../i18n/namespaces/admin';
 /** `Admin/UserController::browseAction`: email, name, role, active, created. */
 export const UserList = (): ReactElement => {
   const { t, locale } = useTranslator(common, admin);
+  const may = useMay();
   const resource = t('resource.users');
   return (
     <div>
-      <p>
-        <a href="#/users/new">{t('users.add')}</a>
-      </p>
+      {may('create', 'users') ? (
+        <p>
+          <a href="#/users/new">{t('users.add')}</a>
+        </p>
+      ) : null}
       <ListPage
         resourceLabel={resource}
         emptyMessage={t('list.empty', { resource })}

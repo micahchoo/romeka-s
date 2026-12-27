@@ -165,6 +165,10 @@ The same file serves two port routes any caller may read:
 time_zone, default_to_private_item_sets}` as they apply (`no-store`), and
 `GET /api/romeka/time-zones`, the names a `time_zone` write accepts.
 
+`POST /api/romeka/fields {"o:label"}` (`fields.rs`) answers the archive's own field with that
+label and makes it when there is none (`omeka_api::local_fields`). It needs the right to create a
+property.
+
 A body that is not a JSON object is 400 with
 the API error document; a member that is absent reads as empty and the flow
 answers its own status. A 401 from a route the SPA calls signs the caller out

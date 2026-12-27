@@ -29,6 +29,7 @@ import { EditPanel, OptionSelect, SaveStatus, SubmitRow, TextField } from '../..
 import { userOptions } from '../../app/options';
 import { useSave } from '../../app/save';
 import { useAsync } from '../../app/useAsync';
+import { useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { useTermText } from '../../i18n/termComments';
 import type { KeyOf, MessageKey } from '../../i18n';
@@ -323,6 +324,7 @@ export const MemberDetail = <MemberT extends VocabularyMemberRow>({
   const { t } = useTranslator(common, standards);
   const text = useTermText();
   const label = text.label(member.term, member.label);
+  const may = useMay();
   return (
     <section>
       <h2>{label ?? member.term}</h2>
@@ -346,18 +348,23 @@ export const MemberDetail = <MemberT extends VocabularyMemberRow>({
         </dd>
       </dl>
 
-      <EditPanel label={t(kind.editKey)}>
-        <VocabularyMemberEditForm kind={kind} member={member} onSaved={onSaved} />
-      </EditPanel>
+      {/* A class and a property hold the same grants. */}
+      {may('update', 'properties') ? (
+        <>
+          <EditPanel label={t(kind.editKey)}>
+            <VocabularyMemberEditForm kind={kind} member={member} onSaved={onSaved} />
+          </EditPanel>
 
-      <DeleteControl
-        label={t(kind.deleteKey)}
-        rowName={label ?? member.term}
-        onConfirm={async () => {
-          await kind.remove(member.id);
-          window.location.hash = standardsHref(kind.tab);
-        }}
-      />
+          <DeleteControl
+            label={t(kind.deleteKey)}
+            rowName={label ?? member.term}
+            onConfirm={async () => {
+              await kind.remove(member.id);
+              window.location.hash = standardsHref(kind.tab);
+            }}
+          />
+        </>
+      ) : null}
     </section>
   );
 };

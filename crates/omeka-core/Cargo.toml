@@ -18,6 +18,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
+# Splits a letter from its accent, for a slug made from a title.
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 # The micro-benchmark runner. `plotters` and `rayon` are off, so the benches

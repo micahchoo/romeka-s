@@ -15,6 +15,9 @@ chrono.workspace = true
 flate2 = "1"
 futures-util = "0.3"
 http-body-util = "0.1"
+# The offset of a time zone on a day, for the dates of a public page. The zone
+# data is in the binary, because the container image need not carry tzdata.
+jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls-tls"] }
 omeka-api = { path = "../omeka-api" }
 omeka-core = { path = "../omeka-core" }

@@ -28,6 +28,7 @@ mod import_access_copies;
 mod import_actions;
 mod import_beside_saves;
 mod import_cli;
+mod import_new_fields;
 mod import_resume;
 mod import_rights;
 mod import_run;

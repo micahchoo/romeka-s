@@ -13,6 +13,7 @@ import type { ResourceTemplate, TemplateId } from '../../api/types';
 import { DeleteControl } from '../../app/delete';
 import { ErrorNotice } from '../../app/errors';
 import { useAsync } from '../../app/useAsync';
+import { ReadOnly, useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { NewType } from './ask';
 import { TypeEditor } from './editor';
@@ -58,6 +59,7 @@ const loadType = async (
 const EditType = ({ templateId }: { readonly templateId: TemplateId }): ReactElement => {
   const { t } = useTranslator(common, itemTypes);
   const typesText = useItemTypesText();
+  const may = useMay();
   const state = useAsync(() => loadType(templateId), [templateId]);
   // The editor never waits on the counts: without them it states no number.
   const counts = useAsync(() => placesApi.fieldCounts(templateId), [templateId]);
@@ -71,21 +73,25 @@ const EditType = ({ templateId }: { readonly templateId: TemplateId }): ReactEle
   const template = saved ?? state.data.template;
   return (
     <>
-      <TypeEditor
-        template={template}
-        initial={typeDraftFrom(state.data.template)}
-        options={state.data.options}
-        onSaved={setSaved}
-        counts={counts.status === 'ready' ? counts.data : null}
-      />
-      <DeleteControl
-        label={typesText('type.delete')}
-        rowName={template.label}
-        onConfirm={async () => {
-          await api.deleteResourceTemplate(template.id);
-          window.location.hash = '#/resource-templates';
-        }}
-      />
+      <ReadOnly when={!may('update', 'resource_templates', template.owner?.id)}>
+        <TypeEditor
+          template={template}
+          initial={typeDraftFrom(state.data.template)}
+          options={state.data.options}
+          onSaved={setSaved}
+          counts={counts.status === 'ready' ? counts.data : null}
+        />
+      </ReadOnly>
+      {may('delete', 'resource_templates', template.owner?.id) ? (
+        <DeleteControl
+          label={typesText('type.delete')}
+          rowName={template.label}
+          onConfirm={async () => {
+            await api.deleteResourceTemplate(template.id);
+            window.location.hash = '#/resource-templates';
+          }}
+        />
+      ) : null}
     </>
   );
 };

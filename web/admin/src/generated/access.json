@@ -1,0 +1,330 @@
+{
+  "assets": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer",
+        "author"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": [
+        "reviewer",
+        "author"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer"
+      ],
+      "own": [
+        "author"
+      ]
+    }
+  },
+  "custom_vocabs": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": [
+        "editor"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": [
+        "editor"
+      ]
+    }
+  },
+  "item_sets": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer",
+        "author"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": [
+        "reviewer",
+        "author"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer"
+      ],
+      "own": [
+        "author"
+      ]
+    }
+  },
+  "items": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer",
+        "author"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": [
+        "reviewer",
+        "author"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer"
+      ],
+      "own": [
+        "author"
+      ]
+    }
+  },
+  "media": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer",
+        "author"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": [
+        "reviewer",
+        "author"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "reviewer"
+      ],
+      "own": [
+        "author"
+      ]
+    }
+  },
+  "properties": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    }
+  },
+  "resource_classes": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    }
+  },
+  "resource_templates": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor",
+        "author"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": [
+        "author"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": [
+        "author"
+      ]
+    }
+  },
+  "sites": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin",
+        "editor"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": [
+        "editor",
+        "reviewer",
+        "author",
+        "researcher"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": [
+        "editor",
+        "reviewer",
+        "author",
+        "researcher"
+      ]
+    }
+  },
+  "users": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "update": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": [
+        "editor",
+        "reviewer",
+        "author",
+        "researcher"
+      ]
+    }
+  },
+  "vocabularies": {
+    "create": {
+      "any": [
+        "global_admin",
+        "site_admin"
+      ],
+      "own": []
+    },
+    "delete": {
+      "any": [
+        "global_admin"
+      ],
+      "own": [
+        "site_admin"
+      ]
+    },
+    "update": {
+      "any": [
+        "global_admin"
+      ],
+      "own": [
+        "site_admin"
+      ]
+    }
+  }
+}

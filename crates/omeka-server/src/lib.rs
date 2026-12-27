@@ -45,6 +45,7 @@ mod assets;
 mod bulk;
 mod config;
 mod config_store;
+mod fields;
 mod files_allow;
 mod fixity;
 mod http;
@@ -231,6 +232,7 @@ fn build_app(pool: DbPool, services: Services, config: &Config) -> Router {
         .merge(media_render::router())
         .merge(media_derivatives::router())
         .merge(fixity::router())
+        .merge(fields::router())
         .merge(site_items::router())
         .merge(bulk::router())
         .merge(place_counts::router())

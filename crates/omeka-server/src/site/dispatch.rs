@@ -38,6 +38,7 @@ use omeka_site::theme::{DefaultTheme, Theme, theme_for};
 use omeka_site::view::{ErrorView, RenderContext, ResourceProvider, ShownResource, View, Viewer};
 use serde_json::Value;
 
+use super::clock;
 use super::load::{self, Access, BrowseScope, Loader};
 use super::provider::{self, LoadedResources};
 use super::settings;
@@ -98,7 +99,7 @@ async fn route_to(
 ) -> Result<Outcome, SiteError> {
     match route {
         PublicRoute::Home { .. } => home(common),
-        PublicRoute::Page { page_slug, .. } => show_page(common, &page_slug).await,
+        PublicRoute::Page { page_slug, .. } => show_page(&state.pool, common, &page_slug).await,
         PublicRoute::PageBrowse { .. } => search::page_browse(common).await,
         PublicRoute::ResourceBrowse { controller, .. } if controller == "search" => {
             search::site_search(common).await
@@ -375,7 +376,11 @@ fn home(common: &Common<'_>) -> Result<Outcome, SiteError> {
 
 /// `Site\PageController::showAction`: the page of this site with this slug. A
 /// page the caller cannot see is a 404 (`SitePageVisibilityFilter`), not a 403.
-async fn show_page(common: &Common<'_>, page_slug: &str) -> Result<Outcome, SiteError> {
+async fn show_page(
+    pool: &DbPool,
+    common: &Common<'_>,
+    page_slug: &str,
+) -> Result<Outcome, SiteError> {
     let Some(row) = common.loader.page_row(page_slug).await? else {
         return Err(SiteError::NotFound);
     };
@@ -395,9 +400,13 @@ async fn show_page(common: &Common<'_>, page_slug: &str) -> Result<Outcome, Site
         &common.frame,
     )
     .await?;
+    let stored = (
+        Some(Timestamp::from_naive(row.created)),
+        row.modified.map(Timestamp::from_naive),
+    );
+    let dates = clock::page_dates(pool, &page, stored).await?;
     let mut ctx = common.context(Some(&page), &loaded);
-    ctx.page_created = Some(Timestamp::from_naive(row.created));
-    ctx.page_modified = row.modified.map(Timestamp::from_naive);
+    (ctx.page_created, ctx.page_modified) = dates;
     Ok(Outcome::Html(render_page(common.theme, &page, &mut ctx)))
 }
 
@@ -487,6 +496,7 @@ pub(crate) async fn render_preview(
         &common.frame,
     )
     .await?;
+    let dates = clock::page_dates(&state.pool, page, (preview.created, preview.modified)).await?;
     // The editor maps each block wrapper back to its draft block through these
     // markers. This is the only render that turns them on.
     #[allow(clippy::disallowed_methods)]
@@ -500,8 +510,7 @@ pub(crate) async fn render_preview(
     // it must not copy them.
     ctx.current_path = page_url(&common.site.slug, &page.slug);
     ctx.query = Vec::new();
-    ctx.page_created = preview.created;
-    ctx.page_modified = preview.modified;
+    (ctx.page_created, ctx.page_modified) = dates;
     // The editor shows the page as a visitor will see it. The caller is always
     // a signed-in editor, so `show_user_bar` would otherwise put the admin bar
     // in every preview.

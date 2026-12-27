@@ -10,6 +10,7 @@ import { ErrorNotice } from '../../app/errors';
 import { LessonsSwitch } from '../../app/lessons/lesson';
 import { followLessonsSwitch } from '../../app/lessons/seen';
 import { LocaleSelect, localeValue } from '../../app/locale-select';
+import { ReadOnly, useMay } from '../../app/may';
 import { useSave } from '../../app/save';
 import { toError, useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
@@ -59,6 +60,7 @@ const UserEditor = ({
 }): ReactElement => {
   const { t } = useTranslator(common, admin);
   const session = useSession();
+  const may = useMay();
   // The server refuses anyone a change to their own role or switch, and a delete of their own account.
   const ownAccount = user !== null && session?.id === user.id;
   const [name, setName] = useState(user?.name ?? '');
@@ -74,6 +76,9 @@ const UserEditor = ({
   const [minting, setMinting] = useState(false);
   const [linkError, setLinkError] = useState<Error | null>(null);
   const { state: saveState, save } = useSave();
+  // A site admin deletes no other admin (`access::user_entity`).
+  const mayDelete =
+    may('delete', 'users') && !(session?.role === 'site_admin' && ADMIN_ROLES.has(user?.role ?? ''));
   const roleEntry = ROLES.find((entry) => entry.value === role);
   const roleHelp = roleEntry?.helpKey;
 
@@ -131,7 +136,7 @@ const UserEditor = ({
   };
 
   return (
-    <div>
+    <ReadOnly when={!may(userId === null ? 'create' : 'update', 'users', userId)}>
       <form onSubmit={submit}>
         <fieldset>
           <legend>{t('users.legend')}</legend>
@@ -224,7 +229,7 @@ const UserEditor = ({
         </>
       )}
       {user === null ? null : <UserSites userId={user.id} />}
-      {user === null || ownAccount ? null : (
+      {user === null || ownAccount || !mayDelete ? null : (
         <DeleteControl
           label={t('users.deleteLabel')}
           rowName={user.name}
@@ -234,7 +239,7 @@ const UserEditor = ({
           }}
         />
       )}
-    </div>
+    </ReadOnly>
   );
 };
 

@@ -6,8 +6,7 @@
 //!
 //! [`Slug`] carries the upstream validity rule: non-empty, and only
 //! `[A-Za-z0-9_-]` (`SiteAdapter.php:264`). [`slugify`] mirrors the automatic
-//! slug (`SiteSlugTrait::slugify`) for ASCII input; transliteration of non-ASCII
-//! needs PHP's `intl`/`iconv`, which core does not reimplement (follow-up).
+//! slug (`SiteSlugTrait::slugify`), except that it keeps no hyphen at the start.
 //!
 //! [`BlockData`] parses at the storage boundary from the block's `data` JSON and
 //! serialises back to the same keys. The variant is chosen by the stored
@@ -29,6 +28,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::ids::{AssetId, BlockId, PageId, SiteId, UserId};
 
@@ -99,18 +100,18 @@ pub fn is_valid_slug(raw: &str) -> bool {
     Slug::parse(raw).is_ok()
 }
 
-/// `SiteSlugTrait::slugify`, ASCII-exact: lowercase, runs of characters outside
-/// `[a-z0-9-]` become one `-`, trailing `-` stripped. Upstream transliterates
-/// non-ASCII first when `intl` or `iconv` is loaded; core leaves that to the
-/// caller and documents the difference.
+/// `SiteSlugTrait::slugify`: accents dropped, lowercase, runs of characters
+/// outside `[a-z0-9-]` become one `-`, trailing `-` stripped. Upstream keeps a
+/// leading `-`; here it goes too, so a title that starts in another script
+/// ("गोदान Godan") gives `godan`. The admin's `slugFromTitle` is the same rule.
 #[must_use]
 pub fn slugify(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut pending_dash = false;
-    for ch in input.chars() {
+    for ch in input.nfd().filter(|ch| !is_combining_mark(*ch)) {
         let lower = ch.to_ascii_lowercase();
         if lower.is_ascii_alphanumeric() {
-            if pending_dash {
+            if pending_dash && !out.is_empty() {
                 out.push('-');
             }
             pending_dash = false;
@@ -1002,13 +1003,16 @@ mod tests {
         );
     }
 
-    /// `SiteSlugTrait::slugify` for ASCII input: lowercase, runs of other
-    /// characters collapse to one hyphen, a leading hyphen survives, trailing
-    /// hyphen stripped.
+    /// `SiteSlugTrait::slugify`: accents dropped, lowercase, runs of other
+    /// characters collapse to one hyphen, none at either end.
     #[test]
     fn slugify_matches_upstream_site_slug_trait() {
         assert_eq!(slugify("Welcome to the Site"), "welcome-to-the-site");
-        assert_eq!(slugify("  Trim  Me!!  "), "-trim-me");
+        assert_eq!(slugify("  Trim  Me!!  "), "trim-me");
+        assert_eq!(slugify("Café — Über Ångström"), "cafe-uber-angstrom");
+        assert_eq!(slugify("Cafe\u{301}"), "cafe");
+        assert_eq!(slugify("गोदान Godan 1936"), "godan-1936");
+        assert_eq!(slugify("गोदान"), "");
         assert_eq!(slugify("a--b"), "a-b");
         assert_eq!(slugify("Trailing ---"), "trailing");
         assert_eq!(slugify("A_B"), "a-b");

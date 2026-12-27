@@ -156,6 +156,28 @@ test('a field no standard names is created in the local vocabulary', async ({
   await page.request.delete(`/api/resource_templates/${String(id)}`);
 });
 
+test('new fields named in Hindi are two fields with names Omeka S reads', async ({ page, diagnostics }) => {
+  const id = await createTemplate(page.request, { 'o:label': `Hindi ${String(Date.now())}` });
+  await page.goto(`/#/resource-templates/${String(id)}`);
+  for (const name of ['लेखक', 'स्थान']) {
+    await page.getByRole('searchbox', { name: 'Add a field' }).fill(name);
+    await page.getByRole('button', { name: `Create a new field “${name}”` }).click();
+    await expect(page.getByRole('searchbox', { name: 'Add a field' })).toHaveValue('');
+  }
+  await expect(page.getByRole('textbox', { name: /^Name on the form for local:field\d*$/u })).toHaveCount(2);
+  await saveType(page);
+  await expectClean(diagnostics, 'Hindi field create');
+  const made = await rowTerms(page, id);
+  const labels = await Promise.all(
+    made.map(async (property) => {
+      const stored: unknown = JSON.parse(await getText(page.request, `/api/properties/${String(property)}`));
+      return isJson(stored) ? stored['o:label'] : null;
+    }),
+  );
+  expect(labels).toEqual(['लेखक', 'स्थान']);
+  await page.request.delete(`/api/resource_templates/${String(id)}`);
+});
+
 test('the Fields page finds the creator from plain words', async ({ page, diagnostics }) => {
   await page.goto('/#/fields');
   await page.getByLabel('Find a field').fill('who wrote it');

@@ -121,3 +121,87 @@ test('the nav offers a researcher only the pages their role may use', async ({ b
   await shoot(page, 'researcher-nav');
   await context.close();
 });
+
+/** The write controls of the pages below, by their words; the bulk bar has its own specs. */
+const WRITE = /^(Add(?! to)|New item type|Edit|Delete(?! items)|Save(?! this list)|Publish|Import|Update from|Create a)/u;
+
+test('the pages show a role only the write controls the server accepts from it', async ({ browser, request }) => {
+  const title = (text: string): object => ({ type: 'literal', property_id: 1, '@value': text });
+  const item = idOf(await json(await request.post('/api/items', { data: { 'dcterms:title': [title('Access item')] } })));
+  const set = idOf(await json(await request.post('/api/item_sets', { data: { 'dcterms:title': [title('Access set')] } })));
+  const type = idOf(await json(await request.post('/api/resource_templates', { data: { 'o:label': 'Access type' } })));
+  const list = idOf(
+    await json(await request.post('/api/custom_vocabs', { data: { 'o:label': 'Access list', 'o:terms': ['one'] } })),
+  );
+  const standard = idOf(
+    await json(
+      await request.post('/api/vocabularies', {
+        data: { 'o:namespace_uri': 'urn:e2e:access#', 'o:prefix': 'access', 'o:label': 'Access standard' },
+      }),
+    ),
+  );
+  /** Each page, a heading or text that says it is ready, and the controls each role is shown. */
+  const pages: readonly (readonly [string, string, Readonly<Record<string, readonly string[]>>])[] = [
+    ['items', 'Access item', { researcher: [], author: ['Add item'], reviewer: ['Add item'], editor: ['Add item'] }],
+    [
+      `items/${String(item)}`,
+      'Access item',
+      {
+        researcher: [],
+        author: [],
+        reviewer: ['Edit this item', 'Add media'],
+        editor: ['Edit this item', 'Add media', 'Delete this item'],
+      },
+    ],
+    [
+      'item-sets',
+      'Access set',
+      { researcher: [], author: ['Add item set'], reviewer: ['Add item set'], editor: ['Add item set'] },
+    ],
+    [
+      `items?set=${String(set)}`,
+      'Access set',
+      {
+        researcher: [],
+        author: ['Add item'],
+        reviewer: ['Edit set', 'Add item'],
+        editor: ['Edit set', 'Delete this item set', 'Add item'],
+      },
+    ],
+    ['sites', 'Title', { researcher: [], author: [], reviewer: [], editor: ['Add site'] }],
+    [
+      'resource-templates',
+      'Access type',
+      { researcher: [], author: ['New item type'], reviewer: [], editor: ['New item type'] },
+    ],
+    [
+      `resource-templates/${String(type)}`,
+      'Cancel',
+      { researcher: [], author: [], reviewer: [], editor: ['Save item type', 'Add value', 'Delete this item type'] },
+    ],
+    ['term-lists', 'Access list', { researcher: [], author: [], reviewer: [], editor: ['Add term list'] }],
+    [`term-lists/${String(list)}`, 'Access list', { researcher: [], author: [], reviewer: [], editor: [] }],
+    ['standards', 'Access standard', { researcher: [], author: [], reviewer: [], editor: [] }],
+    [`vocabularies/${String(standard)}`, 'Access standard', { researcher: [], author: [], reviewer: [], editor: [] }],
+    ['users', 'Email', { researcher: [], author: [], reviewer: [], editor: [] }],
+    ['users/1', 'Role', { researcher: [], author: [], reviewer: [], editor: [] }],
+  ];
+  for (const role of ['researcher', 'author', 'reviewer', 'editor']) {
+    const person = await makeUser(request, `Access Walk ${role}`, role);
+    const context = await browser.newContext({ baseURL: readHarness().baseUrl, storageState: { cookies: [], origins: [] } });
+    const page = await context.newPage();
+    const answer = await page.request.post('/api/login', { data: { email: person.email, password: PASSWORD } });
+    expect(answer.status(), await answer.text()).toBe(200);
+    for (const [path, ready, controls] of pages) {
+      await page.goto(`/#/${path}`);
+      const main = page.getByRole('main');
+      await expect(main.getByText(ready).first()).toBeVisible();
+      const shown = main
+        .getByRole('button', { name: WRITE, disabled: false })
+        .or(main.getByRole('link', { name: WRITE }));
+      await expect(shown, `${role} on ${path}`).toHaveText([...(controls[role] ?? [])]);
+    }
+    await shoot(page, `walk-${role}`);
+    await context.close();
+  }
+});

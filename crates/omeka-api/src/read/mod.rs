@@ -144,6 +144,12 @@ impl<'a> Api<'a> {
         self.catalog.fill_all(self.pool).await
     }
 
+    /// Read the lookups again, for a request that prints rows of a vocabulary it just made.
+    pub(crate) async fn reload_catalog(&mut self) -> Result<(), ApiError> {
+        self.catalog = Catalog::load_for_read(self.pool).await?;
+        Ok(())
+    }
+
     /// `ApiController::getList` for one resource.
     pub async fn search(&self, resource: &str, params: &Params) -> Result<ApiResponse, ApiError> {
         self.allow(resource, Operation::Search)?;
@@ -372,9 +378,10 @@ impl<'a> Api<'a> {
     /// grants `create` to `editor` only, and the two admin roles hold it
     /// through their blanket allow.
     pub(crate) fn authorize_site_create(&self) -> Result<(), ApiError> {
-        match self.actor.role() {
-            Some("global_admin" | "site_admin" | "editor") => Ok(()),
-            _ => Err(entity_denied("Omeka\\Entity\\Site", Operation::Create)),
+        if access::creates_site(self.actor.role()) {
+            Ok(())
+        } else {
+            Err(entity_denied("Omeka\\Entity\\Site", Operation::Create))
         }
     }
 

@@ -16,6 +16,7 @@
 //! (`POST /s/:site-slug/preview`, [`preview`]), which is a Romeka addition: it
 //! checks a page write's body, renders it in memory and writes nothing.
 
+mod clock;
 mod dispatch;
 mod download;
 pub(crate) mod load;

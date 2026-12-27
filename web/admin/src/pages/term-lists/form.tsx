@@ -22,6 +22,7 @@ import { ErrorNotice } from '../../app/errors';
 import { SaveStatus, SubmitRow, TextField } from '../../app/fields';
 import { useSave } from '../../app/save';
 import { useAsync } from '../../app/useAsync';
+import { ReadOnly, useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
 import { PublishPanel } from '../publish/panel';
 import { useTermListText } from './messages';
@@ -247,6 +248,7 @@ export const TermListEditPage = ({ id }: { readonly id: TermListId }): ReactElem
     [id],
   );
   const [saved, setSaved] = useState<TermList | null>(null);
+  const may = useMay();
   const [merged, setMerged] = useState({ version: 0, message: '' });
   if (state.status === 'loading') {
     return <p role="status">{t('loading.form')}</p>;
@@ -274,26 +276,34 @@ export const TermListEditPage = ({ id }: { readonly id: TermListId }): ReactElem
           }, shown);
         }}
       />
-      <TermListEditor
-        key={merged.version}
-        list={list}
-        itemSets={state.data.itemSets}
-        onSaved={setSaved}
-      />
+      <ReadOnly when={!may('update', 'custom_vocabs', list.owner?.id)}>
+        <TermListEditor
+          key={merged.version}
+          list={list}
+          itemSets={state.data.itemSets}
+          onSaved={setSaved}
+        />
+      </ReadOnly>
       {/* A merge can deprecate a word without changing the list's words, so it reloads the panel too. */}
-      <PublishPanel
-        key={`${String(merged.version)}:${JSON.stringify(list.source)}`}
-        target={{ kind: 'term_list', id: list.id }}
-      />
-      <p>{tl('termLists.deleteNote')}</p>
-      <DeleteControl
-        label={tl('termLists.deleteLabel')}
-        rowName={list.label}
-        onConfirm={async () => {
-          await deleteTermList(api, list.id);
-          window.location.hash = '#/term-lists';
-        }}
-      />
+      {may('update', 'custom_vocabs', list.owner?.id) ? (
+        <PublishPanel
+          key={`${String(merged.version)}:${JSON.stringify(list.source)}`}
+          target={{ kind: 'term_list', id: list.id }}
+        />
+      ) : null}
+      {may('delete', 'custom_vocabs', list.owner?.id) ? (
+        <>
+          <p>{tl('termLists.deleteNote')}</p>
+          <DeleteControl
+            label={tl('termLists.deleteLabel')}
+            rowName={list.label}
+            onConfirm={async () => {
+              await deleteTermList(api, list.id);
+              window.location.hash = '#/term-lists';
+            }}
+          />
+        </>
+      ) : null}
     </div>
   );
 };

@@ -13,6 +13,8 @@ import { fixityFilterOf } from '../../api/fixity';
 import { MediaAccessCue } from './access';
 import { FixityFilterNote } from './fixity-filter';
 import { TrashedHere } from '../trash/here';
+import { useSession } from '../../app/auth';
+import { offeredTo, PAGES } from '../../app/pages';
 import { useTranslator } from '../../i18n';
 import { common } from '../../i18n/namespaces/common';
 import { resources } from '../../i18n/namespaces/resources';
@@ -58,6 +60,7 @@ export const MediaList = (): ReactElement => {
   const [fixityFilter, setFixityFilter] = useState(() => fixityFilterOf(hashQuery(window.location.hash)));
   /** Bumped when a media comes back from the trash, so the list reads its page again. */
   const [revision, setRevision] = useState(0);
+  const role = useSession()?.role ?? null;
 
   const choose = (value: string): void => {
     const next = isFilterKind(value) ? value : null;
@@ -74,8 +77,13 @@ export const MediaList = (): ReactElement => {
         }}
       />
       <p>
-        {t('media.browse.intro')} <a href="#/items">{t('media.browse.items')}</a>.{' '}
-        {t('media.browse.batch')} <a href="#/import">{t('media.browse.import')}</a>.
+        {t('media.browse.intro')} <a href="#/items">{t('media.browse.items')}</a>.
+        {offeredTo(PAGES.import, role) ? (
+          <>
+            {' '}
+            {t('media.browse.batch')} <a href="#/import">{t('media.browse.import')}</a>.
+          </>
+        ) : null}
       </p>
       {fixityFilter === null ? null : (
         <FixityFilterNote
