@@ -137,6 +137,7 @@ semantic versioning.
 
 ### Fixed
 
+- The History list of a page shows every save. It missed one that came in the same second as the save before it.
 - The heading and the breadcrumb over the page editor show a page's new title as soon as it is saved, not at the next visit.
 - A message under the notes of a media ("Saved.", "Deleted.") stays for its two seconds, also when it follows another
   message.

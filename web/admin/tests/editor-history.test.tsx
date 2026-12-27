@@ -154,6 +154,24 @@ describe('the page history panel', () => {
     expect(within(panel).getByText('Live now')).toBeInTheDocument();
   });
 
+  it('reads the list again after each save, also after two in the same second', async () => {
+    const fetchMock = withHandler({});
+    await renderEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    await screen.findAllByRole('button', { name: / · / });
+    expect(requestsFor(fetchMock, VERSIONS)).toHaveLength(1);
+
+    for (const saves of [1, 2]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      // Each answer has the time the page was loaded with.
+      await waitFor(() => {
+        expect(requestsFor(fetchMock, VERSIONS)).toHaveLength(1 + saves);
+      });
+      await screen.findByText('Saved.');
+      expect(puts(fetchMock)).toHaveLength(saves);
+    }
+  });
+
   it('says when a save changed nothing, and when older versions are gone', async () => {
     const kept = [
       { ...VERSION_LIST[0], 'o:changes': NOTHING },

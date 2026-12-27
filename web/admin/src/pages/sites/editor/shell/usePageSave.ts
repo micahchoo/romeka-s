@@ -33,8 +33,8 @@ export interface PageSaveOptions {
 
 export interface PageSave {
   readonly state: SaveState;
-  /** The `o:modified` of the stored page the draft is based on. */
-  readonly loadedModified: string | null;
+  /** The page as last read or saved, a new object each time: what the draft is based on. */
+  readonly stored: SitePage | null;
   readonly conflict: Conflict | null;
   /** True while their version loads. */
   readonly resolving: boolean;
@@ -54,7 +54,6 @@ export const usePageSave = ({
   notSaved,
 }: PageSaveOptions): PageSave => {
   const { state, save } = useSave();
-  /** The page as last read or saved: what the draft is based on. */
   const [stored, setStored] = useState(page);
   const loadedModified = stored?.modified ?? null;
   const [conflict, setConflict] = useState<Conflict | null>(null);
@@ -106,7 +105,7 @@ export const usePageSave = ({
 
   return {
     state,
-    loadedModified,
+    stored,
     conflict,
     resolving,
     save: () => {
