@@ -113,7 +113,7 @@ on_both!(a_save_leaves_the_item_a_value_names_as_its_note, |pool| {
     let stored = values.list_for_resource(record.as_resource()).await;
     let ids: Vec<_> = stored.unwrap().into_iter().map(|row| row.id).collect();
     values
-        .rewrite(record.as_resource(), &ids, &[], &EDIT)
+        .rewrite(ImportResource::Item(record), &ids, &[], &EDIT)
         .await
         .unwrap();
     assert_kept!(pool, named, 2, "a bulk change");

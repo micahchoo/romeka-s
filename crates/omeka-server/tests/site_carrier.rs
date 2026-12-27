@@ -544,3 +544,219 @@ async fn a_carrier_naming_an_unknown_block_is_untouched() {
         block["o:layout_data"]
     );
 }
+
+/// A stored page with the carrier blocks a test wrote, as an API caller reads it: by id, in the
+/// list and as its first version.
+struct Stored {
+    pool: sqlx::SqlitePool,
+    app: axum::Router,
+    page: u64,
+}
+
+impl Stored {
+    /// Save one block for each `(name, settings)`.
+    async fn save(pool: sqlx::SqlitePool, site: u64, blocks: &[(&str, Value)]) -> Self {
+        let app = router(pool.clone());
+        let blocks: Vec<Value> = blocks
+            .iter()
+            .map(|(name, settings)| {
+                let layout = if *name == "iiifImage" { name } else { "html" };
+                json!({"o:layout": layout, "o:data": {}, "o:layout_data": {"romeka":
+                    {"block": name, "v": 2, "settings": settings}}})
+            })
+            .collect();
+        let body = json!({"o:site": {"o:id": site}, "o:title": "Stored", "o:slug": "stored",
+                          "o:is_public": true, "o:block": blocks});
+        let path = append_key("/api/site_pages");
+        let made = send(app.clone(), json_request("POST", &path, &body.to_string())).await;
+        assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+        let page = made.json()["o:id"].as_u64().unwrap();
+        Self { pool, app, page }
+    }
+
+    /// Write the stored columns of the block at `index`, as another version left them.
+    async fn put(&self, index: i64, html: &str, romeka: Value) {
+        let done = sqlx::query(
+            "UPDATE site_page_block SET data = ?, layout_data = ? WHERE id = \
+             (SELECT id FROM site_page_block WHERE page_id = ? ORDER BY id LIMIT 1 OFFSET ?)",
+        )
+        .bind(json!({ "html": html }).to_string())
+        .bind(json!({ "romeka": romeka }).to_string())
+        .bind(self.page as i64)
+        .bind(index)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(done.rows_affected(), 1);
+    }
+
+    /// The blocks that `uri` answers.
+    async fn blocks(&self, uri: &str) -> Vec<Value> {
+        let answer = send(self.app.clone(), get(&append_key(uri), false)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{uri}: {}", answer.body);
+        let mut document = answer.json();
+        if document.is_array() {
+            document = document[0].take();
+        }
+        document["o:block"].as_array().unwrap().clone()
+    }
+
+    /// The blocks of the page, which one read and the list answer alike.
+    async fn now(&self) -> Vec<Value> {
+        let one = self.blocks(&format!("/api/site_pages/{}", self.page)).await;
+        let listed = format!("/api/site_pages?id={}", self.page);
+        assert_eq!(self.blocks(&listed).await, one);
+        one
+    }
+}
+
+/// The html of a block, whose recorded hash is of that html.
+fn html_of(block: &Value) -> &str {
+    let html = block["o:data"]["html"].as_str().unwrap();
+    let hash = &block["o:layout_data"]["romeka"]["plain_hash"];
+    assert_eq!(hash, &plain_hash(html), "{block}");
+    html
+}
+
+/// A block shows what is left when the records it names are deleted: the words its editor wrote.
+#[tokio::test]
+async fn a_page_is_read_after_the_records_of_its_blocks_are_deleted() {
+    let (pool, seed) = seeded_pool().await;
+    let asset = add_asset(&pool).await;
+    let (item, media) = (seed.item.0, seed.media.0);
+    sqlx::query(
+        "UPDATE media SET storage_id = 'scan1', extension = 'jpg', has_thumbnails = 1, \
+         media_type = 'image/jpeg', alt_text = 'A scan' WHERE id = ?",
+    )
+    .bind(media as i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let picture = json!({"source": "media", "media": [{"item": item, "media": media}]});
+    let hero = json!({"heading": "Words", "background": asset});
+    let page = Stored::save(
+        pool,
+        seed.site,
+        &[
+            ("quote", json!({"text": "Words", "item": item})),
+            ("gallery", picture),
+            ("hero", hero),
+            ("iiifImage", json!({"source": "media", "media": media})),
+        ],
+    )
+    .await;
+    let before = page.now().await;
+    let link = format!("/item/{item}\"");
+    assert!(html_of(&before[0]).contains(&link), "{}", before[0]);
+    assert!(html_of(&before[1]).contains("scan1"), "{}", before[1]);
+    assert!(html_of(&before[2]).contains("abc123"), "{}", before[2]);
+    assert_ne!(before[3]["o:data"]["image_url"], "");
+
+    for uri in [
+        format!("/api/assets/{asset}"),
+        format!("/api/media/{media}"),
+        format!("/api/items/{item}"),
+    ] {
+        let gone = json_request("DELETE", &append_key(&uri), "");
+        let gone = send(page.app.clone(), gone).await;
+        assert_eq!(gone.status, StatusCode::OK, "{uri}: {}", gone.body);
+    }
+    let version = format!("/api/site_pages/{}/versions/1", page.page);
+    for blocks in [page.now().await, page.blocks(&version).await] {
+        let quote = html_of(&blocks[0]);
+        assert!(
+            quote.contains("Words") && !quote.contains("/item/"),
+            "{quote}"
+        );
+        assert_eq!(html_of(&blocks[1]), "");
+        let hero = html_of(&blocks[2]);
+        assert!(hero.contains("Words") && !hero.contains("<img"), "{hero}");
+        assert_eq!(blocks[3]["o:data"]["image_url"], "");
+    }
+}
+
+/// A query that the database refuses is refused at a save. A page that holds one is read, and the
+/// block shows no item.
+#[tokio::test]
+async fn a_page_is_read_when_the_query_of_a_block_is_refused() {
+    let (pool, seed) = seeded_pool().await;
+    let items = json!({"source": "items", "items": [seed.item.0]});
+    let quote = json!({"text": "Words", "item": seed.item.0});
+    let page = Stored::save(pool, seed.site, &[("timeline", items), ("quote", quote)]).await;
+    let before = page.now().await;
+    assert!(html_of(&before[0]).contains("/item/"), "{}", before[0]);
+
+    let refused = json!({"source": "query", "query": refused_query()});
+    let carrier = json!({"block": "timeline", "v": 2, "settings": refused});
+    let body = json!({"o:block": [{"o:layout": "html", "o:data": {},
+                                  "o:layout_data": {"romeka": carrier}}]});
+    let path = append_key(&format!("/api/site_pages/{}", page.page));
+    let saved = json_request("PATCH", &path, &body.to_string());
+    let saved = send(page.app.clone(), saved).await;
+    assert_ne!(saved.status, StatusCode::OK, "{}", saved.body);
+
+    let html = html_of(&before[0]);
+    let mut carrier = carrier;
+    carrier["plain_hash"] = json!(plain_hash(html));
+    page.put(0, html, carrier).await;
+    let blocks = page.now().await;
+    assert_eq!(html_of(&blocks[0]), "");
+    assert_eq!(blocks[1], before[1], "the other blocks are whole");
+}
+
+/// The carriers that other versions wrote: a version 1 hash, settings in a shape this version does
+/// not read, and a block it does not know.
+#[tokio::test]
+async fn a_page_with_the_carriers_of_other_versions_is_read() {
+    let (pool, seed) = seeded_pool().await;
+    let quote = json!({"text": "Words", "item": seed.item.0});
+    let blocks = [(); 5].map(|()| ("quote", quote.clone()));
+    let page = Stored::save(pool, seed.site, &blocks).await;
+    let words = html_of(&page.now().await[0]).to_string();
+    let other = "<p>Other words</p>\n";
+    let carrier = |block: &str, v: i64, settings: Value, hash: Option<String>| json!({"block": block, "v": v, "settings": settings, "plain_hash": hash});
+    let old_shape = json!({"item_ids": [seed.item.0]});
+    for (index, romeka) in [
+        carrier("quote", 1, quote, Some(byte_hash(other))),
+        carrier("timeline", 1, old_shape, Some(byte_hash(other))),
+        carrier(
+            "someFutureBlock",
+            3,
+            json!({"keep": 1}),
+            Some(plain_hash(other)),
+        ),
+        carrier("someFutureBlock", 3, json!({}), None),
+        carrier(
+            "someFutureBlock",
+            3,
+            json!({}),
+            Some(plain_hash("<p>Before the edit</p>")),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        page.put(index as i64, other, romeka).await;
+    }
+    let blocks = page.now().await;
+    assert_eq!(html_of(&blocks[0]), words);
+    assert_eq!(blocks[0]["o:layout_data"]["romeka"]["v"], 2);
+    assert_eq!(html_of(&blocks[1]), "");
+    assert_eq!(html_of(&blocks[2]), "");
+    let unknown = &blocks[2]["o:layout_data"]["romeka"];
+    assert_eq!(
+        (&unknown["v"], &unknown["settings"]),
+        (&json!(3), &json!({"keep": 1}))
+    );
+    for block in &blocks[3..] {
+        assert_eq!(
+            block["o:data"]["html"], other,
+            "no save of this product made it"
+        );
+    }
+}
+
+/// More item types than one statement of the database takes.
+fn refused_query() -> String {
+    ["resource_template_id[]=1"; 40_000].join("&")
+}

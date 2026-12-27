@@ -126,13 +126,24 @@ async fn fulltext_match_finds_a_row_by_a_word_in_its_title_or_text() {
     .await;
 
     let repo = FulltextRepo::new(&pool);
-    let by_title = repo.search("items", "helmet").await.unwrap();
+    let by_title = repo
+        .search("items", "helmet", MediaVisibility::Actor(None))
+        .await
+        .unwrap();
     assert_eq!(by_title.len(), 1);
     assert_eq!(by_title[0].id, ResourceId(1));
-    let by_text = repo.search("items", "drinking").await.unwrap();
+    let by_text = repo
+        .search("items", "drinking", MediaVisibility::Actor(None))
+        .await
+        .unwrap();
     assert_eq!(by_text.len(), 1);
     assert_eq!(by_text[0].id, ResourceId(2));
-    assert!(repo.search("items", "absent").await.unwrap().is_empty());
+    assert!(
+        repo.search("items", "absent", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -143,7 +154,7 @@ async fn fulltext_match_keeps_any_word_of_a_multi_word_query() {
     index(&pool, ResourceId(3), "items", "Iron sword", "weapon").await;
 
     let matches = FulltextRepo::new(&pool)
-        .search("items", "helmet cup")
+        .search("items", "helmet cup", MediaVisibility::Actor(None))
         .await
         .unwrap();
     let ids: Vec<u64> = matches.iter().map(|hit| hit.id.0).collect();
@@ -165,7 +176,7 @@ async fn fulltext_match_ranks_the_closer_row_first() {
     index(&pool, ResourceId(2), "items", "Bronze helmet", "one bronze").await;
 
     let matches = FulltextRepo::new(&pool)
-        .search("items", "bronze")
+        .search("items", "bronze", MediaVisibility::Actor(None))
         .await
         .unwrap();
     assert_eq!(matches.len(), 2);
@@ -182,9 +193,27 @@ async fn fulltext_match_is_scoped_to_one_resource_name() {
     index(&pool, ResourceId(2), "item_sets", "Bronze collection", "").await;
 
     let repo = FulltextRepo::new(&pool);
-    assert_eq!(repo.search("items", "bronze").await.unwrap().len(), 1);
-    assert_eq!(repo.search("item_sets", "bronze").await.unwrap().len(), 1);
-    assert_eq!(repo.search("media", "bronze").await.unwrap().len(), 0);
+    assert_eq!(
+        repo.search("items", "bronze", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        repo.search("item_sets", "bronze", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        repo.search("media", "bronze", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -194,11 +223,27 @@ async fn fulltext_save_overwrites_one_resource_row_and_delete_removes_it() {
     index(&pool, ResourceId(1), "items", "First title", "first text").await;
     index(&pool, ResourceId(1), "items", "Second title", "second text").await;
 
-    assert!(repo.search("items", "first").await.unwrap().is_empty());
-    assert_eq!(repo.search("items", "second").await.unwrap().len(), 1);
+    assert!(
+        repo.search("items", "first", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        repo.search("items", "second", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 
     assert!(repo.delete(ResourceId(1), "items").await.unwrap());
-    assert!(repo.search("items", "second").await.unwrap().is_empty());
+    assert!(
+        repo.search("items", "second", MediaVisibility::Actor(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(!repo.delete(ResourceId(1), "items").await.unwrap());
 }
 

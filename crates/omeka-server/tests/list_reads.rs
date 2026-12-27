@@ -1,7 +1,8 @@
 //! A list reads the rows it shows, not every row it matches.
 //!
 //! A browse and an item list by site or date are cut by the database. A fulltext search reads the
-//! rows its hits name, and a list by id the rows its ids name.
+//! rows its hits name, and a list by id the rows its ids name. A list of pages reads what all their
+//! blocks show together.
 //!
 //! The index answers first, so a search with no hit reads no list row and a search with a few
 //! reads those. What a search answers does not change: the named ids, a property row joined with
@@ -15,14 +16,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::http::StatusCode;
 use common::{append_key, get, header, json_request, request, router, send, site_pool};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 /// Rows sqlx has reported, over the whole process.
 static ROWS: AtomicU64 = AtomicU64::new(0);
-/// The counter is process-wide, so the tests in this file run one at a time.
+/// Statements sqlx has reported, over the whole process.
+static STATEMENTS: AtomicU64 = AtomicU64::new(0);
+/// The counters are process-wide, so the tests in this file run one at a time.
 static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct RowCounter;
@@ -42,6 +45,7 @@ impl Visit for RowsReturned {
 impl<S: tracing::Subscriber> Layer<S> for RowCounter {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
         if event.metadata().target() == "sqlx::query" {
+            STATEMENTS.fetch_add(1, Ordering::Relaxed);
             event.record(&mut RowsReturned);
         }
     }
@@ -533,4 +537,130 @@ async fn the_items_csv_reads_no_media_and_no_records_that_link_to_the_items() {
             .unwrap();
     }
     assert_eq!(rows_read(&pool, uri).await, before);
+}
+
+/// Public pages `from..=to`, each with a block of every kind that shows other records. Page `n`
+/// shows the items `2n - 1` and `2n` of [`shelve`], their media, a picture of its own and the page
+/// before it.
+async fn write_pages(pool: &SqlitePool, from: u64, to: u64) {
+    let site: i64 = sqlx::query_scalar("SELECT MIN(id) FROM site")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let romeka = |block: &str, settings: Value| {
+        json!({"o:layout": "html", "o:data": {},
+               "o:layout_data": {"romeka": {"block": block, "v": 2, "settings": settings}}})
+    };
+    let app = router(pool.clone());
+    let last = sqlx::query_scalar("SELECT MAX(id) FROM site_page").fetch_one(pool);
+    let mut before: i64 = last.await.unwrap();
+    for number in from..=to {
+        let (first, second) = (10_000 + 2 * number - 1, 10_000 + 2 * number);
+        let file = first + 500_000;
+        sqlx::query(
+            "INSERT INTO asset (id, name, media_type, storage_id, extension) \
+             VALUES (?, 'Shelf', 'image/png', ?, 'png')",
+        )
+        .bind(i64::try_from(number).unwrap())
+        .bind(format!("asset{number}"))
+        .execute(pool)
+        .await
+        .unwrap();
+        let body = json!({
+            "o:site": {"o:id": site}, "o:is_public": true,
+            "o:title": format!("Page {number}"), "o:slug": format!("page-{number}"),
+            "o:block": [
+                romeka("timeline", json!({"source": "items", "items": [first, second]})),
+                romeka("quote", json!({"text": "Words", "item": second})),
+                romeka("featuredItem", json!({"item": first})),
+                romeka("map", json!({"source": "query", "query": "search=Plate 100"})),
+                romeka("gallery", json!({"source": "media", "media": [
+                    {"item": first, "media": file}, {"item": second},
+                ]})),
+                romeka("hero", json!({"heading": "Words",                     "background": number,
+                    "cta_label": "Before", "cta_page": before})),
+                {"o:layout": "iiifImage", "o:data": {},
+                 "o:layout_data": {"romeka": {"block": "iiifImage", "v": 2,
+                     "settings": {"source": "media", "media": file}}}},
+            ],
+        });
+        let made = json_request("POST", &append_key("/api/site_pages"), &body.to_string());
+        let made = send(app.clone(), made).await;
+        assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+        before = made.json()["o:id"].as_i64().unwrap();
+    }
+}
+
+/// Items and media that pages can show, with a file and a described picture each.
+async fn shelve_pictures(pool: &SqlitePool, pages: i64) {
+    shelve(pool, 10_001, 10_000 + 2 * pages, "plate").await;
+    sqlx::raw_sql(
+        "UPDATE media SET storage_id = 'file' || id, extension = 'jpg', has_original = 1, \
+         has_thumbnails = 1, media_type = 'image/jpeg' WHERE id > 500000; \
+         INSERT INTO setting (id, value) VALUES ('media_alt_text_property', '\"dcterms:title\"'); \
+         INSERT INTO value (resource_id, property_id, type, value, is_public) \
+         SELECT r.id, p.id, 'literal', r.title, 1 FROM resource r, property p \
+         WHERE r.id > 10000 AND p.local_name = 'title'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_list_of_pages_asks_as_many_statements_however_many_pages_it_has() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    shelve_pictures(&pool, 20).await;
+    let mut counts = Vec::new();
+    for (from, to) in [(1, 1), (2, 5), (6, 20)] {
+        write_pages(&pool, from, to).await;
+        let uri = "/api/site_pages?per_page=100";
+        rows_read(&pool, uri).await;
+        let before = STATEMENTS.load(Ordering::Relaxed);
+        let app = router(pool.clone());
+        let answer = send(app, get(uri, false)).await;
+        counts.push(STATEMENTS.load(Ordering::Relaxed) - before);
+        let pages = answer.json();
+        let pages = pages.as_array().unwrap().iter();
+        let made = pages.filter(|page| page["o:slug"].as_str().unwrap().starts_with("page-"));
+        let mut read = 0;
+        for page in made {
+            read += 1;
+            let blocks = page["o:block"].as_array().unwrap();
+            for (block, words) in blocks.iter().zip([
+                "Plate 1",
+                "Plate 1",
+                "Plate 1",
+                "",
+                "alt=\"Scan 1",
+                "asset",
+                "",
+            ]) {
+                let html = block["o:data"]["html"].as_str().unwrap_or("");
+                assert!(html.contains(words), "{words}: {block}");
+            }
+            assert!(blocks[5].to_string().contains("/page/"), "{}", blocks[5]);
+            let address = blocks[6]["o:data"]["image_url"].as_str().unwrap();
+            assert!(!address.is_empty(), "{}", blocks[6]);
+        }
+        assert_eq!(read, to);
+    }
+    assert_eq!(counts, [counts[0]; 3]);
+
+    // One more for a query that no other block has.
+    let map = json!({"block": "map", "v": 2,
+        "settings": {"source": "query", "query": "search=Plate 1002"}});
+    let block = json!({"o:layout": "html", "o:data": {}, "o:layout_data": {"romeka": map}});
+    let body = json!({"o:site": {"o:id": 1}, "o:title": "Map", "o:slug": "map", "o:is_public": true,
+                      "o:block": [block.clone(), block]});
+    let made = json_request("POST", &append_key("/api/site_pages"), &body.to_string());
+    let made = send(router(pool.clone()), made).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let uri = "/api/site_pages?per_page=100";
+    rows_read(&pool, uri).await;
+    let before = STATEMENTS.load(Ordering::Relaxed);
+    send(router(pool.clone()), get(uri, false)).await;
+    assert_eq!(STATEMENTS.load(Ordering::Relaxed) - before, counts[0] + 1);
 }

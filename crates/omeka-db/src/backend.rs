@@ -225,6 +225,10 @@ pub trait Backend: Database + HasStatementCache {
     /// The full-text select. Two columns: the resource id and the match score.
     fn fulltext_select() -> &'static str;
 
+    /// `WITH named (id, score) AS (…)`: the items, item sets and media whose indexed title holds a
+    /// word of `needle`, and the values it binds in order. `None` when the query holds no word.
+    fn fulltext_named(needle: &str) -> Option<(String, Vec<String>)>;
+
     /// The parameter for the full-text match, or `None` when the query holds no word.
     fn fulltext_needle(needle: &str) -> Option<String>;
 
@@ -439,6 +443,18 @@ impl Backend for sqlx::Sqlite {
          ORDER BY rank, fulltext_search.id"
     }
 
+    /// `MATERIALIZED`, because `bm25` answers only in the statement that reads the FTS5 table.
+    fn fulltext_named(needle: &str) -> Option<(String, Vec<String>)> {
+        let words = crate::repos::match_expression(needle)?;
+        let sql = "WITH named (id, score) AS MATERIALIZED (
+             SELECT fulltext_search.id, -bm25(fulltext_search_fts)
+             FROM fulltext_search_fts
+             JOIN fulltext_search ON fulltext_search.rowid = fulltext_search_fts.rowid
+             WHERE fulltext_search_fts MATCH ?
+               AND fulltext_search.resource IN ('items', 'item_sets', 'media'))";
+        Some((sql.to_string(), vec![format!("{{title}} : ({words})")]))
+    }
+
     fn fulltext_needle(needle: &str) -> Option<String> {
         crate::repos::match_expression(needle)
     }
@@ -636,6 +652,30 @@ impl Backend for sqlx::MySql {
          ) AS matched
          WHERE matched.score > 0
          ORDER BY matched.score DESC, matched.id"
+    }
+
+    /// The index is over the title and the text together, so the title is asked again with `LIKE`.
+    /// That also keeps a word which is only a part of a title's word, when the text holds the word.
+    fn fulltext_named(needle: &str) -> Option<(String, Vec<String>)> {
+        let words: Vec<&str> = needle
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if words.is_empty() {
+            return None;
+        }
+        let held = vec!["fulltext_search.title LIKE ?"; words.len()].join(" OR ");
+        let sql = format!(
+            "WITH named (id, score) AS (
+             SELECT fulltext_search.id,
+                    MATCH(fulltext_search.title, fulltext_search.text) AGAINST (?)
+             FROM fulltext_search
+             WHERE MATCH(fulltext_search.title, fulltext_search.text) AGAINST (?)
+               AND fulltext_search.resource IN ('items', 'item_sets', 'media') AND ({held}))"
+        );
+        let mut binds = vec![needle.to_string(); 2];
+        binds.extend(words.iter().map(|word| format!("%{word}%")));
+        Some((sql, binds))
     }
 
     /// MySQL takes the user query itself; `AGAINST` splits it on word boundaries the same way

@@ -134,6 +134,7 @@ mod site_vocabulary_labels;
 mod site_writes;
 mod slow_uploads;
 mod staged_creates;
+mod stored_titles;
 mod update_keeps_values;
 mod updates_at_once;
 mod uploads;

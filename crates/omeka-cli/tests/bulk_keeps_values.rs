@@ -476,6 +476,25 @@ async fn a_batch_update_acts_on_the_values_its_owner_reads() {
     );
 }
 
+/// `batchUpdate` runs the adapter's update upstream, which titles and indexes each record.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_update_of_the_title_titles_and_indexes_the_record() {
+    let world = World::new().await;
+    let args = json!({ "resource": "items", "data": { "dcterms:title": "Renamed" } });
+    world.batch_update(None, args).await;
+    for sql in [
+        "SELECT title FROM resource WHERE id = ?",
+        "SELECT title FROM fulltext_search WHERE id = ? AND resource = 'items'",
+    ] {
+        let title: Option<String> = sqlx::query_scalar(sql)
+            .bind(world.record)
+            .fetch_one(&world.site.pool)
+            .await
+            .unwrap();
+        assert_eq!(title.as_deref(), Some("Renamed"), "{sql}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_batch_update_removes_only_a_text_its_owner_reads() {
     let world = World::new().await;

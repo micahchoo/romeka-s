@@ -17,6 +17,7 @@ use super::media_item::{Rows, push_item_seen};
 use super::resource_reads::push_visibility;
 use super::resources::touch_modified;
 use super::run_again::Runs;
+use super::value_visibility::title_property;
 use super::{MediaVisibility, bind_id, bind_opt_id, insert_id, json_text, new_id};
 use crate::DbError;
 use crate::backend::Backend;
@@ -345,6 +346,49 @@ where
             .bind(bind_opt_id(default_title_property))
             .bind(now.clone())
             .bind(bind_id(*resource))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The first text of the title property of the alias `resource`, among the values `v` that `kept`
+/// keeps. The plus signs keep SQLite on the index of the resource.
+pub(super) fn first_title(resource: &str, kept: &str) -> String {
+    format!(
+        "(SELECT v.value FROM value v WHERE v.resource_id = {resource}.id{kept} \
+         AND +v.property_id = {} AND v.value IS NOT NULL AND v.value <> '' \
+         AND v.value_resource_id IS NULL ORDER BY v.id LIMIT 1)",
+        title_property(resource)
+    )
+}
+
+/// Title every resource that uses `template` by the title property it names now, and write the
+/// title of their index rows. Two statements for any number of resources. `modified` stays, as
+/// upstream's `Module::refreshResourceTemplateResourceTitles` leaves it: no value changed.
+pub(super) async fn retitle_users_of<DB: Backend>(
+    conn: &mut DB::Connection,
+    template: TemplateId,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+{
+    let stored = format!(
+        "UPDATE resource SET title = {} WHERE resource_template_id = ?",
+        first_title("resource", "")
+    );
+    let indexed = format!(
+        "UPDATE fulltext_search SET title = \
+         (SELECT {} FROM resource r WHERE r.id = fulltext_search.id) \
+         WHERE resource IN ('items', 'item_sets', 'media') \
+         AND id IN (SELECT id FROM resource WHERE resource_template_id = ?)",
+        first_title("r", " AND +v.is_public = 1")
+    );
+    for sql in [stored, indexed] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(bind_id(template))
             .execute(&mut *conn)
             .await?;
     }

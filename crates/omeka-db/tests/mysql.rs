@@ -18,16 +18,16 @@ use crate::common;
 use omeka_db::ids::{ItemId, PageId, PropertyId, ResourceId, UserId};
 use omeka_db::repos::{
     ClassFilter, ClassRepo, CustomVocabRepo, FulltextRepo, ItemFilter, ItemRepo, ItemSetRepo,
-    JobRepo, MatchKind, MediaDerivativeRepo, MediaRepo, ModuleRepo, NewPublicationVersion, Paging,
-    PasswordCreationRepo, PropertyFilter, PropertyRepo, PublicationRepo, QueryFilter, SessionRepo,
-    SettingRepo, SiteFilter, SiteRepo, SiteSettingRepo, UserRepo, UserSettingRepo, ValueQuery,
-    ValueRepo, VocabularyRepo,
+    JobRepo, MatchKind, MediaDerivativeRepo, MediaRepo, MediaVisibility, ModuleRepo,
+    NewPublicationVersion, Paging, PasswordCreationRepo, PropertyFilter, PropertyRepo,
+    PublicationRepo, QueryFilter, SessionRepo, SettingRepo, SiteFilter, SiteRepo, SiteSettingRepo,
+    UserRepo, UserSettingRepo, ValueQuery, ValueRepo, VocabularyRepo,
 };
 use omeka_db::rows::{
-    DerivativeKind, DerivativeState, FulltextSearchRow, JobOutline, NewClass, NewCustomVocab,
-    NewDerivative, NewFirstPage, NewFirstPageBlock, NewItem, NewItemSet, NewJob, NewMedia,
-    NewPasswordCreation, NewProperty, NewResource, NewSite, NewSiteBlock, NewSitePage, NewUser,
-    NewValue, NewVocabulary, NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
+    DerivativeKind, DerivativeState, FulltextSearchRow, ImportResource, JobOutline, NewClass,
+    NewCustomVocab, NewDerivative, NewFirstPage, NewFirstPageBlock, NewItem, NewItemSet, NewJob,
+    NewMedia, NewPasswordCreation, NewProperty, NewResource, NewSite, NewSiteBlock, NewSitePage,
+    NewUser, NewValue, NewVocabulary, NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
 };
 use serde_json::json;
 use sqlx::{Connection, MySql};
@@ -549,7 +549,7 @@ async fn a_whole_item_create_and_a_value_rewrite_commit_or_roll_back_as_one() {
         .expect("list values");
     let refused = values
         .rewrite(
-            item.resource.id,
+            ImportResource::Item(item.id()),
             &[old[0].id],
             &[(None, ValueContent::literal(no_such_property, "new"))],
             &EDIT,
@@ -560,7 +560,7 @@ async fn a_whole_item_create_and_a_value_rewrite_commit_or_roll_back_as_one() {
 
     values
         .rewrite(
-            item.resource.id,
+            ImportResource::Item(item.id()),
             &[old[0].id],
             &[
                 (None, ValueContent::literal(property, "last")),
@@ -743,12 +743,15 @@ async fn a_fulltext_index_row_is_saved_searched_and_deleted() {
         .await
         .expect("save a second resource name");
 
-    let matches = index.search("items", "helmet").await.expect("search");
+    let matches = index
+        .search("items", "helmet", MediaVisibility::Actor(None))
+        .await
+        .expect("search");
     assert_eq!(matches.len(), 1, "one matching item");
     assert_eq!(matches[0].id, ResourceId(1));
     assert_eq!(
         index
-            .search("items", "vindolanda")
+            .search("items", "vindolanda", MediaVisibility::Actor(None))
             .await
             .expect("search the text column")
             .len(),
@@ -757,21 +760,21 @@ async fn a_fulltext_index_row_is_saved_searched_and_deleted() {
     );
     assert!(
         index
-            .search("items", "absent")
+            .search("items", "absent", MediaVisibility::Actor(None))
             .await
             .expect("search with no match")
             .is_empty(),
         "a word no row carries matches nothing"
     );
     let other = index
-        .search("item_sets", "bronze")
+        .search("item_sets", "bronze", MediaVisibility::Actor(None))
         .await
         .expect("search the other resource name");
     assert_eq!(other.len(), 1, "the other resource name holds the word");
     assert_eq!(other[0].id, ResourceId(2));
     assert!(
         index
-            .search("item_sets", "helmet")
+            .search("item_sets", "helmet", MediaVisibility::Actor(None))
             .await
             .expect("search across the resource name")
             .is_empty(),
@@ -781,7 +784,7 @@ async fn a_fulltext_index_row_is_saved_searched_and_deleted() {
     assert!(index.delete(ResourceId(1), "items").await.expect("delete"));
     assert!(
         index
-            .search("items", "helmet")
+            .search("items", "helmet", MediaVisibility::Actor(None))
             .await
             .expect("search after delete")
             .is_empty()

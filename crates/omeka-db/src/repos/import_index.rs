@@ -12,9 +12,12 @@
 //! item, whose text includes it.
 //!
 //! One row answers every caller, so it holds only what everyone who may open the record may read:
-//! a visitor for a public record, its owner for a private one. The title of a linked record and
-//! the text of an item's media are in it only when those readers may open them. A title or a value
-//! that is private is in no row. Upstream asks this of the values alone.
+//! a visitor for a public record, its owner for a private one. The text of an item's media is in it
+//! only when those readers may open them. A title or a value that is private is in no row. Upstream
+//! asks this of the values alone.
+//!
+//! The title of a linked record is in no row, because it changes without this record:
+//! [`FulltextRepo::search`](super::FulltextRepo::search) reads it from the linked record's row.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -23,11 +26,11 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::query::push_row_visibility;
-use super::relations::{hidden_titles_statement, open_titles_statement, push_ids};
+use super::relations::{hidden_titles_statement, push_ids};
 use super::{MediaVisibility, Statement, bind_id, bind_opt_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::fulltext::{linked_resource, strip_tags, value_text};
+use crate::fulltext::{strip_tags, value_text};
 use crate::ids::{ItemId, ResourceId};
 use crate::rows::{ImportResource, ResourceRow, ValueRow};
 
@@ -156,7 +159,7 @@ where
         let readers = readers(&row);
         let values = self.take_values(id, read).await?;
         let title = self.public_title(row, &values).await?;
-        let mut texts = self.value_texts(values, readers).await?;
+        let mut texts = self.value_texts(values).await?;
         let mut item = None;
         match target {
             ImportResource::Item(_) => {
@@ -166,7 +169,7 @@ where
                 for media in files {
                     let values = self.take_values(media.id, read).await?;
                     texts.extend(
-                        self.value_texts(values, readers)
+                        self.value_texts(values)
                             .await?
                             .into_iter()
                             .chain([media.text])
@@ -221,11 +224,7 @@ where
     }
 
     /// The text of each public value, then the public values of its annotation.
-    async fn value_texts(
-        &mut self,
-        values: Vec<ValueRow>,
-        readers: MediaVisibility,
-    ) -> Result<Vec<String>, DbError> {
+    async fn value_texts(&mut self, values: Vec<ValueRow>) -> Result<Vec<String>, DbError> {
         let mut public = Vec::new();
         for value in values.into_iter().filter(|value| value.is_public) {
             let annotation = value.value_annotation_id;
@@ -235,39 +234,7 @@ where
                 public.extend(inner.into_iter().filter(|value| value.is_public));
             }
         }
-        let titles = self
-            .open_titles(public.iter().filter_map(linked_resource).collect(), readers)
-            .await?;
-        Ok(public
-            .iter()
-            .map(|value| {
-                let title = linked_resource(value).and_then(|id| titles.get(&id).cloned());
-                value_text(value, title)
-            })
-            .collect())
-    }
-
-    /// The public titles of the linked records that `readers` may open.
-    async fn open_titles(
-        &mut self,
-        ids: BTreeSet<ResourceId>,
-        readers: MediaVisibility,
-    ) -> Result<HashMap<ResourceId, String>, DbError> {
-        const IDS_PER_STATEMENT: usize = 1000;
-        let ids: Vec<ResourceId> = ids.into_iter().collect();
-        let mut titles = HashMap::new();
-        for chunk in ids.chunks(IDS_PER_STATEMENT) {
-            let (sql, arguments) = open_titles_statement::<DB>(chunk, readers)?.into_parts();
-            let rows = sqlx::query_with::<DB, _>(sql, arguments)
-                .fetch_all(&mut *self.conn)
-                .await?;
-            for row in &rows {
-                if let Some(title) = DB::opt_text(row, "shown")? {
-                    titles.insert(DB::id(row, "id")?, title);
-                }
-            }
-        }
-        Ok(titles)
+        Ok(public.iter().map(value_text).collect())
     }
 
     /// The media whose `column` is `id` and that `readers` may see, in the item's order.

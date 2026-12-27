@@ -12,7 +12,7 @@
 //! client behaves as it does upstream.
 
 use chrono::{DateTime, NaiveDateTime};
-use omeka_db::ids::{PageId, UserId};
+use omeka_db::ids::{PageId, SiteId, UserId};
 use omeka_db::repos::{PageVersionRepo, SiteRepo, UserRepo};
 use omeka_db::rows::{PageVersionOrigin, PageVersionRow, VersionAuthor};
 use omeka_db::with_db;
@@ -25,6 +25,7 @@ use crate::page_changes::{self, VersionChanges};
 use crate::read::{Api, ApiResponse, db_error, jsonld_date, not_found, parse_id, serialize};
 use crate::routes::Operation;
 use crate::wire::common::JsonLdDate;
+use crate::write::block_carrier::{CarriedBlock, blocks_now};
 use crate::write::body::Payload;
 
 const PAGE_CLASS: &str = "Omeka\\Entity\\SitePage";
@@ -180,7 +181,42 @@ pub async fn version(
         .await)
     .map_err(db_error)?
     .ok_or_else(missing)?;
-    Ok(ApiResponse::document(serialize(&row.snapshot)?))
+    let mut snapshot = row.snapshot;
+    snapshot_now(api, &mut snapshot).await;
+    Ok(ApiResponse::document(serialize(&snapshot)?))
+}
+
+/// Make the blocks of a snapshot as the page read makes them, from the records as they are now.
+async fn snapshot_now(api: &Api<'_>, snapshot: &mut Value) {
+    let site = snapshot["o:site"]["o:id"].as_u64().map(SiteId);
+    let Some(blocks) = snapshot.get_mut("o:block").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut parts: Vec<(String, Value, Option<Value>)> = blocks
+        .iter_mut()
+        .map(|block| {
+            let layout = block["o:layout"].as_str().unwrap_or("").to_string();
+            let mut take = |member: &str| block.get_mut(member).map(Value::take);
+            let data = take("o:data").unwrap_or_default();
+            (layout, data, take("o:layout_data"))
+        })
+        .collect();
+    let mut carried: Vec<CarriedBlock<'_>> = parts
+        .iter_mut()
+        .map(|(layout, data, layout_data)| CarriedBlock {
+            site,
+            layout,
+            data,
+            layout_data,
+        })
+        .collect();
+    blocks_now(api, &mut carried).await;
+    for (block, (_, data, layout_data)) in blocks.iter_mut().zip(parts) {
+        if let Some(block) = block.as_object_mut() {
+            block.insert("o:data".to_string(), data);
+            block.insert("o:layout_data".to_string(), layout_data.unwrap_or_default());
+        }
+    }
 }
 
 /// The page, when the caller is signed in and may read it. Anonymous callers are refused even for

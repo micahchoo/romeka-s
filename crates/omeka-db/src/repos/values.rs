@@ -80,15 +80,16 @@ where
     /// Delete some of a resource's values, with their annotations, and insert new ones, all in one
     /// transaction: a failed insert keeps the values it would have replaced. An id that is not a
     /// value of this resource deletes nothing. A new value may name the deleted one whose id, and
-    /// so whose place, it takes. When the resource is an item, the same transaction records its
-    /// history entry under `stamp`.
+    /// so whose place, it takes. The same transaction writes the resource's title and index row and,
+    /// when it is an item, its history entry under `stamp`.
     pub async fn rewrite(
         &self,
-        resource_id: ResourceId,
+        target: ImportResource,
         delete: &[ValueId],
         insert: &[(Option<ValueId>, ValueContent)],
         stamp: &HistoryStamp,
     ) -> Result<(), DbError> {
+        let resource_id = target.id();
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let item = ItemId::from(u64::from(resource_id));
         let before = ImportWrites::<DB>::new(&mut tx)
@@ -111,10 +112,10 @@ where
                 }
             }
         }
+        let mut writes = ImportWrites::<DB>::new(&mut tx);
+        writes.settle(target).await?;
         if let Some(before) = before {
-            ImportWrites::<DB>::new(&mut tx)
-                .record_history(item, Some(&before), stamp)
-                .await?;
+            writes.record_history(item, Some(&before), stamp).await?;
         }
         tx.commit().await?;
         Ok(())

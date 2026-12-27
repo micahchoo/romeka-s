@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::errors::ApiError;
 use crate::read::Api;
-use crate::write::block_carrier::carry_block;
+use crate::write::block_carrier::{CarriedBlock, carry_blocks};
 
 /// The navigation a site created without `o:navigation` gets: the welcome
 /// page, then `SiteAdapter::getDefaultNavigation`'s browse link.
@@ -46,15 +46,22 @@ pub fn theme_settings() -> Value {
 pub async fn welcome_page(api: &Api<'_>) -> Result<NewFirstPage, ApiError> {
     let mut blocks = Vec::new();
     for block in welcome_blocks() {
-        let layout_data = (!block.layout_data.is_null()).then_some(block.layout_data);
-        let (data, layout_data) =
-            carry_block(api, None, block.layout, block.data, layout_data).await?;
         blocks.push(NewFirstPageBlock {
             layout: block.layout.to_string(),
-            data,
-            layout_data,
+            data: block.data,
+            layout_data: (!block.layout_data.is_null()).then_some(block.layout_data),
         });
     }
+    let mut carried: Vec<CarriedBlock<'_>> = blocks
+        .iter_mut()
+        .map(|block| CarriedBlock {
+            site: None,
+            layout: &block.layout,
+            data: &mut block.data,
+            layout_data: &mut block.layout_data,
+        })
+        .collect();
+    carry_blocks(api, &mut carried).await?;
     Ok(NewFirstPage {
         slug: "welcome".to_string(),
         title: "Welcome".to_string(),

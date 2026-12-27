@@ -65,6 +65,7 @@ mod resources;
 mod rewrites;
 mod schema_fidelity;
 mod search;
+mod search_by_link;
 mod sessions;
 mod settings;
 mod site_changes;

@@ -524,3 +524,213 @@ async fn a_page_block_stores_the_public_title_of_an_item() {
     }
     assert!(saved >= 5, "{saved} roles saved a page");
 }
+
+/// Who finds an item by the title of a record it links to: who may open that record now.
+#[tokio::test]
+async fn a_search_by_a_linked_title_follows_the_linked_record() {
+    let _gate = GATE.lock().await;
+    let world = World::new().await;
+    let linked = world.titled("items", true, &[("Firstname", true)]).await;
+    let uri = format!("/api/items/{linked}");
+    let letter = world
+        .create(
+            "items",
+            json!({"dcterms:relation": [{
+                "type": "resource:item", "property_id": world.relation, "value_resource_id": linked,
+            }]}),
+        )
+        .await;
+    let title = |text: &str| json!({"dcterms:title": [{"type": "literal", "property_id": world.title, "@value": text}]});
+    for (step, change, word, open) in [
+        ("as made", Value::Null, "firstname", true),
+        ("renamed", title("Lastname"), "lastname", true),
+        ("the old name", Value::Null, "firstname", false),
+        ("private", json!({"o:is_public": false}), "lastname", false),
+        ("public", json!({"o:is_public": true}), "lastname", true),
+    ] {
+        if !change.is_null() {
+            let saved = ask(&world.app, "PATCH", &uri, world.admin(), &change).await;
+            assert_eq!(saved.status, StatusCode::OK, "{step}: {}", saved.body);
+        }
+        for reader in &world.readers {
+            let role = reader.role;
+            let search = format!("/api/items?fulltext_search={word}");
+            let found = ask(&world.app, "GET", &search, &reader.cookie, &Value::Null).await;
+            let found: Vec<u64> = found
+                .json()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["o:id"].as_u64().unwrap())
+                .collect();
+            let finds = open || (step == "private" && reader.sees_all);
+            assert_eq!(found.contains(&letter), finds, "{step}: {role}");
+        }
+    }
+    let gone = ask(&world.app, "DELETE", &uri, world.admin(), &Value::Null).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    let search = "/api/items?fulltext_search=lastname";
+    let found = ask(&world.app, "GET", search, world.admin(), &Value::Null).await;
+    assert_eq!(found.json(), json!([]), "deleted");
+}
+
+/// A page block shows its items as they are now: in the page, in the list of pages and in an old
+/// version. A search finds the page by the words its editor wrote. A read writes nothing.
+#[tokio::test]
+async fn a_page_block_answers_what_its_items_show_now() {
+    let _gate = GATE.lock().await;
+    let world = World::new().await;
+    let item = world.titled("items", true, &[("Lampname", true)]).await;
+    let uri = format!("/api/items/{item}");
+    // A query block finds the items of its own site.
+    let on_site = json!({"o:site": [{"o:id": world.seed.site}]});
+    let saved = ask(&world.app, "PATCH", &uri, world.admin(), &on_site).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let romeka = |block: &str, settings: Value| {
+        json!({"o:layout": "html", "o:data": {},
+               "o:layout_data": {"romeka": {"block": block, "v": 2, "settings": settings}}})
+    };
+    let page = world
+        .create(
+            "site_pages",
+            json!({
+                "o:site": {"o:id": world.seed.site},
+                "o:title": "Lamps", "o:slug": "lamps", "o:is_public": true,
+                "o:block": [
+                    romeka("timeline", json!({"source": "items", "items": [item]})),
+                    romeka("timeline", json!({"source": "query", "query": format!("id={item}")})),
+                    romeka("quote", json!({"text": "Quotedword", "item": item})),
+                    {"o:layout": "html", "o:data": {"html": "<p>Writtenword</p>"}},
+                ],
+            }),
+        )
+        .await;
+    let stored = async || {
+        let blocks: Vec<String> =
+            sqlx::query_scalar("SELECT data FROM site_page_block WHERE page_id = ? ORDER BY id")
+                .bind(page as i64)
+                .fetch_all(&world.pool)
+                .await
+                .unwrap();
+        let modified: Option<String> =
+            sqlx::query_scalar("SELECT modified FROM site_page WHERE id = ?")
+                .bind(page as i64)
+                .fetch_one(&world.pool)
+                .await
+                .unwrap();
+        let versions: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM romeka_site_page_version WHERE page_id = ?")
+                .bind(page as i64)
+                .fetch_one(&world.pool)
+                .await
+                .unwrap();
+        (blocks, modified, versions)
+    };
+    let before = stored().await;
+    assert_eq!(
+        before
+            .0
+            .iter()
+            .filter(|data| data.contains("Lampname"))
+            .count(),
+        3
+    );
+
+    let title = json!({"dcterms:title": [
+        {"type": "literal", "property_id": world.title, "@value": "Newname"},
+    ]});
+    let steps = [
+        ("as made", "", Value::Null, "Lampname"),
+        ("renamed", "PATCH", title, "Newname"),
+        ("private", "PATCH", json!({"o:is_public": false}), ""),
+        ("public", "PATCH", json!({"o:is_public": true}), "Newname"),
+        ("deleted", "DELETE", Value::Null, ""),
+    ];
+    for (step, method, change, shown) in steps {
+        if !method.is_empty() {
+            let saved = ask(&world.app, method, &uri, world.admin(), &change).await;
+            assert_eq!(saved.status, StatusCode::OK, "{step}: {}", saved.body);
+        }
+        for reader in &world.readers {
+            let role = reader.role;
+            let mut uris = vec![
+                format!("/api/site_pages/{page}"),
+                format!("/api/site_pages?id={page}"),
+            ];
+            if reader.id.is_some() {
+                uris.push(format!("/api/site_pages/{page}/versions/1"));
+            }
+            for uri in uris {
+                let answer = ask(&world.app, "GET", &uri, &reader.cookie, &Value::Null).await;
+                assert_eq!(answer.status, StatusCode::OK, "{step}: {role}: {uri}");
+                let mut document = answer.json();
+                if document.is_array() {
+                    document = document[0].take();
+                }
+                for block in 0..3 {
+                    let block = &document["o:block"][block];
+                    let html = block["o:data"]["html"].as_str().unwrap();
+                    for name in ["Lampname", "Newname"] {
+                        assert_eq!(html.contains(name), name == shown, "{step}: {role}: {html}");
+                    }
+                    let hash = &block["o:layout_data"]["romeka"]["plain_hash"];
+                    assert_eq!(
+                        hash,
+                        &omeka_site::blocks::romeka::plain_hash(html),
+                        "{step}"
+                    );
+                }
+                assert_eq!(
+                    document["o:block"][3]["o:data"]["html"],
+                    "<p>Writtenword</p>"
+                );
+            }
+            for (word, finds) in [
+                ("lampname", false),
+                ("newname", false),
+                ("quotedword", true),
+                ("writtenword", true),
+            ] {
+                let uri = format!("/api/site_pages?fulltext_search={word}");
+                let found = ask(&world.app, "GET", &uri, &reader.cookie, &Value::Null).await;
+                let found = !found.json().as_array().unwrap().is_empty();
+                assert_eq!(found, finds, "{step}: {role}: {word}");
+            }
+        }
+        assert_eq!(stored().await, before, "{step}: the page is not written");
+    }
+}
+
+/// An edit of the block's HTML made in upstream's admin is a person's text, and stays.
+#[tokio::test]
+async fn html_that_upstream_edited_is_answered_and_found_as_it_is() {
+    let _gate = GATE.lock().await;
+    let world = World::new().await;
+    let item = world.titled("items", true, &[("Lampname", true)]).await;
+    let page = world
+        .create(
+            "site_pages",
+            json!({
+                "o:site": {"o:id": world.seed.site},
+                "o:title": "Lamps", "o:slug": "lamps", "o:is_public": true,
+                "o:block": [{"o:layout": "html", "o:data": {}, "o:layout_data": {"romeka": {
+                    "block": "timeline", "v": 2, "settings": {"source": "items", "items": [item]},
+                }}}],
+            }),
+        )
+        .await;
+    let edited = "<p>Upstreamword</p>";
+    sqlx::query("UPDATE site_page_block SET data = ? WHERE page_id = ?")
+        .bind(json!({"html": edited}).to_string())
+        .bind(page as i64)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    omeka_db::repos::FulltextRepo::new(&world.pool)
+        .index_page(page.into(), omeka_api::write::block_carrier::html_is_made)
+        .await
+        .unwrap();
+    let uri = "/api/site_pages?fulltext_search=upstreamword";
+    let found = ask(&world.app, "GET", uri, "", &Value::Null).await.json();
+    assert_eq!(found[0]["o:block"][0]["o:data"]["html"], edited);
+}

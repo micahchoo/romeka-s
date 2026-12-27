@@ -192,6 +192,19 @@ where
         row.as_ref().map(SiteRow::from_db_row::<DB>).transpose()
     }
 
+    /// The sites with these ids, in no particular order.
+    pub async fn get_many(&self, ids: &[SiteId]) -> Result<Vec<SiteRow>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = Statement::<DB>::new("SELECT * FROM site WHERE id IN (");
+        push_ids(&mut statement, ids)?;
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+        rows.iter().map(SiteRow::from_db_row::<DB>).collect()
+    }
+
     /// The public site with this slug. The comparison follows the column's collation, as upstream's
     /// unique key does.
     pub async fn get_by_slug(&self, slug: &str) -> Result<Option<SiteRow>, DbError> {
@@ -316,6 +329,19 @@ where
             .fetch_optional(self.pool)
             .await?;
         row.as_ref().map(SitePageRow::from_db_row::<DB>).transpose()
+    }
+
+    /// The pages with these ids, in no particular order.
+    pub async fn get_pages(&self, ids: &[PageId]) -> Result<Vec<SitePageRow>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = Statement::<DB>::new("SELECT * FROM site_page WHERE id IN (");
+        push_ids(&mut statement, ids)?;
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+        rows.iter().map(SitePageRow::from_db_row::<DB>).collect()
     }
 
     /// Every page of every site, in creation order, for `SitePageAdapter::search`.

@@ -86,8 +86,13 @@ pub(crate) fn title_property(resource: &str) -> String {
     )
 }
 
-/// Append ` AND <the resource alias's stored title may be shown to the caller>`: no value of the
-/// title property holds it (so it did not come from a value), or one the caller may see does.
+/// Append ` AND <the resource alias's stored title may be shown to the caller>`: a public
+/// value of the title property holds it, no private value of the resource does, or they own the
+/// resource.
+///
+/// The private value is looked for under every property. The title property can change after the
+/// title was stored, with the resource's template or in it, and a title that came from a private
+/// value stays private.
 pub(crate) fn bind_title_visible<DB: Backend>(
     statement: &mut Statement<DB>,
     visibility: MediaVisibility,
@@ -96,18 +101,23 @@ pub(crate) fn bind_title_visible<DB: Backend>(
 where
     for<'x> i64: Encode<'x, DB> + Type<DB>,
 {
-    if visibility == MediaVisibility::All {
+    let MediaVisibility::Actor(user) = visibility else {
         return Ok(());
-    }
+    };
     let property = title_property(resource);
     statement.push(&format!(
         " AND (NOT EXISTS (SELECT 1 FROM value title_any WHERE title_any.resource_id = {resource}.id \
-         AND title_any.value = {resource}.title AND +title_any.property_id = {property}) \
+         AND title_any.value = {resource}.title AND +title_any.is_public = 0) \
          OR EXISTS (SELECT 1 FROM value title_seen WHERE title_seen.resource_id = {resource}.id \
-         AND title_seen.value = {resource}.title AND +title_seen.property_id = {property}"
+         AND title_seen.value = {resource}.title AND +title_seen.property_id = {property} \
+         AND +title_seen.is_public = 1)"
     ));
-    bind_value_visibility(statement, visibility, "title_seen")?;
-    statement.push("))");
+    if let Some(user) = user {
+        statement
+            .push(&format!(" OR {resource}.owner_id = "))
+            .bind(user.0 as i64)?;
+    }
+    statement.push(")");
     Ok(())
 }
 
@@ -116,8 +126,8 @@ where
 /// A correlated subquery opens its tables again for each resource, and in SQLite opening a table
 /// costs more the more tables the statement already has open, so each row made every other row
 /// slower. Here each row reads one set, once: the resources whose title is hidden from the caller.
-/// Such a title is held by a private value and by no public one, and the caller does not own the
-/// resource. A title no value holds is in no such set, so it is visible.
+/// Such a title is held by a private value and by no public one of the title property, and the
+/// caller does not own the resource. A title no value holds is in no such set, so it is visible.
 ///
 /// `held.resource_id` is never null, so `NOT IN` is never unknown. The joined template stands for
 /// [`title_property`], which here would be a subquery per value. The plus signs keep SQLite on
@@ -138,12 +148,11 @@ where
          JOIN resource titled ON titled.id = held.resource_id AND held.value = titled.title \
          LEFT JOIN resource_template template ON template.id = titled.resource_template_id \
          LEFT JOIN value shown ON shown.resource_id = held.resource_id \
-         AND shown.value = titled.title AND +shown.property_id = held.property_id \
-         AND +shown.is_public = 1 \
-         WHERE held.is_public = 0 AND shown.id IS NULL \
-         AND +held.property_id = COALESCE(template.title_property_id, \
+         AND shown.value = titled.title AND +shown.is_public = 1 \
+         AND +shown.property_id = COALESCE(template.title_property_id, \
          (SELECT p.id FROM property p JOIN vocabulary vocab ON vocab.id = p.vocabulary_id \
-         WHERE vocab.prefix = 'dcterms' AND p.local_name = 'title'))"
+         WHERE vocab.prefix = 'dcterms' AND p.local_name = 'title')) \
+         WHERE held.is_public = 0 AND shown.id IS NULL"
     ));
     if let Some(user) = user {
         statement
@@ -250,12 +259,9 @@ mod tests {
                             Some(2) => Some(NAME),
                             _ => (prefix == "dcterms").then_some(TITLE),
                         };
-                        let holders: Vec<i64> = set
-                            .iter()
-                            .filter(|value| Some(value.0) == property && Some(value.2) == title)
-                            .map(|value| value.1)
-                            .collect();
-                        let public = holders.is_empty() || holders.contains(&1);
+                        let holders = || set.iter().filter(|value| Some(value.2) == title);
+                        let public = holders().all(|value| value.1 == 1)
+                            || holders().any(|value| Some(value.0) == property && value.1 == 1);
                         for (caller, seen) in seen.iter_mut().enumerate() {
                             if public || (caller == 0 && owner == Some(AUTHOR)) {
                                 seen.insert(id);

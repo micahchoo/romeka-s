@@ -51,7 +51,7 @@ use omeka_db::DbError;
 use omeka_db::DbPool;
 use omeka_db::ids::{JobId, PropertyId, UserId};
 use omeka_db::repos::{JobRepo, MediaVisibility, SettingRepo, UserSettingRepo, ValueRepo};
-use omeka_db::rows::{MediaRow, NewJob};
+use omeka_db::rows::{MediaRow, NewJob, ValueRow};
 use omeka_db::with_db;
 use omeka_media::http_guard::AddressPolicy;
 use omeka_media::validation::{DEFAULT_EXTENSIONS, DEFAULT_MEDIA_TYPES, FileValidation};
@@ -338,21 +338,32 @@ pub async fn media_alt_text_on(
     media: &MediaRow,
     visibility: MediaVisibility,
 ) -> Result<Option<String>, DbError> {
-    let stored = media.alt_text.clone().filter(|text| !text.is_empty());
-    if stored.is_some() {
-        return Ok(stored);
+    let mut values = Vec::new();
+    if let Some(property) = property
+        && media.alt_text.as_deref().is_none_or(str::is_empty)
+    {
+        values = with_db!(pool, |db| ValueRepo::new(db)
+            .list_for_property(media.resource.id, property)
+            .await)?;
+        values.retain(|value| visibility.sees_value(value.is_public, media.resource.owner_id));
     }
-    let Some(property) = property else {
-        return Ok(media.alt_text.clone());
-    };
-    let values = with_db!(pool, |db| ValueRepo::new(db)
-        .list_for_property(media.resource.id, property)
-        .await)?;
-    Ok(values
-        .into_iter()
-        .find(|value| visibility.sees_value(value.is_public, media.resource.owner_id))
-        .and_then(|value| value.value)
-        .or_else(|| media.alt_text.clone()))
+    Ok(alt_text_from(media, property, &values))
+}
+
+/// [`media_alt_text_on`] from the values of the media that the reader may see, in id order.
+pub(crate) fn alt_text_from(
+    media: &MediaRow,
+    property: Option<PropertyId>,
+    values: &[ValueRow],
+) -> Option<String> {
+    let stored = media.alt_text.clone();
+    if stored.as_deref().is_some_and(|text| !text.is_empty()) {
+        return stored;
+    }
+    property
+        .and_then(|property| values.iter().find(|value| value.property_id == property))
+        .and_then(|value| value.value.clone())
+        .or(stored)
 }
 
 /// A user's API settings as one map, `None` when the user stores none.

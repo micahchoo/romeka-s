@@ -122,7 +122,7 @@ on_both!(
         };
         let page = sites.add_page(&new).await.unwrap().id;
         FulltextRepo::<Db>::new(pool)
-            .index_page(page)
+            .index_page(page, |_| false)
             .await
             .unwrap();
 
@@ -135,7 +135,11 @@ on_both!(
                 "UPDATE site_page SET title = 'New' WHERE id = ?",
                 "UPDATE fulltext_search SET title = 'New' WHERE resource = 'site_pages' AND id = ?",
             ],
-            async move { FulltextRepo::<Db>::new(&db).index_page(page).await }
+            async move {
+                FulltextRepo::<Db>::new(&db)
+                    .index_page(page, |_| false)
+                    .await
+            }
         );
 
         let rows = FulltextRepo::<Db>::new(pool).list().await.unwrap();

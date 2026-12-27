@@ -13,7 +13,7 @@ use import_writes_db::{World, link, literal, uri, world};
 use omeka_db::ids::{ItemId, MediaId};
 use omeka_db::repos::{
     AssetRepo, FulltextRepo, ImportWrites, ItemHistoryRepo, ItemRepo, MediaFilter, MediaRepo,
-    Paging, ResourceRepo, ValueRepo,
+    MediaVisibility, Paging, ResourceRepo, ValueRepo,
 };
 use omeka_db::rows::{
     BeforeImage, HistorySource, HistoryStamp, ImportAction, ImportFields, ImportResource,
@@ -261,7 +261,7 @@ on_both!(
         }
         assert!(changed >= 18, "only {changed} of 24 cases changed the item");
         let hits = FulltextRepo::<Db>::new(pool)
-            .search("items", "Brief")
+            .search("items", "Brief", MediaVisibility::Actor(None))
             .await
             .unwrap();
         assert_eq!(
@@ -269,7 +269,7 @@ on_both!(
             [id.as_resource()]
         );
         let gone = FulltextRepo::<Db>::new(pool)
-            .search("items", "Neu nouvelle")
+            .search("items", "Neu nouvelle", MediaVisibility::Actor(None))
             .await
             .unwrap();
         assert_eq!(gone, []);

@@ -8,7 +8,7 @@ use crate::import_db;
 
 use import_db::on_both;
 use omeka_db::ids::PageId;
-use omeka_db::repos::{PageVersionRepo, SiteBlockAttachmentRepo, SiteRepo};
+use omeka_db::repos::{PageVersionRepo, SiteBlockAttachmentRepo, SiteRepo, SiteSettingRepo};
 use omeka_db::rows::{
     NewPageAttachment, NewPageBlock, NewSite, NewSiteBlock, NewSiteBlockAttachment, NewSitePage,
     PageCreate,
@@ -137,4 +137,50 @@ on_both!(each_block_keeps_its_attachments_in_order, |pool| {
         let wanted: Vec<(i64, &str)> = (1..).zip(wanted.iter().map(String::as_str)).collect();
         assert_eq!(read, wanted);
     }
+});
+
+on_both!(sites_their_settings_and_pages_are_read_by_id, |pool| {
+    let sites = SiteRepo::<Db>::new(pool);
+    let settings = SiteSettingRepo::<Db>::new(pool);
+    let (mut made, mut pages) = (Vec::new(), Vec::new());
+    for slug in ["first", "unasked", "last"] {
+        let new = NewSite {
+            slug: slug.into(),
+            ..Default::default()
+        };
+        let site = sites.create(&new).await.unwrap().id;
+        for key in ["locale", "theme", "other"] {
+            let value = serde_json::json!(format!("{slug} {key}"));
+            settings.set(site, key, &value).await.unwrap();
+        }
+        let new = NewSitePage {
+            site_id: site,
+            slug: slug.into(),
+            ..Default::default()
+        };
+        pages.push(sites.add_page(&new).await.unwrap().id);
+        made.push(site);
+    }
+
+    let asked = [made[0], made[2]];
+    let mut found = sites.get_many(&asked).await.unwrap();
+    found.sort_by_key(|site| site.id);
+    assert_eq!(found.iter().map(|site| site.id).collect::<Vec<_>>(), asked);
+    let mut stored = settings
+        .of_sites(&asked, &["locale", "theme"])
+        .await
+        .unwrap();
+    stored.sort_by_key(|row| (row.site_id, row.id.clone()));
+    let stored: Vec<_> = stored.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(
+        stored,
+        ["first locale", "first theme", "last locale", "last theme"].map(Some)
+    );
+    let mut found = sites.get_pages(&[pages[2], pages[0]]).await.unwrap();
+    found.sort_by_key(|page| page.id);
+    let slugs: Vec<_> = found.iter().map(|page| page.slug.as_str()).collect();
+    assert_eq!(slugs, ["first", "last"]);
+    assert_eq!(sites.get_many(&[]).await.unwrap(), []);
+    assert_eq!(sites.get_pages(&[]).await.unwrap(), []);
+    assert_eq!(settings.of_sites(&[], &["locale"]).await.unwrap(), []);
 });

@@ -12,6 +12,7 @@
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::relations::push_ids;
 use super::{Statement, bind_id, fetch_rows, json_text};
 use crate::DbError;
 use crate::backend::Backend;
@@ -108,6 +109,31 @@ where
             .map(SiteSettingRow::from_db_row::<DB>)
             .transpose()
             .map(|row| row.map(|row| row.value))
+    }
+
+    /// The settings among `keys` that each of `sites` stores, in no particular order.
+    pub async fn of_sites(
+        &self,
+        sites: &[SiteId],
+        keys: &[&str],
+    ) -> Result<Vec<SiteSettingRow>, DbError> {
+        if sites.is_empty() || keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement =
+            Statement::<DB>::new("SELECT id, site_id, value FROM site_setting WHERE site_id IN (");
+        push_ids(&mut statement, sites)?;
+        statement.push(") AND id IN (");
+        for (index, key) in keys.iter().enumerate() {
+            if index > 0 {
+                statement.push(", ");
+            }
+            statement.bind((*key).to_string())?;
+        }
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+        rows.iter().map(SiteSettingRow::from_db_row::<DB>).collect()
     }
 
     /// `AbstractTargetSettings::set`: write the value for this site.
