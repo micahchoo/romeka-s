@@ -43,6 +43,7 @@ async fn site() -> Site {
     let slow = Arc::new(Mutex::new(Duration::ZERO));
     let (count, wait) = (Arc::clone(&written), Arc::clone(&slow));
     let store = WatchedStore {
+        on_delete: None,
         inner: FileStore::new(files.path(), omeka_server::FILES_URI),
         on_range: |_| {},
         on_read: |_: &str| {},

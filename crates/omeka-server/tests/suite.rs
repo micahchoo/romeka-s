@@ -48,6 +48,7 @@ mod class_counts;
 mod creates_whole;
 mod dashboard_counts;
 mod dead_jobs;
+mod deletes_whole;
 mod fallback_thumbnails;
 mod field_counts;
 mod file_urls_s3;

@@ -272,6 +272,10 @@ privilege, removes it, and answers 200 with the detached entity
 flush), and the same `GET` is a 404 afterwards. A missing row is the same 404
 message a read gives.
 
+The delete of an item or a media removes all its rows and its index row in one
+transaction, waits for the disk, and then deletes the stored files. A file the
+store keeps is named in the log, and `romeka media sweep` finds it.
+
 `write::detached` rewrites the live document into that shape: `o:id` is null,
 `@id` is the collection URL, `@reverse` is absent (upstream builds it only when
 the id is set), and each association the delete cascaded away reads as a

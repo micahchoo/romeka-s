@@ -47,10 +47,10 @@ use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
 use crate::site_items;
 use crate::write::access::{self, SiteRole};
 use crate::write::body::{self, Payload, array_key, ref_row};
+use crate::write::files;
 use crate::write::fulltext;
 use crate::write::media;
 use crate::write::resource::{self, not_found as ref_not_found};
-use crate::write::values;
 
 const ITEM_CLASS: &str = "Omeka\\Entity\\Item";
 const OWNED: resource::Owned = resource::Owned::new(SubjectKind::Item);
@@ -200,21 +200,32 @@ async fn update_once(
 /// from it.
 ///
 /// `Item::$media` cascades remove (`Entity/Item.php:24`), and every removed
-/// media deletes its files through `Module::deleteMediaFiles`, so the media go
-/// before the item. `item_item_set` and `item_site` go with the database
-/// cascade; a site block attachment and another resource's value keep their row
-/// and lose the reference.
+/// media deletes its files (`Module::deleteMediaFiles`). `item_item_set` and
+/// `item_site` go with the database cascade; a site block attachment and another
+/// resource's value keep their row and lose the reference.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
-    let row = deletable(api, raw_id).await?;
-    let answer = crate::read::item_document(api, &row).await?;
-    if let Err(error) = remove_rows(api, &row).await {
-        // The item is still there with the files that are left, so its index row must not
-        // hold the text of those that went. The answer is the first error either way.
-        let _ = fulltext::reindex(api, "items", row.resource.id).await;
-        return Err(error);
-    }
-    fulltext::remove(api, "items", row.resource.id).await?;
+    let (answer, files) = remove(api, raw_id).await?;
+    files::log_kept(files);
     Ok(answer)
+}
+
+/// [`delete`], with what the store said about the files, which are the last to go.
+pub(crate) async fn remove(
+    api: &Api<'_>,
+    raw_id: &str,
+) -> Result<(ApiResponse, Result<(), ApiError>), ApiError> {
+    resource::decide_and_save(|| async {
+        let id = ItemId(parse_id(ITEM_CLASS, raw_id)?);
+        let seen = resource::seen(api, ImportTarget::Item(id)).await?;
+        let row = deletable(api, raw_id).await?;
+        let answer = crate::read::item_document(api, &row).await?;
+        match remove_as_seen(api, id, &seen).await? {
+            (Deletion::Deleted, files) => Ok(Some((answer, files))),
+            (Deletion::Gone, _) => Err(not_found(ITEM_CLASS, raw_id)),
+            (Deletion::Changed, _) => Ok(None),
+        }
+    })
+    .await
 }
 
 /// The item a delete names, once the actor may delete it.
@@ -229,45 +240,37 @@ pub(crate) async fn deletable(api: &Api<'_>, raw_id: &str) -> Result<ItemRow, Ap
     Ok(row)
 }
 
-/// Delete an item that still is as `seen`, with its media: all the rows, then the stored bytes. Bytes
-/// the store refuses to delete are an error, and `romeka media sweep` finds them.
+/// Delete an item that still is as `seen`, with its media. Bytes the store refuses to delete are an
+/// error.
 pub(crate) async fn delete_as_seen(
     api: &Api<'_>,
     id: ItemId,
     seen: &Seen,
 ) -> Result<Deletion, ApiError> {
     deletable(api, &id.0.to_string()).await?;
+    let (done, files) = remove_as_seen(api, id, seen).await?;
+    files.map(|()| done)
+}
+
+/// All the rows of an item that still is as `seen`, then the stored bytes. The second answer is the
+/// store's. `romeka media sweep` finds the bytes it kept.
+async fn remove_as_seen(
+    api: &Api<'_>,
+    id: ItemId,
+    seen: &Seen,
+) -> Result<(Deletion, Result<(), ApiError>), ApiError> {
     // Read after `seen`, so when the item still is as seen these are its media.
-    let files = media_rows(api, id).await?;
+    let media = media_rows(api, id).await?;
     let stamp = edit_stamp(api);
     let done = with_db!(api.pool(), |db| ImportTouchRepo::new(db)
         .delete_as_seen(ImportTarget::Item(id), seen, &stamp)
         .await)
     .map_err(db_error)?;
-    if done == Deletion::Deleted {
-        // The rows are gone for good before the first file is.
-        if !files.is_empty() {
-            api.pool().settle().await.map_err(db_error)?;
-        }
-        // No row names these bytes any more, so one refusal does not keep the others.
-        let mut dropped = Ok(());
-        for file in &files {
-            dropped = dropped.and(media::drop_files(api, file));
-            tokio::task::yield_now().await;
-        }
-        dropped?;
-    }
-    Ok(done)
-}
-
-/// The files of an item one by one, each with its rows, then the rows of the item.
-async fn remove_rows(api: &Api<'_>, row: &ItemRow) -> Result<(), ApiError> {
-    for media in media_rows(api, row.id()).await? {
-        media::remove_with_item(api, &media).await?;
-    }
-    values::clear(api, row.resource.id).await?;
-    with_db!(api.pool(), |db| ItemRepo::new(db).delete(row.id()).await).map_err(db_error)?;
-    Ok(())
+    let files = match done {
+        Deletion::Deleted => files::drop_all(api, &media).await,
+        Deletion::Gone | Deletion::Changed => Ok(()),
+    };
+    Ok((done, files))
 }
 
 /// Every media the item owns, in the order `MediaRepo` stores them.

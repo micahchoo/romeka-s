@@ -412,7 +412,10 @@ async fn member(
             ApiMethod::Patch => {
                 write(&state, &resource, Some(&id), &headers, &body.0, &uri, true).await
             }
-            ApiMethod::Delete => delete(&state, &resource, &id, &uri, &headers).await,
+            ApiMethod::Delete => {
+                body.until_done(async move { delete(&state, &resource, &id, &uri, &headers).await })
+                    .await
+            }
             _ => method_not_allowed(routes::MEMBER_ALLOW),
         },
     }
@@ -430,7 +433,7 @@ async fn create(
         return write(&state, &resource, None, &headers, &body.0, &uri, false).await;
     }
     let bytes = body.0.clone();
-    body.store_upload(
+    body.until_done(
         async move { write(&state, &resource, None, &headers, &bytes, &uri, false).await },
     )
     .await
@@ -446,7 +449,7 @@ fn method_not_allowed(allow: &'static [ApiMethod]) -> Response {
 }
 
 /// A delete: authenticate, check the adapter grant, and let the API layer
-/// remove the row. Upstream's `ApiController::delete` ignores the request body,
+/// remove the rows and the files. Upstream's `ApiController::delete` ignores the request body,
 /// so this path requires no content type.
 async fn delete(
     state: &AppState,

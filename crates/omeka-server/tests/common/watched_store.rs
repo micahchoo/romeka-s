@@ -15,9 +15,13 @@ pub struct WatchedStore<F> {
     /// Runs with the storage path and the byte count after each write, on the
     /// writing thread, so it may wait there.
     pub on_write: Option<OnWrite>,
+    /// Runs with the storage path before each delete, on the deleting thread. The
+    /// store refuses when it answers false.
+    pub on_delete: Option<OnDelete>,
 }
 
 pub type OnWrite = Box<dyn Fn(&str, u64) + Send + Sync>;
+pub type OnDelete = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
 impl<F> WatchedStore<F> {
     fn wrote(&self, path: &str, bytes: u64) {
@@ -63,6 +67,12 @@ impl<F: Fn(&str) + Send + Sync> Store for WatchedStore<F> {
     }
 
     fn delete(&self, path: &str) -> Result<bool, StoreError> {
+        if self.on_delete.as_ref().is_some_and(|may| !may(path)) {
+            return Err(StoreError::Io {
+                path: path.into(),
+                source: std::io::Error::other("refused"),
+            });
+        }
         self.inner.delete(path)
     }
 

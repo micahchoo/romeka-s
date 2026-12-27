@@ -181,6 +181,8 @@ semantic versioning.
   `{"mail": false}` for every address, and 204 as before when there is a mail relay.
 - The container restarts a server that stops answering, and its logs have a size limit. The limit is in the compose and
   stack files: a deployment with its own copy takes the `logging` lines.
+- A delete of an item or a media stores its result in one step. When the file store keeps a file, the delete succeeds and
+  the log says so.
 
 ### Fixed
 

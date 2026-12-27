@@ -273,40 +273,47 @@ async fn item_with_a_stuck_file(pool: &SqlitePool, dir: &std::path::Path) -> (Ro
     (app, item)
 }
 
-/// The answer to a delete that must fail.
-async fn failed_delete(app: Router, item: u64) -> Value {
+/// Delete `item` and answer the status.
+async fn delete(app: Router, item: u64) -> StatusCode {
     let path = append_key(&format!("/api/items/{item}"));
-    let answer = send(app, json_request("DELETE", &path, "{}")).await;
-    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
-    answer.json()
+    send(app, json_request("DELETE", &path, "{}")).await.status
 }
 
-/// A stored file that cannot be deleted ends the delete with the item and the files not yet
-/// reached in place. The item's index row then holds the text of those files only.
+/// A stored file that cannot be deleted keeps no row of the item, so no search finds it.
 #[tokio::test]
-async fn a_delete_that_stops_half_way_leaves_the_index_row_of_what_is_left() {
+async fn a_delete_whose_file_is_stuck_leaves_no_index_row() {
     let (pool, _) = seeded_pool().await;
+    let count = async || -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM fulltext_search")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = count().await;
     let dir = tempfile::tempdir().unwrap();
     let (app, item) = item_with_a_stuck_file(&pool, dir.path()).await;
-    let before = indexed(&pool, "items", item).await.unwrap().3;
-    assert_eq!(before, "gone\nalso gone");
+    assert_eq!(
+        indexed(&pool, "items", item).await.unwrap().3,
+        "gone\nalso gone"
+    );
 
-    failed_delete(app, item).await;
+    assert_eq!(delete(app, item).await, StatusCode::OK);
 
-    assert_eq!(indexed(&pool, "items", item).await.unwrap().3, "");
+    assert_eq!(count().await, before);
 }
 
-/// The files are gone but the row of the item does not go: the same holds.
+/// The database keeps the row of the item, so all of the item stays as it was.
 #[tokio::test]
-async fn a_delete_that_stops_at_the_item_leaves_the_index_row_of_what_is_left() {
+async fn a_delete_the_database_refuses_leaves_the_index_row_as_it_was() {
     let (pool, _) = seeded_pool().await;
     let app = router(pool.clone());
     let body = json!({
         "dcterms:title": title("Box"),
-        "o:media": [{ "o:ingester": "html", "html": "<p>gone</p>" }],
+        "o:media": [{ "o:ingester": "html", "html": "<p>kept</p>" }],
     });
     let item = id(&write(&app, "POST", "/api/items", body).await);
-    assert_eq!(indexed(&pool, "items", item).await.unwrap().3, "Box\ngone");
+    let before = indexed(&pool, "items", item).await;
+    assert_eq!(before.as_ref().unwrap().3, "Box\nkept");
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER stay BEFORE DELETE ON resource WHEN old.id = {item}
          BEGIN SELECT RAISE(ABORT, 'the item stays'); END"
@@ -315,36 +322,9 @@ async fn a_delete_that_stops_at_the_item_leaves_the_index_row_of_what_is_left() 
     .await
     .unwrap();
 
-    failed_delete(app, item).await;
+    assert_eq!(delete(app, item).await, StatusCode::INTERNAL_SERVER_ERROR);
 
-    let text = indexed(&pool, "items", item).await.unwrap().3;
-    assert!(!text.contains("gone"), "{text}");
-}
-
-/// When the index row cannot be written either, the answer still names what stopped the delete.
-#[tokio::test]
-async fn a_failed_index_write_does_not_hide_why_the_delete_stopped() {
-    let mut answers = Vec::new();
-    for index_fails in [false, true] {
-        let (pool, _) = seeded_pool().await;
-        let dir = tempfile::tempdir().unwrap();
-        let (app, item) = item_with_a_stuck_file(&pool, dir.path()).await;
-        if index_fails {
-            sqlx::query(
-                "CREATE TRIGGER broken BEFORE UPDATE ON fulltext_search
-                 BEGIN SELECT RAISE(ABORT, 'the index is broken'); END",
-            )
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        let answer = failed_delete(app, item).await.to_string();
-        answers.push(answer.replace(&dir.path().display().to_string(), "STORE"));
-        let text = indexed(&pool, "items", item).await.unwrap().3;
-        assert_eq!(text.is_empty(), !index_fails, "{text}");
-    }
-    assert_eq!(answers[0], answers[1]);
-    assert!(!answers[1].contains("the index is broken"));
+    assert_eq!(indexed(&pool, "items", item).await, before);
 }
 
 /// A record and its search entry are stored together.
