@@ -44,6 +44,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
 use super::evidence::identical::identical_with;
 use super::evidence::{self, Anomalies, DiskName, FileEntry, NameEncoding};
 use super::plan::{RelPath, RelPathError};
+use super::unzip;
 
 pub(crate) mod parts;
 #[cfg(test)]
@@ -478,12 +479,7 @@ where
     for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
 {
-    let named: BTreeSet<String> = UploadRepo::new(pool)
-        .list(import)
-        .await?
-        .into_iter()
-        .map(|upload| upload.id)
-        .collect();
+    let named = upload_ids(pool, import).await?;
     let swept = blocking_store(store, move |store| {
         let folder = parts_folder(import);
         let mut gone = BTreeSet::new();
@@ -499,6 +495,78 @@ where
     })
     .await;
     Ok(swept.unwrap_or(0))
+}
+
+/// Remove the files of `import` that no upload row names and that were last written before
+/// `before`: what an unpack of a ZIP that was killed leaves, because it writes every entry and then
+/// all their rows. Nothing goes while an unpack for this import is composed or runs: its files have
+/// no rows yet, however old they are. Answers how many files went.
+///
+/// # Errors
+/// [`DbError`] when the rows cannot be read.
+pub async fn remove_orphan_files<DB>(
+    pool: &Pool<DB>,
+    store: &Arc<dyn Store>,
+    import: ImportId,
+    before: SystemTime,
+) -> Result<usize, DbError>
+where
+    DB: Backend,
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+{
+    // The files, then the jobs, then the rows: an unpack that wrote a listed file and is not seen
+    // to run any more has written its rows, or never will.
+    let folder = format!("{}/files", staging_path(import));
+    let Ok(files) = blocking_store(store, move |store| store.list(&folder)).await else {
+        return Ok(0);
+    };
+    let old: Vec<ListedFile> = files
+        .into_iter()
+        .filter(|file| file.modified < before)
+        .collect();
+    if old.is_empty() || unzip::is_active(pool, import).await? {
+        return Ok(0);
+    }
+    let named = upload_ids(pool, import).await?;
+    let swept = blocking_store(store, move |store| {
+        let mut gone = 0;
+        for file in old {
+            let upload = file.storage_path.rsplit('/').next().unwrap_or_default();
+            if !named.contains(upload) {
+                store.delete(&meta_path(import, upload))?;
+                store.delete(&file.storage_path)?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    })
+    .await;
+    Ok(swept.unwrap_or(0))
+}
+
+async fn upload_ids<DB>(pool: &Pool<DB>, import: ImportId) -> Result<BTreeSet<String>, DbError>
+where
+    DB: Backend,
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+{
+    let uploads = UploadRepo::new(pool).list(import).await?;
+    Ok(uploads.into_iter().map(|upload| upload.id).collect())
 }
 
 /// Each complete upload's store path, by its path in staging: where the run

@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::AppState;
-pub use resume::{ResumeEnv, resume_imports};
+pub use resume::{ResumeEnv, resume_imports, resume_unzips};
 use wire::{ImportError, ImportView, admin, blocking, body, draft_error, json, load, parse_id};
 
 type Answer = Result<Response, ImportError>;

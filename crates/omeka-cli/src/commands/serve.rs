@@ -8,8 +8,8 @@
 //! root. It also starts the
 //! import staging sweep when it boots and then every hour, so uploaded files
 //! go even when nobody uploads, and goes on with every import run a restart
-//! killed ([`resume_imports`]) and with every bulk run ([`resume_bulk_runs`]), and
-//! settles each bulk run whose worker died
+//! killed ([`resume_imports`]) and every bulk run ([`resume_bulk_runs`]), unpacks each ZIP again
+//! whose unpack was cut off ([`resume_unzips`]), and settles each bulk run whose worker died
 //! ([`settle_bulk_runs`]), and ends each job whose process is gone ([`settle_dead_jobs`]). When a
 //! signal stops it, it sends each job it
 //! started a TERM and waits for them ([`ProcessDispatch::shutdown`]): an
@@ -32,7 +32,7 @@ use omeka_db::with_db;
 use omeka_media::store::Store;
 use omeka_server::{
     Config, JobDispatch, ResumeEnv, Services, end_job, purge_due_trash, resume_bulk_runs,
-    resume_imports, settle_bulk_runs, settle_dead_jobs, settle_dead_jobs_later,
+    resume_imports, resume_unzips, settle_bulk_runs, settle_dead_jobs, settle_dead_jobs_later,
 };
 
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -106,6 +106,7 @@ pub async fn run(
     tokio::spawn(settle_dead_jobs_later(&pool, SECOND_LOOK));
     tokio::spawn(end_gone_jobs(pool.clone(), gone_jobs));
     let jobs: Arc<dyn JobDispatch> = dispatch.clone();
+    resume_unzips(&pool, jobs.as_ref()).await;
     tokio::spawn(sweep_every(pool.clone(), Arc::clone(&jobs), SWEEP_EVERY));
     let resume = ResumeEnv {
         jobs: Arc::clone(&jobs),

@@ -347,7 +347,8 @@ when none started in the last hour. The sweep removes:
   try of an import that stopped;
 - the staging area of a draft 7 days after it was last saved;
 - an upload that did not finish 24 hours after it began;
-- parts that no upload names, one hour after they were written.
+- parts and files that no upload names, one hour after they were written. The files are those of an
+  unpack that was cut off; none goes while an unpack for the same import runs.
 
 An import that is running or undoing keeps everything. The draft shows its date.
 

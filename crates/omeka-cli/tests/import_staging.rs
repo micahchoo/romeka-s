@@ -7,14 +7,17 @@
 
 use crate::import_site;
 
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use import_site::{Site, jpeg, site, zip_of};
 use omeka_api::import::staging::{self, Limits};
+use omeka_api::import::unzip::UNZIP_JOB;
 use omeka_api::messages;
+use omeka_db::DbPool;
 use omeka_db::ids::{ImportId, JobId};
-use omeka_db::repos::{JobRepo, UploadRepo};
+use omeka_db::repos::{JobFilter, JobRepo, Paging, UploadRepo};
 use omeka_db::rows::{ImportStatus, JobRow, NewJob};
 use omeka_media::store::Store;
 use omeka_server::JobDispatch;
@@ -52,6 +55,13 @@ async fn staging_draft(site: &Site, pattern: &str) -> u64 {
 /// Upload `bytes` at `path` and run the unzip job on it, as the PATCH that
 /// brings the last byte of a ZIP does. Answers the ended job.
 async fn upload_zip(site: &Site, import: u64, path: &str, bytes: &[u8]) -> JobRow {
+    let job = uploaded_zip(site, import, path, bytes).await;
+    site.jobs.start(job).unwrap();
+    ended_job(site, job).await
+}
+
+/// Upload `bytes` at `path` and compose its unzip job, which does not start.
+async fn uploaded_zip(site: &Site, import: u64, path: &str, bytes: &[u8]) -> JobId {
     let store: Arc<dyn Store> = site.store.clone();
     let row = staging::create(
         &site.pool,
@@ -72,25 +82,23 @@ async fn upload_zip(site: &Site, import: u64, path: &str, bytes: &[u8]) -> JobRo
     )
     .await
     .unwrap();
-    let jobs = JobRepo::new(&site.pool);
-    let job = jobs
+    JobRepo::new(&site.pool)
         .create(&NewJob {
             owner_id: None,
             pid: None,
             status: Some("starting".to_string()),
-            class: omeka_api::import::unzip::UNZIP_JOB.to_string(),
+            class: UNZIP_JOB.to_string(),
             args: Some(json!({ "importId": import, "upload": row.id })),
             log: None,
             started: None,
         })
         .await
-        .unwrap();
-    site.jobs.start(job.id).unwrap();
-    ended_job(site, job.id).await
+        .unwrap()
+        .id
 }
 
 async fn ended_job(site: &Site, job: JobId) -> JobRow {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let row = JobRepo::new(&site.pool).get(job).await.unwrap().unwrap();
         if matches!(
@@ -226,4 +234,168 @@ async fn the_notes_of_a_zip_reach_the_log_in_one_write() {
         .await
         .unwrap();
     assert_eq!(writes, 1, "for 51 lines");
+}
+
+fn serve(site: &Site) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_romeka"))
+        .args(["serve", "--port", "0", "--database"])
+        .arg(site.dir.path().join("romeka.db"))
+        .arg("--store")
+        .arg(&site.files)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// A server that stops while a ZIP is unpacked unpacks it again when it starts, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_whose_unpack_was_cut_off_is_unpacked_when_the_server_starts() {
+    let site = site().await;
+    let id = staging_draft(&site, r"^(?<identifier>BHC_\d+)\.jpg$").await;
+    let photo = jpeg();
+    let zip = zip_of(&[(b"BHC_001.jpg", &photo), (b"BHC_002.jpg", &photo)]);
+    let cut = uploaded_zip(&site, id, "box.zip", &zip).await;
+    let pool: DbPool = site.pool.clone().into();
+    let boot = async || {
+        omeka_server::settle_dead_jobs(&pool).await;
+        omeka_server::resume_unzips(&pool, site.jobs.as_ref()).await;
+    };
+    let unpacks = async || {
+        let filter = JobFilter {
+            class: Some(UNZIP_JOB.to_string()),
+            ..JobFilter::default()
+        };
+        JobRepo::new(&site.pool)
+            .list(&filter, &Paging::default())
+            .await
+            .unwrap()
+    };
+
+    boot().await;
+    assert_eq!(unpacks().await.len(), 1, "it can still start");
+
+    // Past Linux's largest `pid_max`, so no process has it.
+    JobRepo::new(&site.pool)
+        .start(cut, "4194305")
+        .await
+        .unwrap();
+    boot().await;
+
+    let jobs = unpacks().await;
+    assert_eq!(jobs.len(), 2);
+    let again = ended_job(&site, jobs[1].id).await;
+    assert_eq!(again.status.as_deref(), Some("completed"), "{again:?}");
+    let uploads = UploadRepo::new(&site.pool);
+    let paths = async || {
+        let rows = uploads.list(ImportId(id)).await.unwrap();
+        let mut paths: Vec<_> = rows.into_iter().map(|row| row.path).collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(paths().await, ["BHC_001.jpg", "BHC_002.jpg"]);
+
+    boot().await;
+    assert_eq!(unpacks().await.len(), 2, "nothing is left to unpack");
+
+    // `romeka serve` does it too.
+    let cut = uploaded_zip(&site, id, "more.zip", &zip_of(&[(b"BHC_003.jpg", &photo)])).await;
+    JobRepo::new(&site.pool)
+        .start(cut, "4194305")
+        .await
+        .unwrap();
+    let mut server = serve(&site);
+    let until = Instant::now() + Duration::from_secs(20);
+    while paths().await.contains(&"more.zip".to_string()) && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert_eq!(paths().await, ["BHC_001.jpg", "BHC_002.jpg", "BHC_003.jpg"]);
+}
+
+/// When only the unpack dies, the server ends its row and leaves the ZIP to its next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_whose_unpack_died_under_a_live_server_waits_for_the_next_start() {
+    let site = site().await;
+    let id = staging_draft(&site, r"^(?<identifier>BHC_\d+)\.jpg$").await;
+    // Many files, so that the unpack is still at work when it is killed.
+    let names: Vec<_> = (0..6000).map(|n| format!("BHC_{n}.jpg")).collect();
+    let photo = jpeg();
+    let entries: Vec<_> = names.iter().map(|n| (n.as_bytes(), &photo[..])).collect();
+    let cut = uploaded_zip(&site, id, "box.zip", &zip_of(&entries)).await;
+    let jobs = JobRepo::new(&site.pool);
+    jobs.start(cut, "4194305").await.unwrap();
+    let unpacks = async || {
+        let filter = JobFilter {
+            class: Some(UNZIP_JOB.to_string()),
+            ..JobFilter::default()
+        };
+        jobs.list(&filter, &Paging::default()).await.unwrap()
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+
+    let mut server = serve(&site);
+    let (job, pid) = loop {
+        assert!(Instant::now() < until, "no unpack began");
+        if let Some(JobRow {
+            id, pid: Some(pid), ..
+        }) = unpacks().await.get(1)
+        {
+            break (*id, pid.clone());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    let killed = Command::new("kill").args(["-KILL", &pid]).status();
+    assert!(killed.unwrap().success());
+    let ended = ended_job(&site, job).await;
+    assert_eq!(ended.status.as_deref(), Some("error"), "{ended:?}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(unpacks().await.len(), 2, "the live server starts no other");
+    server.kill().unwrap();
+    server.wait().unwrap();
+
+    let mut server = serve(&site);
+    while unpacks().await.len() == 2 && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let all = unpacks().await;
+    let again = ended_job(&site, all[2].id).await;
+    assert_eq!(again.status.as_deref(), Some("completed"), "{again:?}");
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert_eq!(unpacks().await.len(), 3);
+    let uploads = UploadRepo::new(&site.pool);
+    assert_eq!(uploads.list(ImportId(id)).await.unwrap().len(), names.len());
+}
+
+/// A ZIP that was refused is gone, and one that the person removed stays removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_unpacks_no_zip_that_is_not_there() {
+    let site = site().await;
+    let id = staging_draft(&site, r"^(?<identifier>BHC_\d+)\.jpg$").await;
+    let refused = upload_zip(&site, id, "bad.zip", b"no archive").await;
+    assert_eq!(refused.status.as_deref(), Some("error"));
+    let cut = uploaded_zip(&site, id, "box.zip", &zip_of(&[(b"BHC_001.jpg", &jpeg())])).await;
+    let jobs = JobRepo::new(&site.pool);
+    jobs.finish(cut, "error").await.unwrap();
+    let store: Arc<dyn Store> = site.store.clone();
+    let zip = UploadRepo::new(&site.pool)
+        .list(ImportId(id))
+        .await
+        .unwrap();
+    staging::remove(&site.pool, &store, ImportId(id), &zip[0].id)
+        .await
+        .unwrap();
+
+    omeka_server::resume_unzips(&site.pool.clone().into(), site.jobs.as_ref()).await;
+
+    let all = jobs
+        .list(&JobFilter::default(), &Paging::default())
+        .await
+        .unwrap();
+    assert!(
+        all.iter().all(|job| job.status.as_deref() == Some("error")),
+        "{all:?}"
+    );
 }
