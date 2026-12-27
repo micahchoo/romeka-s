@@ -46,6 +46,7 @@ mod media_files;
 mod media_item;
 mod merge_rows;
 mod migration_order;
+mod migration_rules;
 mod migrations;
 mod modules;
 mod mysql;
