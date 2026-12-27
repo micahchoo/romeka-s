@@ -16,6 +16,8 @@ that terminates TLS and serves the admin SPA and the media bytes.
 - `Dockerfile.dockerignore` is the build context filter.
 - `entrypoint.sh` installs an absent database, starts the server on loopback and
   Caddy on 80 and 443, and stops the container when either process exits.
+- `keep-bundle.sh` keeps the admin's files of a replaced image for a week, for the pages that were
+  open during the upgrade.
 
 ## The media tools
 

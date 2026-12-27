@@ -12,7 +12,7 @@ Three volumes hold the state:
 | --- | --- | --- |
 | `romeka-db` | `/db` | `romeka.db` with its `-wal` and `-shm` sidecars |
 | `romeka-files` | `/data` | the store root `files/`, holding `original/` and the thumbnail directories |
-| `romeka-caddy` | `/srv/caddy` | the ACME account and the certificate |
+| `romeka-caddy` | `/srv/caddy` | the ACME account and the certificate, and for a week the admin files of each replaced image, so a page that was open during an upgrade goes on |
 
 `docker compose down` keeps all three. `docker compose down --volumes` destroys
 them, so take a backup first.

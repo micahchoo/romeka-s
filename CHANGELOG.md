@@ -163,6 +163,9 @@ semantic versioning.
 - The admin shows a control only when the server allows it for that role.
 - A slug made from the title of a site or a page drops accents: "Édition née" gives `edition-nee`. Stored slugs do not
   change.
+- A page that is open during an upgrade goes on to work for a week: the image keeps the admin files of the image it
+  replaced in the `romeka-caddy` volume, about 6 MB each. This starts with the upgrade after the one to this version. A
+  deployment with its own copy of `deploy/Caddyfile` takes the new file and restarts the container.
 
 ### Fixed
 

@@ -126,6 +126,11 @@ case "${ROMEKA_MODE:-serve}" in
         ;;
 esac
 
+# The files are for the pages that are open during the next upgrade, and this server does not need
+# them. So a full disk is no reason to refuse the start.
+romeka-keep-bundle "$DIST" "${ROMEKA_KEPT_BUNDLES:-/srv/caddy/bundles}" \
+    || echo "romeka: the admin files of this image were not kept for open pages" >&2
+
 echo "romeka: serving $HOST:$PORT with base URL $BASE_URL, the origin on :80 and :443" >&2
 # `--store` names the store the import and undo jobs write too: the server
 # starts each job as `romeka job run` with this store, the database and

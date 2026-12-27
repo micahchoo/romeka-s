@@ -307,6 +307,7 @@ COPY --from=web /web/dist /srv/dist
 # mounts the same file from deploy/ so an operator edit needs a restart.
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --chmod=0755 packaging/entrypoint.sh /usr/local/bin/romeka-entrypoint
+COPY --chmod=0755 packaging/keep-bundle.sh /usr/local/bin/romeka-keep-bundle
 
 # ROMEKA_DB and ROMEKA_STORE are the deployment's, not the server's: compose
 # mounts a volume at each path. ROMEKA_API_HOST and ROMEKA_API_PORT are the

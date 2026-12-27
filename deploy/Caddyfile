@@ -62,6 +62,21 @@
 		file_server
 	}
 
+	# The files of the images this one replaced, for a page that was open during
+	# the upgrade (packaging/keep-bundle.sh). Their names carry the same hash.
+	@replaced_asset {
+		path /assets/*
+		file {
+			root {$ROMEKA_KEPT_BUNDLES:/srv/caddy/bundles}
+			try_files {path}
+		}
+	}
+	handle @replaced_asset {
+		root * {$ROMEKA_KEPT_BUNDLES:/srv/caddy/bundles}
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
 	# The server's routes, forwarded unchanged. The Origin, Referer and Cookie
 	# headers reach it untouched on purpose: the session cookie is SameSite=Lax,
 	# and the server refuses a cookie-carrying write whose Origin is not the

@@ -479,7 +479,7 @@ forwards `/api` (which covers `/api-context`), `/health`, `/ready`, `/s/`, `/log
 process. The comments in [`deploy/Caddyfile`](../deploy/Caddyfile) say what each one is. And it
 falls back to `index.html` for an unknown path, because the admin is a hash-routed single page.
 
-Two things to know before you write one.
+Three things to know before you write one.
 
 - **`/assets/` collides.** The bundled theme links its stylesheet at `/assets/css/style.css`, and the
   admin bundle builds its own chunks under `assets/` too. One origin serving both has one URL prefix
@@ -487,6 +487,9 @@ Two things to know before you write one.
   process and the admin's chunks 404. The shipped Caddyfile
   ([`deploy/Caddyfile`](../deploy/Caddyfile)) separates them: a file the bundle ships wins, and
   every other path under `/assets/` goes to the process. An origin you write needs the same rule.
+- **Open pages use the files of the build before.** After an upgrade, a page that was open before it
+  asks for the files of its own build. Keep these files under `/assets/` for some days beside the new
+  ones. The image does this ([`../packaging/keep-bundle.sh`](../packaging/keep-bundle.sh)).
 - **`/files/` needs the access check.** A file of a private item or media is served only to a user
   who may see it. Before it serves a file, the origin sends a `GET /api/romeka/files/allow` to the
   process with the request's `Cookie` header and the original request URI, query string included,
