@@ -97,6 +97,27 @@ describe.each(kinds)('%s', (_, show) => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('asks again for a press in the moment its button appears', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const load = vi
+      .fn<Load>()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'))
+      .mockResolvedValue(Colours);
+    // An observer is told right after the commit, before React runs its passive effects.
+    const press = new MutationObserver(() => {
+      const button = screen.queryByRole('button', { name: 'Try again' });
+      if (button !== null) {
+        press.disconnect();
+        button.click();
+      }
+    });
+    press.observe(document.body, { childList: true, subtree: true });
+    openForm(show(load));
+
+    expect(await screen.findByText('Colours of the page')).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the form when the message table of the chunk fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await setLocale('es');
