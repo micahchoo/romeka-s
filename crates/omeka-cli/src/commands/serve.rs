@@ -7,7 +7,8 @@
 //! root. It also starts the
 //! import staging sweep when it boots and then every hour, so uploaded files
 //! go even when nobody uploads, and goes on with every import run a restart
-//! killed ([`resume_imports`]), and settles each bulk run whose worker died
+//! killed ([`resume_imports`]) and with every bulk run ([`resume_bulk_runs`]), and
+//! settles each bulk run whose worker died
 //! ([`settle_bulk_runs`]), and ends each job whose process is gone ([`settle_dead_jobs`]). When a
 //! signal stops it, it sends each job it
 //! started a TERM and waits for them ([`ProcessDispatch::shutdown`]): an
@@ -28,8 +29,8 @@ use omeka_db::rows::NewJob;
 use omeka_db::with_db;
 use omeka_media::store::Store;
 use omeka_server::{
-    Config, JobDispatch, ResumeEnv, Services, purge_due_trash, resume_imports, settle_bulk_runs,
-    settle_dead_jobs,
+    Config, JobDispatch, ResumeEnv, Services, purge_due_trash, resume_bulk_runs, resume_imports,
+    settle_bulk_runs, settle_dead_jobs,
 };
 
 use crate::error::CliError;
@@ -96,6 +97,8 @@ pub async fn run(
     ));
     let resuming = pool.clone();
     tokio::spawn(async move { resume_imports(&resuming, &resume, HEARTBEAT_EVERY).await });
+    let (going, runs) = (pool.clone(), Arc::clone(&jobs));
+    tokio::spawn(async move { resume_bulk_runs(&going, &runs, HEARTBEAT_EVERY).await });
     let services = Services::new(store).with_jobs(jobs);
     let closing = pool.clone();
     let served = omeka_server::serve_with_services(config, pool, services).await;

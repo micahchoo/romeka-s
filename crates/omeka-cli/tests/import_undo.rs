@@ -557,3 +557,28 @@ async fn a_database_failure_in_a_record_rolls_back_and_removes_its_bytes() {
         "the sets made by title go"
     );
 }
+
+/// The files of an import go after the disk has the end of their records.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_deletes_no_file_before_the_disk_has_the_end_of_its_record() {
+    let site = site().await;
+    site.write_object("Letters/one.jpg", &jpeg());
+    let id = site.draft(|_| {}).await;
+    assert_eq!(site.run(id).await.status.as_str(), "done");
+    let originals = || {
+        std::fs::read_dir(site.files.join("original"))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(originals(), 1);
+    let broken = site.log_cannot_settle().await;
+
+    let undo = format!("/api/romeka/imports/{id}/undo");
+    site.send("POST", &undo, Some(json!({}))).await;
+    site.jobs_ended().await;
+    drop(broken);
+
+    assert!(site.media().await.is_empty(), "the row went");
+    assert_eq!(originals(), 1, "the file went before the disk had it");
+}

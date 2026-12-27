@@ -328,14 +328,15 @@ pub async fn open_read_only(path: &Path) -> Result<SqlitePool, DbError> {
 }
 
 /// Every file the media rows name and `holds` does not know, by store-relative
-/// path, with the id of its media.
+/// path, with the id of its media. `holds` is also told whether the file must hold something: an
+/// original whose row does not say that it is empty.
 ///
 /// # Errors
 /// A [`DbError`] when the rows cannot be listed, or a [`CliError`] for a row with
 /// `has_original` or `has_thumbnails` but no storage id.
 pub async fn missing_files(
     pool: &SqlitePool,
-    holds: impl Fn(&str) -> bool,
+    holds: impl Fn(&str, bool) -> bool,
 ) -> Result<BTreeMap<String, u64>, CliError> {
     let rows = MediaRepo::new(pool)
         .list(&MediaFilter::default(), &Paging::default())
@@ -358,8 +359,10 @@ pub async fn missing_files(
             .into_iter()
             .filter(|_| row.has_thumbnails)
             .map(|kind| thumbnail_path(storage_id, kind));
-        for path in original.into_iter().chain(thumbnails) {
-            if !holds(&path) {
+        let original = original.map(|path| (path, row.size != Some(0)));
+        let thumbnails = thumbnails.map(|path| (path, false));
+        for (path, filled) in original.into_iter().chain(thumbnails) {
+            if !holds(&path, filled) {
                 missing.insert(path, row.id().0);
             }
         }

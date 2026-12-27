@@ -159,8 +159,11 @@ pub async fn create(
     };
     // The media row holds the bytes now, so the staged upload has served its
     // purpose; removing its row also drops the claim. A removal that fails
-    // leaves a claimed row the sweep removes in 24 hours.
-    if let (Some(upload), Some(user), Some(store)) = (staged, user, store) {
+    // leaves a claimed row the sweep removes in 24 hours. The staged upload goes
+    // after the media row is on the disk.
+    if let (Some(upload), Some(user), Some(store)) = (staged, user, store)
+        && api.pool().settle().await.is_ok()
+    {
         let _ = with_db!(api.pool(), |db| crate::uploads::remove(
             db, &store, user, &upload
         )
@@ -716,7 +719,11 @@ pub(crate) async fn delete_as_seen(
         .await)
     .map_err(db_error)?;
     if done == Deletion::Deleted {
-        let files = drop_files(api, &row);
+        // The row is gone for good before its files are.
+        let files = match api.pool().settle().await {
+            Ok(()) => drop_files(api, &row),
+            Err(error) => Err(db_error(error)),
+        };
         fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
         files?;
     }

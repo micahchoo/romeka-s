@@ -20,6 +20,7 @@ mod bulk_values;
 mod bulk_wire;
 mod database_url;
 mod default_vocabularies;
+mod files_before_records;
 mod files_of_unsure_writes;
 mod fixity;
 mod fulltext_rows;

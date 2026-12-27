@@ -4,16 +4,19 @@
 //! the same trash: the admin's media page and set place trash one that way.
 //!
 //! Each record is one transaction (`BulkRepo::trash_target`): its rows go, and its trash snapshot
-//! is written with the target, so the record is in place or in the trash. Its files then move to
-//! `trash/<path>` in the store. The two cannot share a transaction, so each file move converges
-//! when it is retried: a file is at its own path or under `trash/`, and a move that finds the
-//! target already there removes the leftover source. A crash between the rows and the files
-//! leaves the files at their own paths, which the undo and the purge both accept.
+//! is written with the target, so the record is in place or in the trash. The files of a chunk of
+//! records then move to `trash/<path>` in the store, once those transactions are on the disk
+//! ([`DbPool::settle`]): one wait for the disk for the whole chunk. The two cannot share a
+//! transaction, so each file move converges when it is retried: a file is at its own path or under
+//! `trash/`, and a move that finds the target already there removes the leftover source. A crash
+//! between the rows and the files leaves the files at their own paths, which the undo and the purge
+//! both accept.
 //!
 //! An undo takes the records in the opposite order, so each one finds what it was linked to. It
-//! moves the files back first and then the rows (`BulkRepo::untrash_target`); if the
-//! rows stay in the trash (an id another row took), the files move back to the trash. The purge
-//! claims a run before it touches a file, so an undo cannot start on a half-purged run.
+//! moves the files of a chunk back first, waits until the store has them there for good, and then
+//! moves the rows (`BulkRepo::untrash_target`); if the rows stay in the trash (an id another row
+//! took), the files move back to the trash. The purge claims a run before it touches a file, so an
+//! undo cannot start on a half-purged run.
 //!
 //! Rights: a ticked list needs `batch_delete` (author and up), everything that matches
 //! `batch_delete_all` (editor and up), both re-read before each chunk; each record needs the
@@ -254,17 +257,33 @@ pub(super) async fn run(
     };
     chunks(ground, row, job, BulkPhase::Run, |targets| async move {
         let api = permitted(ground, row.owner_id, right).await?;
+        let mut trashed = Vec::new();
+        let mut ended = Ok(());
         for target in targets {
             let outcome = with_db!(pool, |db| BulkRepo::new(db)
                 .trash_target(row.id, kind, target, &stamp, |image| {
                     (!may_delete(&api, kind, image.owner())).then_some(FailReason::DeleteDenied)
                 })
-                .await)?;
-            if let Trashed::Trashed(image) = outcome {
-                move_to_trash(ground, &image.media_files(), row.id, job, BulkPhase::Run).await?;
+                .await);
+            match outcome {
+                Ok(Trashed::Trashed(image)) => trashed.push(image.media_files()),
+                Ok(_) => {}
+                // The records before it are in the trash, so their files go there too.
+                Err(error) => {
+                    ended = Err(error.into());
+                    break;
+                }
             }
         }
-        Ok(())
+        trashed.retain(|files| !files.is_empty());
+        if !trashed.is_empty() {
+            pool.settle().await?;
+        }
+        for files in &trashed {
+            let moved = move_to_trash(ground, files, row.id, job, BulkPhase::Run).await;
+            ended = ended.and(moved);
+        }
+        ended
     })
     .await
 }
@@ -285,8 +304,22 @@ pub(super) async fn undo(
     let step = chunks(ground, row, job, BulkPhase::Undo, |items| async move {
         let api = permitted(ground, asker, right).await?;
         let sites = assignable(&api).await?;
+        let mut files = Vec::new();
+        let mut placed = Vec::new();
         for item in items {
-            put_back(ground, &api, (row.id, job), item, &sites).await?;
+            if let Some(image) = files_back(ground, &api, row.id, item).await? {
+                files.extend(image.media_files());
+                placed.push((item, image));
+            }
+        }
+        if !files.is_empty() {
+            let paths: Vec<_> = files.iter().flat_map(paths_of).collect();
+            blocking(ground.store, move |store| store.settle_names(&paths))
+                .await
+                .map_err(ApiError::internal)?;
+        }
+        for (item, image) in placed {
+            put_back(ground, &api, (row.id, job), item, &image, &sites).await?;
         }
         Ok(())
     })
@@ -307,24 +340,38 @@ pub(super) async fn undo(
     links_back(ground, row, job, &Vec::from_iter(records), &stamp).await
 }
 
-async fn put_back(
+/// Move the files of a record in the trash back in place. Its snapshot, or `None` when the record
+/// is not in the trash or the person who asked may not have it back.
+async fn files_back(
     ground: &Ground<'_>,
     api: &Api<'_>,
-    (bulk, job): (BulkId, JobId),
+    bulk: BulkId,
     item: ItemId,
-    sites: &BTreeSet<omeka_db::ids::SiteId>,
-) -> Result<(), BulkError> {
+) -> Result<Option<TrashImage>, BulkError> {
     let pool = ground.pool;
     let Some(image) = with_db!(pool, |db| BulkRepo::new(db).trash_image(bulk, item).await)? else {
-        return Ok(());
+        return Ok(None);
     };
     if !may_delete(api, image.kind, image.owner()) {
         with_db!(pool, |db| BulkRepo::new(db)
             .note_refusal(bulk, item, FailReason::UndoDenied)
             .await)?;
-        return Ok(());
+        return Ok(None);
     }
     move_files(ground, &image.media_files(), Toward::Place).await?;
+    Ok(Some(image))
+}
+
+/// The rows of a record whose files are in place: back too, or the files go to the trash again.
+async fn put_back(
+    ground: &Ground<'_>,
+    api: &Api<'_>,
+    (bulk, job): (BulkId, JobId),
+    item: ItemId,
+    image: &TrashImage,
+    sites: &BTreeSet<omeka_db::ids::SiteId>,
+) -> Result<(), BulkError> {
+    let pool = ground.pool;
     let stamp = HistoryStamp {
         user: api.actor().user(),
         source: HistorySource::BulkUndo(bulk),
@@ -514,6 +561,8 @@ async fn empty_claimed(
         if batch.is_empty() {
             break;
         }
+        // The claim ended the undo of these. It may not come back once their files are gone.
+        pool.settle().await?;
         for (bulk, item, image) in batch {
             after = Some((bulk, item));
             let emptied = match image {

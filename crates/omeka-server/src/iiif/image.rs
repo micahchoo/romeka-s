@@ -435,7 +435,7 @@ async fn kept_answer(store: &Arc<dyn Store>, cached: &str) -> Option<Vec<u8>> {
     let cached = cached.to_string();
     tokio::task::spawn_blocking(move || {
         store
-            .exists(&cached)
+            .holds(&cached)
             .ok()?
             .then(|| store.read(&cached))?
             .ok()

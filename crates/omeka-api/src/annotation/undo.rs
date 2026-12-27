@@ -122,13 +122,14 @@ pub trait KeptEditions: Send + Sync {
         lang: Option<&'a str>,
     ) -> Pin<Box<dyn Future<Output = Option<KeptEdition>> + Send + 'a>>;
 
-    /// Keep `edition` as the one an undo brings back, replacing the previous one.
+    /// Keep `edition` as the one an undo brings back, replacing the previous one. False when it
+    /// could not be kept.
     fn keep<'a>(
         &'a self,
         media: MediaId,
         lang: Option<&'a str>,
         edition: &'a KeptEdition,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
 
     /// Drop the kept edition, so the next undo finds nothing.
     fn forget<'a>(
@@ -158,8 +159,8 @@ impl KeptEditions for NoKeptEditions {
         _media: MediaId,
         _lang: Option<&'a str>,
         _edition: &'a KeptEdition,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(std::future::ready(()))
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(std::future::ready(true))
     }
 
     fn forget<'a>(

@@ -157,6 +157,10 @@ on_both!(the_job_of_a_bulk_change_at_work_stays, |pool| {
         }
     }
     assert_eq!(at_work, BulkStatus::LIVE);
+
+    let working = bulk.working().await.unwrap();
+    let working: Vec<_> = working.iter().map(|run| run.status).collect();
+    assert_eq!(working, [BulkStatus::Running, BulkStatus::Undoing]);
 });
 
 on_both!(

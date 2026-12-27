@@ -224,7 +224,7 @@ pub fn display_path(
     });
     if expected {
         let master = copy_path(storage_id, AccessTarget::Jpeg);
-        if store.exists(&master).unwrap_or(false) {
+        if store.holds(&master).unwrap_or(false) {
             return master;
         }
     }

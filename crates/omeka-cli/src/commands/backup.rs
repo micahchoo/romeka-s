@@ -144,7 +144,12 @@ async fn build(
             add_new_files(&mut writer, &store, &own, &mut stored)?;
         }
         let copy = open_read_only(&exported).await?;
-        let missing = missing_files(&copy, |path| stored.contains_key(path)).await?;
+        let missing = missing_files(&copy, |path, filled| {
+            stored
+                .get(path)
+                .is_some_and(|file| file.size > 0 || !filled)
+        })
+        .await?;
         let counts = count_rows(&copy).await?;
         copy.close().await;
         if missing.is_empty() {
@@ -208,7 +213,11 @@ async fn build(
 /// Refuse a store that lacks a file before the long part. The file of a record that somebody
 /// deletes now is missing in one look; a lost file is missing in all of them.
 async fn refuse_lost_files(pool: &SqlitePool, store: &Path) -> Result<(), CliError> {
-    let look = || missing_files(pool, |path| store.join(path).is_file());
+    let holds = |path: &str, filled: bool| {
+        std::fs::metadata(store.join(path))
+            .is_ok_and(|found| found.is_file() && (found.len() > 0 || !filled))
+    };
+    let look = || missing_files(pool, holds);
     let mut missing = look().await?;
     for _ in 1..LOOKS {
         if missing.is_empty() {
@@ -236,7 +245,9 @@ fn lost(missing: &BTreeMap<String, u64>) -> CliError {
         0 | 1 => String::new(),
         count => format!(" ({} more files are missing)", count - 1),
     };
-    CliError::message(format!("{first}, which the store does not hold{more}"))
+    CliError::message(format!(
+        "{first}, which the store does not hold, or holds empty{more}"
+    ))
 }
 
 /// Archive every store file that `stored` does not hold yet. A file that went since the store
@@ -686,6 +697,28 @@ mod tests {
         let error = report.expect_err("the backup refuses").to_string();
         assert!(!path.is_empty() && error.contains(&path), "got {error}");
         assert!(!archive.exists());
+    }
+
+    /// An original must hold something, unless its row says that it was empty.
+    #[tokio::test]
+    async fn an_empty_original_refuses_the_backup() {
+        let db = seeded_db().await;
+        let store = tempfile::tempdir().expect("store dir");
+        let (_, file) = many_media(&db, store.path(), 1).await.remove(0);
+        std::fs::write(&file, b"").expect("empty the file");
+        let archive_dir = tempfile::tempdir().expect("archive dir");
+        let archive = archive_dir.path().join("backup.tar");
+        let options = options(&db, store.path(), &archive);
+
+        let error = run(&options).await.expect_err("the backup refuses");
+        let name = file.file_name().and_then(|name| name.to_str());
+        assert!(error.to_string().contains(name.expect("a name")), "{error}");
+
+        sqlx::query("UPDATE media SET size = 0")
+            .execute(&db.pool)
+            .await
+            .expect("a media of an empty file");
+        run(&options).await.expect("backup");
     }
 
     /// Somebody deletes media for as long as the backup runs, the files first and then the row,

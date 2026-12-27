@@ -1,5 +1,6 @@
 //! [`FileStore`], the local filesystem store (`File/Store/Local.php`).
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -13,6 +14,10 @@ use super::{
 /// into the folder meanwhile. On a busy machine a steady writer wins many times
 /// in a row, and a folder nobody writes to takes one.
 const FOLDER_ATTEMPTS: usize = 64;
+
+/// How many files [`Store::settle`] waits for at once. The disk writes out together what is asked
+/// for together, so a few files cost little more than one.
+const SETTLED_AT_ONCE: usize = 8;
 
 /// The copy buffer of [`Store::put_stream`]: the most of a stream held at once.
 const STREAM_CHUNK: usize = 256 * 1024;
@@ -172,6 +177,50 @@ impl Store for FileStore {
                 source: source_error,
             }),
         }
+    }
+
+    /// The files have their names already: a write ends with the rename. A sync of a renamed file
+    /// keeps the name with the bytes on ext4, XFS and Btrfs, so the folder needs none of its own.
+    fn settle(&self, paths: &[String]) -> Result<(), StoreError> {
+        let settle = |storage_path: &String| {
+            let path = self.local_path(storage_path)?;
+            File::open(&path)
+                .and_then(|file| file.sync_all())
+                .map_err(|source| StoreError::Io { path, source })
+        };
+        for together in paths.chunks(SETTLED_AT_ONCE) {
+            let [only] = together else {
+                std::thread::scope(|scope| {
+                    let settling: Vec<_> = together
+                        .iter()
+                        .map(|path| scope.spawn(move || settle(path)))
+                        .collect();
+                    settling.into_iter().try_for_each(|one| match one.join() {
+                        Ok(settled) => settled,
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    })
+                })?;
+                continue;
+            };
+            settle(only)?;
+        }
+        Ok(())
+    }
+
+    /// One sync for each folder, however many files moved into it.
+    fn settle_names(&self, paths: &[String]) -> Result<(), StoreError> {
+        let mut folders = BTreeSet::new();
+        for path in paths {
+            folders.extend(self.local_path(path)?.parent().map(Path::to_path_buf));
+        }
+        for folder in folders {
+            match File::open(&folder).and_then(|folder| folder.sync_all()) {
+                // Nothing moved there.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                settled => settled.map_err(io(&folder))?,
+            }
+        }
+        Ok(())
     }
 
     fn exists(&self, storage_path: &str) -> Result<bool, StoreError> {

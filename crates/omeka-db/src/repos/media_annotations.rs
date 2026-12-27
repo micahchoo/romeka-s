@@ -151,6 +151,8 @@ pub enum TrackOutcome {
         inserted: u32,
         live_max: i64,
     },
+    /// The caller could not keep the rows the import would replace, so no row moved.
+    NotKept,
 }
 
 /// The result of putting a kept edition back.
@@ -459,6 +461,23 @@ where
         lang: Option<&str>,
         cues: &[Cue<'_>],
     ) -> Result<TrackOutcome, DbError> {
+        self.replace_track_kept(media, lang, cues, |_, _| std::future::ready(true))
+            .await
+    }
+
+    /// [`Self::replace_track`], which hands the rows it is about to replace, when there are any, and
+    /// the newest id of the rows that replace them to `keep` before it commits. When `keep` answers
+    /// false nothing is replaced. The write lock is held meanwhile, so `keep` must end soon.
+    pub async fn replace_track_kept<Kept>(
+        &self,
+        media: MediaId,
+        lang: Option<&str>,
+        cues: &[Cue<'_>],
+        keep: impl FnOnce(Vec<MediaAnnotationRow>, i64) -> Kept,
+    ) -> Result<TrackOutcome, DbError>
+    where
+        Kept: Future<Output = bool>,
+    {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let existing = track_rows::<DB>(&mut tx, media, lang, DB::for_update()).await?;
         if equal_cues(&existing, cues) {
@@ -491,6 +510,10 @@ where
             .await?;
             let written = DB::inserted_id(&done)?;
             live_max = i64::try_from(written).unwrap_or(live_max);
+        }
+        if !existing.is_empty() && !keep(existing.clone(), live_max).await {
+            tx.rollback().await?;
+            return Ok(TrackOutcome::NotKept);
         }
         tx.commit().await?;
         Ok(TrackOutcome::Replaced {

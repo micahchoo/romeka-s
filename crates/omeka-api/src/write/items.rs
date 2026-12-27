@@ -245,6 +245,10 @@ pub(crate) async fn delete_as_seen(
         .await)
     .map_err(db_error)?;
     if done == Deletion::Deleted {
+        // The rows are gone for good before the first file is.
+        if !files.is_empty() {
+            api.pool().settle().await.map_err(db_error)?;
+        }
         // No row names these bytes any more, so one refusal does not keep the others.
         let mut dropped = Ok(());
         for file in &files {

@@ -10,6 +10,9 @@ pub enum DbError {
     /// A migration left this many rows referencing a row that does not exist.
     #[error("migration left {0} broken foreign key references")]
     BrokenReferences(i64),
+    /// The disk did not take what SQLite wrote.
+    #[error("the database is not on the disk: {0}")]
+    Io(#[from] std::io::Error),
     /// A stored column holds a value the row type cannot represent. This is the row-parsing
     /// boundary: the database file is external data, so a bad value is an error, not a panic.
     #[error("column `{column}`: {reason}")]

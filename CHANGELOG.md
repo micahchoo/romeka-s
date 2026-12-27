@@ -294,6 +294,16 @@ semantic versioning.
 - An item type and its properties are stored together or not at all, and an update keeps what another person saved in its
   other fields at the same moment.
 - A record and its search entry are stored together or not at all.
+- A record is saved after its file is on the disk: uploads, assets and import records wait for the disk first. For it, an
+  import takes 1 to 10 percent longer on an NVMe disk, and up to twice as long on a spinning disk when the photos are
+  small. `romeka backup` also checks that an original is not empty, and `romeka media thumbnails` makes an empty
+  thumbnail again.
+- The files of deleted records move, or go, after the disk has the delete, and an undo puts records back after their
+  files.
+- A bulk change, a move to the trash or an undo that a restart cut short goes on by itself about two minutes after the
+  start. One that somebody stopped stays stopped.
+- The old captions of a file are kept before new ones replace them. When they cannot be kept, the import of the new ones
+  is refused and the captions stay as they are.
 
 ### Security
 

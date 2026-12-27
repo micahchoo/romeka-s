@@ -34,7 +34,7 @@ use omeka_db::rows::BulkStatus;
 
 pub use change::{Assign, BulkChange, BulkEdit, Membership};
 pub use scope::Scope;
-pub use start::{run, stop, undo};
+pub use start::{go_on, run, stop, undo};
 pub use trash::{PurgeScope, Purged, empty_trash, purge};
 pub use view::{BulkView, UndoPreview, list, show, undo_preview};
 

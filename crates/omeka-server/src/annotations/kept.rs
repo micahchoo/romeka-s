@@ -6,8 +6,8 @@
 //! access check (`GET /api/romeka/files/allow`) refuses a path under it and no
 //! reader of the annotations can reach it.
 //!
-//! Every call is blocking store I/O, so it runs on the blocking pool. A write or
-//! a delete that fails is logged and costs the undo, never the import.
+//! Every call is blocking store I/O, so it runs on the blocking pool. A write that
+//! fails is logged and refuses the import; a delete that fails is logged only.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -58,7 +58,7 @@ impl KeptEditions for KeptFiles {
         media: MediaId,
         lang: Option<&'a str>,
         edition: &'a KeptEdition,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
         let store = Arc::clone(&self.store);
         let path = storage_path(media, edition.tag());
         let bytes = encode(edition);
@@ -70,15 +70,24 @@ impl KeptEditions for KeptFiles {
                     ?lang,
                     "a caption edition could not be written"
                 );
-                return;
+                return false;
             }
             let written = tokio::task::spawn_blocking(move || {
-                store.put(&bytes, &path, Some("application/json"))
+                store.put(&bytes, &path, Some("application/json"))?;
+                store.settle(&[path])
             })
-            .await;
-            if let Ok(Err(error)) = written {
-                tracing::warn!(%error, media = media.0, ?lang, "a caption edition was not kept");
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|written| written.map_err(|error| error.to_string()));
+            if let Err(error) = &written {
+                tracing::warn!(
+                    error,
+                    media = media.0,
+                    ?lang,
+                    "a caption edition was not kept"
+                );
             }
+            written.is_ok()
         })
     }
 

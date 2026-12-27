@@ -90,6 +90,10 @@ pub struct GatedStore {
     tile: Mutex<Option<TileGate>>,
     /// Refuse to delete a folder.
     pub keeps_folders: AtomicBool,
+    /// Refuse to wait for the disk, as one that is full or broken does.
+    pub never_settles: AtomicBool,
+    /// Held in the next wait for the disk.
+    settling: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
 
 #[derive(Debug)]
@@ -135,6 +139,14 @@ impl GatedStore {
         }
     }
 
+    /// Hold the next wait for the disk until the test sends on `release` or drops it.
+    pub fn hold_settle(&self) -> GateHandle {
+        let (reached_tx, reached) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        *self.settling.lock().unwrap() = Some((reached_tx, release_rx));
+        GateHandle { reached, release }
+    }
+
     /// Slow the original put after `after` have passed by `by`, so the run
     /// spends a measurable time between two records.
     pub fn slow_after(&self, after: usize, by: Duration) {
@@ -156,6 +168,16 @@ impl GatedStore {
             release,
             stored,
         }
+    }
+
+    fn disk(&self, paths: &[String]) -> Result<(), StoreError> {
+        if self.never_settles.load(Ordering::SeqCst) {
+            return Err(StoreError::Remote {
+                path: paths.join(" "),
+                message: "the disk is broken".to_string(),
+            });
+        }
+        Ok(())
     }
 
     fn pass(&self, path: &str) -> Result<(), StoreError> {
@@ -240,6 +262,19 @@ impl Store for GatedStore {
     fn move_all(&self, moves: &[(String, String)], spare: Spare) -> Result<(), StoreError> {
         self.inner.move_all(moves, spare)
     }
+    fn settle(&self, paths: &[String]) -> Result<(), StoreError> {
+        self.disk(paths)?;
+        let held = self.settling.lock().unwrap().take();
+        if let Some((reached, release)) = held {
+            let _ = reached.send(());
+            let _ = release.recv();
+        }
+        self.inner.settle(paths)
+    }
+    fn settle_names(&self, paths: &[String]) -> Result<(), StoreError> {
+        self.disk(paths)?;
+        self.inner.settle_names(paths)
+    }
     fn exists(&self, path: &str) -> Result<bool, StoreError> {
         self.inner.exists(path)
     }
@@ -323,6 +358,31 @@ pub struct Site {
     pub jobs: Arc<InProcess>,
 }
 
+/// A file that nobody may open until this drops.
+#[cfg(unix)]
+pub struct Unreadable(PathBuf);
+
+#[cfg(unix)]
+impl Unreadable {
+    fn new(path: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            std::fs::File::open(&path).is_err(),
+            "run this as another user than root"
+        );
+        Self(path)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
 pub struct Reply {
     pub status: u16,
     pub set_cookie: Option<String>,
@@ -401,6 +461,8 @@ pub async fn site_that_answers_within(
         slow: Mutex::new(None),
         tile: Mutex::new(None),
         keeps_folders: AtomicBool::new(false),
+        never_settles: AtomicBool::new(false),
+        settling: Mutex::new(None),
     });
     let env = JobEnv {
         store: store.clone(),
@@ -574,6 +636,20 @@ impl Site {
             .await;
         assert_eq!(scanned.status, 200, "{}", scanned.body);
         id
+    }
+
+    /// Until the answer drops, nobody can open the log of the database, so no wait for the disk to
+    /// have it ends well. The connections made here have it open already and go on.
+    #[cfg(unix)]
+    pub async fn log_cannot_settle(&self) -> Unreadable {
+        let jobs = self.jobs.pool.lock().unwrap().clone();
+        for pool in [&self.pool, &jobs] {
+            let mut open = Vec::new();
+            for _ in 0..pool.options().get_max_connections() {
+                open.push(pool.acquire().await.unwrap());
+            }
+        }
+        Unreadable::new(self.dir.path().join("romeka.db-wal"))
     }
 
     pub async fn check(&self, id: u64) -> Value {

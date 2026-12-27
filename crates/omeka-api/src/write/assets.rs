@@ -110,6 +110,7 @@ pub async fn create(
     let path = storage_path(StorePrefix::Asset, &storage_id, extension.as_deref());
     store
         .put(bytes, &path, Some(&media_type))
+        .and_then(|()| store.settle(std::slice::from_ref(&path)))
         .map_err(ApiError::internal)?;
     let row = with_db!(api.pool(), |db| AssetRepo::new(db)
         .create(&NewAsset {

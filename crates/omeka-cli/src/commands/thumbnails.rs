@@ -314,6 +314,24 @@ mod tests {
         assert_eq!(second.results[0].status, ThumbnailStatus::Skipped);
     }
 
+    /// An empty thumbnail counts as none.
+    #[tokio::test]
+    async fn an_empty_thumbnail_is_made_again() {
+        let db = seeded_db().await;
+        let store_dir = tempfile::tempdir().expect("store dir");
+        let store = FileStore::new(store_dir.path(), "/files");
+        let png = png_rgb(32, 32);
+        row_without_thumbnails(&db, &store, "eeee5555", "png", "image/png", &png).await;
+        let opts = options(&db, store_dir.path(), false);
+        run(&opts).await.expect("first run");
+        let square = thumbnail_path("eeee5555", ThumbnailType::Square);
+        store.put(b"", &square, None).expect("empty it");
+
+        assert_eq!(run(&opts).await.expect("second run").generated, 1);
+
+        assert!(store.size(&square).expect("size") > Some(0));
+    }
+
     /// `--force` rebuilds thumbnails that already exist.
     #[tokio::test]
     async fn force_rebuilds_existing_thumbnails() {

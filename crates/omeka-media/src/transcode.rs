@@ -322,7 +322,10 @@ fn store_copy(
         };
     }
     let mut reader = std::io::BufReader::new(file);
-    match store.put_stream(&mut reader, Some(size), &path, Some(target.media_type())) {
+    let stored = store
+        .put_stream(&mut reader, Some(size), &path, Some(target.media_type()))
+        .and_then(|bytes| store.settle(std::slice::from_ref(&path)).map(|()| bytes));
+    match stored {
         Ok(bytes) => TranscodeWork::Ready {
             tool: command,
             bytes,
