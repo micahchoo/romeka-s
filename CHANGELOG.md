@@ -183,6 +183,8 @@ semantic versioning.
   stack files: a deployment with its own copy takes the `logging` lines.
 - A delete of an item or a media stores its result in one step. When the file store keeps a file, the delete succeeds and
   the log says so.
+- The migration of an Omeka S database waits for the disk before it reports: first for the copied files, then for the
+  database.
 
 ### Fixed
 

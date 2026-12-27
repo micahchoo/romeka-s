@@ -74,5 +74,8 @@ pub async fn migrate_from_upstream(
         store::copy_asset_files(&data.assets, source_files, &target_files)?;
     }
 
-    write::Writer::live(&target).run(&data).await
+    let report = write::Writer::live(&target).run(&data).await?;
+    // The report says that the rows are there.
+    omeka_db::DbPool::from(target).settle().await?;
+    Ok(report)
 }
