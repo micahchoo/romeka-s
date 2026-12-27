@@ -381,7 +381,7 @@ async fn create_password_action_spends_the_key_once() {
 }
 
 #[tokio::test]
-async fn an_expired_key_is_404_and_deactivates_the_user_like_upstream() {
+async fn an_expired_key_is_404_and_the_account_stays_active() {
     let (pool, _seed, editor, _inactive, _invited) = pool_with_users().await;
     let app = router(pool.clone());
     // One key row straight in the table with a creation time long past, which
@@ -407,10 +407,7 @@ async fn an_expired_key_is_404_and_deactivates_the_user_like_upstream() {
         .await
         .expect("read the user")
         .expect("the user exists");
-    assert!(
-        !after.is_active,
-        "createPasswordAction deactivates on expiry"
-    );
+    assert!(after.is_active);
 }
 
 #[tokio::test]

@@ -25,9 +25,9 @@
 //! guesser. 429 is the rate limit; upstream has none.
 //!
 //! **Password expiry.** `createPasswordAction` refuses a key past its two weeks
-//! and sets the user inactive on the way out. The port keeps that, because
-//! `Entity\User::$isActive` is what the invite flow sets, and reports it as the
-//! one upstream behaviour an operator may not want.
+//! and sets the user inactive on the way out. The port refuses it and changes no
+//! user: an invited person is inactive until a key works, and an account in use
+//! stays in use.
 
 use std::net::IpAddr;
 use std::time::Instant;
@@ -309,8 +309,7 @@ impl From<omeka_db::DbError> for SetPasswordError {
 ///
 /// The order is upstream's: the key must exist, it must be inside its two weeks,
 /// the password must satisfy the rules, and only then is anything written. An
-/// expired key deactivates its user and is deleted, which is what
-/// `createPasswordAction:115` does; a rejected password leaves the key in place.
+/// expired key is deleted; a rejected password leaves the key in place.
 ///
 /// The new password ends the user's sessions, which upstream does not do. `presented` is the
 /// session cookie of the request: when it is one of theirs, it stays.
@@ -362,13 +361,8 @@ pub async fn set_password_at(
         with_db!(pool, |db| PasswordCreationRepo::new(db).delete(key).await).map_err(db_error)?;
         return Err(SetPasswordError::UnknownKey);
     }
-    // Each write below takes the key and changes only the columns it names, in one transaction:
-    // a role or an activation an admin changes meanwhile stays, and a key sets one password.
     if now > expires_at(creation.created) {
-        with_db!(pool, |db| PasswordCreationRepo::new(db)
-            .consume(key, user, None, Some(false))
-            .await)
-        .map_err(db_error)?;
+        with_db!(pool, |db| PasswordCreationRepo::new(db).delete(key).await).map_err(db_error)?;
         return Err(SetPasswordError::UnknownKey);
     }
     if !rules.accepts(password) {
@@ -380,9 +374,11 @@ pub async fn set_password_at(
         session_data: &session_data(user)?,
         keep_session: presented,
     };
+    // One transaction takes the key and changes only the columns it names: a role or an
+    // activation an admin changes meanwhile stays, and a key sets one password.
     let activate = creation.activate.then_some(true);
     let taken = with_db!(pool, |db| PasswordCreationRepo::new(db)
-        .consume(key, user, Some(new), activate)
+        .consume(key, user, new, activate)
         .await)
     .map_err(db_error)?;
     if !taken {

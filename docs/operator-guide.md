@@ -539,6 +539,7 @@ says what that means for a compatibility claim.
 | --- | --- |
 | Every request is a 500 whose body names a missing table | the schema was never applied: run `romeka install` against the same database |
 | Every authenticated page answers 403 | the key is missing, malformed, unknown, or its owner is inactive. No route answers 401 ([`api.md`](api.md), Errors) |
+| No administrator can sign in: the account is inactive, or its password is lost | run `romeka user grant-admin -d PATH --email E`, which also activates the account, then `romeka user set-password -d PATH --email E --password P` |
 | Sign-in appears to succeed and the next write is refused | `--base-url` names a different origin than the browser used, so the write fails the same-origin check |
 | API links point at the wrong host or port | set `--base-url` to the address clients use |
 | Media pages load but their images 404 | `serve --store` and the import's `--store` differ, or the server runs without `--store` from another directory |

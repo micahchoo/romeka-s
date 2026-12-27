@@ -93,14 +93,14 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
-    /// Use the key: delete it and, in the same transaction, set the user's password and
+    /// Use the key: delete it and, in the same transaction, set the user's password, and
     /// `is_active` where given, leaving every other user column as it is now. False, with nothing
     /// written, when the key is already gone, so two requests with one key set one password.
     pub async fn consume(
         &self,
         id: &str,
         user_id: UserId,
-        password: Option<NewPassword<'_>>,
+        password: NewPassword<'_>,
         is_active: Option<bool>,
     ) -> Result<bool, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
@@ -112,25 +112,19 @@ where
         if DB::rows_affected(&taken) == 0 {
             return Ok(false);
         }
-        let mut columns = String::from("modified = ?");
-        if password.is_some() {
-            columns.push_str(", password_hash = ?");
-        }
+        let mut columns = String::from("modified = ?, password_hash = ?");
         if is_active.is_some() {
             columns.push_str(", is_active = ?");
         }
         let sql = format!("UPDATE user SET {columns} WHERE id = ?");
-        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(time::format(time::now()));
-        if let Some(password) = &password {
-            query = query.bind(password.hash);
-        }
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(time::format(time::now()))
+            .bind(password.hash);
         if let Some(active) = is_active {
             query = query.bind(active);
         }
         query.bind(bind_id(user_id)).execute(&mut *tx).await?;
-        if let Some(password) = &password {
-            end_sessions::<DB>(&mut tx, password).await?;
-        }
+        end_sessions::<DB>(&mut tx, &password).await?;
         tx.commit().await?;
         Ok(true)
     }
