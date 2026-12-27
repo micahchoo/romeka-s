@@ -26,7 +26,7 @@ use omeka_core::ids::{AssetId, BlockId, MediaId, PageId, SiteId};
 use omeka_core::resource::ResourceKind;
 use omeka_core::site::{BlockData, ListOfSitesData, SitePage};
 use omeka_db::ids as db;
-use omeka_db::repos::{AssetRepo, MediaRepo, SiteBlockAttachmentRepo};
+use omeka_db::repos::{AssetRepo, RelationRepo, SiteBlockAttachmentRepo};
 use omeka_db::rows::AssetRow;
 use omeka_db::with_db;
 use omeka_site::blocks::romeka::ItemSelection;
@@ -42,7 +42,7 @@ use omeka_api::write::block_carrier::media_image_path;
 use omeka_api::write::site_pages::ResolvedAttachment;
 use omeka_media::store::{Download, FileKind};
 
-use super::load::{Loader, asset_storage_path, media_options, thumbnail_for_asset};
+use super::load::{BlockItems, Loader, asset_storage_path, media_options, thumbnail_for_asset};
 use omeka_db::DbError;
 
 /// The searches a page's blocks will run, keyed for the synchronous lookup, and
@@ -297,12 +297,12 @@ async fn load_blocks_from(
                 load_asset(loader, id, &mut loaded).await?;
             }
             let layout = block.layout.wire_name().unwrap_or_default();
-            for id in omeka_site::blocks::romeka::media_refs(layout, carrier) {
-                load_image(loader, id, &mut loaded).await?;
-            }
-            if let Some(selection) = omeka_site::blocks::romeka::items(carrier) {
-                load_selection(loader, site, selection, &mut loaded).await?;
-            }
+            let media = omeka_site::blocks::romeka::media_refs(layout, carrier);
+            let items = match omeka_site::blocks::romeka::items(carrier) {
+                Some(selection) => load_selection(loader, site, selection, &mut loaded).await?,
+                None => BlockItems::default(),
+            };
+            load_images(loader, &media, &items, &mut loaded).await?;
         }
     }
     Ok(loaded)
@@ -310,13 +310,14 @@ async fn load_blocks_from(
 
 /// The items a Romeka block selects: each picked item the caller may see, or
 /// the answer to its search, keyed as the block's render asks. A picked item's
-/// main media carries its large thumbnail, the size a gallery or a card shows.
+/// main media carries its large thumbnail, the size a gallery or a card shows. Answers the picked
+/// items.
 async fn load_selection(
     loader: &Loader<'_>,
     site: SiteId,
     selection: ItemSelection,
     loaded: &mut LoadedResources,
-) -> Result<(), DbError> {
+) -> Result<BlockItems, DbError> {
     match selection {
         ItemSelection::Picked(ids) => {
             let ids: Vec<db::ItemId> = ids.iter().map(|id| db::ItemId(id.get())).collect();
@@ -327,14 +328,15 @@ async fn load_selection(
                     keep_item(loaded, id, view);
                 }
             }
+            Ok(items)
         }
         ItemSelection::Query(query) => {
             let search = ItemSelection::browse_query(&query, site, ItemSelection::LIMIT);
             let result = loader.search(ResourceKind::Item, &search).await?;
             loaded.searches.push((ResourceKind::Item, search, result));
+            Ok(BlockItems::default())
         }
     }
-    Ok(())
 }
 
 /// Keep one asset in the snapshot unless it is already there.
@@ -381,25 +383,27 @@ async fn load_asset(
     Ok(())
 }
 
-/// Keep the image of one media a Romeka setting names, when the visitor may
+/// Keep the image of each media a Romeka setting names, when the visitor may
 /// see the media and its item, as `ResourceVisibilityFilter` decides for an
-/// attachment.
-async fn load_image(
+/// attachment. `items` are the items the same block picks.
+async fn load_images(
     loader: &Loader<'_>,
-    id: MediaId,
+    ids: &[MediaId],
+    items: &BlockItems,
     loaded: &mut LoadedResources,
 ) -> Result<(), DbError> {
-    if loaded.images.iter().any(|(stored, _)| *stored == id) {
-        return Ok(());
-    }
-    let Some(media) = with_db!(loader.pool(), |dbp| MediaRepo::new(dbp)
-        .get_visible(db::MediaId(id.get()), loader.visibility())
-        .await)?
-    else {
-        return Ok(());
-    };
-    let item_is_public = loader.item_is_public(media.item_id).await?;
-    if let Some(path) = media_image_path(&media) {
+    let ids: Vec<db::MediaId> = ids
+        .iter()
+        .filter(|id| !loaded.images.iter().any(|(stored, _)| stored == *id))
+        .map(|id| db::MediaId(id.get()))
+        .collect();
+    let seen = with_db!(loader.pool(), |dbp| RelationRepo::new(dbp)
+        .media(&ids, loader.visibility())
+        .await)?;
+    for media in &seen {
+        let Some(path) = media_image_path(media) else {
+            continue;
+        };
         let url = if let Some(filename) = path.strip_prefix("original/") {
             let download = Download::of(
                 media.media_type.as_deref(),
@@ -408,14 +412,15 @@ async fn load_image(
             );
             loader.files().original(&path, &download)
         } else {
+            let item_is_public = loader.block_item_is_public(items, media.item_id).await?;
             let kind = FileKind::Thumbnail {
                 public: media.resource.is_public && item_is_public,
             };
             loader.files().url(&path, kind)
         };
         loaded.images.push((
-            id,
-            Thumbnail::new(url, loader.alt_text(&media).await?.unwrap_or_default()),
+            MediaId::new(media.id().0),
+            Thumbnail::new(url, loader.alt_text(media).await?.unwrap_or_default()),
         ));
     }
     Ok(())

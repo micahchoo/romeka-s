@@ -24,6 +24,10 @@ use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId};
 use crate::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ResourceRow, ValueRow};
 
+/// Ids per statement in a read of records by id. The public site asks about every resource a browse
+/// filters, more ids than one statement may bind.
+const IDS_PER_STATEMENT: usize = 1000;
+
 /// The relations of a page of resources.
 pub struct RelationRepo<'a, DB: Backend = Sqlite> {
     pool: &'a Pool<DB>,
@@ -49,14 +53,15 @@ where
 
     /// The items with these ids, in no particular order.
     pub async fn items(&self, ids: &[ItemId]) -> Result<Vec<ItemRow>, DbError> {
-        let rows = self
-            .rows_in(
-                &format!("{ITEM_PROJECTION}{ITEM_FROM} WHERE item.id IN ("),
-                ")",
-                ids.iter().copied().map(bind_id),
-            )
-            .await?;
-        rows.iter().map(ItemRow::from_db_row::<DB>).collect()
+        let head = format!("{ITEM_PROJECTION}{ITEM_FROM} WHERE item.id IN (");
+        let mut items = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let ids = chunk.iter().copied().map(bind_id);
+            for row in &self.rows_in(&head, ")", ids).await? {
+                items.push(ItemRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(items)
     }
 
     /// The item sets with these ids, in no particular order.
@@ -79,9 +84,14 @@ where
         visibility: MediaVisibility,
     ) -> Result<Vec<MediaRow>, DbError> {
         let head = format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id IN (");
-        let ids = ids.iter().copied().map(bind_id);
-        let rows = self.seen_rows_in(&head, ids, visibility).await?;
-        rows.iter().map(MediaRow::from_db_row::<DB>).collect()
+        let mut media = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let ids = chunk.iter().copied().map(bind_id);
+            for row in &self.seen_rows_in(&head, ids, visibility).await? {
+                media.push(MediaRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(media)
     }
 
     /// The first media of each item, by position then id, that `visibility` may see. An item
@@ -328,9 +338,6 @@ where
         if visibility == MediaVisibility::All {
             return Ok(Vec::new());
         }
-        // The public site asks about every resource a browse filters, more ids than one
-        // statement may bind.
-        const IDS_PER_STATEMENT: usize = 1000;
         let mut shown = Vec::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let statement = hidden_titles_statement::<DB>(chunk, visibility)?;

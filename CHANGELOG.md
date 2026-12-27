@@ -134,6 +134,8 @@ semantic versioning.
 - The history of an item states the note of a value after it.
 - Adding or removing many items on a site reads only which sites the items are on, so other saves wait less. On MySQL and
   MariaDB the change no longer fails because of a save at the same moment, and the item history shows that save.
+- A gallery, a timeline and a map read their items and pictures together, not each alone. A page with one saves, previews
+  and opens sooner, most of all when the database is on another machine. What is stored and shown does not change.
 
 ### Fixed
 

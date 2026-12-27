@@ -263,6 +263,7 @@ pub(crate) struct Loader<'a> {
 
 /// The items and the media a page block names that the caller may see, and the media each item
 /// shows for itself.
+#[derive(Default)]
 pub(crate) struct BlockItems {
     rows: HashMap<db::ItemId, ItemRow>,
     primary: HashMap<db::ItemId, MediaRow>,
