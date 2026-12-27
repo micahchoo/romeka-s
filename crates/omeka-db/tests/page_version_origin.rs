@@ -5,12 +5,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use crate::import_db;
 
+use import_db::on_both;
 use std::path::{Path, PathBuf};
 
 use omeka_db::ids::PageId;
-use omeka_db::repos::PageVersionRepo;
-use omeka_db::rows::{PageVersionOrigin, VersionAuthor};
+use omeka_db::repos::{PageVersionRepo, SiteRepo};
+use omeka_db::rows::{NewSite, NewSitePage, PageVersionOrigin, VersionAuthor};
 use sqlx::migrate::Migrator;
 
 /// A folder holding the SQLite migrations numbered below 0015.
@@ -134,3 +136,62 @@ async fn a_version_row_that_contradicts_its_origin_is_refused() {
     );
     insert(1, Some(1), "create").await.unwrap();
 }
+
+on_both!(
+    the_first_version_a_server_older_than_0015_keeps_is_the_state_before_history,
+    |pool| {
+        let sites = SiteRepo::<Db>::new(pool);
+        let site = sites
+            .create(&NewSite {
+                slug: "history".to_string(),
+                theme: "default".to_string(),
+                title: "History".to_string(),
+                ..NewSite::default()
+            })
+            .await
+            .unwrap();
+        let page = sites
+            .add_page(&NewSitePage {
+                site_id: site.id,
+                slug: "intro".to_string(),
+                title: "Intro".to_string(),
+                is_public: true,
+                ..NewSitePage::default()
+            })
+            .await
+            .unwrap();
+        // The statement of 0.2.1, which names no origin: the first save of a page keeps the state
+        // it replaced as version 1, then its own.
+        for version in [1_i64, 2] {
+            sqlx::query(
+                "INSERT INTO romeka_site_page_version (page_id, version, created, user_id, snapshot)
+                 VALUES (?, ?, '2026-10-01 00:00:00', NULL, '{}')",
+            )
+            .bind(page.id.0 as i64)
+            .bind(version)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+
+        let kept: Vec<_> = PageVersionRepo::<Db>::new(pool)
+            .list(page.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.version, row.origin, row.author()))
+            .collect();
+
+        assert_eq!(
+            kept,
+            [
+                (2, PageVersionOrigin::Save, VersionAuthor::Deleted),
+                (
+                    1,
+                    PageVersionOrigin::BeforeHistory,
+                    VersionAuthor::NotRecorded
+                ),
+            ]
+        );
+    }
+);

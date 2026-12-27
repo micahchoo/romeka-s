@@ -304,6 +304,8 @@ semantic versioning.
   start. One that somebody stopped stays stopped.
 - The old captions of a file are kept before new ones replace them. When they cannot be kept, the import of the new ones
   is refused and the captions stay as they are.
+- The first entry in a page's history says that it is the page as it was before history was kept, also when an older version
+  stored it.
 
 ### Security
 
