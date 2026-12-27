@@ -106,6 +106,7 @@ semantic versioning.
   lists together with the item, not after it. A plain read of an item asks for nothing new.
 - The screens of a site and the card of an item set open one round trip sooner over a slow connection: parts of a screen
   that ask the server for the same thing at the same moment now share one request.
+- A page opens from its site's hub one round trip sooner over a slow connection: the page is read once, not twice.
 - The bulk change panel says that a small change is over as soon as it is, and no longer about 2 seconds later. Stop shows sooner too.
 - For theme and block code in Rust: `View::Item`, `View::ItemSet` and `View::Media` carry a `ShownResource`, and a page
   block's `ResourceView` no longer has `media_embeds`, `site_pages`, `linked_resources`, `share` or `iiif_manifest`.
@@ -133,6 +134,7 @@ semantic versioning.
 
 ### Fixed
 
+- The heading and the breadcrumb over the page editor show a page's new title as soon as it is saved, not at the next visit.
 - A message under the notes of a media ("Saved.", "Deleted.") stays for its two seconds, also when it follows another
   message.
 - The frame of an embedded media uses the title that the reader may see, as the API does.
