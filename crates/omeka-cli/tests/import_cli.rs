@@ -391,6 +391,68 @@ async fn a_stop_during_the_run_ends_it_run_failed() {
     assert!(done < Some(24), "the run went on after the stop: {text}");
 }
 
+/// Resolves while a transaction of this task holds the write lock. The poll blocks the task,
+/// so a lock that is still held after the wait belongs to work that this poll holds back.
+fn in_the_middle_of_a_write(database: PathBuf) -> impl Future<Output = ()> {
+    use sqlx::{ConnectOptions, Connection, sqlite::SqliteConnectOptions};
+
+    let locked = move || {
+        let options = SqliteConnectOptions::new()
+            .filename(&database)
+            .busy_timeout(Duration::from_millis(300));
+        let asked = async move {
+            let mut other = options.connect().await.unwrap();
+            let refused = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await;
+            other.close().await.unwrap();
+            refused.is_err()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        std::thread::spawn(move || runtime.block_on(asked))
+            .join()
+            .unwrap()
+    };
+    std::future::poll_fn(move |context| {
+        if locked() {
+            return std::task::Poll::Ready(());
+        }
+        context.waker().wake_by_ref();
+        std::task::Poll::Pending
+    })
+}
+
+/// The request is a write too. The run has to go on while the request waits for its turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_in_the_middle_of_a_write_waits_for_it() {
+    use omeka_cli::commands::import::run::{RunOptions, RunOutcome, run};
+    use omeka_cli::commands::import::{Format, Where};
+
+    let site = site().await;
+    bhc_006(&site);
+    let database = site.dir.path().join("romeka.db");
+    let options = RunOptions {
+        at: Where {
+            database: database.clone().into(),
+            store: Some(site.files.clone()),
+            archive_root: Some(site.archive.clone()),
+        },
+        plan: plan_file(&site, bhc_plan),
+        actor: ADMIN.to_string(),
+        dry_run: false,
+        confirm: None,
+        format: Format::Text,
+    };
+    let mut out = Vec::new();
+
+    let outcome = run(&options, in_the_middle_of_a_write(database), &mut out).await;
+
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(outcome.unwrap(), RunOutcome::Failed, "{text}");
+    assert!(text.contains("the run stopped on request"), "{text}");
+}
+
 /// The binary itself: a SIGINT while the job runs is the stop request.
 #[tokio::test(flavor = "multi_thread")]
 async fn ctrl_c_stops_the_run() {
@@ -434,6 +496,8 @@ async fn ctrl_c_stops_the_run() {
         text.push_str(&line.unwrap());
         text.push('\n');
     }
+    // What the command printed when it failed, or an end with status 1 says nothing.
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut text).unwrap();
     let status = child.wait().unwrap();
 
     assert_eq!(status.code(), Some(1), "{text}");
