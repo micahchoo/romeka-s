@@ -137,17 +137,25 @@ impl Session {
             .await)?;
         let runner = Runner::with_env(&self.pool, self.env.clone());
         let running = runner.run(job);
+        // The request is a write. It is waited for beside the job, because the job may hold the
+        // write lock and only goes on, and gives it back, while it is polled.
+        let asked = async {
+            stop.await;
+            with_db!(&self.pool, |db| ImportRepo::new(db)
+                .request_stop(import)
+                .await)
+        };
         tokio::pin!(running);
-        tokio::pin!(stop);
+        tokio::pin!(asked);
         let mut stopping = false;
         let mut ticker = tokio::time::interval(TICK);
         let mut shown = None;
         let ended = loop {
             tokio::select! {
                 ended = &mut running => break ended,
-                () = &mut stop, if !stopping => {
+                asked = &mut asked, if !stopping => {
+                    asked?;
                     stopping = true;
-                    with_db!(&self.pool, |db| ImportRepo::new(db).request_stop(import).await)?;
                     writeln!(out, "stop requested: the job ends after the record in hand")?;
                 }
                 _ = ticker.tick() => {
