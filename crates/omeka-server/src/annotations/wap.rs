@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::Response;
 use omeka_api::annotation::{
-    AnnotationError, AnnotationId, Annotations, Created, IdempotencyKey, IfMatch, Iris, Rights,
+    AnnotationError, AnnotationId, Annotations, Created, IfMatch, Iris, Rights,
 };
 use omeka_api::messages;
 use omeka_api::read::query::media_visibility;
@@ -34,7 +34,6 @@ const ANNOTATION_ALLOW: &str = "GET, HEAD, PUT, DELETE, OPTIONS";
 const SURFACE: &str = "romeka-surface";
 const CANVAS: &str = "romeka-canvas";
 const TRACK_IDS: &str = "romeka-track-ids";
-const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
 /// `GET, HEAD, POST, OPTIONS` on a media's container, and `GET`/`HEAD` on its page.
 pub(super) async fn container(
@@ -139,9 +138,8 @@ async fn container_post(
     if !is_annotation_type(headers) {
         return wap_error(AnnotationError::UnsupportedType, &iris);
     }
-    let key = match idempotency_key(headers) {
-        Ok(key) => key,
-        Err(response) => return *response,
+    let Ok(key) = super::idempotency_key(headers) else {
+        return super::error_document(StatusCode::BAD_REQUEST, messages::BAD_REQUEST);
     };
     let api = match caller(state, uri, headers).await {
         Ok(api) => api,
@@ -439,19 +437,6 @@ fn is_annotation_type(headers: &HeaderMap) -> bool {
         media_type.eq_ignore_ascii_case("application/ld+json")
             || media_type.eq_ignore_ascii_case("application/json")
     })
-}
-
-fn idempotency_key(headers: &HeaderMap) -> Result<Option<IdempotencyKey>, Box<Response>> {
-    let Some(value) = headers.get(HeaderName::from_static(IDEMPOTENCY_KEY)) else {
-        return Ok(None);
-    };
-    match value.to_str().ok().and_then(IdempotencyKey::parse) {
-        Some(key) => Ok(Some(key)),
-        None => Err(Box::new(super::error_document(
-            StatusCode::BAD_REQUEST,
-            messages::BAD_REQUEST,
-        ))),
-    }
 }
 
 /// The keyset cursor, `None` when `after` is present but names no annotation.

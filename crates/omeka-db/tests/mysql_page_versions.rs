@@ -92,6 +92,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
                 blocks: BlockChange::Replace(&[html("one")]),
                 user: Some(ana),
                 expected_modified: page.modified,
+                replaces: None,
             },
             &summary,
         )
@@ -113,6 +114,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
                 blocks: BlockChange::Keep,
                 user: None,
                 expected_modified: Some(saved.modified.unwrap() - chrono::Duration::seconds(5)),
+                replaces: None,
             },
             &summary,
         )
@@ -123,6 +125,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
         PageSaveOutcome::Stale {
             modified: saved.modified,
             saved_by: Some(ana),
+            version: 2,
         }
     );
 
@@ -142,6 +145,7 @@ async fn page_versions_save_refuse_roll_back_and_cascade_on_mysql() {
                 blocks: BlockChange::Replace(&[broken]),
                 user: None,
                 expected_modified: None,
+                replaces: None,
             },
             &summary,
         )

@@ -25,7 +25,12 @@ const storedPage = (title: string, modified: string | null): Record<string, unkn
   if (typeof page !== 'object' || page === null) {
     throw new Error('expected the page fixture to be an object');
   }
-  return { ...page, 'o:title': title, 'o:modified': modified === null ? null : at(modified) };
+  return {
+    ...page,
+    'o:title': title,
+    'o:modified': modified === null ? null : at(modified),
+    'romeka_revision': `3@${modified ?? ''}`,
+  };
 };
 
 const today = new Date().toISOString().slice(0, 10);
@@ -253,7 +258,7 @@ describe('the page history panel', () => {
     });
     const saved = requestBody(first(puts(fetchMock)));
     expect(saved['o:title']).toBe('Old title');
-    expect(saved['o:modified']).toBe(LOADED);
+    expect(saved['romeka_replaces']).toBe(`3@${LOADED}`);
   });
 
   it('goes back to the current draft without changing it', async () => {
@@ -306,6 +311,7 @@ describe('a save refused as stale', () => {
           error: 'Someone saved this page after you opened it.',
           'o:modified': at(THEIRS),
           'o:user': { 'o:id': 2, 'o:name': 'Ana' },
+          'romeka_revision': `4@${THEIRS}`,
         },
       },
       { status: 409 },
@@ -333,7 +339,7 @@ describe('a save refused as stale', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Someone else saved this page' });
     expect(dialog).toHaveTextContent('Saved by Ana at Jan 2, 2024, 11:00 AM since you opened this page');
     expect(await screen.findByText(/Not saved: someone else saved this page first/)).toBeInTheDocument();
-    expect(requestBody(first(puts(fetchMock)))['o:modified']).toBe(LOADED);
+    expect(requestBody(first(puts(fetchMock)))['romeka_replaces']).toBe(`3@${LOADED}`);
     expect(framedTitles()).toEqual(['Welcome', 'Welcome']);
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep mine' }));
@@ -345,7 +351,7 @@ describe('a save refused as stale', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     const resent = requestBody(puts(fetchMock)[1] ?? first([]));
     expect(resent['o:title']).toBe('Mine');
-    expect(resent['o:modified']).toBe(THEIRS);
+    expect(resent['romeka_replaces']).toBe(`4@${THEIRS}`);
   });
 
   it('Show their version loads theirs into the draft and keeps mine one Undo away', async () => {
@@ -380,6 +386,6 @@ describe('a save refused as stale', () => {
     await waitFor(() => {
       expect(puts(fetchMock)).toHaveLength(2);
     });
-    expect(requestBody(puts(fetchMock)[1] ?? first([]))['o:modified']).toBe(THEIRS);
+    expect(requestBody(puts(fetchMock)[1] ?? first([]))['romeka_replaces']).toBe(`3@${THEIRS}`);
   });
 });

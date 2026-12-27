@@ -15,6 +15,7 @@ import type { PageId, Site, SiteId } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
 import { SaveStatus } from '../../app/fields';
 import { useSave } from '../../app/save';
+import { reloadWhenOld } from '../../app/saved-since';
 import { TableScroll } from '../../app/table-scroll';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
@@ -172,7 +173,14 @@ const PagesSection = ({
 
   const patch = (body: Readonly<Record<string, unknown>>): void => {
     save(async () => {
-      setSite(await api.patchSite(site.id, body));
+      setSite(
+        await reloadWhenOld(
+          () => api.patchSite(site.id, body, site.revision),
+          async () => {
+            setSite(await api.getSite(site.id));
+          },
+        ),
+      );
     });
   };
 

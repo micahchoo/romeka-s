@@ -6,7 +6,7 @@
  * lose what was typed; only the chosen kind is sent.
  */
 import type { ReactElement, SyntheticEvent } from 'react';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { api } from '../../api/client';
 import { createTermList, deleteTermList, getTermList, updateTermList } from '../../api/term-lists';
 import type {
@@ -19,8 +19,8 @@ import type {
 } from '../../api/types';
 import { DeleteControl } from '../../app/delete';
 import { ErrorNotice } from '../../app/errors';
-import { SaveStatus, SubmitRow, TextField } from '../../app/fields';
-import { useSave } from '../../app/save';
+import { SubmitRow, TextField } from '../../app/fields';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { ReadOnly, useMay } from '../../app/may';
 import { useTranslator } from '../../i18n';
@@ -73,7 +73,8 @@ const TermListEditor = ({
     source.kind === 'items' ? source.itemSet.id : null,
   );
   const [formError, setFormError] = useState<string | null>(null);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(list?.revision ?? null);
+  const { state: saveState, save } = useClaimedSave(claim);
 
   const sourceWrite = (): TermListWrite['source'] | string => {
     switch (kind) {
@@ -107,13 +108,15 @@ const TermListEditor = ({
       lang: lang.trim() === '' ? null : lang.trim(),
       source: chosen,
     };
-    save(async () => {
+    save(async (replaces) => {
       if (list === null) {
-        await createTermList(api, write);
+        const created = await createTermList(api, write);
         window.location.hash = '#/term-lists';
-      } else {
-        onSaved(await updateTermList(api, list.id, write));
+        return created;
       }
+      const saved = await updateTermList(api, list.id, write, replaces);
+      onSaved(saved);
+      return saved;
     });
   };
 
@@ -206,7 +209,7 @@ const TermListEditor = ({
         ) : null}
       </fieldset>
       {formError === null ? null : <p role="alert">{formError}</p>}
-      <SaveStatus state={saveState} />
+      <ClaimedSaveStatus state={saveState} claim={claim} />
       <SubmitRow
         label={list === null ? tl('termLists.add') : t('action.save')}
         busy={saveState.status === 'saving'}

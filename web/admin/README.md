@@ -502,6 +502,12 @@ These are the upstream details the parsers depend on. They are read from the PHP
   the API context.
 - `o:created` and `o:modified` are `{ "@value", "@type" }` objects for items, media, item sets, sites
   and jobs, but bare ISO 8601 strings for users.
+- `romeka_revision` on one record says which saved state it is. A save sends it back as
+  `romeka_replaces`, and gets a 409 when the record was saved since. Use `useClaimedSave` in a form
+  (`app/saved-since.tsx`), and `reloadWhenOld` where a click saves at once. The name has no colon,
+  because the parsers read every other `prefix:name` as values.
+- A create of an item, an item set or a media sends an `Idempotency-Key`, one for each form or row
+  (`api/created-once.ts`), so that a second send after a lost answer makes no second record.
 - `@type` may be a string or an array of strings.
 - `o:media` on an item, `o:item_set`, `o:site` and `o:page` are lists of `{ "@id", "o:id" }`
   references. Media titles come from `GET /api/media?item_id=<id>`.

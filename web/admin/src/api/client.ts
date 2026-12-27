@@ -25,7 +25,6 @@ import {
   parseSite,
   parseSitePage,
   parsePageVersionSummary,
-  parseStalePage,
   parseInstallation,
   parseUser,
 } from './parse';
@@ -42,7 +41,6 @@ import type {
   ItemId,
   ItemSet,
   ItemSetId,
-  ItemSetWrite,
   ItemWrite,
   Job,
   Module,
@@ -60,7 +58,6 @@ import type {
   SiteId,
   SitePage,
   SitePageWrite,
-  PageSaveResult,
   PageVersionSummary,
   SiteCreate,
   TemplateId,
@@ -319,29 +316,15 @@ export class ApiClient {
     return parseResourceTemplate(raw);
   }
 
-  async createItem(write: ItemWrite): Promise<Item> {
+  async createItem(write: ItemWrite, key: string): Promise<Item> {
     const { encodeItem } = await writeEncoders();
-    return parseItem(await this.writeJson('POST', '/api/items', encodeItem(write, 'create')));
+    return parseItem(await this.writeJson('POST', '/api/items', encodeItem(write, 'create'), null, key));
   }
 
-  async updateItem(id: ItemId, write: ItemWrite): Promise<Item> {
+  async updateItem(id: ItemId, write: ItemWrite, replaces: string | null): Promise<Item> {
     const { encodeItem } = await writeEncoders();
     return parseItem(
-      await this.writeJson('PUT', `/api/items/${String(id)}`, encodeItem(write, 'update')),
-    );
-  }
-
-  async createItemSet(write: ItemSetWrite): Promise<ItemSet> {
-    const { encodeItemSet } = await writeEncoders();
-    return parseItemSet(
-      await this.writeJson('POST', '/api/item_sets', encodeItemSet(write, 'create')),
-    );
-  }
-
-  async updateItemSet(id: ItemSetId, write: ItemSetWrite): Promise<ItemSet> {
-    const { encodeItemSet } = await writeEncoders();
-    return parseItemSet(
-      await this.writeJson('PUT', `/api/item_sets/${String(id)}`, encodeItemSet(write, 'update')),
+      await this.writeJson('PUT', `/api/items/${String(id)}`, encodeItem(write, 'update'), replaces),
     );
   }
 
@@ -385,8 +368,8 @@ export class ApiClient {
    * A partial site update. The site-admin sub-pages each own one member group,
    * so they `PATCH` and the server keeps every member the body omits.
    */
-  async patchSite(id: SiteId, body: WireBody): Promise<Site> {
-    return parseSite(await this.writeJson('PATCH', `/api/sites/${String(id)}`, body));
+  async patchSite(id: SiteId, body: WireBody, replaces: string | null): Promise<Site> {
+    return parseSite(await this.writeJson('PATCH', `/api/sites/${String(id)}`, body, replaces));
   }
 
   /**
@@ -411,33 +394,6 @@ export class ApiClient {
   async createSitePage(write: SitePageWrite): Promise<SitePage> {
     const { encodeSitePage } = await writeEncoders();
     return parseSitePage(await this.writeJson('POST', '/api/site_pages', encodeSitePage(write)));
-  }
-
-  /**
-   * Save a page. `loadedModified` is the `o:modified` the editor read; when the
-   * page was saved since, the server refuses and the answer names who saved
-   * (a Romeka check). `null` sends no claim, so the save is never refused.
-   */
-  async updateSitePage(
-    id: PageId,
-    write: SitePageWrite,
-    loadedModified: string | null = null,
-  ): Promise<PageSaveResult> {
-    const { encodeSitePage } = await writeEncoders();
-    const body = {
-      ...encodeSitePage(write),
-      ...(loadedModified === null ? {} : { 'o:modified': loadedModified }),
-    };
-    try {
-      const raw = await this.writeJson('PUT', `/api/site_pages/${String(id)}`, body);
-      return { kind: 'saved', page: parseSitePage(raw) };
-    } catch (error: unknown) {
-      const stale = error instanceof ApiError && error.status === 409 ? parseStalePage(error.body) : null;
-      if (stale === null) {
-        throw error;
-      }
-      return stale;
-    }
   }
 
   /** A page's saved versions, newest first (a Romeka route). */
@@ -584,6 +540,7 @@ export class ApiClient {
   async updateResourceTemplate(
     id: TemplateId,
     write: ResourceTemplateWrite,
+    replaces: string | null,
   ): Promise<ResourceTemplate> {
     const { encodeResourceTemplate } = await writeEncoders();
     return parseResourceTemplate(
@@ -591,6 +548,7 @@ export class ApiClient {
         'PUT',
         `/api/resource_templates/${String(id)}`,
         encodeResourceTemplate(write, 'update'),
+        replaces,
       ),
     );
   }
@@ -791,15 +749,27 @@ export class ApiClient {
     return (await this.get(this.apiUrl(path))).text;
   }
 
+  /**
+   * `replaces` is the revision of the record that the caller read. When the record was saved
+   * since, the server refuses (`saved-since.ts`). `null` claims nothing and is never refused.
+   * `key` names a create, so that sending it again makes no second record (`created-once.ts`).
+   */
   async writeJson(
     method: 'POST' | 'PUT' | 'PATCH',
     path: string,
     body: WireBody,
+    replaces?: string | null,
+    key?: string,
   ): Promise<unknown> {
     const response = await this.fetchFn(this.apiUrl(path), {
       method,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(key === undefined ? {} : { 'Idempotency-Key': key }),
+      },
+      // An undefined member stays out of the body.
+      body: JSON.stringify({ ...body, romeka_replaces: replaces ?? undefined }),
       credentials: 'same-origin',
     });
     if (!response.ok) {

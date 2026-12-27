@@ -42,6 +42,13 @@ pub enum DbError {
         .0.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
     )]
     NewerSchema(Vec<i64>),
+    /// The record was saved after the person who saves it now had read it. Nothing was written, and
+    /// to read and decide again would only undo the other save: the person decides.
+    #[error("the record was saved after it was opened")]
+    Stale,
+    /// The create's key made a record already. Nothing was written.
+    #[error("this create was stored already")]
+    Repeated,
 }
 
 impl DbError {
@@ -56,6 +63,11 @@ impl DbError {
         matches!(self, Self::Conflict(_))
     }
 
+    /// True for [`DbError::Stale`].
+    pub fn is_stale(&self) -> bool {
+        matches!(self, Self::Stale)
+    }
+
     /// True for a foreign-key violation, such as deleting a row another table still references.
     pub fn is_foreign_key_violation(&self) -> bool {
         matches!(self, Self::Sqlx(sqlx::Error::Database(e)) if e.is_foreign_key_violation())
@@ -66,7 +78,9 @@ impl DbError {
     pub fn stored_nothing(&self) -> bool {
         matches!(
             self,
-            Self::Sqlx(sqlx::Error::Database(_) | sqlx::Error::PoolTimedOut) | Self::Bind { .. }
+            Self::Sqlx(sqlx::Error::Database(_) | sqlx::Error::PoolTimedOut)
+                | Self::Bind { .. }
+                | Self::Repeated
         )
     }
 

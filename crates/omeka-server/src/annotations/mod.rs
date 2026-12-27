@@ -19,12 +19,14 @@ mod tracks;
 mod wap;
 
 use axum::Router;
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{any, get};
 use omeka_api::annotation::{
-    Annotation, AnnotationError, Iris, MediaRef, Origin, OriginFilter, Page, TrackError,
+    Annotation, AnnotationError, IdempotencyKey, Iris, MediaRef, Origin, OriginFilter, Page,
+    TrackError,
 };
-use omeka_api::errors::ErrorDocument;
+use omeka_api::errors::{ApiError, ErrorDocument};
 use omeka_api::messages;
 use omeka_api::read::Params;
 use omeka_media::kind::{Extent, MediaKind, Surface};
@@ -384,4 +386,18 @@ fn seconds(milliseconds: u64) -> String {
             .trim_end_matches('0')
             .to_string()
     }
+}
+
+/// The key that a create came with, `None` without the header. A key that is too long or has another
+/// character is refused: to go on without it could make a second record.
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<IdempotencyKey>, ApiError> {
+    let Some(value) = headers.get("idempotency-key") else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .ok()
+        .and_then(IdempotencyKey::parse)
+        .map(Some)
+        .ok_or_else(|| ApiError::bad_request(messages::BAD_REQUEST))
 }

@@ -80,27 +80,45 @@ impl ErrorDocument {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ErrorPayload {
-    /// First, because an untagged read tries the variants in order and a stale-page document
-    /// also has the `error` member a general one has.
-    StalePage(StalePageError),
+    /// Before `Stale`, whose document may lack every member but two that this one has too.
+    CreatedBefore(CreatedBefore),
+    /// Before `General`, because an untagged read tries the variants in order and this document also
+    /// has the `error` member a general one has.
+    Stale(StaleError),
     General(GeneralError),
     Validation(ValidationErrors),
     Merged(MergedErrors),
 }
 
-/// The 409 body for a site page save whose `o:modified` is older than the stored page's (a Romeka
-/// addition): the message, when the stored page was saved, and who saved it when that is known.
+/// The 409 body for a save that names a revision which is not the stored one (a Romeka addition,
+/// [`crate::revision`]): what is stored now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StalePageError {
+pub struct StaleError {
     pub error: String,
-    /// Required on a read, so a general error never parses as this one.
-    #[serde(rename = "o:modified", deserialize_with = "Option::deserialize")]
+    /// When the stored state was saved, as far as that is known.
+    #[serde(rename = "o:modified")]
     pub modified: Option<JsonLdDate>,
+    /// Who saved it. `null` when a bulk change, an import or another program did.
     #[serde(rename = "o:user")]
     pub user: Option<SavedBy>,
+    /// The stored revision: a save that names it replaces that state.
+    #[serde(rename = "romeka_revision")]
+    pub revision: String,
 }
 
-/// The user a [`StalePageError`] names.
+/// The 409 body for a create whose key made a record from another body (a Romeka addition,
+/// [`crate::request_key`]): the record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedBefore {
+    pub error: String,
+    #[serde(rename = "o:id")]
+    pub id: u64,
+    /// The record as it was made: a save that names it replaces nobody's later work.
+    #[serde(rename = "romeka_revision")]
+    pub revision: String,
+}
+
+/// The user a [`StaleError`] names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedBy {
     #[serde(rename = "o:id")]
@@ -159,7 +177,9 @@ pub enum ApiError {
     #[error("conflict: {message}")]
     Conflict { message: String },
     #[error("conflict: {}", .0.error)]
-    StalePage(Box<StalePageError>),
+    Stale(Box<StaleError>),
+    #[error("conflict: {}", .0.error)]
+    CreatedBefore(Box<CreatedBefore>),
     #[error("method not allowed")]
     MethodNotAllowed { allow: Vec<Method> },
     #[error("unsupported media type: {message}")]
@@ -204,7 +224,8 @@ impl ApiError {
             Self::PermissionDenied { .. } => StatusCode::FORBIDDEN,
             Self::NotFound { .. } => StatusCode::NOT_FOUND,
             Self::Conflict { .. } => StatusCode::CONFLICT,
-            Self::StalePage(_) => StatusCode::CONFLICT,
+            Self::Stale(_) => StatusCode::CONFLICT,
+            Self::CreatedBefore(_) => StatusCode::CONFLICT,
             Self::MethodNotAllowed { .. } => StatusCode::METHOD_NOT_ALLOWED,
             Self::UnsupportedMediaType { .. } => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -223,8 +244,11 @@ impl ApiError {
             | Self::Conflict { message }
             | Self::UnsupportedMediaType { message }
             | Self::Internal { message } => ErrorDocument::general(message.clone()),
-            Self::StalePage(stale) => ErrorDocument {
-                errors: ErrorPayload::StalePage(stale.as_ref().clone()),
+            Self::CreatedBefore(before) => ErrorDocument {
+                errors: ErrorPayload::CreatedBefore(before.as_ref().clone()),
+            },
+            Self::Stale(stale) => ErrorDocument {
+                errors: ErrorPayload::Stale(stale.as_ref().clone()),
             },
             Self::MethodNotAllowed { .. } => ErrorDocument::general(messages::METHOD_NOT_ALLOWED),
             Self::Validation(errors) => ErrorDocument::validation(errors.clone()),

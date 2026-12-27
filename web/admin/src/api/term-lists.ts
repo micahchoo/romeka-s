@@ -6,6 +6,7 @@
 import type { ApiClient, ResourceQuery } from './client';
 import {
   ParseError,
+  REVISION,
   asIdNumber,
   asRecord,
   asRef,
@@ -15,6 +16,7 @@ import {
   field,
   isRecord,
   nullableField,
+  optionalString,
   parseListOf,
   positiveInt,
 } from './parse';
@@ -86,6 +88,7 @@ export const parseTermList: Parser<TermList> = (raw, path = []) => {
     lang: nullableField(object, 'o:lang', path, asString),
     source: parseTermListSource(object, path),
     owner: nullableField(object, 'o:owner', path, asRefUser),
+    revision: optionalString(object, REVISION, path),
   };
 };
 
@@ -120,9 +123,10 @@ export const updateTermList = async (
   api: ApiClient,
   id: TermListId,
   write: TermListWrite,
+  replaces: string | null,
 ): Promise<TermList> =>
   parseTermList(
-    await api.writeJson('PATCH', `/api/custom_vocabs/${String(id)}`, encodeTermList(write)),
+    await api.writeJson('PATCH', `/api/custom_vocabs/${String(id)}`, encodeTermList(write), replaces),
   );
 
 export const deleteTermList = (api: ApiClient, id: TermListId): Promise<void> =>

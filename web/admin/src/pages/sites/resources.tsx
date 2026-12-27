@@ -17,6 +17,7 @@ import { api } from '../../api/client';
 import { encodeSiteSync } from '../../api/write';
 import type { ApiPage, Item, Site, SiteId } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
+import { reloadWhenOld } from '../../app/saved-since';
 import { toError, useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import type { KeyOf, MessageKey } from '../../i18n';
@@ -238,7 +239,9 @@ const SiteItemsPane = ({
   const run = (task: () => Promise<string>): void => {
     setBusy(true);
     setFailure(null);
-    task().then(
+    reloadWhenOld(task, async () => {
+      setSite(await api.getSite(site.id));
+    }).then(
       (done) => {
         setMessage(done);
         setVersion((current) => current + 1);
@@ -252,7 +255,7 @@ const SiteItemsPane = ({
   };
   const toggleSync = (on: boolean): void => {
     run(async () => {
-      setSite(await api.patchSite(site.id, encodeSiteSync(on)));
+      setSite(await api.patchSite(site.id, encodeSiteSync(on), site.revision));
       return t('field.saved');
     });
   };

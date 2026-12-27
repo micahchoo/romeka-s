@@ -402,10 +402,16 @@ ERROR_PHRASES = {
     "PermissionDenied": "the caller's role does not hold the operation",
     "NotFound": "an unknown resource name, or a row the caller may not see",
     "Conflict": "the request clashes with stored state, such as deleting a job a running import holds",
-    "StalePage": (
-        "Romeka: a site page `PUT` or `PATCH` whose `o:modified` is not the stored page's; the error"
-        " object adds the stored `o:modified` and `o:user` (`o:id`, `o:name`) of who saved it."
-        " A body without `o:modified` is never refused"
+    "CreatedBefore": (
+        "Romeka: a create whose `Idempotency-Key` made a record from another body; the error object"
+        " adds the record's `o:id` and first `romeka_revision`"
+    ),
+    "Stale": (
+        "Romeka: a `PUT` or `PATCH` whose `romeka_replaces` is not the stored revision, or a"
+        " site page one whose `o:modified` is not the stored page's; the"
+        " error object adds the stored `romeka_revision`, `o:modified` and `o:user`"
+        " (`o:id`, `o:name`, or `null` when it is not known) of who saved it."
+        " A body with neither member is never refused"
     ),
     "MethodNotAllowed": "the method is not routed on that path shape",
     "UnsupportedMediaType": "a write body whose Content-Type is neither JSON nor multipart",

@@ -13,7 +13,7 @@ use omeka_db::repos::{
 };
 use omeka_db::rows::{
     NewCustomVocab, NewItem, NewItemSet, NewProperty, NewTemplate, NewTemplateProperty, NewUser,
-    NewValue, NewVocabulary,
+    NewValue, NewVocabulary, Saver,
 };
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -76,7 +76,7 @@ async fn a_list_round_trips_its_terms_and_uris() {
     let mut renamed = terms.clone();
     renamed.label = "Irish places".to_string();
     renamed.terms = Some(json!(["Cork", "Dublin", "Galway"]));
-    assert!(repo.update(&renamed).await.unwrap());
+    assert!(repo.save(&terms, &renamed, Saver::default()).await.unwrap());
     assert_eq!(repo.get(terms.id).await.unwrap(), Some(renamed));
 }
 
@@ -204,7 +204,7 @@ async fn deleting_a_list_sets_its_values_to_literal_and_drops_it_from_templates(
         .await
         .unwrap();
 
-    assert!(repo.delete(list.id).await.unwrap());
+    assert!(repo.delete(list.id, None).await.unwrap());
 
     assert_eq!(repo.get(list.id).await.unwrap(), None);
     let listed = values.get(listed.id).await.unwrap().unwrap();
@@ -220,7 +220,7 @@ async fn deleting_a_list_sets_its_values_to_literal_and_drops_it_from_templates(
     assert_eq!(rows[0].id, mixed.id);
     assert_eq!(rows[0].data_type, Some(vec![other_name]));
 
-    assert!(repo.delete(other.id).await.unwrap());
+    assert!(repo.delete(other.id, None).await.unwrap());
     let rows = templates.list_properties(template.id).await.unwrap();
     assert_eq!(
         rows[0].data_type, None,

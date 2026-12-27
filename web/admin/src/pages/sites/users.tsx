@@ -10,14 +10,14 @@
  * (`site-admin/index/users.phtml`).
  */
 import type { ReactElement } from 'react';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { api } from '../../api/client';
 import { encodeSitePermissions } from '../../api/write';
 import type { Site, SiteId, SiteRole, User, UserId } from '../../api/types';
 import { SITE_ROLES } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
-import { SaveStatus, SubmitRow } from '../../app/fields';
-import { useSave } from '../../app/save';
+import { SubmitRow } from '../../app/fields';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import type { KeyOf, MessageKey } from '../../i18n';
@@ -79,7 +79,8 @@ const SiteUsersEditor = ({
   );
   const [pending, setPending] = useState('');
   const [flagged, setFlagged] = useState(false);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(loaded.site.revision);
+  const { state: saveState, save } = useClaimedSave(claim);
   const held = new Set(rows.flatMap((row) => (row.userId === null ? [] : [row.userId])));
   const unlisted = loaded.users.filter((user) => !held.has(user.id));
   const unsaved = useUnsavedTab(rows.map((row) => [row.userId, row.role]));
@@ -100,9 +101,10 @@ const SiteUsersEditor = ({
       return;
     }
     setFlagged(false);
-    save(async () => {
-      await api.patchSite(siteId, encodeSitePermissions(permissions));
+    save(async (replaces) => {
+      const saved = await api.patchSite(siteId, encodeSitePermissions(permissions), replaces);
       unsaved.saved();
+      return saved;
     });
   };
 
@@ -213,7 +215,7 @@ const SiteUsersEditor = ({
       {flagged && rows.some((row) => row.userId === null) ? (
         <p role="alert">{t('sites.errorRowNoUser')}</p>
       ) : null}
-      <SaveStatus state={saveState} />
+      <ClaimedSaveStatus state={saveState} claim={claim} />
       <SaveBar dirty={unsaved.dirty}>
         <SubmitRow label={t('action.save')} busy={saveState.status === 'saving'} />
       </SaveBar>

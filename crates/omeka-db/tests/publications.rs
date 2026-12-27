@@ -161,7 +161,7 @@ async fn the_versions_outlive_the_deleted_list() {
     .await
     .unwrap();
 
-    assert!(CustomVocabRepo::new(&pool).delete(id).await.unwrap());
+    assert!(CustomVocabRepo::new(&pool).delete(id, None).await.unwrap());
 
     let record = repo.by_slug("places").await.unwrap().unwrap();
     assert_eq!(record.target, None);

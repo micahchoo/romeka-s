@@ -486,7 +486,13 @@ async fn write(
     };
     let result = match id {
         Some(id) => api.update(resource, id, body, partial).await,
-        None => api.create(resource, body, content_type(headers)).await,
+        None => match annotations::idempotency_key(headers) {
+            Ok(key) => {
+                api.create_with_key(resource, body, content_type(headers), key.as_ref())
+                    .await
+            }
+            Err(error) => Err(error),
+        },
     };
     // A media or item create queues derivatives the request did not make
     // (`omeka_api::derivatives`); start the one worker that drains them.

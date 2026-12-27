@@ -102,11 +102,15 @@ const PreviewLine = ({
  * write turns sync off.
  */
 const saveSets = async (site: Site, sets: readonly ItemSetId[]): Promise<Site> =>
-  api.patchSite(site.id, {
-    ...encodeSiteItemSets(sets),
-    ...encodeSiteItemPool(itemSetPool(sets)),
-    ...(sets.length === 0 ? encodeSiteSync(false) : {}),
-  });
+  api.patchSite(
+    site.id,
+    {
+      ...encodeSiteItemSets(sets),
+      ...encodeSiteItemPool(itemSetPool(sets)),
+      ...(sets.length === 0 ? encodeSiteSync(false) : {}),
+    },
+    site.revision,
+  );
 
 const attachedSetIds = (site: Site): readonly ItemSetId[] =>
   site.siteItemSets.map((entry) => entry.itemSet.id);

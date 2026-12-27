@@ -11,9 +11,10 @@
  * description field's text.
  */
 import { api } from '../../../api/client';
-import { updateMedia } from '../../../api/media';
+import { CreatedOnce } from '../../../api/created-once';
+import { getMedia, updateMedia } from '../../../api/media';
 import { StagedUploads, createMedia } from '../../../api/staged-uploads';
-import type { LimitsState } from '../../../api/staged-uploads';
+import type { LimitsState, MediaSource } from '../../../api/staged-uploads';
 import type { Item, ItemId, Media, MediaWrite, ValueWrite, Value } from '../../../api/types';
 import { notesOf } from '../../../app/draft';
 import { UploadSession } from '../../../app/upload/session';
@@ -138,6 +139,8 @@ export class AddStore {
   private readonly alt = new Map<string, string>();
   private readonly saved = new Map<string, SaveState>();
   private readonly starting = new Set<string>();
+  /** The creates of each row, by the row's key, or by the upload that it sends. */
+  private readonly creates = new Map<string, CreatedOnce<'MediaId'>>();
   private readonly linkSources = new Map<string, LinkSource>();
   private refused: RefusedFile[] = [];
   private links: LinkRow[] = [];
@@ -342,7 +345,7 @@ export class AddStore {
     this.saved.set(key, { kind: 'saving' });
     this.publish();
     try {
-      const media = await updateMedia(api, state.media.id, mediaWriteOf(state.media, text));
+      const media = await updateMedia(api, state.media.id, mediaWriteOf(state.media, text), state.media.revision);
       this.adds.set(key, { kind: 'added', media, sentAlt: text ?? '' });
       this.saved.set(key, { kind: 'saved' });
     } catch (error) {
@@ -390,7 +393,7 @@ export class AddStore {
       this.publish();
       // The text as it was when the create left, so a later edit is saved on blur.
       const sentAlt = nullIfBlank(this.alt.get(row.key));
-      void createMedia(this.itemId, { kind: 'upload', upload }, { isPublic: this.isPublic, altText: sentAlt })
+      void this.createOnce(upload, { kind: 'upload', upload }, sentAlt)
         .then((media) => {
           this.adds.set(row.key, { kind: 'added', media, sentAlt: sentAlt ?? '' });
           this.publish();
@@ -414,12 +417,12 @@ export class AddStore {
       return;
     }
     try {
-      const media = await createMedia(
-        this.itemId,
+      const media = await this.createOnce(
+        key,
         source.kind === 'html'
           ? { kind: 'html', html: source.text }
           : { kind: 'link', ingester: source.ingester, url: source.text },
-        { isPublic: this.isPublic, altText: null },
+        null,
       );
       this.setLink(key, { kind: 'added', media, sentAlt: '' });
       for (const listener of this.addedListeners) {
@@ -428,6 +431,20 @@ export class AddStore {
     } catch (error) {
       this.setLink(key, { kind: 'failed', reason: reasonOf(error) });
     }
+  }
+
+  /** The create of one row; `row` names it, so that a retry makes no second media. */
+  private createOnce(row: string, source: MediaSource, altText: string | null): Promise<Media> {
+    const creates = this.creates.get(row) ?? new CreatedOnce<'MediaId'>();
+    this.creates.set(row, creates);
+    const isPublic = this.isPublic;
+    return creates.save({
+      create: (key) => createMedia(this.itemId, source, { isPublic, altText }, key),
+      update: async (id, over) => {
+        const made = await getMedia(api, id);
+        return updateMedia(api, made.id, { ...mediaWriteOf(made, altText), isPublic }, over);
+      },
+    });
   }
 
   private setLink(key: string, state: AddState): void {

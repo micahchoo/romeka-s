@@ -840,7 +840,7 @@ async fn a_term_list_round_trips_and_its_delete_resets_its_values() {
         .await
         .expect("create value");
 
-    assert!(repo.delete(list.id).await.expect("delete list"));
+    assert!(repo.delete(list.id, None).await.expect("delete list"));
 
     let types: Vec<String> =
         sqlx::query_scalar("SELECT type FROM value WHERE resource_id = ? ORDER BY id")
@@ -936,7 +936,7 @@ async fn a_publication_appends_versions_and_outlives_its_list() {
 
     assert!(
         CustomVocabRepo::<MySql>::new(&db.pool)
-            .delete(list.id)
+            .delete(list.id, None)
             .await
             .expect("delete list")
     );

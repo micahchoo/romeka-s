@@ -38,7 +38,7 @@ async fn create_item_then_read_back() {
     assert_eq!(document["o:owner"]["o:id"], seed.user.0);
     let id = document["o:id"].as_u64().unwrap();
 
-    let read = send(app, common::get(&format!("/api/items/{id}"), false)).await;
+    let read = send(app, common::get(&format!("/api/items/{id}"), true)).await;
     assert_eq!(read.body, created.body, "create and read differ");
 }
 
@@ -59,7 +59,7 @@ async fn update_item_replaces_values_and_reads_back() {
 
     let read = send(
         app,
-        common::get(&format!("/api/items/{}", seed.item.0), false),
+        common::get(&format!("/api/items/{}", seed.item.0), true),
     )
     .await;
     assert_eq!(read.body, updated.body, "update and read differ");
@@ -110,7 +110,7 @@ async fn create_media_purifies_an_html_ingester_body() {
     assert!(chars.contains("<p>ok</p>"), "{chars}");
 
     let id = created.json()["o:id"].as_u64().unwrap();
-    let read = send(app, common::get(&format!("/api/media/{id}"), false)).await;
+    let read = send(app, common::get(&format!("/api/media/{id}"), true)).await;
     assert_eq!(read.json()["o-cnt:chars"], chars, "{}", read.body);
 }
 
@@ -136,7 +136,7 @@ async fn create_and_update_media() {
     assert_eq!(document["o-cnt:chars"], "<p>Written media</p>");
     let id = document["o:id"].as_u64().unwrap();
 
-    let read = send(app.clone(), common::get(&format!("/api/media/{id}"), false)).await;
+    let read = send(app.clone(), common::get(&format!("/api/media/{id}"), true)).await;
     assert_eq!(read.body, created.body, "create and read differ");
 
     let update = r#"{"o:is_public":true,"o:lang":"en","o:alt_text":"A caption"}"#;
@@ -168,7 +168,7 @@ async fn create_and_update_site() {
     assert_eq!(document["o:owner"]["o:id"], 1);
     let id = document["o:id"].as_u64().unwrap();
 
-    let read = send(app.clone(), common::get(&format!("/api/sites/{id}"), false)).await;
+    let read = send(app.clone(), common::get(&format!("/api/sites/{id}"), true)).await;
     assert_eq!(read.body, created.body, "create and read differ");
 
     let update = r#"{"o:slug":"written-site","o:title":"Renamed site","o:theme":"default"}"#;
@@ -212,7 +212,7 @@ async fn update_site_page_replaces_blocks() {
 
     let read = send(
         app,
-        common::get(&format!("/api/site_pages/{page_id}"), false),
+        common::get(&format!("/api/site_pages/{page_id}"), true),
     )
     .await;
     assert_eq!(read.body, updated.body, "update and read differ");
@@ -269,7 +269,7 @@ async fn update_site_page_stores_block_attachments() {
 
     let read = send(
         app,
-        common::get(&format!("/api/site_pages/{page_id}"), false),
+        common::get(&format!("/api/site_pages/{page_id}"), true),
     )
     .await;
     assert_eq!(read.body, updated.body, "update and read differ");

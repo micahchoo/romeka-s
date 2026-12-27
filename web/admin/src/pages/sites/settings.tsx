@@ -15,7 +15,7 @@
  * theme declares none, so this page does not show them.
  */
 import type { ReactElement, ReactNode } from 'react';
-import { Suspense, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { lazyInPlace } from '../../app/lazy-part';
 import { api } from '../../api/client';
 import { isRecord } from '../../api/parse';
@@ -23,8 +23,9 @@ import { encodeSiteInfo, encodeSiteSettings } from '../../api/write';
 import type { Property, Site, SiteId, User } from '../../api/types';
 import { DeleteControl } from '../../app/delete';
 import { ErrorNotice } from '../../app/errors';
-import { SaveStatus, SubmitRow } from '../../app/fields';
-import { useSave } from '../../app/save';
+import { SubmitRow } from '../../app/fields';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
+import type { Claim } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import type { KeyOf, MessageKey } from '../../i18n';
@@ -104,9 +105,11 @@ interface Loaded {
 const SiteSettingsEditor = ({
   siteId,
   loaded,
+  claim,
 }: {
   readonly siteId: SiteId;
   readonly loaded: Loaded;
+  readonly claim: Claim;
 }): ReactElement => {
   const { t } = useTranslator(common, sites);
   const siteSaved = useSiteSaved();
@@ -115,7 +118,7 @@ const SiteSettingsEditor = ({
     siteSettingDrafts(SITE_SETTINGS_REGISTRY, storedSettings(loaded.site)),
   );
   const [formError, setFormError] = useState<string | null>(null);
-  const { state: saveState, save } = useSave();
+  const { state: saveState, save } = useClaimedSave(claim);
   const values = siteSettingsWire(SITE_SETTINGS_REGISTRY, drafts);
   const unsaved = useUnsavedTab({ info, values });
 
@@ -130,11 +133,15 @@ const SiteSettingsEditor = ({
       return;
     }
     setFormError(null);
-    save(async () => {
-      siteSaved(
-        await api.patchSite(siteId, { ...encodeSiteInfo(info), ...encodeSiteSettings(values) }),
+    save(async (replaces) => {
+      const saved = await api.patchSite(
+        siteId,
+        { ...encodeSiteInfo(info), ...encodeSiteSettings(values) },
+        replaces,
       );
+      siteSaved(saved);
       unsaved.saved();
+      return saved;
     });
   };
 
@@ -159,7 +166,7 @@ const SiteSettingsEditor = ({
         </SettingGroup>
       ))}
       {formError === null ? null : <p role="alert">{formError}</p>}
-      <SaveStatus state={saveState} />
+      <ClaimedSaveStatus state={saveState} claim={claim} />
       <SaveBar dirty={unsaved.dirty}>
         <SubmitRow label={t('action.save')} busy={saveState.status === 'saving'} />
       </SaveBar>
@@ -181,10 +188,11 @@ const SiteSettingsLoaded = ({
 }): ReactElement => {
   const { t } = useTranslator(common, sites);
   const [managing, setManaging] = useState(false);
+  const claim = useRef(loaded.site.revision);
   const access = useSiteAccess();
   return (
     <>
-      <SiteSettingsEditor key={String(siteId)} siteId={siteId} loaded={loaded} />
+      <SiteSettingsEditor key={String(siteId)} siteId={siteId} loaded={loaded} claim={claim} />
       <p>
         <button
           type="button"
@@ -210,6 +218,7 @@ const SiteSettingsLoaded = ({
           <TemplateManager
             siteId={siteId}
             siteSettings={loaded.site.siteSettings}
+            claim={claim}
             onClose={() => {
               setManaging(false);
             }}

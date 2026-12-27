@@ -29,6 +29,9 @@ pub(crate) fn now() -> NaiveDateTime {
     now.with_nanosecond(0).unwrap_or(now)
 }
 
+/// How many seconds lie at most between the dates that one save writes.
+pub(crate) const SAME_SAVE: i64 = 1;
+
 /// The clock for `session.modified`, which upstream stores as a Unix timestamp in seconds
 /// (`Omeka\Session\SaveHandler\Db::write`), not as a datetime string.
 pub(crate) fn now_unix() -> i64 {

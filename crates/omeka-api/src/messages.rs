@@ -173,6 +173,13 @@ messages! {
 
     // Resources.
 
+    /// The 409 for a save that names a revision which is not the stored one.
+    const RECORD_SAVED_SINCE_OPENED = "This was changed after you opened it. Nothing was saved.";
+    /// The 422 for a save whose `romeka_replaces` is not a revision.
+    const NOT_A_REVISION = "This is not a revision that a read answered.";
+    /// The 409 for a create whose key made a record from another body.
+    const CREATED_BEFORE = "This was saved already, before its last change. The last change is not saved.";
+
     /// The 409 for an update of a record that others saved each time it was about to be written.
     const RECORD_KEEPS_CHANGING = "Other people are saving this record now. Nothing was saved. Try again.";
 

@@ -141,12 +141,12 @@ async fn records(app: &Router, pool: &DbPool, seed: &Seed, asset: u64) -> Record
     }
 }
 
+/// The document without what every save changes.
 fn without_modified(document: &Value) -> Value {
     let mut document = document.clone();
-    document
-        .as_object_mut()
-        .expect("object")
-        .remove("o:modified");
+    let members = document.as_object_mut().expect("object");
+    members.remove("o:modified");
+    members.remove("romeka_revision");
     document
 }
 

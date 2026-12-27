@@ -211,6 +211,37 @@ fn exists(site: &Site, path: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_count_of_an_items_saves_goes_on_after_its_delete_is_undone() {
+    let site = site().await;
+    let named = |name: &str| json!({ "dcterms:title": title(name) });
+    let anna = item(&site, "Letter to Anna", &[]).await;
+    let path = format!("/api/items/{anna}");
+    let opened = admin(&site, "GET", &path, None).await.1["romeka_revision"].clone();
+    let (_, saved) = admin(&site, "PUT", &path, Some(named("Letter to Anne"))).await;
+    let number = |document: &Value| {
+        let text = document["romeka_revision"].as_str().unwrap();
+        text.split('@').next().unwrap().to_string()
+    };
+    assert_eq!(number(&saved), "1", "{saved}");
+
+    let previewed = preview(&site, json!({ "id": [anna] }), delete()).await;
+    let id = previewed["id"].as_u64().unwrap();
+    assert_eq!(run(&site, id).await["counts"]["done"], 1);
+    assert_eq!(status_of(&site, &path).await, 404);
+    undo(&site, id, false).await;
+
+    let (_, back) = admin(&site, "GET", &path, None).await;
+    assert_eq!(number(&back), "1", "{back}");
+    let mut late = named("Letter to Ann");
+    late["romeka_replaces"] = opened;
+    assert_eq!(admin(&site, "PUT", &path, Some(late)).await.0, 409);
+    let mut next = named("Letter to Ann");
+    next["romeka_replaces"] = back["romeka_revision"].clone();
+    let (status, next) = admin(&site, "PUT", &path, Some(next)).await;
+    assert_eq!((status, number(&next).as_str()), (200, "2"), "{next}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deleting_all_that_match_moves_them_to_the_trash_and_undo_puts_everything_back() {
     let site = site().await;
     let letters = item_set(&site, "Letters").await;

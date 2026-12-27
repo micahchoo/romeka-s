@@ -23,6 +23,7 @@ use serde_json::Value;
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_error};
+use crate::revision;
 use crate::routes::Operation;
 use crate::write::block_carrier::CarriedBlock;
 use crate::write::body::{self, Payload, php_json, ref_row};
@@ -174,7 +175,12 @@ async fn update_once(
     api.authorize_site_page(Operation::Update, page.site_id, site)
         .await?;
 
-    let expected_modified = crate::page_history::loaded_modified(payload);
+    let saver = revision::saver(api, payload)?;
+    // A document sent back whole has the date too; a named revision is the one that counts.
+    let expected_modified = match saver.replaces {
+        Some(_) => None,
+        None => crate::page_history::loaded_modified(payload),
+    };
     if !partial || payload.has("o:title") {
         page.title = payload
             .str_member("o:title")
@@ -214,8 +220,9 @@ async fn update_once(
                 page: &page,
                 read: Some(&read),
                 blocks: change,
-                user: api.actor().user(),
+                user: saver.user,
                 expected_modified,
+                replaces: saver.replaces,
             },
             &snapshot
         )
@@ -227,15 +234,21 @@ async fn update_once(
         "o:slug",
         messages::slug_taken(&page.slug),
     ))?;
-    match outcome {
-        PageSaveOutcome::Saved { .. } => {}
+    let version = match outcome {
+        PageSaveOutcome::Saved { version, .. } => version,
         PageSaveOutcome::Missing => return Err(not_found(PAGE_CLASS, raw_id)),
-        PageSaveOutcome::Stale { modified, saved_by } => {
-            return Err(crate::page_history::stale(api, modified, saved_by).await);
+        PageSaveOutcome::Stale {
+            modified,
+            saved_by,
+            version,
+        } => {
+            return Err(revision::stale_page(api, modified, saved_by, version).await);
         }
-    }
+    };
     fulltext::reindex(api, "site_pages", ResourceId(page.id.0)).await?;
-    api.read_member("site_pages", raw_id).await.map(Some)
+    api.read_saved("site_pages", raw_id, Some(version.into()))
+        .await
+        .map(Some)
 }
 
 /// The blocks as a save stores them, each attachment resolved the way
@@ -281,7 +294,7 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
         .and_then(|row| row.owner_id);
     api.authorize_site_page(Operation::Delete, page.site_id, owner)
         .await?;
-    let answer = crate::read::site_page_document(api, &page).await?;
+    let answer = crate::read::site_page_document(api, &page, None).await?;
     with_db!(api.pool(), |db| SiteRepo::new(db)
         .delete_page(page.id)
         .await)

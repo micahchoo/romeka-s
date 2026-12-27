@@ -64,7 +64,8 @@ const JSONLD_KEYWORDS: &[&str] = &[
 ];
 
 /// Members a read answers and no write takes: what the API works out about a record. A client that
-/// reads a record, changes it and sends it back sends them too, so a write ignores them.
+/// reads a record, changes it and sends it back sends them too, so a write ignores them. The claim
+/// of a save ([`crate::revision::REPLACES`]) is here because it names no property either.
 const READ_ONLY_MEMBERS: &[&str] = &[
     "@reverse",
     "thumbnail_display_urls",
@@ -72,6 +73,8 @@ const READ_ONLY_MEMBERS: &[&str] = &[
     "o-cnt:chars",
     "o-module-romeka:access",
     "o-module-romeka:preview",
+    crate::revision::READ,
+    crate::revision::REPLACES,
 ];
 
 /// One valid value object of a body.

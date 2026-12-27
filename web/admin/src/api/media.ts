@@ -177,8 +177,9 @@ export const updateMedia = async (
   api: ApiClient,
   id: MediaId,
   write: MediaWrite,
+  replaces: string | null,
 ): Promise<Media> =>
-  parseMedia(await api.writeJson('PUT', `/api/media/${String(id)}`, encodeMedia(write)));
+  parseMedia(await api.writeJson('PUT', `/api/media/${String(id)}`, encodeMedia(write), replaces));
 
 /**
  * `POST /api/romeka/media/{id}/derivatives/retry`: queue the media's access

@@ -129,6 +129,8 @@ export interface ResourceEntity<IdT extends number> {
   readonly title: string | null;
   readonly created: string;
   readonly modified: string | null;
+  /** Which state this is, for the next save (`saved-since.ts`); `null` in a list. */
+  readonly revision: string | null;
   readonly thumbnailDisplayUrls: ThumbnailUrls;
   readonly values: ReadonlyMap<string, readonly Value[]>;
 }
@@ -466,6 +468,8 @@ export interface TermList {
   readonly lang: string | null;
   readonly source: TermListSource;
   readonly owner: ResourceRef<UserId> | null;
+  /** Which state this is, for the next save (`saved-since.ts`); `null` in a list. */
+  readonly revision: string | null;
 }
 
 /** The members `CustomVocabAdapter::hydrate` reads. One source is sent. */
@@ -498,6 +502,8 @@ export interface ResourceTemplate {
   readonly titleProperty: ResourceRef<PropertyId> | null;
   readonly descriptionProperty: ResourceRef<PropertyId> | null;
   readonly properties: readonly ResourceTemplateProperty[];
+  /** Which state this is, for the next save (`saved-since.ts`); `null` in a list. */
+  readonly revision: string | null;
 }
 
 export interface SitePermission {
@@ -545,6 +551,8 @@ export interface Site {
   readonly owner: ResourceRef<UserId> | null;
   readonly created: string;
   readonly modified: string | null;
+  /** Which state this is, for the next save (`saved-since.ts`); `null` in a list. */
+  readonly revision: string | null;
   readonly isPublic: boolean;
   readonly assignNewItems: boolean;
   readonly pages: readonly ResourceRef<PageId>[];
@@ -608,6 +616,8 @@ export interface SitePage {
   readonly site: ResourceRef<SiteId>;
   readonly created: string;
   readonly modified: string | null;
+  /** Which state this is, for the next save (`saved-since.ts`); `null` in a list. */
+  readonly revision: string | null;
 }
 
 /** Who saved a page version: a user the history routes name. */
@@ -660,18 +670,6 @@ export interface PageVersionSummary {
   /** `null` for the oldest version the page keeps. */
   readonly changes: PageVersionChanges | null;
 }
-
-/**
- * What a page update answered: the stored page, or the refusal of a save made
- * from an older `o:modified` than the stored page's, with who saved since.
- */
-export type PageSaveResult =
-  | { readonly kind: 'saved'; readonly page: SitePage }
-  | {
-      readonly kind: 'stale';
-      readonly modified: string | null;
-      readonly author: PageAuthor | null;
-    };
 
 /** One `o:attachment` entry as a write accepts it. The ids are resolved server-side. */
 export interface SiteBlockAttachmentWrite {

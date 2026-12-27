@@ -51,6 +51,7 @@ use omeka_media::store::{FileUrls, Store};
 use omeka_plugin::{AdapterReply, AdapterRequest, Registry};
 
 use crate::adapters;
+use crate::annotation::IdempotencyKey;
 use crate::auth::Actor;
 use crate::errors::{ApiError, NotImplemented};
 use crate::jsonld::{self, BaseUrl};
@@ -227,6 +228,26 @@ impl<'a> Api<'a> {
 
     /// `ApiController::get` for one member of one resource.
     pub async fn read_member(&self, resource: &str, id: &str) -> Result<ApiResponse, ApiError> {
+        self.read_one(resource, id, None).await
+    }
+
+    /// The answer to a save: the record as [`Self::read_member`] answers it, with the number of
+    /// that save where it is known.
+    pub(crate) async fn read_saved(
+        &self,
+        resource: &str,
+        id: &str,
+        number: Option<u64>,
+    ) -> Result<ApiResponse, ApiError> {
+        self.read_one(resource, id, number).await
+    }
+
+    async fn read_one(
+        &self,
+        resource: &str,
+        id: &str,
+        saved: Option<u64>,
+    ) -> Result<ApiResponse, ApiError> {
         self.allow(resource, Operation::Read)?;
         if let Some(reply) =
             self.plugin_read(resource, Operation::Read, Some(id), &Params::default())
@@ -234,9 +255,9 @@ impl<'a> Api<'a> {
             return plugin_response(reply);
         }
         match resource {
-            "items" => resources::read_item(self, id).await,
-            "item_sets" => resources::read_item_set(self, id).await,
-            "media" => resources::read_media(self, id).await,
+            "items" => resources::read_item(self, id, saved).await,
+            "item_sets" => resources::read_item_set(self, id, saved).await,
+            "media" => resources::read_media(self, id, saved).await,
             "value_annotations" => resources::read_value_annotation(self, id).await,
             "assets" => system::read_asset(self, id).await,
             "jobs" => system::read_job(self, id).await,
@@ -244,13 +265,13 @@ impl<'a> Api<'a> {
             "vocabularies" => vocab::read_vocabulary(self, id).await,
             "resource_classes" => vocab::read_class(self, id).await,
             "properties" => vocab::read_property(self, id).await,
-            "resource_templates" => vocab::read_template(self, id).await,
+            "resource_templates" => vocab::read_template(self, id, saved).await,
             "users" => meta::read_user(self, id).await,
-            "sites" => meta::read_site(self, id).await,
-            "site_pages" => meta::read_site_page(self, id).await,
+            "sites" => meta::read_site(self, id, saved).await,
+            "site_pages" => meta::read_site_page(self, id, saved).await,
             "api_resources" => Ok(meta::read_api_resource(self, id)),
             "data_types" => meta::read_data_type(self, id).await,
-            "custom_vocabs" => term_lists::read_custom_vocab(self, id).await,
+            "custom_vocabs" => term_lists::read_custom_vocab(self, id, saved).await,
             "resources" => resources_generic::read_resource(self, id).await,
             other => Err(unimplemented_operation(other, Operation::Read)),
         }
@@ -278,10 +299,23 @@ impl<'a> Api<'a> {
         bytes: &[u8],
         content_type: Option<&str>,
     ) -> Result<ApiResponse, ApiError> {
+        self.create_with_key(resource, bytes, content_type, None)
+            .await
+    }
+
+    /// [`Api::create`], for a caller that may send it twice: the same create sent again with the
+    /// same `key` answers the record that the first one made ([`crate::request_key`]).
+    pub async fn create_with_key(
+        &self,
+        resource: &str,
+        bytes: &[u8],
+        content_type: Option<&str>,
+        key: Option<&IdempotencyKey>,
+    ) -> Result<ApiResponse, ApiError> {
         let body = crate::write::body::RequestBody::parse(content_type, bytes)?;
         self.allow_write(resource, Operation::Create)?;
         self.fill_catalog().await?;
-        crate::write::create(self, resource, &body.payload, body.uploads).await
+        crate::request_key::create(self, resource, body, key).await
     }
 
     /// `ApiController::update` and `::patch`: parse the body, check access, and
@@ -595,7 +629,12 @@ pub(crate) fn entity_denied(class: &str, operation: Operation) -> ApiError {
 
 /// Map a storage failure to a 500.
 pub(crate) fn db_error(error: DbError) -> ApiError {
-    ApiError::internal(error)
+    match error {
+        DbError::Repeated => ApiError::Conflict {
+            message: messages::CREATED_BEFORE.to_string(),
+        },
+        error => ApiError::internal(error),
+    }
 }
 
 /// [`db_error`], except that a unique-constraint violation is the validation error the write's

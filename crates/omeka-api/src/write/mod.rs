@@ -47,6 +47,8 @@ pub mod values;
 pub mod vocab;
 pub mod vocab_member;
 
+use omeka_db::rows::RequestKey;
+
 use crate::errors::ApiError;
 use crate::read::{Api, ApiResponse};
 use crate::routes::Operation;
@@ -59,16 +61,19 @@ use crate::routes::Operation;
 /// file. Every other create ignores them. `jobs` still has no arm: a job's
 /// required `class` comes from the dispatcher, not a body, so it stays a 501;
 /// see [`jobs`].
-pub async fn create(
+///
+/// A `key` is taken by the creates of [`crate::request_key::TAKES_KEY`].
+pub(crate) async fn create(
     api: &Api<'_>,
     resource: &str,
     payload: &body::Payload,
     uploads: body::Uploads,
+    key: Option<&RequestKey>,
 ) -> Result<ApiResponse, ApiError> {
     match resource {
-        "items" => items::create(api, payload, &uploads.files).await,
-        "item_sets" => item_sets::create(api, payload).await,
-        "media" => media::create(api, payload, &uploads.files).await,
+        "items" => items::create(api, payload, &uploads.files, key).await,
+        "item_sets" => item_sets::create(api, payload, key).await,
+        "media" => media::create(api, payload, &uploads.files, key).await,
         "sites" => sites::create(api, payload).await,
         "site_pages" => site_pages::create(api, payload).await,
         "users" => users::create(api, payload).await,

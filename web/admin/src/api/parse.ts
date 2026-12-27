@@ -40,7 +40,6 @@ import type {
   SiteItemSet,
   ChangedPageBlock,
   PageAuthor,
-  PageSaveResult,
   PageVersionAuthor,
   PageVersionChanges,
   PageVersionOrigin,
@@ -223,6 +222,9 @@ export const nullableField = <T>(
   return parse(value, [...path, key]);
 };
 
+/** The state of a record that a read answers (`saved-since.ts`). */
+export const REVISION = 'romeka_revision';
+
 /** A field upstream omits when it has no value. */
 export const optionalString = (
   object: Record<string, unknown>,
@@ -257,7 +259,7 @@ export const parseTypes = (object: Record<string, unknown>, path: Path): readonl
   return items;
 };
 
-const asDateTime = (value: unknown, path: Path): string => {
+export const asDateTime = (value: unknown, path: Path): string => {
   const object = asRecord(value, path);
   const type = asString(field(object, '@type', path), [...path, '@type']);
   if (type !== XSD_DATE_TIME) {
@@ -476,6 +478,7 @@ export const parseEntityCore = <IdT extends number>(
   title: nullableField(object, 'o:title', path, asString),
   created: asDateTime(field(object, 'o:created', path), [...path, 'o:created']),
   modified: nullableField(object, 'o:modified', path, asDateTime),
+  revision: optionalString(object, REVISION, path),
   thumbnailDisplayUrls: parseThumbnailUrls(field(object, 'thumbnail_display_urls', path), [
     ...path,
     'thumbnail_display_urls',
@@ -731,6 +734,7 @@ export const parseResourceTemplate: Parser<ResourceTemplate> = (raw, path = []) 
       field(object, 'o:resource_template_property', path),
       [...path, 'o:resource_template_property'],
     ),
+    revision: optionalString(object, REVISION, path),
   };
 };
 
@@ -785,6 +789,7 @@ export const parseSite: Parser<Site> = (raw, path = []) => {
     owner: nullableField(object, 'o:owner', path, asRefUser),
     created: asDateTime(field(object, 'o:created', path), [...path, 'o:created']),
     modified: nullableField(object, 'o:modified', path, asDateTime),
+    revision: optionalString(object, REVISION, path),
     isPublic: asBoolean(field(object, 'o:is_public', path), [...path, 'o:is_public']),
     assignNewItems: asBoolean(
       field(object, 'o:assign_new_items', path),
@@ -858,10 +863,11 @@ export const parseSitePage: Parser<SitePage> = (raw, path = []) => {
     site: asRef(field(object, 'o:site', path), [...path, 'o:site'], brandId<'SiteId'>),
     created: asDateTime(field(object, 'o:created', path), [...path, 'o:created']),
     modified: nullableField(object, 'o:modified', path, asDateTime),
+    revision: optionalString(object, REVISION, path),
   };
 };
 
-const parsePageAuthor = (value: unknown, path: Path): PageAuthor => {
+export const parsePageAuthor = (value: unknown, path: Path): PageAuthor => {
   const object = asRecord(value, path);
   return {
     id: brandId<'UserId'>(asIdNumber(field(object, 'o:id', path), [...path, 'o:id'])),
@@ -944,24 +950,6 @@ export const parsePageVersionSummary: Parser<PageVersionSummary> = (raw, path = 
     author: parseVersionAuthor(object, path),
     blockCount: asNumber(field(object, 'o:block_count', path), [...path, 'o:block_count']),
     changes: nullableField(object, 'o:changes', path, parseVersionChanges),
-  };
-};
-
-/**
- * The 409 a page update answers when the page was saved after the editor read
- * it: `errors` carries the stored `o:modified` and who saved. `null` for any
- * other body, so a different conflict stays an ordinary error.
- */
-export const parseStalePage = (raw: unknown): PageSaveResult | null => {
-  if (!isRecord(raw) || !isRecord(raw['errors']) || !('o:modified' in raw['errors'])) {
-    return null;
-  }
-  const errors = raw['errors'];
-  const path = ['errors'];
-  return {
-    kind: 'stale',
-    modified: nullableField(errors, 'o:modified', path, asDateTime),
-    author: nullableField(errors, 'o:user', path, parsePageAuthor),
   };
 };
 

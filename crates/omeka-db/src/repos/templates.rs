@@ -8,6 +8,7 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::revisions::count_save;
 use super::rewrites::retitle_users_of;
 use super::run_again::{CHANGED, Runs};
 use super::{bind_id, bind_opt_id, insert_id};
@@ -15,7 +16,8 @@ use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{TemplateId, TemplatePropertyId};
 use crate::rows::{
-    ListedProperty, NewTemplate, NewTemplateProperty, TemplatePropertyRow, TemplateRow,
+    Counted, ListedProperty, NewTemplate, NewTemplateProperty, Saver, TemplatePropertyRow,
+    TemplateRow,
 };
 
 /// `resource_template` rows.
@@ -78,16 +80,18 @@ where
 
     /// Store an update of a template whole, or nothing of it, with its properties in order unless
     /// `properties` is `None`. False when the template is gone. One that changed since the update
-    /// `read` it is [`DbError::Conflict`].
+    /// `read` it is [`DbError::Conflict`], and one that is not what `saver` replaces is
+    /// [`DbError::Stale`].
     pub async fn save(
         &self,
         read: &TemplateRow,
         row: &TemplateRow,
         properties: Option<&[ListedProperty]>,
+        saver: Saver,
     ) -> Result<bool, DbError> {
         let mut runs = Runs::default();
         loop {
-            match self.save_once(read, row, properties).await {
+            match self.save_once(read, row, properties, saver).await {
                 Err(error) => runs.again(error).await?,
                 done => return done,
             }
@@ -99,6 +103,7 @@ where
         read: &TemplateRow,
         row: &TemplateRow,
         properties: Option<&[ListedProperty]>,
+        saver: Saver,
     ) -> Result<bool, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let lock = format!(
@@ -113,6 +118,7 @@ where
             tx.rollback().await?;
             return Ok(false);
         };
+        count_save::<DB>(&mut tx, Counted::Template(row.id), None, saver).await?;
         if TemplateRow::from_db_row::<DB>(&now)? != *read {
             tx.rollback().await?;
             return Err(CHANGED);

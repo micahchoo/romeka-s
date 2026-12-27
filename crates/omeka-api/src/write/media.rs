@@ -31,7 +31,10 @@ use omeka_core::permissions::SubjectKind;
 use omeka_core::resource::{Media as CoreMedia, Timestamp};
 use omeka_db::ids::{ItemId, MediaId, ResourceId, UserId};
 use omeka_db::repos::{Deletion, ImportTouchRepo, ItemRepo, MediaRepo, Seen, UserUploadRepo};
-use omeka_db::rows::{AsRead, ImportTarget, ItemRow, MediaRow, NewMedia, NewWholeMedia, ValueTree};
+use omeka_db::rows::{
+    AsRead, Counted, ImportTarget, ItemRow, MediaRow, NewMedia, NewWholeMedia, RequestKey,
+    ValueTree,
+};
 use omeka_db::with_db;
 use omeka_media::data::MediaData;
 use omeka_media::http_client::HttpClient;
@@ -48,6 +51,7 @@ use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::query::media_visibility;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
+use crate::revision;
 use crate::write::access;
 use crate::write::body::{Payload, php_json, ref_row};
 use crate::write::files;
@@ -110,6 +114,7 @@ pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
     files: &UploadedFiles,
+    key: Option<&RequestKey>,
 ) -> Result<ApiResponse, ApiError> {
     let item = item(api, payload).await?;
     // Two creates naming one upload must not both ingest its bytes. The claim is
@@ -138,7 +143,7 @@ pub async fn create(
         );
     }
     let store = api.store().cloned();
-    let row = match insert(api, prepared).await {
+    let row = match insert(api, prepared, key).await {
         Ok(row) => row,
         Err(error) => {
             release_upload(api, claim.as_ref()).await;
@@ -452,9 +457,13 @@ fn ingester_name(payload: &Payload) -> Result<String, ApiError> {
 ///
 /// Its files are removed only when the database refused the row. Once the row is there, or may be,
 /// it names them, and `romeka media sweep` finds a file that got no row after all.
-async fn insert(api: &Api<'_>, prepared: Prepared) -> Result<MediaRow, ApiError> {
+async fn insert(
+    api: &Api<'_>,
+    prepared: Prepared,
+    key: Option<&RequestKey>,
+) -> Result<MediaRow, ApiError> {
     let created = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .create_in_item(&prepared.whole)
+        .create_in_item(&prepared.whole, key)
         .await);
     created.map_err(|error| refused(api, error, [&prepared.stored]))
 }
@@ -639,10 +648,12 @@ async fn update_once(
         row.alt_text = payload.str_member("o:alt_text").map(str::to_string);
     }
     let values = (!hydrated.keep_stored_values).then_some(hydrated.values.as_slice());
+    let saver = revision::saver(api, payload)?;
     let saved = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .save(&read, &row, values)
+        .save(&read, &row, values, saver)
         .await);
-    let Some(found) = resource::unless_changed(saved)? else {
+    let record = Counted::Resource(row.resource.id);
+    let Some(found) = resource::unless_changed(api, record, saved).await? else {
         return Ok(None);
     };
     if !found {
@@ -657,7 +668,9 @@ async fn update_once(
         .map_err(db_error)?;
     }
     fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
-    api.read_member("media", raw_id).await.map(Some)
+    api.read_saved("media", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete a media with its values, then its stored bytes. The text of its item is written anew
@@ -677,7 +690,7 @@ pub(crate) async fn remove(
         let id = MediaId(parse_id(MEDIA_CLASS, raw_id)?);
         let seen = resource::seen(api, ImportTarget::Media(id)).await?;
         let row = deletable(api, raw_id).await?;
-        let answer = crate::read::media_document(api, &row).await?;
+        let answer = crate::read::media_document(api, &row, None).await?;
         match remove_as_seen(api, row, &seen).await? {
             (Deletion::Deleted, files) => Ok(Some((answer, files))),
             (Deletion::Gone, _) => Err(not_found(MEDIA_CLASS, raw_id)),

@@ -91,13 +91,11 @@ async fn a_created_list_reads_back_in_the_module_shape() {
     assert_eq!(
         created.body,
         format!(
-            r#"{{"@context":"http://localhost/api-context","@id":"http://localhost/api/custom_vocabs/{id}","@type":"o:CustomVocab","o:id":{id},"o:label":"Places","o:lang":"en","o:terms":["Cork","Dublin"],"o:uris":null,"o:item_set":null,"o:owner":{{"@id":"http://localhost/api/users/1","o:id":1}}}}"#
+            r#"{{"@context":"http://localhost/api-context","@id":"http://localhost/api/custom_vocabs/{id}","@type":"o:CustomVocab","o:id":{id},"o:label":"Places","o:lang":"en","o:terms":["Cork","Dublin"],"o:uris":null,"o:item_set":null,"o:owner":{{"@id":"http://localhost/api/users/1","o:id":1}},"romeka_revision":"0"}}"#
         )
     );
-    assert_eq!(
-        read(&pool, &format!("/api/custom_vocabs/{id}")).await.body,
-        created.body
-    );
+    let path = append_key(&format!("/api/custom_vocabs/{id}"));
+    assert_eq!(read(&pool, &path).await.body, created.body);
 
     let listed = read(&pool, "/api/custom_vocabs").await;
     assert_eq!(listed.status, StatusCode::OK);

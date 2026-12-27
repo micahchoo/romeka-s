@@ -48,6 +48,7 @@ const media = (fields: MediaFields = {}): Media => ({
   title: fields.title === undefined ? null : fields.title,
   created: '2026-10-20T09:00:00+00:00',
   modified: null,
+  revision: null,
   thumbnailDisplayUrls: {},
   values: new Map(),
   ingester: fields.ingester ?? 'upload',

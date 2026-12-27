@@ -588,7 +588,7 @@ async fn create_update_and_delete_a_resource_template() {
 
     let read = send(
         app.clone(),
-        get(&format!("/api/resource_templates/{id}"), false),
+        get(&format!("/api/resource_templates/{id}"), true),
     )
     .await;
     assert_eq!(read.body, created.body, "create and read differ");

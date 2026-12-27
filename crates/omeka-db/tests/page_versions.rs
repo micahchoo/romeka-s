@@ -111,6 +111,7 @@ async fn save(
                 blocks,
                 user,
                 expected_modified,
+                replaces: None,
             },
             &summary,
         )
@@ -257,6 +258,7 @@ async fn a_stale_save_writes_nothing_and_names_who_saved_since() {
         PageSaveOutcome::Stale {
             modified: anas.modified,
             saved_by: Some(ana),
+            version: 2,
         }
     );
     let stored = SiteRepo::new(&pool)
@@ -308,6 +310,7 @@ async fn a_failing_block_row_leaves_the_old_page_and_history_intact() {
                 blocks: BlockChange::Replace(&[html("new"), broken]),
                 user: None,
                 expected_modified: None,
+                replaces: None,
             },
             &summary,
         )

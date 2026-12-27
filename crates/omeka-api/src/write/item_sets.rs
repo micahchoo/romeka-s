@@ -7,11 +7,12 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::ItemSetId;
 use omeka_db::repos::ItemSetRepo;
-use omeka_db::rows::{AsRead, ItemSetRow, NewItemSet};
+use omeka_db::rows::{AsRead, Counted, ItemSetRow, NewItemSet, RequestKey};
 use omeka_db::with_db;
 
 use crate::errors::ApiError;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
+use crate::revision;
 use crate::write::access;
 use crate::write::body::Payload;
 use crate::write::fulltext;
@@ -30,7 +31,11 @@ const CONTROL: &[&str] = &[
     "o:is_open",
 ];
 
-pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, ApiError> {
+pub async fn create(
+    api: &Api<'_>,
+    payload: &Payload,
+    key: Option<&RequestKey>,
+) -> Result<ApiResponse, ApiError> {
     let hydrated = resource::hydrate(api, payload, CONTROL, OWNED, None, false).await?;
     let row = with_db!(api.pool(), |db| ItemSetRepo::new(db)
         .create_whole(
@@ -39,6 +44,7 @@ pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, Api
                 is_open: payload.bool_member("o:is_open", false),
             },
             &hydrated.values,
+            key,
         )
         .await)
     .map_err(db_error)?;
@@ -81,16 +87,20 @@ async fn update_once(
         row.is_open = payload.bool_member("o:is_open", false);
     }
     let values = (!hydrated.keep_stored_values).then_some(hydrated.values.as_slice());
+    let saver = revision::saver(api, payload)?;
     let saved = with_db!(api.pool(), |db| ItemSetRepo::new(db)
-        .save(&read, &row, values)
+        .save(&read, &row, values, saver)
         .await);
-    let Some(found) = resource::unless_changed(saved)? else {
+    let record = Counted::Resource(row.resource.id);
+    let Some(found) = resource::unless_changed(api, record, saved).await? else {
         return Ok(None);
     };
     if !found {
         return Err(not_found(ITEM_SET_CLASS, raw_id));
     }
-    api.read_member("item_sets", raw_id).await.map(Some)
+    api.read_saved("item_sets", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete an item set. `item_item_set` and `site_item_set` go with the database
@@ -99,7 +109,7 @@ async fn update_once(
 /// `Entity/Resource.php:85` cascades remove to them.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
     let row = deletable(api, raw_id).await?;
-    let answer = crate::read::item_set_document(api, &row).await?;
+    let answer = crate::read::item_set_document(api, &row, None).await?;
     values::clear(api, row.resource.id).await?;
     let stamp = super::items::edit_stamp(api);
     with_db!(api.pool(), |db| ItemSetRepo::new(db)

@@ -201,6 +201,9 @@ pub trait Backend: Database + HasStatementCache {
     /// `session`: write a session row, replacing the data and time on a repeat id.
     fn upsert_session() -> &'static str;
 
+    /// What an `INSERT` of a first `romeka_revision` row does where the row exists: count one more.
+    fn raise_revision() -> &'static str;
+
     /// `job`: append a line to the log. SQLite joins strings with `||`; MySQL's `||` is a logical
     /// OR, so it needs `CONCAT`.
     fn append_job_log() -> &'static str;
@@ -418,6 +421,11 @@ impl Backend for sqlx::Sqlite {
          ON CONFLICT (id) DO UPDATE SET modified = excluded.modified, data = excluded.data"
     }
 
+    fn raise_revision() -> &'static str {
+        "ON CONFLICT (kind, target_id) DO UPDATE SET
+             revision = revision + 1, user_id = excluded.user_id, saved = excluded.saved"
+    }
+
     fn append_job_log() -> &'static str {
         "UPDATE job SET log = COALESCE(log, '') || ? || char(10) WHERE id = ?"
     }
@@ -629,6 +637,11 @@ impl Backend for sqlx::MySql {
     fn upsert_session() -> &'static str {
         "INSERT INTO session (id, modified, data) VALUES (?, ?, ?)
          ON DUPLICATE KEY UPDATE modified = VALUES(modified), data = VALUES(data)"
+    }
+
+    fn raise_revision() -> &'static str {
+        "ON DUPLICATE KEY UPDATE
+             revision = revision + 1, user_id = VALUES(user_id), saved = VALUES(saved)"
     }
 
     fn append_job_log() -> &'static str {

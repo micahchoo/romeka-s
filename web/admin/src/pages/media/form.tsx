@@ -1,13 +1,13 @@
 import type { ReactElement, SyntheticEvent } from 'react';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { api } from '../../api/client';
 import { updateMedia } from '../../api/media';
 import type { Media, MediaWrite } from '../../api/types';
 import { toValueWrites, type ResourceDraft } from '../../app/draft';
 import { ErrorNotice, FormErrors } from '../../app/errors';
-import { ResourceFields, SaveStatus, SubmitRow, TextField } from '../../app/fields';
+import { ResourceFields, SubmitRow, TextField } from '../../app/fields';
 import { loadFormOptions, type FormOptions } from '../../app/options';
-import { useSave } from '../../app/save';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
 import { useMay } from '../../app/may';
@@ -40,7 +40,8 @@ const MediaEditor = ({ media, options, onSaved }: MediaEditorProps): ReactElemen
   const [altText, setAltText] = useState(media.altText ?? '');
   const [lang, setLang] = useState(media.lang ?? '');
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
-  const { state: saveState, save } = useSave();
+  const claim = useRef(media.revision);
+  const { state: saveState, save } = useClaimedSave(claim);
   const may = useMay();
 
   const submit = (event: SyntheticEvent<HTMLFormElement>): void => {
@@ -60,8 +61,10 @@ const MediaEditor = ({ media, options, onSaved }: MediaEditorProps): ReactElemen
       lang: nullable(lang),
       altText: nullable(altText),
     };
-    save(async () => {
-      onSaved(await updateMedia(api, media.id, write));
+    save(async (replaces) => {
+      const saved = await updateMedia(api, media.id, write, replaces);
+      onSaved(saved);
+      return saved;
     });
   };
 
@@ -100,7 +103,7 @@ const MediaEditor = ({ media, options, onSaved }: MediaEditorProps): ReactElemen
         createField={may('create', 'properties') ? createLocalField : undefined}
       />
       <FormErrors errors={formErrors} />
-      <SaveStatus state={saveState} />
+      <ClaimedSaveStatus state={saveState} claim={claim} />
       <SubmitRow label={t('action.save')} busy={saveState.status === 'saving'} />
     </form>
   );

@@ -63,6 +63,7 @@ mod property_rows;
 mod publications;
 mod resource_lists;
 mod resources;
+mod revisions;
 mod rewrites;
 mod schema_fidelity;
 mod search;

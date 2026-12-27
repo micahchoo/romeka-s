@@ -34,8 +34,8 @@ use omeka_db::repos::{
     Seen, SiteRepo,
 };
 use omeka_db::rows::{
-    AsRead, HistorySource, HistoryStamp, ImportTarget, ItemRow, ItemSetRow, MediaRow, NewItem,
-    NewWholeMedia, SiteRow,
+    AsRead, Counted, HistorySource, HistoryStamp, ImportTarget, ItemRow, ItemSetRow, MediaRow,
+    NewItem, NewWholeMedia, RequestKey, SiteRow,
 };
 use omeka_db::with_db;
 use omeka_media::ingest::UploadedFiles;
@@ -44,6 +44,7 @@ use serde_json::Value;
 use crate::errors::{ApiError, NestedError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
+use crate::revision;
 use crate::site_items::{self, Synced};
 use crate::write::access::{self, SiteRole};
 use crate::write::body::{self, Payload, array_key, ref_row};
@@ -72,6 +73,7 @@ pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
     files: &UploadedFiles,
+    key: Option<&RequestKey>,
 ) -> Result<crate::read::ApiResponse, ApiError> {
     validate_request(payload)?;
     let hydrated = resource::hydrate(api, payload, CONTROL, OWNED, None, false).await?;
@@ -103,6 +105,7 @@ pub async fn create(
             new: &new,
             media: &media,
             pools: &synced.pools,
+            key,
         },
         values: Some(&hydrated.values),
         item_sets: Membership {
@@ -111,6 +114,7 @@ pub async fn create(
         },
         sites: site_membership(sites),
         stamp: edit_stamp(api),
+        replaces: None,
     };
     let row = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await)
         .map_err(|error| media::refused(api, error, &stored))?
@@ -172,6 +176,7 @@ async fn update_once(
         Some(wanted) => item_set_membership(api, row.id(), wanted).await?,
         None => Membership::default(),
     };
+    let saver = revision::saver(api, payload)?;
     let save = ItemSave {
         write: ItemWrite::Update {
             read: &read,
@@ -181,15 +186,19 @@ async fn update_once(
         item_sets,
         sites: site_membership(sites),
         stamp: edit_stamp(api),
+        replaces: saver.replaces,
     };
     let saved = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await);
-    let Some(saved) = resource::unless_changed(saved)? else {
+    let record = Counted::Resource(row.resource.id);
+    let Some(saved) = resource::unless_changed(api, record, saved).await? else {
         return Ok(None);
     };
     if saved.is_none() {
         return Err(not_found(ITEM_CLASS, raw_id));
     }
-    api.read_member("items", raw_id).await.map(Some)
+    api.read_saved("items", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete an item, its media and their stored files, and the rows that cascade
@@ -214,7 +223,7 @@ pub(crate) async fn remove(
         let id = ItemId(parse_id(ITEM_CLASS, raw_id)?);
         let seen = resource::seen(api, ImportTarget::Item(id)).await?;
         let row = deletable(api, raw_id).await?;
-        let answer = crate::read::item_document(api, &row).await?;
+        let answer = crate::read::item_document(api, &row, None).await?;
         match remove_as_seen(api, id, &seen).await? {
             (Deletion::Deleted, files) => Ok(Some((answer, files))),
             (Deletion::Gone, _) => Err(not_found(ITEM_CLASS, raw_id)),

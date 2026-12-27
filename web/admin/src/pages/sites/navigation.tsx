@@ -15,8 +15,8 @@ import { api } from '../../api/client';
 import { encodeSiteNavigation } from '../../api/write';
 import type { JsonValue, SiteId } from '../../api/types';
 import { ErrorNotice } from '../../app/errors';
-import { SaveStatus, SubmitRow } from '../../app/fields';
-import { useSave } from '../../app/save';
+import { SubmitRow } from '../../app/fields';
+import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
 import type { KeyOf } from '../../i18n';
@@ -247,6 +247,8 @@ export interface NavigationEditorProps {
   readonly siteId: SiteId;
   readonly pages: readonly PageOption[];
   readonly navigation: readonly JsonValue[];
+  /** The state of the site that holds this navigation. */
+  readonly revision: string | null;
 }
 
 const newestKey = (links: readonly NavLink[]): number =>
@@ -256,6 +258,7 @@ export const SiteNavigationEditor = ({
   siteId,
   pages,
   navigation,
+  revision,
 }: NavigationEditorProps): ReactElement => {
   const { t } = useTranslator(common, sites);
   const [links, setLinks] = useState<readonly NavLink[]>(() => navigationLinks(navigation));
@@ -269,7 +272,8 @@ export const SiteNavigationEditor = ({
   const [announcement, setAnnouncement] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const handles = useRef(new Map<number, HTMLButtonElement>());
-  const { state: saveState, save } = useSave();
+  const claim = useRef(revision);
+  const { state: saveState, save } = useClaimedSave(claim);
 
   const json = navigationJson(links);
   const unsaved = useUnsavedTab(json);
@@ -374,9 +378,10 @@ export const SiteNavigationEditor = ({
       return;
     }
     setFormError(null);
-    save(async () => {
-      await api.patchSite(siteId, encodeSiteNavigation(json));
+    save(async (replaces) => {
+      const saved = await api.patchSite(siteId, encodeSiteNavigation(json), replaces);
       unsaved.saved();
+      return saved;
     });
   };
 
@@ -404,7 +409,7 @@ export const SiteNavigationEditor = ({
           </button>
         </p>
         {formError === null ? null : <p role="alert">{formError}</p>}
-        <SaveStatus state={saveState} />
+        <ClaimedSaveStatus state={saveState} claim={claim} />
         <SaveBar dirty={unsaved.dirty}>
           <SubmitRow label={t('action.save')} busy={saveState.status === 'saving'} />
         </SaveBar>
@@ -415,6 +420,8 @@ export const SiteNavigationEditor = ({
 };
 
 interface NavigationLoaded {
+  /** The state of the site that holds this navigation. */
+  readonly revision: string | null;
   readonly pages: readonly PageOption[];
   readonly navigation: readonly JsonValue[];
 }
@@ -425,6 +432,7 @@ const loadNavigation = async (siteId: SiteId): Promise<NavigationLoaded> => {
     api.listSitePages({ siteId, perPage: 200 }),
   ]);
   return {
+    revision: site.revision,
     pages: pages.items.map((page) => ({ id: page.id, title: page.title })),
     navigation: site.navigation,
   };
@@ -455,6 +463,7 @@ export const SiteNavigationPage = ({ siteId }: { readonly siteId: SiteId }): Rea
       siteId={siteId}
       pages={state.data.pages}
       navigation={state.data.navigation}
+      revision={state.data.revision}
     />
   );
 };

@@ -18,13 +18,14 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::{ItemSetId, PageId, SiteId, UserId};
 use omeka_db::repos::{ItemSetRepo, SiteRepo, SiteSave, UserRepo};
-use omeka_db::rows::{NewSite, NewWholeSite, SiteRow};
+use omeka_db::rows::{Counted, NewSite, NewWholeSite, SiteRow};
 use omeka_db::with_db;
 use serde_json::{Value, json};
 
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_error};
+use crate::revision;
 use crate::write::access;
 use crate::write::body::{self, Payload, ref_row};
 use crate::write::resource::{self, not_found as ref_not_found};
@@ -261,20 +262,27 @@ async fn update_once(
     )
     .await?;
     let settings = changed_settings(api, row.id, &row.theme, payload).await?;
+    let saver = revision::saver(api, payload)?;
     let save = SiteSave {
         read: &read,
         row: &row,
         permissions: permissions.as_deref(),
         item_sets: item_sets.as_deref(),
         pages: pages.as_deref(),
+        saver,
         settings: &settings,
     };
     match with_db!(api.pool(), |db| SiteRepo::new(db).save(&save).await) {
         Err(error) if error.is_conflict() => return Ok(None),
+        Err(error) if error.is_stale() => {
+            return Err(revision::stale(api, Counted::Site(row.id)).await);
+        }
         Ok(false) => return Err(not_found(SITE_CLASS, raw_id)),
         saved => saved.map_err(taken_or_db_error("o:slug", messages::slug_taken(&row.slug)))?,
     };
-    api.read_member("sites", raw_id).await.map(Some)
+    api.read_saved("sites", raw_id, revision::number_after(&saver))
+        .await
+        .map(Some)
 }
 
 /// Delete a site with its pages, blocks and attachments.
@@ -301,7 +309,7 @@ pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError
         .map_err(db_error)?,
         None => false,
     };
-    let answer = crate::read::site_document(api, &row, permission).await?;
+    let answer = crate::read::site_document(api, &row, permission, None).await?;
     with_db!(api.pool(), |db| SiteRepo::new(db).delete(row.id).await).map_err(db_error)?;
     Ok(answer)
 }

@@ -6,17 +6,13 @@
  */
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { api } from '../../api/client';
-import { encodeSiteSettings } from '../../api/write';
 import type { JsonValue, SiteId } from '../../api/types';
 import { SaveStatus, TextField } from '../../app/fields';
+import type { Claim } from '../../app/saved-since';
 import { useSave } from '../../app/save';
 import { useTranslator } from '../../i18n';
-import {
-  SAVED_TEMPLATES_KEY,
-  savedTemplates,
-  savedTemplatesWire,
-} from './templates';
+import { changeTemplates } from './changeTemplates';
+import { savedTemplates } from './templates';
 import type { SavedTemplate } from './templates';
 import { sites } from '../../i18n/namespaces/sites';
 
@@ -24,6 +20,7 @@ export interface TemplateManagerProps {
   readonly siteId: SiteId;
   /** The site settings the page loaded, which carry the saved templates. */
   readonly siteSettings: JsonValue | null;
+  readonly claim: Claim;
   readonly onClose: () => void;
 }
 
@@ -76,19 +73,19 @@ const TemplateRow = ({
 export const TemplateManager = ({
   siteId,
   siteSettings,
+  claim,
   onClose,
 }: TemplateManagerProps): ReactElement => {
   const { t } = useTranslator(sites);
-  const [templates, setTemplates] = useState(() => savedTemplates(siteSettings));
+  const [settings, setSettings] = useState(siteSettings);
+  const templates = savedTemplates(settings);
   const { state: saveState, save } = useSave();
 
-  const persist = (next: readonly SavedTemplate[]): void => {
+  const persist = (
+    change: (stored: readonly SavedTemplate[]) => readonly SavedTemplate[],
+  ): void => {
     save(async () => {
-      await api.patchSite(
-        siteId,
-        encodeSiteSettings({ [SAVED_TEMPLATES_KEY]: savedTemplatesWire(next) }),
-      );
-      setTemplates(next);
+      setSettings(await changeTemplates(siteId, settings, claim, change));
     });
   };
 
@@ -112,14 +109,14 @@ export const TemplateManager = ({
                 key={template.id}
                 template={template}
                 onRename={(name, description) => {
-                  persist(
-                    templates.map((entry) =>
+                  persist((stored) =>
+                    stored.map((entry) =>
                       entry.id === template.id ? { ...entry, name, description } : entry,
                     ),
                   );
                 }}
                 onDelete={() => {
-                  persist(templates.filter((entry) => entry.id !== template.id));
+                  persist((stored) => stored.filter((entry) => entry.id !== template.id));
                 }}
               />
             ))}

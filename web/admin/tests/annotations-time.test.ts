@@ -33,6 +33,7 @@ const media: Media = {
   title: null,
   created: '2026-10-20T09:00:00+00:00',
   modified: null,
+  revision: null,
   thumbnailDisplayUrls: {},
   values: new Map(),
   ingester: 'upload',
@@ -64,6 +65,7 @@ const noteDocument = (facts: NoteFacts): Record<string, unknown> => ({
   type: 'Annotation',
   motivation: 'commenting',
   modified: '2026-10-20T09:12:44Z',
+  revision: null,
   body: { type: 'TextualBody', value: facts.text, format: 'text/plain', language: 'en' },
   target: {
     type: 'SpecificResource',

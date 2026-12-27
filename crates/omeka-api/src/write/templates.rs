@@ -15,12 +15,13 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::{ClassId, PropertyId, TemplateId, UserId};
 use omeka_db::repos::{ClassRepo, PropertyRepo, TemplateRepo};
-use omeka_db::rows::{ListedProperty, NewTemplate, TemplateRow};
+use omeka_db::rows::{Counted, ListedProperty, NewTemplate, TemplateRow};
 use omeka_db::with_db;
 
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_error};
+use crate::revision;
 use crate::write::access;
 use crate::write::body::{self, Payload, ref_row};
 use crate::write::resource;
@@ -104,15 +105,19 @@ async fn update_once(
         description_property_id: input.description_property_id,
         label: input.label,
     };
+    let saver = revision::saver(api, payload)?;
     let saved = with_db!(api.pool(), |db| TemplateRepo::new(db)
-        .save(&stored, &row, properties.as_deref())
+        .save(&stored, &row, properties.as_deref(), saver)
         .await);
     match saved {
         Err(error) if error.is_conflict() => return Ok(None),
+        Err(error) if error.is_stale() => {
+            return Err(revision::stale(api, Counted::Template(row.id)).await);
+        }
         Ok(false) => return Err(not_found(TEMPLATE_CLASS, raw_id)),
         saved => saved.map_err(taken_or_db_error("o:label", messages::LABEL_TAKEN))?,
     };
-    api.read_member("resource_templates", raw_id)
+    api.read_saved("resource_templates", raw_id, revision::number_after(&saver))
         .await
         .map(Some)
 }
