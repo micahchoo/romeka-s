@@ -8,6 +8,7 @@ use crate::common;
 use crate::import_db;
 
 use import_db::{draft, exec_id, new_import, on_both};
+use omeka_db::Backend;
 use omeka_db::ids::{ImportId, JobId};
 use omeka_db::repos::{
     DIED, HEARTBEAT, ImportRepo, JobRepo, Paging, PlanSave, Standing, StartOutcome, UserRepo, Watch,
@@ -349,6 +350,55 @@ on_both!(
             "an ended import has no worker"
         );
         assert!(!imports.set_job(ImportId(999), worker).await.unwrap());
+    }
+);
+
+on_both!(only_the_job_that_runs_an_import_holds_it, |pool| {
+    let imports = ImportRepo::<Db>::new(pool);
+    let jobs = JobRepo::<Db>::new(pool);
+    let id = draft!(pool, "a");
+    imports.start_run(id, 0).await.unwrap();
+    let first = jobs.create(&job("in_progress")).await.unwrap().id;
+    let next = jobs.create(&job("in_progress")).await.unwrap().id;
+    let holds = async |job| {
+        let mut tx = pool.begin_with(Db::begin_write()).await.unwrap();
+        ImportRepo::<Db>::hold(&mut tx, id, job).await.unwrap()
+    };
+    assert!(!holds(first).await, "no job is linked yet");
+    imports.set_job(id, first).await.unwrap();
+    assert!(holds(first).await);
+    assert!(!holds(next).await);
+
+    // The run ends, and the import starts again.
+    imports.finish(id, ImportEnding::RunFailed).await.unwrap();
+    assert!(!holds(first).await);
+    imports.start_run(id, 0).await.unwrap();
+    assert!(!holds(first).await, "also before the next job is linked");
+    imports.set_job(id, next).await.unwrap();
+    assert!(!holds(first).await);
+    assert!(holds(next).await);
+});
+
+on_both!(
+    a_start_waits_for_the_transaction_of_the_job_that_holds_the_import,
+    |pool| {
+        let imports = ImportRepo::<Db>::new(pool);
+        let id = draft!(pool, "a");
+        let other = draft!(pool, "b");
+        imports.start_run(id, 0).await.unwrap();
+        let worker = JobRepo::<Db>::new(pool);
+        let worker = worker.create(&job("in_progress")).await.unwrap().id;
+        imports.set_job(id, worker).await.unwrap();
+        exec_id!(pool, AGE_HEARTBEAT, id.0);
+
+        let mut tx = pool.begin_with(Db::begin_write()).await.unwrap();
+        assert!(ImportRepo::<Db>::hold(&mut tx, id, worker).await.unwrap());
+        let starting = imports.start_run(other, 0);
+        tokio::pin!(starting);
+        let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut starting);
+        assert!(early.await.is_err(), "the record in hand goes first");
+        tx.commit().await.unwrap();
+        assert_eq!(starting.await.unwrap(), StartOutcome::Started);
     }
 );
 

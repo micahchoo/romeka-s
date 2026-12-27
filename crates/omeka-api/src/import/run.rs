@@ -28,7 +28,9 @@
 //!
 //! A record whose key the ledger holds is skipped, so a retry converges.
 //! After each record the job proves it is alive and reads the stop request
-//! (it stores a summary of many failures once a second, [`super::pace`]);
+//! (it stores a summary of many failures once a second, [`super::pace`]).
+//! It also says that it is alive while a record goes on (`super::alive`), and
+//! each transaction looks first whether the import is still this job's;
 //! a stop ends the run `run_failed` after the record in hand. A TERM to the
 //! worker ends it the same way, marked `interrupted`, so the server resumes
 //! it when it boots again. The run stops too, and is not resumed, when the
@@ -54,8 +56,9 @@ use omeka_db::rows::{ImportAction, ImportEnding, ImportStatus, ImportTarget};
 use omeka_media::HttpClient;
 use omeka_media::store::Store;
 use omeka_media::validation::FileValidation;
-use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Type};
+use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Transaction, Type};
 
+use super::alive::beside;
 use super::archive::{ArchiveRoots, SourceDir};
 use super::catalog_load::Owners;
 use super::ledger::{Failure, Summary, Written};
@@ -142,6 +145,9 @@ pub enum RunError {
     Plan(#[from] PlanError),
     #[error("{0}")]
     State(String),
+    /// Another worker owns the import now. [`run_import`] answers it as [`RunEnd::Lost`].
+    #[error("the import is no longer run by this job")]
+    Lost,
 }
 
 /// Run import `import` as job `job`.
@@ -211,7 +217,7 @@ where
         Action::Update => ImportAction::Update,
         Action::Replace => ImportAction::Replace,
     };
-    let derived = derive_import(
+    let deriving = derive_import(
         pool,
         env.roots,
         &env.store,
@@ -220,8 +226,8 @@ where
         Arc::new(plan),
         runner.owners,
         env.validation.clone(),
-    )
-    .await?;
+    );
+    let derived = beside(pool, import, job, deriving).await?;
     let written = Written::from_rows(
         &ImportResourceRepo::<DB>::new(pool)
             .list(import, None)
@@ -259,7 +265,10 @@ where
         resumed: omeka_db::repos::resumed_of(row.summary.as_ref()),
         ..Summary::default()
     };
-    run.go().await
+    match beside(pool, import, job, run.go()).await {
+        Err(RunError::Lost) => Ok(RunEnd::Lost),
+        ended => ended,
+    }
 }
 
 /// One run in progress.
@@ -402,6 +411,12 @@ where
                 .await?;
         }
         Ok(next)
+    }
+
+    /// Whether the import is this job's, and keep it so until `tx` ends. Each transaction asks it
+    /// first, so only one worker writes for an import, and the next one reads all that this one wrote.
+    async fn hold(&self, tx: &mut Transaction<'static, DB>) -> Result<bool, DbError> {
+        ImportRepo::<DB>::hold(tx, self.import, self.job).await
     }
 
     /// Read again what the person behind the job may do. True, and noted in

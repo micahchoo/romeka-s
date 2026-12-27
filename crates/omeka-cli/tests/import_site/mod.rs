@@ -79,7 +79,8 @@ pub fn tiff() -> Vec<u8> {
 
 /// A store that can be told to hold the n-th original it is given, as a
 /// worker killed in the middle of a file would: the put blocks until the
-/// test lets go, then fails, so the held file never lands.
+/// test lets go, then fails, so the held file never lands. A test that sends on
+/// `release`, in place of dropping it, has a slow worker: the put goes on.
 #[derive(Debug)]
 pub struct GatedStore {
     inner: Arc<dyn Store>,
@@ -190,7 +191,9 @@ impl GatedStore {
             return Ok(());
         };
         let _ = gate.reached.send(());
-        let _ = gate.release.lock().unwrap().recv();
+        if gate.release.lock().unwrap().recv().is_ok() {
+            return Ok(());
+        }
         Err(StoreError::IllegalPath("the worker was killed".into()))
     }
 }
@@ -277,6 +280,11 @@ pub struct InProcess {
 }
 
 impl InProcess {
+    /// What a worker of this install has, for a job that a test runs itself.
+    pub fn env(&self) -> JobEnv {
+        self.env.clone()
+    }
+
     /// End every job as the death of its process would. The connections close
     /// too: a job cancelled while it opens a transaction can leave the write
     /// lock held on its connection, and a dead process holds no lock.

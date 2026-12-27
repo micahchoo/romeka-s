@@ -82,12 +82,14 @@ where
                     .into_iter()
                     .partition(|value| !written.contains(&value.property_id))
             };
-            if let Err(error) = self.write_links(target, replace, append).await {
-                self.fail(
+            match self.write_links(target, replace, append).await {
+                Ok(true) => {}
+                Ok(false) => return Err(RunError::Lost),
+                Err(error) => self.fail(
                     record.origin.key(),
                     &catalogue_key("import_links_not_saved"),
                     messages::import_links_not_saved(error),
-                );
+                ),
             }
         }
         Ok(())
@@ -122,13 +124,14 @@ where
     }
 
     /// `replace` takes the place of its terms' values (`revise` names only
-    /// the terms its values hold); `append` joins what is there.
+    /// the terms its values hold); `append` joins what is there. False, with nothing written, when
+    /// another worker owns the import now.
     async fn write_links(
         &self,
         target: ImportTarget,
         replace: Vec<ValueContent>,
         append: Vec<ValueContent>,
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         let mut runs = Runs::default();
         loop {
             match self.write_links_once(target, &replace, &append).await {
@@ -143,8 +146,11 @@ where
         target: ImportTarget,
         replace: &[ValueContent],
         append: &[ValueContent],
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        if !self.hold(&mut tx).await? {
+            return Ok(false);
+        }
         let mut writes = ImportWrites::<DB>::new(&mut tx);
         let before = match target {
             ImportTarget::Item(id) => writes.before_image(ImportResource::Item(id)).await?,
@@ -176,7 +182,7 @@ where
                         .apply_item_set(id, action, &fields, &Slot::Unmapped)
                         .await?;
                 }
-                ImportTarget::ResourceTemplate(_) | ImportTarget::Property(_) => return Ok(()),
+                ImportTarget::ResourceTemplate(_) | ImportTarget::Property(_) => return Ok(true),
             }
         }
         if let (ImportTarget::Item(id), Some(before)) = (target, &before) {
@@ -186,6 +192,6 @@ where
         }
         ImportResourceRepo::<DB>::touch(&mut *tx, self.import, target).await?;
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 }

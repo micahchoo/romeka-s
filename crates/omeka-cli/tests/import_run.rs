@@ -504,6 +504,96 @@ async fn s17_a_killed_run_retried_ends_done_with_no_duplicate() {
     assert!((15..=17).contains(&originals), "{originals} originals");
 }
 
+/// Start the import, and answer once its worker holds the first file.
+async fn held_at_the_first_file(site: &Site, id: u64) -> (u64, std::sync::mpsc::Sender<()>) {
+    let gate = site.store.hold_after(0);
+    let job = site.start(id).await;
+    let release = tokio::task::spawn_blocking(move || {
+        gate.reached.recv_timeout(Duration::from_secs(30)).unwrap();
+        gate.release
+    })
+    .await
+    .unwrap();
+    (job, release)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_worker_of_an_import_writes_for_it() {
+    let site = site().await;
+    bhc_006(&site);
+    let id = site.draft(bhc_plan).await;
+    let (_, release) = held_at_the_first_file(&site, id).await;
+    sqlx::query("UPDATE romeka_import SET status = 'run_failed' WHERE id = ?")
+        .bind(id as i64)
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let row = site.run(id).await;
+    assert_eq!(row.status, ImportStatus::Done, "{}", summary(&row));
+
+    release.send(()).unwrap();
+    site.jobs_ended().await;
+
+    assert_eq!(site.items().await.len(), 9, "one item for each");
+    assert_eq!(site.media().await.len(), 15, "one media for each file");
+    let mut keys: Vec<_> = site
+        .ledger(id)
+        .await
+        .into_iter()
+        .map(|r| r.record)
+        .collect();
+    let rows = keys.len();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), rows, "one ledger row per record");
+    let stored = site.stored_files();
+    let originals: Vec<_> = stored
+        .iter()
+        .filter(|path| path.starts_with("original/"))
+        .collect();
+    assert_eq!(originals.len(), 15, "one stored file for each media");
+    for media in site.media().await {
+        let name = media.storage_id.unwrap();
+        assert!(
+            originals.iter().any(|path| path.contains(&name)),
+            "{name} is there"
+        );
+    }
+    let after = site.row(id).await;
+    assert_eq!((after.status, after.summary), (row.status, row.summary));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_ends_only_the_import_that_names_it() {
+    let site = site().await;
+    bhc_006(&site);
+    let id = site.draft(bhc_plan).await;
+    let (job, release) = held_at_the_first_file(&site, id).await;
+    let jobs = JobRepo::new(&site.pool);
+    let running = jobs.get(JobId::from(job)).await.unwrap().unwrap();
+    let second = jobs
+        .create(&omeka_db::rows::NewJob {
+            owner_id: running.owner_id,
+            class: running.class,
+            status: Some("starting".into()),
+            pid: None,
+            args: running.args,
+            log: None,
+            started: Some(running.started),
+        })
+        .await
+        .unwrap();
+
+    let env = site.jobs.env();
+    let _ = omeka_cli::jobs::Runner::with_env(&site.pool.clone().into(), env)
+        .run(second.id)
+        .await;
+
+    assert_eq!(site.row(id).await.status, ImportStatus::Running);
+    release.send(()).unwrap();
+    assert_eq!(site.ended(id).await.status, ImportStatus::Done);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_ends_the_run_failed_after_the_record_in_hand() {
     let site = site().await;

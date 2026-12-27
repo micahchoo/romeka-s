@@ -299,12 +299,14 @@ These rules hold for every import job.
   log says why. The import ends as for a stop: an administrator can run it again or undo it. The server does
   not go on with it by itself. `romeka import undo` acts for the operator, not for an account.
 - A job that stops working (killed, crashed, or its container restarted) leaves its import on
-  `running` or `undoing`. The job writes a heartbeat every 10 seconds. Two minutes after the last
+  `running` or `undoing`. The job writes a heartbeat every 10 seconds, also during one long file. Two minutes after the last
   heartbeat, the next read of the import records it as `run_failed` or `undo_failed` and its job as
   `error`. The import JSON carries `died`. Another import can start after that. No operator step
   marks a row by hand. A server that starts within those two minutes waits for them too, because the
   job can run in another container, and then goes on with the import. A server that is stopped in the
   usual way ends its import first, so the next start goes on with it at once.
+- A job that hangs on a network share that does not answer stays `running`; stop the process or restart
+  the server.
 - To finish a stopped or dead import, use **Try again** on the Import page (`POST …/run` again). The
   run skips every record the first try wrote. A `done` import with failures can be run again the same
   way. Or undo it: an undo works from what the run wrote, so it also undoes a run that did not end.

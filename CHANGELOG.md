@@ -273,6 +273,8 @@ semantic versioning.
   after its last byte. The step may take longer than `ROMEKA_REQUEST_TIMEOUT_SECS`, and it goes on when the browser is
   closed. An upload that was started before the update continues.
 - An import or an undo that starts shows as started from its first moment.
+- Only one worker writes for an import, and it says that it is alive also during one long record, so a slow import
+  shows as running until it ends.
 
 ### Security
 
