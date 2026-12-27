@@ -3,7 +3,8 @@
 //! [`PageVersionRepo::save`] is the whole of a page save in one serialized transaction: the
 //! conflict check, the page row, the block and attachment rewrite, the new version and the
 //! retention trim. A failing row rolls back all of it, so a save never leaves a page with only some
-//! of its blocks. No statement here updates a version row.
+//! of its blocks. No statement here updates a version row. A save that the server ended because of
+//! another write runs again from the conflict check, so it never overwrites what that write saved.
 //!
 //! [`PageVersionRepo::create`] is the whole of a page create the same way: the page row, its
 //! blocks and attachments, and version 1 with origin `create` and the creating user.
@@ -17,6 +18,7 @@ use chrono::NaiveDateTime;
 use serde_json::Value;
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Transaction, Type};
 
+use super::run_again::Runs;
 use super::sites::insert_page;
 use super::{bind_id, bind_opt_id, insert_id, json_text};
 use crate::DbError;
@@ -62,6 +64,20 @@ where
         create: &PageCreate<'_>,
         snapshot: Snapshot<'_>,
     ) -> Result<SitePageRow, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.create_once(create, snapshot).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn create_once(
+        &self,
+        create: &PageCreate<'_>,
+        snapshot: Snapshot<'_>,
+    ) -> Result<SitePageRow, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let page = insert_page::<DB>(&mut tx, create.page).await?;
         insert_blocks::<DB>(&mut tx, page.id, create.blocks).await?;
@@ -72,6 +88,20 @@ where
 
     /// Save a page and record the state it now has as its next version.
     pub async fn save(
+        &self,
+        save: &PageSave<'_>,
+        snapshot: Snapshot<'_>,
+    ) -> Result<PageSaveOutcome, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.save_once(save, snapshot).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn save_once(
         &self,
         save: &PageSave<'_>,
         snapshot: Snapshot<'_>,
@@ -192,6 +222,9 @@ where
 }
 
 /// The newest version number and its user, `None` before the first save.
+///
+/// It locks the row although the page is locked: a plain read here would be the first of the save,
+/// before its deletes, and MariaDB would then end the save each time another page changed.
 async fn latest<DB: Backend>(
     tx: &mut Transaction<'static, DB>,
     page: PageId,
@@ -203,13 +236,15 @@ where
     for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
     for<'x> Option<i64>: Decode<'x, DB> + Type<DB>,
 {
-    let row: Option<(i64, Option<i64>)> = sqlx::query_as(
+    let sql = format!(
         "SELECT version, user_id FROM romeka_site_page_version WHERE page_id = ?
-         ORDER BY version DESC LIMIT 1",
-    )
-    .bind(bind_id(page))
-    .fetch_optional(&mut **tx)
-    .await?;
+         ORDER BY version DESC LIMIT 1{}",
+        DB::for_update()
+    );
+    let row: Option<(i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(bind_id(page))
+        .fetch_optional(&mut **tx)
+        .await?;
     row.map(|(version, user)| {
         let version = u32::try_from(version).map_err(|_| DbError::Column {
             column: "version",

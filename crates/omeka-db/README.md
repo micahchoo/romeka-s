@@ -41,7 +41,8 @@ the readiness ping (`SELECT 1`), window functions (`ROW_NUMBER() OVER (...)`) an
 owns the per-engine decoding.
 
 MySQL and MariaDB let several writes run at once and end one of two that wait for each other. A save of
-an item, and a replace of a record's values, then runs again up to nine times (`src/repos/run_again.rs`).
+an item or of a site page, and a replace of a record's values, then runs again up to nine times
+(`src/repos/run_again.rs`).
 Each such run is one whole transaction. SQLite lets one write run at a time, so this never happens there.
 
 No other crate holds SQL. `omeka-api`, `omeka-server` and `omeka-cli` reach every table through a

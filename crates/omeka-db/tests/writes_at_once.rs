@@ -11,13 +11,15 @@ use std::sync::Arc;
 
 use import_db::on_both;
 use import_writes_db::world;
-use omeka_db::ids::{PropertyId, ResourceId};
+use omeka_db::ids::{ItemId, PropertyId, ResourceId};
 use omeka_db::repos::{
-    ItemRepo, ItemSave, ItemSetRepo, ItemWrite, MediaRepo, Membership, ValueRepo,
+    ItemRepo, ItemSave, ItemSetRepo, ItemWrite, MediaRepo, Membership, PageVersionRepo,
+    SiteBlockAttachmentRepo, ValueRepo,
 };
 use omeka_db::rows::{
-    AnnotationTree, AsRead, HistorySource, HistoryStamp, ImageValue, ItemRow, NewItem, NewItemSet,
-    NewMedia, NewResource, ValueContent, ValueTree,
+    AnnotationTree, AsRead, BlockChange, HistorySource, HistoryStamp, ImageValue, ItemRow, NewItem,
+    NewItemSet, NewMedia, NewPageAttachment, NewPageBlock, NewResource, NewSitePage, PageCreate,
+    PageImage, PageSave, PageSaveOutcome, ValueContent, ValueTree,
 };
 use tokio::sync::Barrier;
 
@@ -227,6 +229,104 @@ on_both!(
         .await
         .unwrap();
         assert_eq!(left, 0);
+    }
+);
+
+fn no_snapshot(_: &PageImage) -> Result<serde_json::Value, omeka_db::DbError> {
+    Ok(serde_json::json!({}))
+}
+
+/// Blocks that show all of `items`, from first to last or, for every second person, the other way.
+fn blocks_of(items: &[ItemId], person: usize) -> Vec<NewPageBlock> {
+    let mut items = items.to_vec();
+    if person % 2 == 1 {
+        items.reverse();
+    }
+    let block = |half: &[ItemId]| NewPageBlock {
+        layout: "media".to_string(),
+        data: serde_json::json!({}),
+        layout_data: None,
+        attachments: half
+            .iter()
+            .map(|item| NewPageAttachment {
+                item_id: Some(*item),
+                media_id: None,
+                caption: String::new(),
+            })
+            .collect(),
+    };
+    items.chunks(4).map(block).collect()
+}
+
+/// The items a page shows, in order.
+macro_rules! shown {
+    ($pool:expr, $page:expr) => {{
+        let rows = SiteBlockAttachmentRepo::<Db>::new($pool)
+            .list_for_pages(&[$page])
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| row.item_id.unwrap())
+            .collect::<Vec<_>>()
+    }};
+}
+
+on_both!(
+    pages_that_show_the_same_items_are_made_and_saved_at_once,
+    |pool| {
+        let w = world!(pool);
+        let site_id = w.sites[0];
+        let mut items = Vec::new();
+        for _ in 0..8 {
+            let item = ItemRepo::<Db>::new(pool).create(&NewItem::default()).await;
+            items.push(item.unwrap().id());
+        }
+        for round in 0..ROUNDS {
+            let made = at_once!(pool, blocks_of(&items, person), |db, person, blocks| {
+                let page = NewSitePage {
+                    site_id,
+                    slug: format!("{round}-{person}"),
+                    ..NewSitePage::default()
+                };
+                let create = PageCreate {
+                    page: &page,
+                    blocks: &blocks,
+                    user: None,
+                };
+                PageVersionRepo::<Db>::new(&db)
+                    .create(&create, &no_snapshot)
+                    .await
+            });
+            let made: Vec<_> = made.into_iter().map(Result::unwrap).collect();
+            // Each page now shows the items the other way.
+            let done = at_once!(
+                pool,
+                (made[person].clone(), blocks_of(&items, person + 1)),
+                |db, person, own| {
+                    let save = PageSave {
+                        page: &own.0,
+                        blocks: BlockChange::Replace(&own.1),
+                        user: None,
+                        expected_modified: own.0.modified,
+                    };
+                    PageVersionRepo::<Db>::new(&db)
+                        .save(&save, &no_snapshot)
+                        .await
+                }
+            );
+            for (person, saved) in done.into_iter().enumerate() {
+                let saved = saved.unwrap();
+                assert!(
+                    matches!(saved, PageSaveOutcome::Saved { version: 2, .. }),
+                    "{saved:?}"
+                );
+                let mut wanted = items.clone();
+                if person % 2 == 0 {
+                    wanted.reverse();
+                }
+                assert_eq!(shown!(pool, made[person].id), wanted);
+            }
+        }
     }
 );
 

@@ -78,6 +78,20 @@ where
         new: &NewWholeSite,
         snapshot: Snapshot<'_>,
     ) -> Result<SiteRow, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.create_whole_once(new, snapshot).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn create_whole_once(
+        &self,
+        new: &NewWholeSite,
+        snapshot: Snapshot<'_>,
+    ) -> Result<SiteRow, DbError> {
         let mut tx = self.pool.begin().await?;
         let mut site = Self::insert_site(&mut tx, &new.site).await?;
         let page = insert_page::<DB>(
@@ -217,6 +231,16 @@ where
 
     /// Delete a site with its pages, blocks, attachments and membership rows.
     pub async fn delete(&self, id: SiteId) -> Result<bool, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.delete_once(id).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn delete_once(&self, id: SiteId) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "DELETE FROM site_block_attachment WHERE block_id IN (
@@ -350,6 +374,16 @@ where
     }
 
     pub async fn delete_page(&self, id: PageId) -> Result<bool, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.delete_page_once(id).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn delete_page_once(&self, id: PageId) -> Result<bool, DbError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "DELETE FROM site_block_attachment WHERE block_id IN (
