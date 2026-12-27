@@ -10,8 +10,9 @@ mod common;
 
 use axum::http::{StatusCode, header};
 use common::{
-    append_key, get, header as header_value, multipart_asset_request, request, router,
-    router_with_any_store, router_with_store, seed_system, seeded_pool, send, site_pool,
+    append_key, get, get_cookie, header as header_value, login_cookie, multipart_asset_request,
+    request, router, router_with_any_store, router_with_store, seed_system, seeded_pool, send,
+    site_pool,
 };
 use omeka_db::ids::{SiteId, UserId};
 use omeka_db::repos::{
@@ -43,6 +44,86 @@ async fn site_home_redirects_to_the_first_page() {
         header_value(&answer, "location"),
         Some("/s/museum/page/welcome")
     );
+}
+
+/// The title names the page the site's root redirects the same visitor to, or the root when it
+/// shows its own index: after a change of homepage, for a homepage only the staff sees, and for a
+/// menu that links no page the visitor sees.
+#[tokio::test]
+async fn the_site_title_leads_where_the_root_leads() {
+    let (pool, seed) = site_pool().await;
+    let hash = bcrypt::hash("made-up-password", 4).unwrap();
+    sqlx::query("UPDATE user SET email = 'staff@example.org', password_hash = ? WHERE id = ?")
+        .bind(hash)
+        .bind(seed.user.0 as i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cookie = login_cookie(
+        router(pool.clone()),
+        "staff@example.org",
+        "made-up-password",
+    )
+    .await;
+    let page = |slug: &str| format!("(SELECT id FROM site_page WHERE slug = '{slug}')");
+    let menu = |slug: &str| {
+        format!(
+            "json_array(json_object('type', 'browse', 'data', json_object('label', 'Browse', 'query', ''), \
+             'links', json_array(json_object('type', 'page', 'data', json_object('id', {}, 'label', ''), \
+             'links', json_array()))))",
+            page(slug)
+        )
+    };
+    let cases = [
+        (
+            "NULL".to_string(),
+            menu("preview"),
+            "/page/preview",
+            "/page/preview",
+        ),
+        (
+            page("markup"),
+            menu("preview"),
+            "/page/markup",
+            "/page/markup",
+        ),
+        (
+            page("notes"),
+            menu("preview"),
+            "/page/preview",
+            "/page/notes",
+        ),
+        ("NULL".to_string(), menu("notes"), "", "/page/notes"),
+        ("NULL".to_string(), "'[]'".to_string(), "", ""),
+    ];
+    for (homepage, navigation, visitor, staff) in cases {
+        let sql = format!(
+            "UPDATE site SET homepage_id = {homepage}, navigation = {navigation} WHERE slug = 'museum'"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (cookie, target) in [("", visitor), (cookie.as_str(), staff)] {
+            let root = send(router(pool.clone()), get_cookie("/s/museum", cookie)).await;
+            let expected = (!target.is_empty()).then(|| format!("/s/museum{target}"));
+            assert_eq!(
+                header_value(&root, "location"),
+                expected.as_deref(),
+                "{sql}"
+            );
+            for path in ["/s/museum/page/welcome", "/s/museum/page/missing"] {
+                let answer = send(router(pool.clone()), get_cookie(path, cookie)).await;
+                let title =
+                    format!("<h1 class=\"site-title\"><a href=\"/s/museum{target}\">Museum</a>");
+                assert!(
+                    answer.body.contains(&title),
+                    "{sql}: {title} in {}",
+                    answer.body
+                );
+            }
+        }
+    }
 }
 
 /// `view/omeka/site/index/index.phtml`: a site with no pages renders the index.
@@ -1021,7 +1102,9 @@ async fn frame_renders_the_header_navigation_and_search() {
     assert_eq!(answer.status, StatusCode::OK);
     let body = &answer.body;
     assert!(
-        body.contains("<h1 class=\"site-title\"><a href=\"/s/museum\">Museum</a></h1>"),
+        body.contains(
+            "<h1 class=\"site-title\"><a href=\"/s/museum/page/welcome\">Museum</a></h1>"
+        ),
         "{body}"
     );
     // The frame labels the primary navigation and wraps it in a `details` that

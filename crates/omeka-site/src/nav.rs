@@ -28,7 +28,7 @@
 use serde_json::Value as JsonValue;
 
 use omeka_core::ids::PageId;
-use omeka_core::site::Slug;
+use omeka_core::site::{Site, Slug};
 
 use crate::i18n::Messages;
 use crate::slug::{page_url, resource_browse_url, site_url};
@@ -384,6 +384,22 @@ fn non_empty(label: &Option<String>) -> Option<String> {
         .map(|value| value.trim())
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+/// The page a site opens on: its homepage, else the first page the navigation links, depth-first.
+/// `pages` holds the pages the caller sees, so a page hidden from them is never the answer. With no
+/// such page the site's root shows its own index.
+#[must_use]
+pub fn home_page<'p>(site: &Site, pages: &'p [PageRef], nav: &[NavItem]) -> Option<&'p PageRef> {
+    site.homepage
+        .and_then(|id| find_page_ref(pages, id))
+        .or_else(|| first_linked_page(nav).and_then(|id| find_page_ref(pages, id)))
+}
+
+fn first_linked_page(items: &[NavItem]) -> Option<PageId> {
+    items
+        .iter()
+        .find_map(|item| item.page.or_else(|| first_linked_page(&item.children)))
 }
 
 fn find_page_ref(pages: &[PageRef], id: PageId) -> Option<&PageRef> {
