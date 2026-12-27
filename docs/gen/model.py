@@ -402,6 +402,10 @@ ERROR_PHRASES = {
     "PermissionDenied": "the caller's role does not hold the operation",
     "NotFound": "an unknown resource name, or a row the caller may not see",
     "Conflict": "the request clashes with stored state, such as deleting a job a running import holds",
+    "CreatedBefore": (
+        "Romeka: a create whose `Idempotency-Key` made a record from another body; the error object"
+        " adds the record's `o:id` and first `romeka_revision`"
+    ),
     "Stale": (
         "Romeka: a `PUT` or `PATCH` whose `romeka_replaces` is not the stored revision, or a"
         " site page one whose `o:modified` is not the stored page's; the"

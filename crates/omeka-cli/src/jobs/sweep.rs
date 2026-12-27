@@ -6,6 +6,8 @@
 //! (`omeka_api::uploads`, migration 0009), after the import sweep and its log
 //! line, because the import session requires that order.
 //!
+//! Then it removes the keys of creates that are a day old (`omeka_api::request_key`).
+//!
 //! Last, it starts one derivative worker when rows are queued, so a pending
 //! preview does not wait for the next media create. The worker runs as its own
 //! `romeka job run` process ([`JobEnv::jobs`]), never inside this one: a
@@ -64,6 +66,8 @@ impl Job for ImportSweep {
                 .log(&messages::media_upload_sweep_done(uploads))
                 .await?;
         }
+        // A key is no work that a person did, so its end is not logged.
+        omeka_api::request_key::sweep(context.pool, chrono::Utc::now().naive_utc()).await?;
         let started = start_derivatives(context).await?;
         // An hourly tick that changed nothing leaves no row, so the jobs list
         // shows the work that happened instead of a page of idle sweeps.

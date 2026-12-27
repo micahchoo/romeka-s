@@ -4,8 +4,8 @@ import { parseItemSet } from './parse';
 import type { ItemSet, ItemSetId, ItemSetWrite } from './types';
 import { encodeItemSet } from './write';
 
-export const createItemSet = async (api: ApiClient, write: ItemSetWrite): Promise<ItemSet> =>
-  parseItemSet(await api.writeJson('POST', '/api/item_sets', encodeItemSet(write, 'create')));
+export const createItemSet = async (api: ApiClient, write: ItemSetWrite, key: string): Promise<ItemSet> =>
+  parseItemSet(await api.writeJson('POST', '/api/item_sets', encodeItemSet(write, 'create'), null, key));
 
 export const updateItemSet = async (
   api: ApiClient,

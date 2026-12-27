@@ -92,7 +92,7 @@ describe('the media create', () => {
 
   it('names the staged upload and the item, and sends the alt text', async () => {
     const fetchMock = installFetch(route({ '/api/media': () => jsonResponse(created, { status: 201 }) }));
-    const media = await createMedia(ITEM, { kind: 'upload', upload: 'u9' }, { isPublic: true, altText: 'A hall at dusk' });
+    const media = await createMedia(ITEM, { kind: 'upload', upload: 'u9' }, { isPublic: true, altText: 'A hall at dusk' }, 'key-1');
     expect(media.id).toBe(12);
     expect(requestBody(first(requestsFor(fetchMock, '/api/media')))).toEqual({
       'o:item': { 'o:id': 7 },
@@ -105,8 +105,8 @@ describe('the media create', () => {
 
   it('sends a link with the chosen reader and HTML as pasted', async () => {
     const fetchMock = installFetch(route({ '/api/media': () => jsonResponse(created) }));
-    await createMedia(ITEM, { kind: 'link', ingester: 'youtube', url: 'https://youtu.be/x' }, { isPublic: false, altText: null });
-    await createMedia(ITEM, { kind: 'html', html: '<p>Hello</p>' }, { isPublic: true, altText: null });
+    await createMedia(ITEM, { kind: 'link', ingester: 'youtube', url: 'https://youtu.be/x' }, { isPublic: false, altText: null }, 'key-2');
+    await createMedia(ITEM, { kind: 'html', html: '<p>Hello</p>' }, { isPublic: true, altText: null }, 'key-3');
     const bodies = requestsFor(fetchMock, '/api/media').map(requestBody);
     expect(bodies[0]).toEqual({ 'o:item': { 'o:id': 7 }, 'o:is_public': false, 'o:ingester': 'youtube', 'o:source': 'https://youtu.be/x' });
     expect(bodies[1]).toEqual({ 'o:item': { 'o:id': 7 }, 'o:is_public': true, 'o:ingester': 'html', html: '<p>Hello</p>' });

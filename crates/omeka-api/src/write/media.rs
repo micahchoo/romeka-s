@@ -32,7 +32,8 @@ use omeka_core::resource::{Media as CoreMedia, Timestamp};
 use omeka_db::ids::{ItemId, MediaId, ResourceId, UserId};
 use omeka_db::repos::{Deletion, ImportTouchRepo, ItemRepo, MediaRepo, Seen, UserUploadRepo};
 use omeka_db::rows::{
-    AsRead, Counted, ImportTarget, ItemRow, MediaRow, NewMedia, NewWholeMedia, ValueTree,
+    AsRead, Counted, ImportTarget, ItemRow, MediaRow, NewMedia, NewWholeMedia, RequestKey,
+    ValueTree,
 };
 use omeka_db::with_db;
 use omeka_media::data::MediaData;
@@ -113,6 +114,7 @@ pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
     files: &UploadedFiles,
+    key: Option<&RequestKey>,
 ) -> Result<ApiResponse, ApiError> {
     let item = item(api, payload).await?;
     // Two creates naming one upload must not both ingest its bytes. The claim is
@@ -141,7 +143,7 @@ pub async fn create(
         );
     }
     let store = api.store().cloned();
-    let row = match insert(api, prepared).await {
+    let row = match insert(api, prepared, key).await {
         Ok(row) => row,
         Err(error) => {
             release_upload(api, claim.as_ref()).await;
@@ -455,9 +457,13 @@ fn ingester_name(payload: &Payload) -> Result<String, ApiError> {
 ///
 /// Its files are removed only when the database refused the row. Once the row is there, or may be,
 /// it names them, and `romeka media sweep` finds a file that got no row after all.
-async fn insert(api: &Api<'_>, prepared: Prepared) -> Result<MediaRow, ApiError> {
+async fn insert(
+    api: &Api<'_>,
+    prepared: Prepared,
+    key: Option<&RequestKey>,
+) -> Result<MediaRow, ApiError> {
     let created = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .create_in_item(&prepared.whole)
+        .create_in_item(&prepared.whole, key)
         .await);
     created.map_err(|error| refused(api, error, [&prepared.stored]))
 }

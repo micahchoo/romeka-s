@@ -46,6 +46,9 @@ pub enum DbError {
     /// to read and decide again would only undo the other save: the person decides.
     #[error("the record was saved after it was opened")]
     Stale,
+    /// The create's key made a record already. Nothing was written.
+    #[error("this create was stored already")]
+    Repeated,
 }
 
 impl DbError {
@@ -75,7 +78,9 @@ impl DbError {
     pub fn stored_nothing(&self) -> bool {
         matches!(
             self,
-            Self::Sqlx(sqlx::Error::Database(_) | sqlx::Error::PoolTimedOut) | Self::Bind { .. }
+            Self::Sqlx(sqlx::Error::Database(_) | sqlx::Error::PoolTimedOut)
+                | Self::Bind { .. }
+                | Self::Repeated
         )
     }
 

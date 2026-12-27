@@ -217,7 +217,7 @@ describe('the rows', () => {
   it('keeps the file and offers Try again after a failed create, then adds it', async () => {
     const { state, handler } = server();
     state.mediaAnswers = [null, createdMedia({ 'o:id': 12 })];
-    serve(handler);
+    const fetchMock = serve(handler);
     const onAdded = vi.fn();
     const { container } = render(<AddMediaPanel item={item} onAdded={onAdded} onClose={() => undefined} />);
     await screen.findByText(/Up to 2\.1 GB a file/u);
@@ -231,6 +231,13 @@ describe('the rows', () => {
     expect(screen.getByRole('link', { name: 'Open media #12' })).toHaveAttribute('href', '#/media/12');
     expect(onAdded).toHaveBeenCalledTimes(1);
     expect(state.uploads.size).toBe(1);
+    // One key for both tries, so a first one that was stored after all is not made twice.
+    const keys = requestsFor(fetchMock, '/api/media')
+      .filter((request) => request.init?.method === 'POST')
+      .map((request) => new Headers(request.init?.headers).get('Idempotency-Key'));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it('saves the description on blur', async () => {

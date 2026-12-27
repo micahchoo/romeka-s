@@ -32,6 +32,8 @@ semantic versioning.
   are not counted.
 - When somebody else saved a record after you opened it, the admin says who and when, and asks before it saves yours
   over it.
+- `POST` of an item, an item set or a media takes an `Idempotency-Key`. The same request sent again within a day answers
+  the first record. The keys are in a new table, `romeka_request_key`. The admin sends one for each form.
 
 ### Changed
 

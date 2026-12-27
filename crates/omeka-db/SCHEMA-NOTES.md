@@ -343,3 +343,14 @@ there any more is `DbError::Stale`.
 - `target_id` has no foreign key, and the row of a deleted record stays, for the reason that
   `romeka_item_history` gives: an undo brings the record back with its id.
 - A page needs no row: `romeka_site_page_version.version` counts its saves.
+
+## Request keys (Romeka-only, migration 0017)
+
+`0017_request_key.sql` adds `romeka_request_key`: which record a create with an `Idempotency-Key`
+made (`omeka_api::request_key`). The row is written in the transaction of the create, so a key is
+stored exactly when its record is.
+
+- The key belongs to its user (`PRIMARY KEY (user_id, request_key)`), and goes with the user.
+- `target_id` has no foreign key: when the record is deleted, the key still says that it was made,
+  and a late repeat does not bring it back.
+- The hourly sweep removes a key after 24 hours, by the index on `created`.

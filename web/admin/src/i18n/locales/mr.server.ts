@@ -52,6 +52,8 @@ export const mrServer: ServerCatalogue = {
   'server.pageSavedSinceOpened': 'तुम्ही हे पृष्ठ उघडल्यानंतर कोणीतरी ते जतन केले.',
   'server.recordSavedSinceOpened': 'तुम्ही हे उघडल्यानंतर यात बदल झाला. काहीही जतन केले गेले नाही.',
   'server.notARevision': 'ही वाचनातून मिळालेली आवृत्ती नाही.',
+  'server.createdBefore':
+    'हे आधीच जतन केले आहे, त्याच्या शेवटच्या बदलापूर्वी. शेवटचा बदल जतन केलेला नाही.',
   'server.recordKeepsChanging': 'इतर लोक आत्ता हे रेकॉर्ड जतन करत आहेत. काहीही जतन झाले नाही. पुन्हा प्रयत्न करा.',
   'server.noFileUploaded': 'कोणतीही फाईल अपलोड केली गेली नाही',
   'server.assetMediaType':

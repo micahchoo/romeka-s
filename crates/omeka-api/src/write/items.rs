@@ -35,7 +35,7 @@ use omeka_db::repos::{
 };
 use omeka_db::rows::{
     AsRead, Counted, HistorySource, HistoryStamp, ImportTarget, ItemRow, ItemSetRow, MediaRow,
-    NewItem, NewWholeMedia, SiteRow,
+    NewItem, NewWholeMedia, RequestKey, SiteRow,
 };
 use omeka_db::with_db;
 use omeka_media::ingest::UploadedFiles;
@@ -73,6 +73,7 @@ pub async fn create(
     api: &Api<'_>,
     payload: &Payload,
     files: &UploadedFiles,
+    key: Option<&RequestKey>,
 ) -> Result<crate::read::ApiResponse, ApiError> {
     validate_request(payload)?;
     let hydrated = resource::hydrate(api, payload, CONTROL, OWNED, None, false).await?;
@@ -104,6 +105,7 @@ pub async fn create(
             new: &new,
             media: &media,
             pools: &synced.pools,
+            key,
         },
         values: Some(&hydrated.values),
         item_sets: Membership {

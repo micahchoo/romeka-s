@@ -53,6 +53,7 @@ mod publications;
 mod query;
 mod record_saves;
 mod relations;
+mod request_keys;
 mod resource_reads;
 mod resources;
 mod revisions;
@@ -111,6 +112,7 @@ pub use passwords::PasswordCreationRepo;
 pub use publications::{NewPublicationVersion, PublicationRepo};
 pub use query::{Joiner, MatchKind, MediaKindFilter, MediaVisibility, QueryFilter, ValueQuery};
 pub use relations::RelationRepo;
+pub use request_keys::RequestKeyRepo;
 pub use resource_reads::{ItemPage, ItemWindow, ListOrder};
 pub use resources::{
     ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, ResourceRepo, SitePool, SortLabel,

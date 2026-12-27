@@ -20,6 +20,7 @@ mod imports;
 pub(crate) mod item_history;
 mod page_versions;
 mod publications;
+mod request_keys;
 mod resources;
 mod revisions;
 mod rewrites;
@@ -57,6 +58,7 @@ pub use page_versions::{
     PageSaveOutcome, PageVersionOrigin, PageVersionRow, VersionAuthor,
 };
 pub use publications::{PublicationRow, PublicationTarget, PublicationVersionRow};
+pub use request_keys::{MadeByKey, RequestKey};
 pub use resources::{
     ItemRow, ItemSetRow, MediaRow, NewItem, NewItemSet, NewMedia, NewResource, NewWholeItem,
     NewWholeMedia, ResourceRow, ValueAnnotationRow, resource_type,

@@ -53,6 +53,8 @@ export const mlServer: ServerCatalogue = {
   'server.pageSavedSinceOpened': 'നിങ്ങൾ ഈ പേജ് തുറന്നതിന് ശേഷം മറ്റൊരാൾ അത് സേവ് ചെയ്തു.',
   'server.recordSavedSinceOpened': 'നിങ്ങൾ ഇത് തുറന്നതിന് ശേഷം ഇത് മാറ്റപ്പെട്ടു. ഒന്നും സേവ് ചെയ്തില്ല.',
   'server.notARevision': 'ഇത് വായനയിൽ ലഭിച്ച പതിപ്പല്ല.',
+  'server.createdBefore':
+    'ഇത് ഇതിനകം സേവ് ചെയ്തു, അതിന്റെ അവസാന മാറ്റത്തിന് മുമ്പ്. അവസാന മാറ്റം സേവ് ചെയ്തിട്ടില്ല.',
   'server.recordKeepsChanging':
     'മറ്റുള്ളവർ ഇപ്പോൾ ഈ റെക്കോർഡ് സേവ് ചെയ്യുകയാണ്. ഒന്നും സേവ് ചെയ്തിട്ടില്ല. വീണ്ടും ശ്രമിക്കുക.',
   'server.noFileUploaded': 'ഫയൽ അപ്‌ലോഡ് ചെയ്തിട്ടില്ല',

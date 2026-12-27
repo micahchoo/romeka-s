@@ -1492,6 +1492,7 @@ An error body is `{"errors": {"<field>": "<message>"}}`, or a list of messages f
 | `ApiError::NotFound` | 404 | an unknown resource name, or a row the caller may not see |
 | `ApiError::Conflict` | 409 | the request clashes with stored state, such as deleting a job a running import holds |
 | `ApiError::Stale` | 409 | Romeka: a `PUT` or `PATCH` whose `romeka_replaces` is not the stored revision, or a site page one whose `o:modified` is not the stored page's; the error object adds the stored `romeka_revision`, `o:modified` and `o:user` (`o:id`, `o:name`, or `null` when it is not known) of who saved it. A body with neither member is never refused |
+| `ApiError::CreatedBefore` | 409 | Romeka: a create whose `Idempotency-Key` made a record from another body; the error object adds the record's `o:id` and first `romeka_revision` |
 | `ApiError::MethodNotAllowed` | 405 | the method is not routed on that path shape |
 | `ApiError::UnsupportedMediaType` | 415 | a write body whose Content-Type is neither JSON nor multipart |
 | `ApiError::Validation` | 422 | a body member failed validation, keyed by member |

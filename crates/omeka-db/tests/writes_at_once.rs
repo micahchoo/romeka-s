@@ -110,6 +110,7 @@ on_both!(
                             new: &new,
                             media: &[],
                             pools: &[],
+                            key: None,
                         },
                         &values,
                     ))
@@ -130,7 +131,7 @@ on_both!(sets_made_at_the_same_moment_all_hold_their_values, |pool| {
         let made = at_once!(pool, NewItemSet::default(), |db, person, new| {
             let values = [plain(title, &format!("{round} {person}"))];
             let set = ItemSetRepo::<Db>::new(&db)
-                .create_whole(&new, &values)
+                .create_whole(&new, &values, None)
                 .await?;
             Ok::<ResourceId, omeka_db::DbError>(set.resource.id)
         });
@@ -159,10 +160,12 @@ on_both!(a_create_whose_value_is_refused_stores_nothing, |pool| {
     let gone = PropertyId(999_999);
     let values = [noted(w.title, "kept"), plain(gone, "refused")];
     let sets = ItemSetRepo::<Db>::new(pool);
-    let refused = sets.create_whole(&NewItemSet::default(), &values).await;
+    let refused = sets
+        .create_whole(&NewItemSet::default(), &values, None)
+        .await;
     assert!(refused.unwrap_err().stored_nothing());
     let refused = MediaRepo::<Db>::new(pool)
-        .create_whole(&media, &values)
+        .create_whole(&media, &values, None)
         .await;
     assert!(refused.unwrap_err().stored_nothing());
     assert_eq!(count().await, before);
@@ -402,6 +405,7 @@ on_both!(
                     new: &new,
                     media: &[],
                     pools: &[],
+                    key: None,
                 },
                 &values,
             ))

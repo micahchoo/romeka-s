@@ -50,6 +50,8 @@ export const neServer: ServerCatalogue = {
   'server.pageSavedSinceOpened': 'कसैले यो पृष्ठ तपाईँले खोल्नुभएको समयपछि सुरक्षित गरेको छ।',
   'server.recordSavedSinceOpened': 'तपाईँले यो खोल्नुभएपछि यो परिवर्तन गरियो। केही पनि सुरक्षित गरिएन।',
   'server.notARevision': 'यो पढ्दा आएको संशोधन होइन।',
+  'server.createdBefore':
+    'यो पहिले नै सुरक्षित गरिएको थियो, यसको अन्तिम परिवर्तन अघि। अन्तिम परिवर्तन सुरक्षित गरिएको छैन।',
   'server.recordKeepsChanging':
     'अरू मानिसहरू अहिले यो रेकर्ड सुरक्षित गर्दै छन्। केही पनि सुरक्षित भएन। फेरि प्रयास गर्नुहोस्।',
   'server.noFileUploaded': 'कुनै फाइल अपलोड गरिएको छैन',

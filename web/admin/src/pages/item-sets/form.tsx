@@ -11,6 +11,7 @@ import { loadFormOptions, type FormOptions } from '../../app/options';
 import { ClaimedSaveStatus, useClaimedSave } from '../../app/saved-since';
 import { useAsync } from '../../app/useAsync';
 import { draftErrors, openDraft, templateById } from '../../app/value-fields';
+import { CreatedOnce } from '../../api/created-once';
 import { useMay } from '../../app/may';
 import { createLocalField } from '../../app/local-fields';
 import { ValuesEditor } from '../../app/values-editor';
@@ -55,6 +56,7 @@ const ItemSetEditor = ({
   const [isOpen, setIsOpen] = useState(loaded.itemSet?.isOpen ?? false);
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
   const claim = useRef(loaded.itemSet?.revision ?? null);
+  const [creates] = useState(() => new CreatedOnce<'ItemSetId'>());
   const { state: saveState, save } = useClaimedSave(claim);
   const may = useMay();
   const stored = loaded.itemSet;
@@ -77,7 +79,13 @@ const ItemSetEditor = ({
     };
     save(async (replaces) => {
       if (itemSetId === null) {
-        const created = await createItemSet(api, write);
+        const created = await creates.save(
+          {
+            create: (key) => createItemSet(api, write, key),
+            update: (id, over) => updateItemSet(api, id, write, over),
+          },
+          replaces,
+        );
         window.location.hash = setPlaceHref(created.id);
         return created;
       }

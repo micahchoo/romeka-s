@@ -137,14 +137,25 @@ const sourceBody = (source: MediaSource): Record<string, unknown> => {
  * path, so a large file never sits in memory; the server removes the upload it
  * claimed once the row is written.
  */
-export const createMedia = async (itemId: ItemId, source: MediaSource, media: NewMedia): Promise<Media> =>
+export const createMedia = async (
+  itemId: ItemId,
+  source: MediaSource,
+  media: NewMedia,
+  key: string,
+): Promise<Media> =>
   parseMedia(
-    await api.writeJson('POST', '/api/media', {
-      'o:item': { 'o:id': itemId },
-      'o:is_public': media.isPublic,
-      ...(media.altText === null ? {} : { 'o:alt_text': media.altText }),
-      ...sourceBody(source),
-    }),
+    await api.writeJson(
+      'POST',
+      '/api/media',
+      {
+        'o:item': { 'o:id': itemId },
+        'o:is_public': media.isPublic,
+        ...(media.altText === null ? {} : { 'o:alt_text': media.altText }),
+        ...sourceBody(source),
+      },
+      null,
+      key,
+    ),
   );
 
 /** One item's staged uploads, as the add panel's queue. */

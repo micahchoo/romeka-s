@@ -51,6 +51,8 @@ export const hiServer: ServerCatalogue = {
   'server.pageSavedSinceOpened': 'आपके इसे खोलने के बाद किसी और ने इस पृष्ठ को सहेजा।',
   'server.recordSavedSinceOpened': 'आपके इसे खोलने के बाद इसे बदला गया। कुछ भी सहेजा नहीं गया।',
   'server.notARevision': 'यह पढ़ने पर मिला संशोधन नहीं है।',
+  'server.createdBefore':
+    'यह पहले ही सहेज लिया गया था, इसके अंतिम परिवर्तन से पहले। अंतिम परिवर्तन सहेजा नहीं गया है।',
   'server.recordKeepsChanging': 'अन्य लोग अभी इस रिकॉर्ड को सहेज रहे हैं। कुछ भी सहेजा नहीं गया। फिर से कोशिश करें।',
   'server.noFileUploaded': 'कोई फ़ाइल अपलोड नहीं की गई',
   'server.assetMediaType':

@@ -51,6 +51,7 @@ use omeka_media::store::{FileUrls, Store};
 use omeka_plugin::{AdapterReply, AdapterRequest, Registry};
 
 use crate::adapters;
+use crate::annotation::IdempotencyKey;
 use crate::auth::Actor;
 use crate::errors::{ApiError, NotImplemented};
 use crate::jsonld::{self, BaseUrl};
@@ -298,10 +299,23 @@ impl<'a> Api<'a> {
         bytes: &[u8],
         content_type: Option<&str>,
     ) -> Result<ApiResponse, ApiError> {
+        self.create_with_key(resource, bytes, content_type, None)
+            .await
+    }
+
+    /// [`Api::create`], for a caller that may send it twice: the same create sent again with the
+    /// same `key` answers the record that the first one made ([`crate::request_key`]).
+    pub async fn create_with_key(
+        &self,
+        resource: &str,
+        bytes: &[u8],
+        content_type: Option<&str>,
+        key: Option<&IdempotencyKey>,
+    ) -> Result<ApiResponse, ApiError> {
         let body = crate::write::body::RequestBody::parse(content_type, bytes)?;
         self.allow_write(resource, Operation::Create)?;
         self.fill_catalog().await?;
-        crate::write::create(self, resource, &body.payload, body.uploads).await
+        crate::request_key::create(self, resource, body, key).await
     }
 
     /// `ApiController::update` and `::patch`: parse the body, check access, and
@@ -615,7 +629,12 @@ pub(crate) fn entity_denied(class: &str, operation: Operation) -> ApiError {
 
 /// Map a storage failure to a 500.
 pub(crate) fn db_error(error: DbError) -> ApiError {
-    ApiError::internal(error)
+    match error {
+        DbError::Repeated => ApiError::Conflict {
+            message: messages::CREATED_BEFORE.to_string(),
+        },
+        error => ApiError::internal(error),
+    }
 }
 
 /// [`db_error`], except that a unique-constraint violation is the validation error the write's

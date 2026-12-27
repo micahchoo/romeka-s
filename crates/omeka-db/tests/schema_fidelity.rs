@@ -366,6 +366,16 @@ const ROMEKA_TABLES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "romeka_request_key",
+        &[
+            "user_id",
+            "request_key",
+            "body_hash",
+            "target_id",
+            "created",
+        ],
+    ),
+    (
         "romeka_revision",
         &["kind", "target_id", "revision", "user_id", "saved"],
     ),

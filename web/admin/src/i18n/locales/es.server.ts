@@ -51,6 +51,8 @@ export const esServer: ServerCatalogue = {
   'server.pageSavedSinceOpened': 'Otra persona guardó esta página después de que la abriera.',
   'server.recordSavedSinceOpened': 'Esto se cambió después de que usted lo abriera. No se guardó nada.',
   'server.notARevision': 'Esta no es una revisión que haya dado una lectura.',
+  'server.createdBefore':
+    'Esto ya se guardó, antes de su último cambio. El último cambio no está guardado.',
   'server.recordKeepsChanging':
     'Otras personas están guardando este registro en este momento. No se guardó nada. Inténtelo de nuevo.',
   'server.noFileUploaded': 'No se ha subido ningún archivo',

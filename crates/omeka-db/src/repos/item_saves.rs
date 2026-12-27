@@ -10,6 +10,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::record_saves::insert_whole;
+use super::request_keys::remember;
 use super::resources::{SitePool, selects, touch_modified, update_resource_columns};
 use super::revisions::count_save;
 use super::run_again::{CHANGED, Runs};
@@ -20,7 +21,7 @@ use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, SiteId};
 use crate::rows::{
     AsRead, BeforeImage, Counted, HistoryStamp, ImageMemberships, ImageValue, ImportResource,
-    ItemRow, NewItem, NewWholeMedia, ResourceRow, Revision, Saver, ValueTree,
+    ItemRow, NewItem, NewWholeMedia, RequestKey, ResourceRow, Revision, Saver, ValueTree,
 };
 
 /// The row half of a save.
@@ -32,6 +33,8 @@ pub enum ItemWrite<'a> {
         media: &'a [NewWholeMedia],
         /// The sites it joins when their pool selects it.
         pools: &'a [SitePool],
+        /// One that made a record already is [`DbError::Repeated`].
+        key: Option<&'a RequestKey>,
     },
     Update {
         /// What the update was decided from.
@@ -116,7 +119,11 @@ where
     async fn save_once(&self, save: &ItemSave<'_>) -> Result<Option<ItemRow>, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let (row, before) = match save.write {
-            ItemWrite::Create { new, .. } => (Self::insert_item(&mut tx, new).await?, None),
+            ItemWrite::Create { new, key, .. } => {
+                let row = Self::insert_item(&mut tx, new).await?;
+                remember::<DB>(&mut tx, key, row.resource.id).await?;
+                (row, None)
+            }
             ItemWrite::Update { read, row } => {
                 let mut stored = ImportWrites::<DB>::new(&mut tx);
                 // The first statement takes the lock.

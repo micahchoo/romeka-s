@@ -76,6 +76,7 @@ async fn create(pool: &SqlitePool, values: &[ValueTree]) -> ItemRow {
                 new: &new,
                 media: &[],
                 pools: &[],
+                key: None,
             },
             values: Some(values),
             item_sets: Membership::default(),

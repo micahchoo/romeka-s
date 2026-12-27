@@ -7,7 +7,7 @@
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::ItemSetId;
 use omeka_db::repos::ItemSetRepo;
-use omeka_db::rows::{AsRead, Counted, ItemSetRow, NewItemSet};
+use omeka_db::rows::{AsRead, Counted, ItemSetRow, NewItemSet, RequestKey};
 use omeka_db::with_db;
 
 use crate::errors::ApiError;
@@ -31,7 +31,11 @@ const CONTROL: &[&str] = &[
     "o:is_open",
 ];
 
-pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, ApiError> {
+pub async fn create(
+    api: &Api<'_>,
+    payload: &Payload,
+    key: Option<&RequestKey>,
+) -> Result<ApiResponse, ApiError> {
     let hydrated = resource::hydrate(api, payload, CONTROL, OWNED, None, false).await?;
     let row = with_db!(api.pool(), |db| ItemSetRepo::new(db)
         .create_whole(
@@ -40,6 +44,7 @@ pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, Api
                 is_open: payload.bool_member("o:is_open", false),
             },
             &hydrated.values,
+            key,
         )
         .await)
     .map_err(db_error)?;

@@ -10,6 +10,7 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 use super::import_writes::ImportWrites;
 use super::media::{MEDIA_FROM, MEDIA_PROJECTION};
 use super::media_derivatives;
+use super::request_keys::remember;
 use super::resources::ITEM_SET_COLUMNS;
 use super::revisions::count_save;
 use super::rewrites::lock_resources;
@@ -21,7 +22,7 @@ use crate::backend::Backend;
 use crate::ids::ItemId;
 use crate::rows::{
     AsRead, Counted, ImportResource, ItemSetRow, MediaRow, NewItemSet, NewMedia, NewWholeMedia,
-    Saver, ValueTree,
+    RequestKey, Saver, ValueTree,
 };
 
 macro_rules! save_record {
@@ -42,14 +43,16 @@ macro_rules! save_record {
             for<'x> f64: Decode<'x, DB> + Type<DB>,
         {
             #[doc = concat!("Create one ", $what, " with its values. A failure stores neither.")]
+            /// A `key` that made a record already is [`DbError::Repeated`].
             pub async fn create_whole(
                 &self,
                 new: &$new,
                 values: &[ValueTree],
+                key: Option<&RequestKey>,
             ) -> Result<$row, DbError> {
                 let mut runs = Runs::default();
                 loop {
-                    match self.create_once(new, values).await {
+                    match self.create_once(new, values, key).await {
                         Err(error) => runs.again(error).await?,
                         done => return done,
                     }
@@ -60,9 +63,11 @@ macro_rules! save_record {
                 &self,
                 new: &$new,
                 values: &[ValueTree],
+                key: Option<&RequestKey>,
             ) -> Result<$row, DbError> {
                 let mut tx = self.pool.begin_with(DB::begin_write()).await?;
                 let row = Self::insert(&mut tx, new).await?;
+                remember::<DB>(&mut tx, key, row.resource.id).await?;
                 replace_values::<DB>(&mut tx, row.resource.id, values).await?;
                 let mut index = ImportWrites::<DB>::new(&mut tx);
                 index.index_row(ImportResource::$kind(row.id())).await?;
@@ -206,23 +211,32 @@ where
     for<'x> f64: Decode<'x, DB> + Type<DB>,
 {
     /// Create one media of the item it names, with its derivatives and the text of the item. A
-    /// failure stores nothing.
-    pub async fn create_in_item(&self, new: &NewWholeMedia) -> Result<MediaRow, DbError> {
+    /// failure stores nothing. A `key` that made a record already is [`DbError::Repeated`].
+    pub async fn create_in_item(
+        &self,
+        new: &NewWholeMedia,
+        key: Option<&RequestKey>,
+    ) -> Result<MediaRow, DbError> {
         let mut runs = Runs::default();
         loop {
-            match self.create_in_item_once(new).await {
+            match self.create_in_item_once(new, key).await {
                 Err(error) => runs.again(error).await?,
                 done => return done,
             }
         }
     }
 
-    async fn create_in_item_once(&self, new: &NewWholeMedia) -> Result<MediaRow, DbError> {
+    async fn create_in_item_once(
+        &self,
+        new: &NewWholeMedia,
+        key: Option<&RequestKey>,
+    ) -> Result<MediaRow, DbError> {
         let item = new.media.item_id;
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         // The text of the item is written from all its media, those of a create that just ended too.
         lock_resources::<DB>(&mut tx, [item.as_resource()].iter()).await?;
         let row = insert_whole::<DB>(&mut tx, item, new).await?;
+        remember::<DB>(&mut tx, key, row.resource.id).await?;
         ImportWrites::<DB>::new(&mut tx).index_item(item).await?;
         tx.commit().await?;
         Ok(row)

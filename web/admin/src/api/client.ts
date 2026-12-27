@@ -316,9 +316,9 @@ export class ApiClient {
     return parseResourceTemplate(raw);
   }
 
-  async createItem(write: ItemWrite): Promise<Item> {
+  async createItem(write: ItemWrite, key: string): Promise<Item> {
     const { encodeItem } = await writeEncoders();
-    return parseItem(await this.writeJson('POST', '/api/items', encodeItem(write, 'create')));
+    return parseItem(await this.writeJson('POST', '/api/items', encodeItem(write, 'create'), null, key));
   }
 
   async updateItem(id: ItemId, write: ItemWrite, replaces: string | null): Promise<Item> {
@@ -752,16 +752,22 @@ export class ApiClient {
   /**
    * `replaces` is the revision of the record that the caller read. When the record was saved
    * since, the server refuses (`saved-since.ts`). `null` claims nothing and is never refused.
+   * `key` names a create, so that sending it again makes no second record (`created-once.ts`).
    */
   async writeJson(
     method: 'POST' | 'PUT' | 'PATCH',
     path: string,
     body: WireBody,
     replaces?: string | null,
+    key?: string,
   ): Promise<unknown> {
     const response = await this.fetchFn(this.apiUrl(path), {
       method,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(key === undefined ? {} : { 'Idempotency-Key': key }),
+      },
       // An undefined member stays out of the body.
       body: JSON.stringify({ ...body, romeka_replaces: replaces ?? undefined }),
       credentials: 'same-origin',

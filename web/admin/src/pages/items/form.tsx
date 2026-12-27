@@ -1,6 +1,7 @@
 import type { ReactElement, SyntheticEvent } from 'react';
 import { useState, useRef } from 'react';
 import { api } from '../../api/client';
+import { CreatedOnce } from '../../api/created-once';
 import type { Item, ItemSetId, ItemWrite, Site, SiteId } from '../../api/types';
 import { toValueWrites, type ResourceDraft } from '../../app/draft';
 import { CheckboxField, ResourceFields, SubmitRow } from '../../app/fields';
@@ -62,6 +63,7 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
   );
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
   const claim = useRef(item?.revision ?? null);
+  const [created] = useState(() => new CreatedOnce<'ItemId'>());
   const { state: saveState, save } = useClaimedSave(claim);
   const may = useMay();
 
@@ -95,7 +97,17 @@ const ItemEditor = ({ item, options, onSaved, saveNext, onCancel }: ItemEditorPr
     save(async (replaces) => {
       const saved =
         item === null
-          ? await api.createItem(write)
+          ? await created.save(
+              {
+                create: (key) => api.createItem(write, key),
+                // The sites that the first create joined by itself stay.
+                update: async (id, over) => {
+                  const joined = write.sites ?? (await api.getItem(id)).sites.map((site) => site.id);
+                  return api.updateItem(id, { ...write, sites: joined }, over);
+                },
+              },
+              replaces,
+            )
           : await api.updateItem(item.id, write, replaces);
       onSaved(saved);
       if (then !== null) {

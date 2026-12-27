@@ -61,6 +61,7 @@ fde3c3708b2d migrations-mysql/0013_bulk_trash.sql
 8db077191f41 migrations-mysql/0014_item_history.sql
 2dd8904f421b migrations-mysql/0015_site_page_version_origin.sql
 1c0a5cc2cae8 migrations-mysql/0016_revision.sql
+f591cfb1a725 migrations-mysql/0017_request_key.sql
 525968e384c7 migrations/0001_init.sql
 c018cbd75ecf migrations/0002_custom_vocab.sql
 0095055586cb migrations/0003_publication.sql
@@ -77,6 +78,7 @@ dd50b161889b migrations/0012_bulk.sql
 ac65ba8edb75 migrations/0014_item_history.sql
 6176fb7329d1 migrations/0015_site_page_version_origin.sql
 77145589ec0b migrations/0016_revision.sql
+85ddbadea12b migrations/0017_request_key.sql
 ";
 
 struct File {
