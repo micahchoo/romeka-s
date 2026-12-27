@@ -36,8 +36,10 @@ if ! docker compose run --rm --no-deps --entrypoint /bin/sh -T romeka \
     exit 1
 fi
 
+# The office worker uses the same database and store, when the compose files name it.
 echo "restore: stopping the service"
-docker compose stop romeka
+# shellcheck disable=SC2046
+docker compose stop romeka $(docker compose config --services | grep -x office-worker || true)
 
 # The database and store paths come from the container's own environment, which
 # is what .env sets, so this script and the service cannot disagree about them.

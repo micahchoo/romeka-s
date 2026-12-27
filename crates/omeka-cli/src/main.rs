@@ -386,7 +386,10 @@ fn media_command() -> Command {
                 .about("List, or with --delete remove, store files no media or asset row names")
                 .args(database_args())
                 .arg(optional_store_arg())
-                .arg(flag("delete").help("Remove the files; without it the run only reports them")),
+                .arg(flag("delete").help("Remove the files; without it the run only reports them"))
+                .arg(flag("force").requires("delete").help(
+                    "Remove them also when the store holds no file that the database names",
+                )),
         )
 }
 
@@ -869,6 +872,7 @@ async fn run_media(args: &ArgMatches) -> Result<ExitCode, CliError> {
             database: location(m)?,
             store: value_of(m, "store").map(PathBuf::from),
             delete,
+            force: m.get_flag("force"),
             min_age: MIN_AGE,
         })
         .await?;
@@ -1077,7 +1081,7 @@ async fn run_backup(args: &ArgMatches) -> Result<ExitCode, CliError> {
 }
 
 async fn run_restore(args: &ArgMatches) -> Result<ExitCode, CliError> {
-    let database = match location(args)? {
+    let database = match named_location(args)? {
         Location::File(path) => path,
         server @ Location::Url(_) => {
             return Err(CliError::message(format!(
@@ -1288,11 +1292,21 @@ async fn run_serve(args: &ArgMatches) -> Result<ExitCode, CliError> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The database a command works on: [`named_location`], refused while a restore of it is
+/// unfinished. Every command but `restore` takes its database from here.
+fn location(args: &ArgMatches) -> Result<Location, CliError> {
+    let location = named_location(args)?;
+    if let Some(database) = location.file() {
+        restore::refuse_unfinished(database)?;
+    }
+    Ok(location)
+}
+
 /// The database the `--database` or `--database-url` arguments name.
 /// `--database` wins over `ROMEKA_DATABASE_URL`, as a flag wins over the
 /// environment everywhere else, so only the two flags together are refused.
 /// clap 4's `conflicts_with` counts the environment too, so the check is here.
-fn location(args: &ArgMatches) -> Result<Location, CliError> {
+fn named_location(args: &ArgMatches) -> Result<Location, CliError> {
     if let Some(path) = value_of(args, "database") {
         if args.value_source("database-url") == Some(ValueSource::CommandLine) {
             return Err(CliError::message(

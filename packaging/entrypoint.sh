@@ -92,17 +92,30 @@ install() {
         --locale "${ROMEKA_LOCALE:-en}"
 }
 
+# Whether the first install is still to do. An install makes the administrator last, so a database
+# without a user is a new one, or one whose first start was cut short. A database that cannot be
+# read is not a new one: the server says what is wrong with it. One that has no user on purpose is
+# served as it is when .env names no administrator.
+first_start() {
+    if [ -z "${ROMEKA_DATABASE_URL:-}" ] && [ ! -s "$DB" ]; then
+        return 0
+    fi
+    local users
+    if users="$(romeka user list "${DB_ARGS[@]}" 2>&1)"; then
+        [ "$users" = "no users" ] && [ -n "${ROMEKA_ADMIN_EMAIL:-}" ]
+    else
+        # What SQLite, and what MySQL and MariaDB, say of a table that is not there.
+        case "$users" in
+            *"no such table"* | *"doesn't exist"*) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+}
+
 case "${ROMEKA_MODE:-serve}" in
     serve)
-        # An absent or empty database is the first start. A server has no file
-        # to test, so an empty schema is the one where no user can be listed.
-        if [ -n "${ROMEKA_DATABASE_URL:-}" ]; then
-            if ! romeka user list "${DB_ARGS[@]}" >/dev/null 2>&1; then
-                echo "romeka: $DB_LABEL has no installation, installing" >&2
-                install
-            fi
-        elif [ ! -s "$DB" ]; then
-            echo "romeka: $DB is empty, installing" >&2
+        if first_start; then
+            echo "romeka: $DB_LABEL has no user, installing" >&2
             install
         fi
         ;;

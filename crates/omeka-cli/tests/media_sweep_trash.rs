@@ -91,6 +91,7 @@ async fn sweep_site(site: &Site, delete: bool) -> SweepReport {
         database: site.dir.path().join("romeka.db").into(),
         store: Some(site.files.clone()),
         delete,
+        force: false,
         min_age: MIN_AGE,
     })
     .await
@@ -146,6 +147,7 @@ async fn an_undo_after_a_sweep_gives_back_every_byte_of_a_delete_that_stopped_at
 #[tokio::test(flavor = "multi_thread")]
 async fn files_a_purge_or_an_undo_gave_up_are_lost_files_again() {
     let site = site().await;
+    item_with_files(&site, "kept").await;
     let item = item_with_files(&site, "again").await;
     let id = delete_run(&site, &[item]).await;
     assert_eq!(run(&site, id).await["status"], "done");
@@ -251,7 +253,11 @@ async fn sweep_while(
                 .await
                 .unwrap();
         }
-        reports.push(sweep::sweep(&pool, &store, delete, MIN_AGE).await.unwrap());
+        reports.push(
+            sweep::sweep(&pool, &store, delete, false, MIN_AGE)
+                .await
+                .unwrap(),
+        );
     }
     reports.try_into().unwrap()
 }
@@ -373,6 +379,7 @@ async fn a_file_that_comes_to_the_trash_while_the_sweep_works_stays() {
 #[tokio::test(flavor = "multi_thread")]
 async fn files_stored_since_a_running_import_started_stay_until_it_ends() {
     let site = site().await;
+    item_with_files(&site, "kept").await;
     // The import works on one large record: its first file is stored, its row is still to come.
     put_old(&site, "original/slow.png", PNG, HOUR);
     put_old(&site, "original/before.png", PNG, 5 * HOUR);

@@ -143,6 +143,7 @@ async fn a_sweep_takes_the_editions_of_media_that_are_nowhere() {
             database: site.dir.path().join("romeka.db").into(),
             store: Some(site.files.clone()),
             delete,
+            force: false,
             min_age: MIN_AGE,
         })
         .await

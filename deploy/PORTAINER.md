@@ -158,6 +158,10 @@ Do not leave `ROMEKA_MODE` on `upgrade`. Every start in that mode rewrites the
 title, time zone and locale from the environment, so a title you changed in
 the admin would come back as `ROMEKA_TITLE` on each restart.
 
+If you change the image and leave `ROMEKA_MODE` on `serve`, the container
+restarts in a loop, and its log names the migrations that are missing. Set the
+mode to `upgrade` and update the stack.
+
 To roll back, set `ROMEKA_IMAGE` to the previous tag and restore the backup
 from step 1. If the upgrade changed no schema, setting the tag back is enough.
 
@@ -202,7 +206,9 @@ docker start romeka-romeka-1
 ```
 
 Use the same image tag the stack runs. The restore checks every file in the
-archive against its manifest before it writes anything.
+archive against its manifest before it writes anything. With the office worker,
+stop its container too before the restore. If the restore is cut short, the
+server does not start and its log says so: run the restore again.
 
 ## 9. Volumes
 

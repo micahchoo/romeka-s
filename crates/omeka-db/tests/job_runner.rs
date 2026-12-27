@@ -74,7 +74,7 @@ on_both!(a_setting_the_runner_reads_round_trips, |pool| {
     );
 });
 
-on_both!(the_fulltext_rebuild_clears_then_saves, |pool| {
+on_both!(a_second_save_of_a_search_row_replaces_it, |pool| {
     let item = ItemRepo::<Db>::new(pool)
         .create(&NewItem::default())
         .await
@@ -88,15 +88,6 @@ on_both!(the_fulltext_rebuild_clears_then_saves, |pool| {
         title: Some("Letter".into()),
         text: Some(text.into()),
     };
-    index.save(&row("harbour crane")).await.unwrap();
-    index.clear().await.unwrap();
-    assert!(
-        index
-            .search("items", "harbour", MediaVisibility::Actor(None))
-            .await
-            .unwrap()
-            .is_empty()
-    );
     index.save(&row("harbour crane")).await.unwrap();
     index.save(&row("lighthouse keeper")).await.unwrap();
     assert!(
@@ -155,3 +146,49 @@ on_both!(the_system_reads_list_and_get_by_id, |pool| {
     );
     assert_eq!(modules.get("Missing").await.unwrap(), None);
 });
+
+/// A reader sees a job that was ended for it together with the reason, or still at work.
+#[tokio::test]
+async fn a_job_is_ended_with_its_reason_or_not_at_all() {
+    let pool = omeka_db::open_memory().await.unwrap();
+    omeka_db::migrate(&pool).await.unwrap();
+    let jobs = JobRepo::new(&pool);
+    let job = jobs
+        .create(&NewJob {
+            owner_id: None,
+            pid: None,
+            status: Some("starting".into()),
+            class: "Omeka\\Job\\BatchDelete".into(),
+            args: None,
+            log: None,
+            started: None,
+        })
+        .await
+        .unwrap();
+    assert!(jobs.start(job.id, "4242").await.unwrap());
+    sqlx::query(
+        "CREATE TRIGGER no_log BEFORE UPDATE OF log ON job BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    jobs.settle(job.id, Some("4242"), "it is gone")
+        .await
+        .unwrap_err();
+    let row = jobs.get(job.id).await.unwrap().unwrap();
+    assert_eq!(row.status.as_deref(), Some("in_progress"));
+
+    sqlx::query("DROP TRIGGER no_log")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        jobs.settle(job.id, Some("4242"), "it is gone")
+            .await
+            .unwrap()
+    );
+    let row = jobs.get(job.id).await.unwrap().unwrap();
+    assert_eq!(row.status.as_deref(), Some("error"));
+    assert_eq!(row.log.as_deref(), Some("it is gone\n"));
+}

@@ -1,14 +1,15 @@
 //! `romeka serve`: start the HTTP server.
 //!
 //! `omeka-server` owns the router and the socket. This command opens the
-//! database (a SQLite file or a MySQL server), parses the base URL used in the
+//! database (a SQLite file or a MySQL server), refuses one that lacks a migration
+//! of this version, parses the base URL used in the
 //! JSON-LD links, roots the file store, and hands the server a job runner that
 //! starts `romeka job run` with the same database, store, base URL and archive
 //! root. It also starts the
 //! import staging sweep when it boots and then every hour, so uploaded files
 //! go even when nobody uploads, and goes on with every import run a restart
-//! killed ([`resume_imports`]) and with every bulk run ([`resume_bulk_runs`]), and
-//! settles each bulk run whose worker died
+//! killed ([`resume_imports`]) and every bulk run ([`resume_bulk_runs`]), unpacks each ZIP again
+//! whose unpack was cut off ([`resume_unzips`]), and settles each bulk run whose worker died
 //! ([`settle_bulk_runs`]), and ends each job whose process is gone ([`settle_dead_jobs`]). When a
 //! signal stops it, it sends each job it
 //! started a TERM and waits for them ([`ProcessDispatch::shutdown`]): an
@@ -31,7 +32,7 @@ use omeka_db::with_db;
 use omeka_media::store::Store;
 use omeka_server::{
     Config, JobDispatch, ResumeEnv, Services, end_job, purge_due_trash, resume_bulk_runs,
-    resume_imports, settle_bulk_runs, settle_dead_jobs, settle_dead_jobs_later,
+    resume_imports, resume_unzips, settle_bulk_runs, settle_dead_jobs, settle_dead_jobs_later,
 };
 
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -59,8 +60,8 @@ const LOST_STORE: usize = 3;
 ///
 /// # Errors
 /// A [`CliError::Message`] when the host, the port, the base URL or the config
-/// is invalid, when the database cannot be opened, or when the store has none of the files the
-/// database names and `without_files` is false.
+/// is invalid, when the database cannot be opened or lacks a migration, or when the store has none
+/// of the files the database names and `without_files` is false.
 pub async fn run(
     host: &str,
     port: u16,
@@ -81,6 +82,8 @@ pub async fn run(
     let mut config = Config::load().map_err(|error| CliError::message(error.to_string()))?;
     config.set_address(address);
     config.set_base_url(base);
+    // Before all that reads a table: its answer names what is missing.
+    refuse_an_old_schema(&pool, database).await?;
     let store_root = absolute(store.unwrap_or(Path::new(omeka_server::FILES_ROOT)))?;
     let store = omeka_server::file_store(store_root.clone())
         .map_err(|error| CliError::message(error.to_string()))?;
@@ -103,6 +106,7 @@ pub async fn run(
     tokio::spawn(settle_dead_jobs_later(&pool, SECOND_LOOK));
     tokio::spawn(end_gone_jobs(pool.clone(), gone_jobs));
     let jobs: Arc<dyn JobDispatch> = dispatch.clone();
+    resume_unzips(&pool, jobs.as_ref()).await;
     tokio::spawn(sweep_every(pool.clone(), Arc::clone(&jobs), SWEEP_EVERY));
     let resume = ResumeEnv {
         jobs: Arc::clone(&jobs),
@@ -155,6 +159,46 @@ async fn end_gone_jobs(pool: DbPool, mut gone: UnboundedReceiver<Gone>) {
     while let Some(Gone { job, pid, why }) = gone.recv().await {
         end_job(&pool, job, pid, &why).await;
     }
+}
+
+/// Stop before the first request when the database lacks a migration of this version. The
+/// migrations are not run from here. They cannot be taken back without a backup, and only the
+/// person who upgrades knows that there is one.
+///
+/// A database that a newer version migrated is served, with a warning: to go back to the old image
+/// is how a bad upgrade ends, and most migrations only add.
+async fn refuse_an_old_schema(pool: &DbPool, database: &Location) -> Result<(), CliError> {
+    let difference = omeka_db::schema_difference(pool)
+        .await
+        .map_err(|error| CliError::message(format!("cannot read {database}: {error}")))?;
+    if !difference.missing.is_empty() {
+        return Err(CliError::message(format!(
+            "{database} is not ready for this version: it lacks {}. Make a backup, then run \
+             `romeka install` on it (in the container: a one-off run with ROMEKA_MODE=install). \
+             See \"Upgrade\" in deploy/DEPLOY.md",
+            migrations(&difference.missing)
+        )));
+    }
+    if !difference.unknown.is_empty() {
+        eprintln!(
+            "romeka: warning: a newer version changed {database}: this version does not know {}. \
+             If something fails, go back to the newer version, or restore the backup from before \
+             the upgrade",
+            migrations(&difference.unknown)
+        );
+    }
+    Ok(())
+}
+
+/// "migration 14", or "migrations 14, 15".
+fn migrations(versions: &[i64]) -> String {
+    let list: Vec<String> = versions.iter().map(i64::to_string).collect();
+    let word = if list.len() == 1 {
+        "migration"
+    } else {
+        "migrations"
+    };
+    format!("{word} {}", list.join(", "))
 }
 
 /// End the bulk runs whose worker died and empty the bulk trash older than its days, now and then

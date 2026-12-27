@@ -94,8 +94,8 @@ access/<storage_id>.<mp4|m4a|jpg|pdf> the access copy, when the original needs o
 asset/<storage_id>.<extension>        an uploaded asset, such as a site logo
 ```
 
-- `romeka install` is what applies the schema and the migrations. `romeka serve` opens the file and
-  does not migrate it, so serving a path with no schema fails on the first query. Running `install`
+- `romeka install` is what applies the schema and the migrations. `romeka serve` does not migrate: it
+  refuses a database that lacks a migration of its version, and names the migrations. Running `install`
   again against an existing database applies anything new and inserts nothing else, which makes it
   the upgrade step too.
 - The server's store root is `--store`, or `files` in the process working directory without it. The
@@ -347,7 +347,8 @@ when none started in the last hour. The sweep removes:
   try of an import that stopped;
 - the staging area of a draft 7 days after it was last saved;
 - an upload that did not finish 24 hours after it began;
-- parts that no upload names, one hour after they were written.
+- parts and files that no upload names, one hour after they were written. The files are those of an
+  unpack that was cut off; none goes while an unpack for the same import runs.
 
 An import that is running or undoing keeps everything. The draft shows its date.
 
@@ -463,7 +464,9 @@ refuses an occupied target unless `--force`, verifies every checksum against the
 measured after writing. It unpacks the archive beside the store and moves the files in, so it needs
 free space for the files of the archive once; where the store is a mount of its own it copies them,
 and the disk beside it needs that space too. When it says `restored`, the disk holds everything. Exit
-code 3 means that nothing was changed, 1 that it stopped part way: run it again. A restore that was
+code 3 means that nothing was changed, 1 that it stopped part way: run it again. Until a restore
+ends, every other command refuses the database, also after a power cut, because the file
+`<database>.restoring` stands beside it. A restore that was
 killed leaves a folder `.romeka-restore-...` beside the store; the next one names it, and you delete
 it when no other restore runs ([`../crates/omeka-cli/README.md`](../crates/omeka-cli/README.md)).
 
@@ -518,10 +521,15 @@ Three things to know before you write one.
 If the version you come from is 0.2.1 or older, rebuild the search index once after the upgrade: tick
 **Rebuild the full-text search index** on the admin's settings page and save, or send
 `PATCH /api/settings` with `{"index_fulltext_search": true}`. The rows written before hold words that
-the index no longer takes. The job clears the index first, so a search finds less until it ends.
+the index no longer takes. Search works while the job runs, and a job that is cut short loses nothing:
+start it again to finish.
 
 A migration that only adds cannot be undone by the old binary, which is why the rollback step is the
-restore and not just an older binary.
+restore and not just an older binary. An older binary does start on a database that a newer one
+migrated, with a warning in its log that names the migrations it does not know. Use that to be back
+quickly, and restore if something fails. If one of those migrations is not safe for an older binary,
+every command of the older binary refuses the database, except `romeka backup`, and `romeka restore`
+refuses such an archive before it changes anything. To go back to 0.2.1 or older, always restore.
 
 ## Checks on a checkout
 
@@ -544,7 +552,8 @@ says what that means for a compatibility claim.
 
 | Symptom | Cause, and what to do |
 | --- | --- |
-| Every request is a 500 whose body names a missing table | the schema was never applied: run `romeka install` against the same database |
+| `romeka serve` stops and says that the database lacks migrations | the database is new, or older than the program: after an upgrade that did not run the migration, or a restore of an older backup. Make a backup, then run `romeka install` against the same database |
+| A command stops and says that a restore began and did not end | the restore was cut short, so the database and the files may not belong together: run the restore again, with the same archive or another one |
 | Every authenticated page answers 403 | the key is missing, malformed, unknown, or its owner is inactive. No route answers 401 ([`api.md`](api.md), Errors) |
 | No administrator can sign in: the account is inactive, or its password is lost | run `romeka user grant-admin -d PATH --email E`, which also activates the account, then `romeka user set-password -d PATH --email E --password P` |
 | Sign-in appears to succeed and the next write is refused | `--base-url` names a different origin than the browser used, so the write fails the same-origin check |
@@ -556,7 +565,7 @@ says what that means for a compatibility claim.
 | A media stays on "Making a playable copy" and the percentage stands still | the worker was cut off. The next start of a worker takes the file up again: a restart, a new upload, or the office worker within a minute. On MySQL and MariaDB it stays: see [Media derivatives](#media-derivatives) |
 | A second import answers "busy" | one import or undo works at a time. Wait for it, or stop it |
 | An upload answers 413 or says the import is full | `import_upload_max_file` or `import_upload_max_total` is reached. Raise it with `PATCH /api/settings` |
-| The store holds files no row names (after an import that crashed, or an undo) | run `romeka media sweep -d PATH --store DIR` to list them, then add `--delete` to remove them. It keeps the files of records in the trash, so an undo still works. It skips files younger than 10 minutes and, while an import runs, files stored since that import started. See the `romeka-cli` README |
+| The store holds files no row names (after an import that crashed, or an undo) | run `romeka media sweep -d PATH --store DIR` to list them, then add `--delete` to remove them. It removes nothing when the store holds no file that the database names, because that is the sign of a wrong `-d` or `--store`; when both are right, add `--force`. It keeps the files of records in the trash, so an undo still works. It skips files younger than 10 minutes and, while an import runs, files stored since that import started. See the `romeka-cli` README |
 | The store holds tiles of pictures that are gone (after a store error, or after an upgrade) | `romeka media sweep` lists each folder as `orphan tiles iiif/...`, and `--delete` removes it. If `iiif/` in a local store is a symlink, Romeka S does not follow it to delete anything: empty the folder it points to yourself. The server makes the tiles it needs again |
 | The admin application answers 404 for everything | the static origin is not forwarding `/api` to the process |
 | The public site renders without styling | the origin is serving the SPA's `assets` files instead of forwarding `/assets/` to the process |

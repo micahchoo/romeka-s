@@ -82,7 +82,8 @@ present: an empty `ROMEKA_SMTP_HOST` would build a relay at the empty address.
 
    The first start of an empty deployment writes the schema, the four default
    vocabularies, the Base Resource template and the first administrator. It logs
-   `romeka: /db/romeka.db is empty, installing` while it does.
+   `romeka: /db/romeka.db has no user, installing` while it does. If this start is
+   cut short, the next one finishes the installation.
 
 3. Wait for the health check to pass:
 
@@ -249,7 +250,9 @@ restore replaces the database file and a running server holds it open.
    ./restore.sh backup-20261017T120000Z.tar
    ```
 
-   The script stops the service, verifies every checksum in the archive against
+   The script stops the service (and the office worker, when `COMPOSE_FILE` in
+   `.env` names `compose.office.yaml`; stop it yourself when you name the files
+   with `-f`), verifies every checksum in the archive against
    the bytes it holds, writes the database and the store, and starts the service
    again. The store is mirrored rather than merged, so a file that was uploaded
    after the archive was taken is removed. If the archive lacks a file that a
@@ -268,6 +271,10 @@ restore replaces the database file and a running server holds it open.
    ```
    docker compose run --rm --no-deps --entrypoint rm romeka -r /data/.romeka-restore-...
    ```
+
+   A backup from before an upgrade needs the migrations of the image that you run
+   now. The server does not start without them. If its log says that migrations
+   are missing, run step 3 of procedure 6.
 
 3. Check it is healthy and the accounts are back:
 
@@ -315,7 +322,8 @@ service stopped for the migration.
    `ROMEKA_MODE=install` runs `romeka install` against the existing database,
    which applies the schema migrations, and stops without starting a server.
    The one-off container runs the new image, so the migrations are the new
-   release's.
+   release's. If you leave this step out, the server does not start: its log
+   names the migrations that are missing. Run this step then.
 
 4. Check it: `docker compose ps`, then `curl -fsS https://collections.example.org/health`,
    then sign in.
@@ -341,8 +349,16 @@ Rollback is the previous image plus the database from before the upgrade.
 3. Check it: `docker compose ps`, then sign in.
 
 If the upgrade changed no schema, step 2 is unnecessary and setting
-`ROMEKA_IMAGE` back is the whole rollback. When in doubt, restore: an older
-server reading a newer schema is the failure that loses data.
+`ROMEKA_IMAGE` back is the whole rollback. If it did, the log of the older
+server tells you which of two cases you have:
+
+- It starts and names the migrations it does not know. Those only added to the
+  database. You can work, but what the newer version recorded there is not kept
+  up to date. When in doubt, restore.
+- It stops and says that it cannot work with the database. Do step 2, or go back
+  to the newer image.
+
+To go back to version 0.2.1 or older, always do step 2.
 
 ## 8. What this deployment expects of you
 
@@ -426,7 +442,8 @@ beside the database which of them works, and an old version does not hold it.
 | 502 from the origin | the server is down: `docker compose logs romeka` |
 | No mail | procedure 3, and whether the log transport is in use |
 | The log says `the file store has none of the` files | the files volume is not mounted, or `ROMEKA_STORE` is wrong. Mount it: the container starts by itself. To serve the records without the files, start with `ROMEKA_WITHOUT_FILES=1` |
-| The container restarts in a loop | the first lines of `docker compose logs romeka`: a missing setting exits 1 before the server starts |
+| The log says that a restore began and did not end | procedure 5, step 2: run `restore.sh` again |
+| The container restarts in a loop | the first lines of `docker compose logs romeka`: a missing setting exits 1 before the server starts, and so does a database that lacks a migration (procedure 6, step 3) |
 
 A shell in the container, for anything the CLI covers:
 

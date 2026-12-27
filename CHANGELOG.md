@@ -201,6 +201,9 @@ semantic versioning.
   says why.
 - The undo of a move to the trash writes the search entry of a record together with the record. On MySQL such an undo is
   about twice as fast.
+- `romeka serve` says when the database and the program do not fit, and what to do. It stops when the database lacks a
+  migration of its version. It serves a database that a newer version changed with a warning in the log, unless a
+  migration says that older versions must not work with it.
 - The bundled SQLite is now 3.51.3. It has the fix for a rare bug in the write-ahead log that SQLite describes at
   <https://www.sqlite.org/wal.html#walresetbug>. SQLite calls it very unlikely. Building from source now needs Rust 1.94.
 - A title or a description inside a photo that has a stray "&" is read whole. Before, it was left out. The library that
@@ -212,6 +215,8 @@ semantic versioning.
 - The undo of an import keeps an item it added whole: when somebody worked on one file, linked to it or shows it on a
   page, the other files of the item stay too. An item and its files go in one step, or none of them, and the preview says
   the same.
+- A restore that was cut short is remembered until one ends: every command except `romeka restore` refuses the database
+  until then, and says how to go on. `deploy/restore.sh` also stops the office worker while it restores.
 - Files that an import adds to an item come after the files the item already has, also when some of those were deleted
   before. Adding 2,000 files to one item takes 3 s instead of 14 s.
 - The undo of an import keeps an item or a file that a page of a site shows, and says so in its preview and report.
@@ -219,6 +224,7 @@ semantic versioning.
   does not take such a set for untouched.
 - The undo of an import keeps an item, file, set, type or field that somebody changes or starts to use while the undo
   runs, and the item of a file that somebody edited, linked to or wrote a note on.
+- A first start of the container that was cut short is finished by the next one.
 - A disk that is full while `romeka restore` copies the database is now a refusal: exit code 3, nothing changed and nothing
   left. `deploy/restore.sh` removes its copy of the archive from the database volume also when it stops early.
 - On MySQL and MariaDB, turning words into a list and deleting an item set no longer fail because of a save at the same
@@ -256,6 +262,8 @@ semantic versioning.
   record they change. Marking the thumbnails of a media changes only that mark.
 - Creating a media or an item set stores its row and its values together. When the values cannot be stored, no record
   without values is left, and the files stored for the new media are removed.
+- Search stays complete while its index is built again (`Omeka\Job\IndexFulltextSearch`), also when that job stops part
+  way.
 - A search with an `or` row keeps its other filters: "in this set, and subject is red or blue" finds only records of the
   set, as upstream does. Such a search can now find fewer records, in lists, bulk changes and site item pools.
   A pool applied before may have put other items on its site: apply it again with "Replace with these".
@@ -290,6 +298,7 @@ semantic versioning.
 - An import offers a structure only after it has looked at the files once, so "Use this structure"
   no longer stores an empty one.
 - A file uploaded as the derivative worker ends gets its preview at once, not at the next upload or pass.
+- A ZIP whose unpacking a restart cut off is unpacked again when the server starts.
 - An account deleted while its edit is saved answers 404, also when the edit held a user setting.
 - Long MP4 and QuickTime films are now read correctly. A film that browsers play is shown at once, without a needless
   copy. A long film whose sound browsers do not play now gets a copy. The fault began at a length of 14 to 30 minutes.
@@ -300,6 +309,8 @@ semantic versioning.
   one is ready. Add `--media ID` for one film.
 - `romeka media derivatives --redo` keeps the old access copy when it is stopped, or an import interrupts it, before the
   new one is ready. The old copy was deleted.
+- `romeka media sweep --delete` asks for `--force` when the store and the database do not seem to belong together.
+- A job whose process ended before the job did is marked as failed together with the reason.
 - Two containers that write the same file at the same moment no longer share a temporary file.
 - `deploy/smoke.sh` runs to its end on a healthy build.
 - The logo and the banner picture of a public site show on all its pages: the lists, the records, the searches, the site's

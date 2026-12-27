@@ -210,7 +210,8 @@ fn the_version_before_a_migration_can_work_beside_it() {
     assert!(
         unexpected.is_empty(),
         "a server of the version before may run beside these: {unexpected:#?}. Do it in a way that \
-         leaves it working, or give the reason in ACCEPTED"
+         leaves it working. If it cannot, name the file `NNNN_breaking_<what>.sql`, so that version \
+         refuses the database, and give the reason in ACCEPTED"
     );
     assert_eq!(
         used.len(),

@@ -181,7 +181,9 @@ on_both!(
             "the owner may not open the file"
         );
 
-        index.clear().await.unwrap();
+        for row in &written {
+            assert!(index.delete(row.id, &row.resource).await.unwrap());
+        }
         for row in &written {
             let id = row.id.0;
             index

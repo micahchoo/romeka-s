@@ -16,7 +16,10 @@ const DEAF: &str = "#!/bin/sh\ntrap '' TERM\nexec sleep 30\n";
 /// Start the entrypoint with `server` in place of `romeka`. `port` is where it is asked for its
 /// health, five times a second, and three misses are enough.
 fn start(at: &Path, server: &str, port: u16) -> Child {
-    omeka_media::testing::write_script(&at.join("romeka"), server).unwrap();
+    // The script first asks for the users, to know whether the database is installed.
+    let users = "#!/bin/sh\n[ \"$1\" = user ] && echo a@example.org && exit\n";
+    let server = server.replacen("#!/bin/sh\n", users, 1);
+    omeka_media::testing::write_script(&at.join("romeka"), &server).unwrap();
     omeka_media::testing::write_script(&at.join("caddy"), "#!/bin/sh\nexec sleep 30\n").unwrap();
     for file in ["Caddyfile", "romeka.db"] {
         std::fs::write(at.join(file), "made up").unwrap();

@@ -15,6 +15,7 @@
 //! - [`DbPool`] holds the pool of the engine a deployment runs, [`Location`] opens one, and
 //!   [`with_db!`] runs a repository call on it.
 //! - [`migrate`] applies the embedded DDL of the pool's engine; running it twice is a no-op.
+//!   [`schema_difference`] says what it would apply.
 //! - [`rows`] holds one struct per upstream table with a `from_row` that is the storage boundary.
 //! - [`repos`] holds repositories over those rows. They are generic over [`Backend`], so one
 //!   implementation serves both engines and the dialect differences live in [`backend`]. SQL
@@ -45,7 +46,7 @@ pub use backend::Backend;
 pub use error::DbError;
 pub use pool::{DbPool, Location};
 pub use read_scope::stop_reads_when_dropped;
-pub use schema::{MIGRATOR, migrate};
+pub use schema::{MIGRATOR, SchemaDifference, migrate, refuse_breaking_schema, schema_difference};
 #[cfg(feature = "mysql")]
 pub use schema::{MYSQL_MIGRATOR, mysql_migrator};
 pub use worker_lock::{LockAttempt, WorkerLock};

@@ -33,7 +33,7 @@ romeka export csv      -d PATH --out FILE [--resource items] [--item-set ID]
                               [--columns TERM,TERM]
 romeka media derivatives -d PATH [--store DIR] [--media ID] [--retry]
 romeka media thumbnails -d PATH [--store DIR] [--force]
-romeka media sweep -d PATH [--store DIR] [--delete]
+romeka media sweep -d PATH [--store DIR] [--delete [--force]]
 romeka fixity check -d PATH [--store DIR]
 romeka check       -d PATH [--store DIR]
 romeka backup      -d PATH --store DIR --out FILE
@@ -312,7 +312,7 @@ that no `media` row names, and the undo job, which works from rows, cannot see
 them.
 
 ```
-romeka media sweep -d PATH [--store DIR] [--delete]
+romeka media sweep -d PATH [--store DIR] [--delete [--force]]
 ```
 
 It lists `original/`, `asset/`, `access/` and the `large/`, `medium/` and
@@ -327,6 +327,12 @@ Without `--delete` the run only prints `orphan <path>` per file and a summary
 line. Deletion cannot be undone, so it is explicit: with `--delete` the run
 removes the orphans and prints `removed <path>` for each. The exit code is 1
 when a file could not be removed.
+
+`--delete` stops before the first file when the store holds no file that the
+database names, because the two may not belong together. Check `-d` and `--store`
+then. If both are right, as in an installation whose records are all gone, add
+`--force`. The run compares no more than that, so first read the list that it
+prints without `--delete`.
 
 A file modified in the last 10 minutes is skipped and counted, because an
 import may be between storing and committing. While an import runs, each file
@@ -481,6 +487,13 @@ beside the store. The next one names it on stderr and leaves it, because nothing
 proves that it is not in use: every container gives its first process the same
 number.
 
+From before it changes anything until all of it is on the disk, a restore keeps
+the file `<database>.restoring` beside the database. While that file is there
+every other command refuses the database, because the database and the files belong
+together only when the restore has ended. Run the restore again, with the same
+archive or another one; the file goes when it ends. If version 0.2.1 or older did
+a later restore, delete the file by hand.
+
 Measured 2026-10-17: the Gawan Museum Trust sample (949 items, 100 media, a
 386,744,988 byte store) archives to 388,762,112 bytes: the database copy
 1,916,928 bytes, the store 386,744,988 bytes, the rest tar headers and the
@@ -506,8 +519,10 @@ synchronous strategy), and records `completed`, `stopped` or `error`. Jobs read
   job acts on the records its owner may open and the values its owner reads; a
   job with no owner acts on all. An
   edited item joins no site, as with an API update.
-- `IndexFulltextSearch`: no arguments. Clears `fulltext_search` and indexes
-  items, item sets, media and site pages, each with the row a save writes.
+- `IndexFulltextSearch`: no arguments. Drops the rows of `fulltext_search` whose
+  record is gone, then writes the row of each item, item set, media and site page
+  again, as a save does. It never empties the index, so search works meanwhile and
+  a job that is cut short loses nothing.
 - `UpdateSiteItems`: `action` (`add`, `replace`, `remove`, `remove_all`) and
   `sites`, an object keyed by site id whose values are item queries or null. The
   query selects what `GET /api/items` lists for a global administrator, because

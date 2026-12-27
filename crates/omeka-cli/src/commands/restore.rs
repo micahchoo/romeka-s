@@ -10,20 +10,25 @@
 //! does not hold. Stale `-wal` and `-shm` sidecars beside the database are
 //! removed either way, because SQLite would replay a stale log over the restored
 //! file.
+//!
+//! The database and the files belong together only when a restore has ended. So
+//! a file beside the database ([`marker`]) says that a restore began,
+//! from before the first change until everything is on the disk, and every other
+//! command refuses the database while it is there ([`refuse_unfinished`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::{Component, Path, PathBuf};
 
-use omeka_db::open_file;
+use omeka_db::{Location, open_file};
 
 use crate::archive::{
     DATABASE_ENTRY, MANIFEST_ENTRY, Manifest, Staging, StoreFileRef, collect_store_files,
     count_rows, missing_files, store_checksum, store_relative,
 };
 use crate::error::CliError;
-use crate::flush::flush;
+use crate::flush::{flush, flush_name};
 use crate::tar::{TarReader, file_digest};
 
 /// The staging name for the extracted database.
@@ -36,6 +41,8 @@ const STAGING_TAG: &str = "romeka-restore";
 const WAL_SUFFIX: &str = "-wal";
 /// The suffix the shared-memory sidecar carries beside a database file.
 const SHM_SUFFIX: &str = "-shm";
+/// The suffix of the file that says a restore of the database began and has not ended.
+const MARKER_SUFFIX: &str = ".restoring";
 
 /// Input for `romeka restore`.
 #[derive(Debug, Clone)]
@@ -76,7 +83,14 @@ pub struct RestoreReport {
 pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
     let untouched = |error| CliError::Untouched(Box::new(error));
     let (staging, manifest) = checked(options).map_err(untouched)?;
+    readable(&staging.directory().join(STAGED_DATABASE))
+        .await
+        .map_err(untouched)?;
     let database = copy_database(staging.directory(), options).map_err(untouched)?;
+    if let Err(error) = mark(options) {
+        let _ = std::fs::remove_file(&database);
+        return Err(untouched(error));
+    }
     let copied_into = install(&database, staging.directory(), options)?;
     let (counts, missing) = verify_restored(options).await?;
     for written in [&options.database, &options.store]
@@ -90,6 +104,7 @@ pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
             ))
         })?;
     }
+    unmark(&options.database)?;
     staging.retire();
     Ok(RestoreReport {
         counts,
@@ -98,6 +113,56 @@ pub async fn run(options: &RestoreOptions) -> Result<RestoreReport, CliError> {
         version: manifest.version,
         commit: manifest.commit,
     })
+}
+
+/// The file that says a restore of `database` began and has not ended.
+fn marker(database: &Path) -> PathBuf {
+    sidecar(database, MARKER_SUFFIX)
+}
+
+/// Say on the disk that a restore begins, before it changes anything.
+fn mark(options: &RestoreOptions) -> Result<(), CliError> {
+    let marker = marker(&options.database);
+    let said = format!(
+        "A restore from {} began and has not ended.\n",
+        options.input.display()
+    );
+    std::fs::write(&marker, said)
+        .and_then(|()| flush(&marker))
+        .map_err(|error| CliError::message(format!("cannot write {}: {error}", marker.display())))
+}
+
+/// Everything is on the disk: the database can be used again.
+fn unmark(database: &Path) -> Result<(), CliError> {
+    let marker = marker(database);
+    std::fs::remove_file(&marker).map_err(|error| {
+        CliError::message(format!(
+            "everything is in its place, but {} could not be deleted: {error}. Delete it, and \
+             the database can be used",
+            marker.display()
+        ))
+    })?;
+    flush_name(&marker);
+    Ok(())
+}
+
+/// Refuse a database whose last restore did not end: the files beside it may be of another time.
+///
+/// # Errors
+/// A [`CliError::Message`] that says how to get out of it.
+pub fn refuse_unfinished(database: &Path) -> Result<(), CliError> {
+    let marker = marker(database);
+    if !marker.exists() {
+        return Ok(());
+    }
+    Err(CliError::message(format!(
+        "a restore of {} began and did not end, so the database and the files may not belong \
+         together. If no restore runs now, run it again, with this archive or another one \
+         (deploy/restore.sh, or `romeka restore --force`). If you are sure that the database and \
+         the files belong together, delete {}",
+        database.display(),
+        marker.display()
+    )))
 }
 
 /// Extract the archive beside the target and check every byte of it.
@@ -278,6 +343,14 @@ fn check_digest(path: &Path, size: u64, sha256: &str) -> Result<(), CliError> {
             digest.sha256
         )));
     }
+    Ok(())
+}
+
+/// Refuse an archive of a newer version that this one cannot work with, while the site still has
+/// its own data.
+async fn readable(database: &Path) -> Result<(), CliError> {
+    let pool = Location::from(database).open().await?;
+    pool.close().await;
     Ok(())
 }
 

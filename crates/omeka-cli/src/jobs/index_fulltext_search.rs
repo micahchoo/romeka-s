@@ -1,7 +1,9 @@
 //! Port of `application/src/Job/IndexFulltextSearch.php`.
 //!
-//! Clears `fulltext_search`, then indexes every fulltext-searchable resource
-//! type. Upstream indexes the adapters that implement
+//! Drops the rows of `fulltext_search` whose record is gone, then writes the row
+//! of every record again, over the old one. The index is never empty meanwhile, and
+//! a job that stops part way leaves the later rows with the words they had. Upstream
+//! empties the table first. It indexes the adapters that implement
 //! `FulltextSearchableInterface` and skips generic resources and value
 //! annotations; at the frozen SHA those adapters are items, item sets, media
 //! and site pages. Each page is 100 rows, and `shouldStop` is checked per page.
@@ -38,7 +40,7 @@ impl Job for IndexFulltextSearch {
     }
 
     async fn perform(&self, context: &JobContext<'_>) -> Result<(), JobError> {
-        with_db!(context.pool, |db| FulltextRepo::new(db).clear().await)?;
+        with_db!(context.pool, |db| FulltextRepo::new(db).delete_gone().await)?;
         for kind in [Searchable::Items, Searchable::ItemSets, Searchable::Media] {
             index_kind(context, kind).await?;
         }
@@ -113,6 +115,47 @@ mod tests {
     use crate::testing::{compose, seeded_db};
     use omeka_db::repos::ValueRepo;
     use omeka_db::rows::{NewItem, NewItemSet, NewResource, NewValue};
+
+    /// Wherever a rebuild ends, what was found before is still found.
+    #[tokio::test]
+    async fn a_rebuild_that_is_cut_short_leaves_every_record_in_the_index() {
+        let db = seeded_db().await;
+        let mut items = Vec::new();
+        for title in ["A painting", "A drawing"] {
+            let resource = NewResource {
+                title: Some(title.to_string()),
+                ..NewResource::default()
+            };
+            let item = ItemRepo::new(&db.pool)
+                .create(&NewItem {
+                    resource,
+                    primary_media_id: None,
+                })
+                .await
+                .unwrap();
+            items.push(item.resource.id);
+        }
+        let first = compose(&db.db_pool, &IndexFulltextSearch, serde_json::json!({})).await;
+        Runner::new(&db.db_pool).run(first).await.expect("run");
+
+        let cut = compose(&db.db_pool, &IndexFulltextSearch, serde_json::json!({})).await;
+        sqlx::query("UPDATE job SET status = 'stopping' WHERE id = ?")
+            .bind(i64::try_from(cut.0).unwrap())
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let context = JobContext {
+            pool: &db.db_pool,
+            job_id: cut,
+            args: &serde_json::json!({}),
+            env: &crate::jobs::JobEnv::default(),
+        };
+        IndexFulltextSearch.perform(&context).await.expect("cut");
+
+        let rows = FulltextRepo::new(&db.pool).list().await.unwrap();
+        let found: Vec<_> = rows.iter().map(|row| row.id).collect();
+        assert_eq!(found, items);
+    }
 
     #[tokio::test]
     async fn index_fulltext_search_rows_per_resource_type() {

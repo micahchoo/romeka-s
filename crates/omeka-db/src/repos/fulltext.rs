@@ -275,12 +275,23 @@ where
             .collect()
     }
 
-    /// `IndexFulltextSearch::perform`'s first statement: empty the index.
-    pub async fn clear(&self) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM fulltext_search")
-            .execute(self.pool)
-            .await?;
-        Ok(())
+    /// Drop the rows that index nothing any more: those of a record or a page that is gone, and
+    /// those of a kind this server does not search. Answers how many went.
+    pub async fn delete_gone(&self) -> Result<u64, DbError> {
+        let done = sqlx::query(
+            "DELETE FROM fulltext_search WHERE NOT (
+                 (resource = 'items'
+                  AND EXISTS (SELECT 1 FROM item WHERE item.id = fulltext_search.id))
+              OR (resource = 'item_sets'
+                  AND EXISTS (SELECT 1 FROM item_set WHERE item_set.id = fulltext_search.id))
+              OR (resource = 'media'
+                  AND EXISTS (SELECT 1 FROM media WHERE media.id = fulltext_search.id))
+              OR (resource = 'site_pages'
+                  AND EXISTS (SELECT 1 FROM site_page WHERE site_page.id = fulltext_search.id)))",
+        )
+        .execute(self.pool)
+        .await?;
+        Ok(DB::rows_affected(&done))
     }
 }
 

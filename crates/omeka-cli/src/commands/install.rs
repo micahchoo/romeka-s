@@ -95,11 +95,13 @@ pub async fn run(options: &InstallOptions) -> Result<InstallReport, CliError> {
 
     let vocabularies = vocabularies::converge(&pool).await?;
     let template_created = install_base_resource_template(&pool).await?;
-    let user_created = install_admin_user(&pool, options).await?;
     install_default_settings(&pool, options).await?;
     // The upgrade step: an install that predates the per-row site settings
     // holds them in the theme blob. This moves them out, once.
     let settings_moved = omeka_server::settings_upgrade::run(&pool).await?;
+    // Last: a database with a user is one whose first install ended. The container's entrypoint
+    // installs again until there is one.
+    let user_created = install_admin_user(&pool, options).await?;
 
     Ok(InstallReport {
         database: options.database.clone(),

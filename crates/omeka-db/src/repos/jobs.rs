@@ -263,27 +263,35 @@ where
         const SETTLE: &str = "UPDATE job SET status = 'error', ended = ?, pid = NULL
              WHERE id = ? AND status IN ('starting', 'in_progress', 'stopping') AND ";
         let ended = time::format(time::now());
+        // One transaction: a reader that sees the end sees the reason too.
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let done = match pid {
             Some(pid) => {
                 sqlx::query(sqlx::AssertSqlSafe(format!("{SETTLE}pid = ?")))
                     .bind(ended)
                     .bind(bind_id(id))
                     .bind(pid)
-                    .execute(self.pool)
+                    .execute(&mut *tx)
                     .await?
             }
             None => {
                 sqlx::query(sqlx::AssertSqlSafe(format!("{SETTLE}pid IS NULL")))
                     .bind(ended)
                     .bind(bind_id(id))
-                    .execute(self.pool)
+                    .execute(&mut *tx)
                     .await?
             }
         };
         if DB::rows_affected(&done) == 0 {
             return Ok(false);
         }
-        self.append_log(id, why).await
+        sqlx::query(DB::append_job_log())
+            .bind(why)
+            .bind(bind_id(id))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Delete the job unless an archive import or a bulk change that is at work holds it. One

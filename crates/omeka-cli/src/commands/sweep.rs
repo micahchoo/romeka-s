@@ -19,6 +19,9 @@
 //! again for each file just before it deletes it, because a long list grows old.
 //! A dry run asks the same questions, so it reports what `--delete` removes.
 //!
+//! `--delete` stops before the first file when the store holds no file that the database names,
+//! because the two may not belong together, unless `--force` says that they do.
+//!
 //! It also lists the folders of picture tiles under `iiif/` whose storage id no
 //! `media` row names: a delete the store refused leaves one. No age, import or
 //! trash rule spares a tile, because the server makes it again when somebody
@@ -42,7 +45,7 @@ use omeka_db::ids::MediaId;
 use omeka_db::repos::{AssetRepo, BulkRepo, ImportRepo, MediaRepo};
 use omeka_db::{DbPool, Location, with_db};
 use omeka_media::iiif_image::{TILES, TILES_VERSION};
-use omeka_media::store::{Store, StorePrefix, storage_path};
+use omeka_media::store::{ListedFile, Store, StorePrefix, storage_path};
 
 use crate::error::CliError;
 
@@ -54,6 +57,11 @@ pub const MIN_AGE: Duration = Duration::from_secs(10 * 60);
 /// snapshots of each recent delete again for every lost file.
 const LOOK_BACK: TimeDelta = TimeDelta::minutes(1);
 
+/// Why `--delete` stops before the first file.
+const NOT_THIS_STORE: &str = "nothing was removed: the store holds no file that this database \
+     names, so it can be the store of another installation. Check --database and --store. If they \
+     are right and every file can go, add --force";
+
 /// Input for `romeka media sweep`.
 #[derive(Debug, Clone)]
 pub struct SweepOptions {
@@ -63,6 +71,8 @@ pub struct SweepOptions {
     pub store: Option<PathBuf>,
     /// Remove the orphans. Without it the run only reports them.
     pub delete: bool,
+    /// Remove them also when the store holds no file that the database names.
+    pub force: bool,
     /// Files modified more recently than this are left alone.
     pub min_age: Duration,
 }
@@ -90,13 +100,21 @@ pub struct SweepReport {
 /// List, and with `delete` remove, the store files nothing names.
 ///
 /// # Errors
-/// A [`CliError`] when the database cannot be opened or read, or the store
-/// cannot be listed. A file that cannot be removed is in the report.
+/// A [`CliError`] when the database cannot be opened or read, the store cannot
+/// be listed, or the store looks like another installation's. A file that cannot
+/// be removed is in the report.
 pub async fn run(options: &SweepOptions) -> Result<SweepReport, CliError> {
     let pool = options.database.open().await?;
     let store =
         crate::commands::file_store::open_store(&options.database, options.store.as_deref())?;
-    sweep(&pool, store.as_ref(), options.delete, options.min_age).await
+    sweep(
+        &pool,
+        store.as_ref(),
+        options.delete,
+        options.force,
+        options.min_age,
+    )
+    .await
 }
 
 /// [`run`] on an open database and store.
@@ -107,6 +125,7 @@ pub async fn sweep(
     pool: &DbPool,
     store: &dyn Store,
     delete: bool,
+    force: bool,
     min_age: Duration,
 ) -> Result<SweepReport, CliError> {
     let since = Utc::now().naive_utc() - LOOK_BACK;
@@ -122,6 +141,8 @@ pub async fn sweep(
         listed.extend(store.list(prefix.as_str())?);
     }
     listed.sort_by(|a, b| a.storage_path.cmp(&b.storage_path));
+    let is_named = |file: &ListedFile| named.paths.contains(&file.storage_path);
+    let doubtful = delete && !force && !listed.iter().any(is_named);
     for file in listed {
         if named.paths.contains(&file.storage_path) {
             continue;
@@ -138,6 +159,9 @@ pub async fn sweep(
         }
         if is_named_now(pool, &file.storage_path, since).await? {
             continue;
+        }
+        if doubtful {
+            return Err(CliError::message(NOT_THIS_STORE));
         }
         if delete && let Err(error) = store.delete(&file.storage_path) {
             report
