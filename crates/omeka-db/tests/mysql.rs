@@ -24,10 +24,10 @@ use omeka_db::repos::{
     ValueRepo, VocabularyRepo,
 };
 use omeka_db::rows::{
-    DerivativeKind, DerivativeState, FulltextSearchRow, JobOutline, NewClass, NewCustomVocab,
-    NewDerivative, NewFirstPage, NewFirstPageBlock, NewItem, NewItemSet, NewJob, NewMedia,
-    NewPasswordCreation, NewProperty, NewResource, NewSite, NewSiteBlock, NewSitePage, NewUser,
-    NewValue, NewVocabulary, NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
+    DerivativeKind, DerivativeState, FulltextSearchRow, ImportResource, JobOutline, NewClass,
+    NewCustomVocab, NewDerivative, NewFirstPage, NewFirstPageBlock, NewItem, NewItemSet, NewJob,
+    NewMedia, NewPasswordCreation, NewProperty, NewResource, NewSite, NewSiteBlock, NewSitePage,
+    NewUser, NewValue, NewVocabulary, NewWholeItem, NewWholeSite, PublicationTarget, ValueContent,
 };
 use serde_json::json;
 use sqlx::{Connection, MySql};
@@ -549,7 +549,7 @@ async fn a_whole_item_create_and_a_value_rewrite_commit_or_roll_back_as_one() {
         .expect("list values");
     let refused = values
         .rewrite(
-            item.resource.id,
+            ImportResource::Item(item.id()),
             &[old[0].id],
             &[(None, ValueContent::literal(no_such_property, "new"))],
             &EDIT,
@@ -560,7 +560,7 @@ async fn a_whole_item_create_and_a_value_rewrite_commit_or_roll_back_as_one() {
 
     values
         .rewrite(
-            item.resource.id,
+            ImportResource::Item(item.id()),
             &[old[0].id],
             &[
                 (None, ValueContent::literal(property, "last")),

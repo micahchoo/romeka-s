@@ -46,7 +46,8 @@ const LINKED: [Linked; 11] = [
     // With the template, `dcterms:title` is a property like any other.
     (PUBLIC, true, &[(Name, PRIVATE), (Title, PUBLIC)], false),
     (PUBLIC, true, &[(Name, PUBLIC), (Title, PRIVATE)], true),
-    (PUBLIC, true, &[(Title, PRIVATE)], true),
+    // The template named `dcterms:title` when the title was stored.
+    (PUBLIC, true, &[(Title, PRIVATE)], false),
     // A search uses a private item's title only for a caller who may see the item.
     (PRIVATE, false, &[], false),
     (PRIVATE, false, &[(Title, PUBLIC)], false),

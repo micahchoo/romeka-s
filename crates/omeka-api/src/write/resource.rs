@@ -168,7 +168,12 @@ pub(crate) async fn hydrate_over(
         _ => asset(api, payload).await?,
     };
     let title = match (keep_stored_values, existing) {
-        (true, Some(row)) => row.title.clone(),
+        (true, Some(row)) if row.resource_template_id == resource_template_id => row.title.clone(),
+        // Another item type can title by another property.
+        (true, Some(row)) => {
+            let stored = Stored::load(api, row).await?.into_values();
+            values::title_for(api, resource_template_id, &stored).await?
+        }
         _ => values::title_for(api, resource_template_id, &values).await?,
     };
     let checked = !is_note || payload.has("o:resource_template");

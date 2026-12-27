@@ -124,6 +124,11 @@ impl Stored {
         self.values.iter().map(image).collect()
     }
 
+    /// Every value, whatever the caller's read holds.
+    pub(crate) fn into_values(self) -> Vec<ValueTree> {
+        self.values.into_iter().map(StoredValue::keep).collect()
+    }
+
     /// The note with its details and every value.
     fn keep(self) -> AnnotationTree {
         AnnotationTree {

@@ -7,10 +7,11 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::rewrites::{first_title, retitle_users_of};
 use super::{Paging, Statement, bind_id, bind_opt_id, fetch_rows, insert_id, push_paging};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::{ClassId, PropertyId, VocabularyId};
+use crate::ids::{ClassId, PropertyId, TemplateId, VocabularyId};
 use crate::rows::{ClassRow, NewClass, NewProperty, NewVocabulary, PropertyRow, VocabularyRow};
 
 /// A list filter for `vocabulary`.
@@ -112,11 +113,8 @@ where
     /// `cascade={"persist", "remove"}` on both collections), and the property delete cascades
     /// values and template property rows at the database level.
     pub async fn delete(&self, id: VocabularyId) -> Result<bool, DbError> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM property WHERE vocabulary_id = ?")
-            .bind(bind_id(id))
-            .execute(&mut *tx)
-            .await?;
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        delete_properties::<DB>(&mut tx, "vocabulary_id", bind_id(id)).await?;
         sqlx::query("DELETE FROM resource_class WHERE vocabulary_id = ?")
             .bind(bind_id(id))
             .execute(&mut *tx)
@@ -387,13 +385,12 @@ where
 
     /// Deleting a property deletes the values that use it and the template rows that list it, as
     /// the upstream foreign keys do (`value.property_id` and `resource_template_property.property_id`
-    /// are `ON DELETE CASCADE`).
+    /// are `ON DELETE CASCADE`). The titles that came from it change with it.
     pub async fn delete(&self, id: PropertyId) -> Result<bool, DbError> {
-        let done = sqlx::query("DELETE FROM property WHERE id = ?")
-            .bind(bind_id(id))
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let deleted = delete_properties::<DB>(&mut tx, "id", bind_id(id)).await?;
+        tx.commit().await?;
+        Ok(deleted > 0)
     }
 
     pub async fn list(
@@ -420,4 +417,52 @@ where
         let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
         rows.iter().map(PropertyRow::from_db_row::<DB>).collect()
     }
+}
+
+/// Delete the properties whose `column` is `id`, and title the resources again whose template
+/// titled them by one.
+///
+/// A stored title that a private value of such a property holds, and no value that stays, goes with
+/// that value: the resource is titled by the values that stay. This runs before the delete, because
+/// the database's cascade takes the values and names no resource.
+async fn delete_properties<DB: Backend>(
+    conn: &mut DB::Connection,
+    column: &'static str,
+    id: i64,
+) -> Result<u64, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+{
+    let going = format!("(SELECT id FROM property WHERE {column} = ?)");
+    let templates = format!("SELECT id FROM resource_template WHERE title_property_id IN {going}");
+    let templates: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(templates))
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let retitle = format!(
+        "UPDATE resource SET title = {} WHERE EXISTS (SELECT 1 FROM value v \
+         WHERE v.resource_id = resource.id AND v.value = resource.title AND +v.is_public = 0 \
+         AND +v.property_id IN {going}) \
+         AND NOT EXISTS (SELECT 1 FROM value v WHERE v.resource_id = resource.id \
+         AND v.value = resource.title AND +v.property_id NOT IN {going})",
+        first_title("resource", &format!(" AND +v.property_id NOT IN {going}"))
+    );
+    sqlx::query(sqlx::AssertSqlSafe(retitle))
+        .bind(id)
+        .bind(id)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    let delete = format!("DELETE FROM property WHERE {column} = ?");
+    let done = sqlx::query(sqlx::AssertSqlSafe(delete))
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    for template in templates {
+        retitle_users_of::<DB>(&mut *conn, TemplateId(super::new_id(template)?)).await?;
+    }
+    Ok(DB::rows_affected(&done))
 }

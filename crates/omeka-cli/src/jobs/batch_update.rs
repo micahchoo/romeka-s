@@ -32,7 +32,7 @@ use omeka_db::repos::{
     ItemRepo, ItemSetRepo, JobRepo, MediaRepo, Paging, RelationRepo, ResourceRepo, UserRepo,
     ValueRepo,
 };
-use omeka_db::rows::{HistorySource, HistoryStamp, ValueContent, ValueRow};
+use omeka_db::rows::{HistorySource, HistoryStamp, ImportResource, ValueContent, ValueRow};
 use omeka_db::with_db;
 
 use super::query::{chunk_size, query_arg};
@@ -150,7 +150,7 @@ impl Job for BatchUpdate {
             return Ok(());
         }
 
-        let ids: Vec<ResourceId> = match resource.as_str() {
+        let ids: Vec<ImportResource> = match resource.as_str() {
             "items" => item_ids(context, &query).await?,
             "item_sets" => item_set_ids(context, &query).await?,
             "media" => media_ids(context, &query).await?,
@@ -176,10 +176,12 @@ impl Job for BatchUpdate {
             if context.should_stop().await? {
                 return Ok(());
             }
-            let targets = Targets::load(context, actor.as_ref(), ids).await?;
-            for id in ids {
-                if let Err(error) = update_one(context, *id, &edit, &targets, &stamp).await {
-                    context.log(&format!("resource {}: {error}", id.0)).await?;
+            let named: Vec<ResourceId> = ids.iter().map(|target| target.id()).collect();
+            let targets = Targets::load(context, actor.as_ref(), &named).await?;
+            for target in ids {
+                if let Err(error) = update_one(context, *target, &edit, &targets, &stamp).await {
+                    let id = target.id().0;
+                    context.log(&format!("resource {id}: {error}")).await?;
                 }
             }
         }
@@ -249,36 +251,36 @@ impl<'a> Targets<'a> {
 async fn item_ids(
     context: &JobContext<'_>,
     query: &super::query::BatchQuery,
-) -> Result<Vec<ResourceId>, JobError> {
+) -> Result<Vec<ImportResource>, JobError> {
     Ok(with_db!(context.pool, |db| ItemRepo::new(db)
         .list(&query.item_filter(), &Paging::default())
         .await)?
     .into_iter()
-    .map(|row| row.resource.id)
+    .map(|row| ImportResource::Item(row.id()))
     .collect())
 }
 
 async fn item_set_ids(
     context: &JobContext<'_>,
     query: &super::query::BatchQuery,
-) -> Result<Vec<ResourceId>, JobError> {
+) -> Result<Vec<ImportResource>, JobError> {
     Ok(with_db!(context.pool, |db| ItemSetRepo::new(db)
         .list(&query.item_set_filter(), &Paging::default())
         .await)?
     .into_iter()
-    .map(|row| row.resource.id)
+    .map(|row| ImportResource::ItemSet(row.id()))
     .collect())
 }
 
 async fn media_ids(
     context: &JobContext<'_>,
     query: &super::query::BatchQuery,
-) -> Result<Vec<ResourceId>, JobError> {
+) -> Result<Vec<ImportResource>, JobError> {
     Ok(with_db!(context.pool, |db| MediaRepo::new(db)
         .list(&query.media_filter(), &Paging::default())
         .await)?
     .into_iter()
-    .map(|row| row.resource.id)
+    .map(|row| ImportResource::Media(row.id()))
     .collect())
 }
 
@@ -305,11 +307,12 @@ async fn update_entries(context: &JobContext<'_>, name: &str) -> Result<Entries,
 /// Edit one resource in one transaction.
 async fn update_one(
     context: &JobContext<'_>,
-    resource: ResourceId,
+    target: ImportResource,
     edit: &Edit,
     targets: &Targets<'_>,
     stamp: &HistoryStamp,
 ) -> Result<(), JobError> {
+    let resource = target.id();
     if !targets.opens(resource) {
         return Ok(());
     }
@@ -321,7 +324,7 @@ async fn update_one(
         return Ok(());
     }
     with_db!(context.pool, |db| ValueRepo::new(db)
-        .rewrite(resource, &plan.delete, &plan.insert, stamp)
+        .rewrite(target, &plan.delete, &plan.insert, stamp)
         .await)?;
     // Upstream's batch update runs the adapter's `updateTimestamps`.
     with_db!(context.pool, |db| ResourceRepo::new(db)

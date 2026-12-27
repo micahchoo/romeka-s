@@ -8,6 +8,7 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::rewrites::retitle_users_of;
 use super::run_again::{CHANGED, Runs};
 use super::{bind_id, bind_opt_id, insert_id};
 use crate::DbError;
@@ -198,12 +199,25 @@ where
         row.as_ref().map(TemplateRow::from_db_row::<DB>).transpose()
     }
 
+    /// Write the template's columns. When its title property changes, the title of every resource
+    /// that uses it changes in the same transaction
+    /// (`Module::refreshResourceTemplateResourceTitles`).
     pub async fn update(&self, row: &TemplateRow) -> Result<bool, DbError> {
-        let mut conn = self.pool.acquire().await?;
-        Self::write(&mut conn, row).await
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let found = Self::write(&mut tx, row).await?;
+        tx.commit().await?;
+        Ok(found)
     }
 
     async fn write(conn: &mut DB::Connection, row: &TemplateRow) -> Result<bool, DbError> {
+        let sql = format!(
+            "SELECT title_property_id FROM resource_template WHERE id = ?{}",
+            DB::for_update()
+        );
+        let before: Option<Option<i64>> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(bind_id(row.id))
+            .fetch_optional(&mut *conn)
+            .await?;
         let done = sqlx::query(
             "UPDATE resource_template
              SET owner_id = ?, resource_class_id = ?, title_property_id = ?,
@@ -216,13 +230,27 @@ where
         .bind(bind_opt_id(row.description_property_id))
         .bind(&row.label)
         .bind(bind_id(row.id))
-        .execute(conn)
+        .execute(&mut *conn)
         .await?;
+        if before.is_some_and(|before| before != bind_opt_id(row.title_property_id)) {
+            retitle_users_of::<DB>(&mut *conn, row.id).await?;
+        }
         Ok(DB::rows_affected(&done) > 0)
     }
 
+    /// Delete a template. The resources that used it are titled by `dcterms:title` afterwards.
     pub async fn delete(&self, id: TemplateId) -> Result<bool, DbError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let untitled = sqlx::query(
+            "UPDATE resource_template SET title_property_id = NULL
+             WHERE id = ? AND title_property_id IS NOT NULL",
+        )
+        .bind(bind_id(id))
+        .execute(&mut *tx)
+        .await?;
+        if DB::rows_affected(&untitled) > 0 {
+            retitle_users_of::<DB>(&mut tx, id).await?;
+        }
         sqlx::query("DELETE FROM resource_template_property WHERE resource_template_id = ?")
             .bind(bind_id(id))
             .execute(&mut *tx)
