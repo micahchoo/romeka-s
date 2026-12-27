@@ -15,7 +15,7 @@
 import { createContext, useContext, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { api, defaultBaseUrl } from '../../api/client';
-import type { PageId, Site, SiteId } from '../../api/types';
+import type { PageId, Site, SiteId, SitePage } from '../../api/types';
 import { useSession } from '../../app/auth';
 import { useAsync } from '../../app/useAsync';
 import { useTranslator } from '../../i18n';
@@ -92,6 +92,14 @@ const SiteSavedContext = createContext<(site: Site) => void>(() => undefined);
 
 export const useSiteSaved = (): ((site: Site) => void) => useContext(SiteSavedContext);
 
+/** What the frame shows of the page in the editor. */
+type OpenPage = Pick<SitePage, 'id' | 'title'>;
+
+/** Lets the page editor name the page it has read, so the frame does not read it too. */
+const PageOpenContext = createContext<(page: OpenPage | null) => void>(() => undefined);
+
+export const usePageOpen = (): ((page: OpenPage | null) => void) => useContext(PageOpenContext);
+
 /** Outside a frame every control is offered, and the server decides. */
 const SiteAccessContext = createContext<ReadonlySet<SiteCapability> | null>(FULL_ACCESS);
 
@@ -150,11 +158,7 @@ export const SiteFrame = ({
   const { t } = useTranslator(sites);
   const loaded = useAsync(() => api.getSite(siteId), [siteId]);
   const [saved, setSaved] = useState<Site | null>(null);
-  const pageId = view.kind === 'page' ? view.pageId : null;
-  const page = useAsync(
-    async () => (pageId === null ? null : (await api.getSitePage(pageId)).title),
-    [pageId],
-  );
+  const [openPage, setOpenPage] = useState<OpenPage | null>(null);
   const site = saved ?? (loaded.status === 'ready' ? loaded.data : null);
   const user = useSession();
   const access =
@@ -166,8 +170,8 @@ export const SiteFrame = ({
       if (view.pageId === null) {
         return t('page.add');
       }
-      return page.status === 'ready' && page.data !== null
-        ? page.data
+      return openPage?.id === view.pageId
+        ? openPage.title
         : t('common.pageFallback', { id: view.pageId });
     }
     const tab = SITE_TABS.find((entry) => entry.screen === view.screen);
@@ -194,7 +198,9 @@ export const SiteFrame = ({
       </header>
       <SiteTabs siteId={siteId} view={view} access={access} />
       <SiteAccessContext.Provider value={access}>
-        <SiteSavedContext.Provider value={setSaved}>{children}</SiteSavedContext.Provider>
+        <SiteSavedContext.Provider value={setSaved}>
+          <PageOpenContext.Provider value={setOpenPage}>{children}</PageOpenContext.Provider>
+        </SiteSavedContext.Provider>
       </SiteAccessContext.Provider>
     </div>
   );
