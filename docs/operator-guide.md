@@ -132,6 +132,8 @@ romeka serve --host 0.0.0.0 --port 8123 --store /var/lib/romeka/files
   is not, and the server hands the URL to each job process the same way.
 - The URL's user needs `CREATE`, `ALTER`, `INDEX`, `DROP` and the row privileges on that database,
   because `install` applies the migrations. `serve` needs only the row privileges.
+- An `install` that was stopped part way can be run again: it completes the migration that was
+  stopped, then applies the rest.
 - A database server has no folder to put `files` beside, so with no `--store` every command uses
   `files` in its working directory. Give every command the same `--store`.
 - The schema is upstream's own `schema.sql`, created `IF NOT EXISTS`, plus the Romeka tables
