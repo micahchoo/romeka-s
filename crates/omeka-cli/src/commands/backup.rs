@@ -83,6 +83,15 @@ pub struct BackupReport {
 /// file the store lacks, the database cannot be exported, or the archive cannot
 /// be written. A failed run leaves no archive at `out`.
 pub async fn run(options: &BackupOptions) -> Result<BackupReport, CliError> {
+    run_with(options, std::future::ready(())).await
+}
+
+/// [`run`], with `after_check` done between the check for lost files and the first copy of the
+/// database: what it writes is what other people write while a backup runs.
+async fn run_with(
+    options: &BackupOptions,
+    after_check: impl Future<Output = ()>,
+) -> Result<BackupReport, CliError> {
     let database = match &options.database {
         Location::File(path) => path,
         Location::Url(_) => {
@@ -99,7 +108,7 @@ pub async fn run(options: &BackupOptions) -> Result<BackupReport, CliError> {
     require_file(database, "database")?;
     require_dir(&options.store, "store")?;
     let staging = Staging::new_beside(&options.out, "romeka-backup")?;
-    let report = build(database, options, &staging).await?;
+    let report = build(database, options, &staging, after_check).await?;
     std::fs::rename(staging.path(ARCHIVE_NAME), &options.out)?;
     flush_name(&options.out);
     staging.retire();
@@ -110,10 +119,12 @@ async fn build(
     database: &Path,
     options: &BackupOptions,
     staging: &Staging,
+    after_check: impl Future<Output = ()>,
 ) -> Result<BackupReport, CliError> {
     let exported = staging.path(EXPORT_NAME);
     let pool = open_file(database).await?;
     refuse_lost_files(&pool, &options.store).await?;
+    after_check.await;
 
     let file = File::create(staging.path(ARCHIVE_NAME))?;
     let mut writer = TarWriter::new(BufWriter::new(file));
@@ -644,37 +655,36 @@ mod tests {
         let archive_dir = tempfile::tempdir().expect("archive dir");
         let options = options(&db, store.path(), &archive_dir.path().join("backup.tar"));
         let (folder, rows) = (archive_dir.path().to_path_buf(), Arc::clone(&db));
-        let deleting = tokio::spawn(async move {
-            begun(&folder, ARCHIVE_NAME).await;
-            let (id, _path) = media_without_file(&rows).await;
-            begun(&folder, EXPORT_NAME).await;
-            // The copy holds the row by now, and the next copy is a second away.
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            MediaRepo::new(&rows.pool).delete(id).await.expect("delete");
-        });
-        let report = run(&options).await;
-        deleting.await.expect("the delete");
+        let mut deleting = None;
+        let report = run_with(&options, async {
+            let (id, _path) = media_without_file(&db).await;
+            deleting = Some(tokio::spawn(async move {
+                begun(&folder, EXPORT_NAME).await;
+                // The copy holds the row by now, and the next copy is a second away.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                MediaRepo::new(&rows.pool).delete(id).await.expect("delete");
+            }));
+        })
+        .await;
+        deleting.expect("the row came").await.expect("the delete");
         assert_eq!(report.expect("backup").counts["media"], 100);
     }
 
     /// A row that names a lost file and comes after the first look is refused by the last one.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test]
     async fn a_file_missing_in_every_copy_refuses_the_backup() {
-        let db = Arc::new(seeded_db().await);
+        let db = seeded_db().await;
         let store = tempfile::tempdir().expect("store dir");
-        many_media(&db, store.path(), 100).await;
+        many_media(&db, store.path(), 1).await;
         let archive_dir = tempfile::tempdir().expect("archive dir");
         let archive = archive_dir.path().join("backup.tar");
-        let options = options(&db, store.path(), &archive);
-        let (folder, rows) = (archive_dir.path().to_path_buf(), Arc::clone(&db));
-        let adding = tokio::spawn(async move {
-            begun(&folder, ARCHIVE_NAME).await;
-            media_without_file(&rows).await.1
-        });
-        let report = run(&options).await;
-        let path = adding.await.expect("the row");
+        let mut path = String::new();
+        let report = run_with(&options(&db, store.path(), &archive), async {
+            path = media_without_file(&db).await.1;
+        })
+        .await;
         let error = report.expect_err("the backup refuses").to_string();
-        assert!(error.contains(&path), "got {error}");
+        assert!(!path.is_empty() && error.contains(&path), "got {error}");
         assert!(!archive.exists());
     }
 

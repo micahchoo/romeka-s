@@ -53,11 +53,27 @@ const describeViolations = (violations: readonly AxeViolation[]): string =>
     .join('\n');
 
 /**
+ * Wait until no transition or animation runs. In the middle of one, axe reads a colour that is
+ * neither the first nor the last. An animation with no end, as a loading shimmer, is not waited for.
+ */
+const untilStill = async (page: Page): Promise<void> => {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState !== 'running' || animation.effect?.getComputedTiming().endTime === Infinity,
+      ),
+  );
+};
+
+/**
  * Run axe over the loaded page, print its counts and violations, and assert the
  * serious and critical budget. `label` names the page in the log and in a
  * failure message.
  */
 export const expectAxeBudget = async (page: Page, label: string): Promise<AxeResults> => {
+  await untilStill(page);
   const results = await new AxeBuilder({ page }).withTags([...AXE_TAGS]).analyze();
   const violations = results.violations.filter((violation) => violation.nodes.length > 0);
   const count = (impact: Impact): number =>
