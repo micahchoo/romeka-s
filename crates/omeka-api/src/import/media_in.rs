@@ -46,7 +46,7 @@ use omeka_media::ingest::{
 use omeka_media::media_type::{detected_media_type_of, extension_for_media_type};
 use omeka_media::oembed::{Oembed, OembedAllowList};
 use omeka_media::store::{
-    Store, StorePrefix, extension_from_source_name, new_storage_id, storage_path,
+    Store, StorePrefix, extension_from_source_name, new_storage_id, settled_beside, storage_path,
 };
 use omeka_media::thumbnailer::{
     ImageThumbnailer, LARGE_SOURCE_MEDIA_TYPES, ThumbnailOutcome, generate_thumbnails_from_path,
@@ -177,10 +177,21 @@ pub fn arrive_stored(
         let bytes = store
             .read(stored)
             .map_err(|error| ArrivalError::Unreadable(error.to_string()))?;
+        all_of(size, bytes.len() as u64)?;
         return arrive_whole(store, validation, bytes, name);
     }
     let body = StoredReader::new(store, stored.to_string(), 0..size);
     arrive_read(store, validation, Box::new(body), size, name)
+}
+
+/// Refuse a file of `found` bytes that must hold `size`: a media holds all that was sent. The person
+/// has the file and can send it again.
+fn all_of(size: u64, found: u64) -> Result<(), ArrivalError> {
+    if found == size {
+        return Ok(());
+    }
+    let short = format!("the file holds {found} of its {size} bytes");
+    Err(ArrivalError::Unreadable(short))
 }
 
 /// Store the file `body` yields, which must hold `size` bytes. `body` is read once.
@@ -195,17 +206,10 @@ pub fn arrive_read(
     name: &str,
 ) -> Result<Arrived, ArrivalError> {
     let unreadable = |error: io::Error| ArrivalError::Unreadable(error.to_string());
-    let whole = |found: u64| {
-        if found == size {
-            return Ok(());
-        }
-        let short = format!("the file holds {found} of its {size} bytes");
-        Err(ArrivalError::Unreadable(short))
-    };
     let mut head = Vec::new();
     if size <= WHOLE_LIMIT {
         body.read_to_end(&mut head).map_err(unreadable)?;
-        whole(head.len() as u64)?;
+        all_of(size, head.len() as u64)?;
         return arrive_whole(store, validation, head, name);
     }
     (&mut body)
@@ -223,7 +227,8 @@ pub fn arrive_read(
         None,
     )?;
     let stored = arrived.file.as_ref().and_then(|file| file.size);
-    whole(stored.map_or(0, i64::unsigned_abs)).inspect_err(|_| remove(store, &arrived.stored))?;
+    all_of(size, stored.map_or(0, i64::unsigned_abs))
+        .inspect_err(|_| remove(store, &arrived.stored))?;
     Ok(arrived.with(FILE_INGESTER, Some(name.to_string())))
 }
 
@@ -311,18 +316,21 @@ fn stream_file(
         })?;
     let sha256 = omeka_media::text::hex_encode(&reader.hasher.finalize());
     let mut stored = vec![original];
-    let thumbnails = if LARGE_SOURCE_MEDIA_TYPES.contains(&media_type.as_str()) {
-        // Read back from the store, so the one code path serves a disk file,
-        // a staged file and a URL body, none of which can be re-read.
-        let stored_original = StoredReader::new(store, stored[0].clone(), 0..written);
-        generate_thumbnails_from_reader(store, &storage_id, stored_original, Some(&media_type))
-            .map_err(|error| ArrivalError::Store(error.to_string()))
-    } else if let (Some(path), Some(_)) = (local, Still::of(&media_type)) {
-        generate_thumbnails_from_path(store, &storage_id, path, Some(&media_type))
-            .map_err(|error| ArrivalError::Store(error.to_string()))
-    } else {
-        Ok(ThumbnailOutcome::Existing)
+    let previews = || {
+        if LARGE_SOURCE_MEDIA_TYPES.contains(&media_type.as_str()) {
+            // Read back from the store, so the one code path serves a disk file,
+            // a staged file and a URL body, none of which can be re-read.
+            let stored_original = StoredReader::new(store, stored[0].clone(), 0..written);
+            generate_thumbnails_from_reader(store, &storage_id, stored_original, Some(&media_type))
+        } else if let (Some(path), Some(_)) = (local, Still::of(&media_type)) {
+            generate_thumbnails_from_path(store, &storage_id, path, Some(&media_type))
+        } else {
+            Ok(ThumbnailOutcome::Existing)
+        }
     };
+    let thumbnails = settled_beside(store, &stored[0], previews)
+        .and_then(|made| made)
+        .map_err(|error| ArrivalError::Store(error.to_string()));
     let has_thumbnails = match thumbnails {
         Ok(outcome) => outcome == ThumbnailOutcome::Generated,
         Err(error) => {
@@ -639,6 +647,23 @@ mod tests {
         )
         .expect("arrives");
         (arrived, store, dir)
+    }
+
+    /// A staged file that holds less than was sent makes no media.
+    #[test]
+    fn a_staged_file_that_is_shorter_than_its_upload_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = FileStore::new(dir.path(), "/files");
+        store.put(b"", "staging/1/files/a", None).expect("put");
+        let arrived = arrive_stored(
+            &store,
+            &FileValidation::Disabled,
+            "staging/1/files/a",
+            5,
+            "a.txt",
+        );
+        assert!(matches!(arrived, Err(ArrivalError::Unreadable(_))));
+        assert_eq!(store.list("original").expect("list").len(), 0);
     }
 
     /// A video over the streaming limit gets the poster an upload gets.

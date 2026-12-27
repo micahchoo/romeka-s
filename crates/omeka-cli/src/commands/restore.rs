@@ -332,7 +332,7 @@ async fn verify_restored(
     options: &RestoreOptions,
 ) -> Result<(BTreeMap<String, i64>, Vec<String>), CliError> {
     let pool = open_file(&options.database).await?;
-    let missing = missing_files(&pool, |path| options.store.join(path).is_file()).await?;
+    let missing = missing_files(&pool, |path, _| options.store.join(path).is_file()).await?;
     let counts = count_rows(&pool).await?;
     pool.close().await;
     Ok((counts, missing.into_keys().collect()))

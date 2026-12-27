@@ -326,6 +326,7 @@ fn write_master(
             };
         }
     };
+    let mut written = vec![path];
     for (kind, thumbnail) in derivatives {
         let path = thumbnail_path(&source.storage_id, kind);
         if let Err(error) = store.put(&thumbnail, &path, Some(MASTER_MEDIA_TYPE)) {
@@ -334,6 +335,13 @@ fn write_master(
                 tool: Some(tool.command()),
             };
         }
+        written.push(path);
+    }
+    if let Err(error) = store.settle(&written) {
+        return MasterWork::Failed {
+            reason: format!("cannot keep the copy: {error}"),
+            tool: Some(tool.command()),
+        };
     }
     MasterWork::Ready {
         tool: tool.command(),

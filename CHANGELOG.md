@@ -286,6 +286,10 @@ semantic versioning.
 - An item type and its properties are stored together or not at all, and an update keeps what another person saved in its
   other fields at the same moment.
 - A record and its search entry are stored together or not at all.
+- A record is saved after its file is on the disk: uploads, assets and import records wait for the disk first. For it, an
+  import takes 1 to 10 percent longer on an NVMe disk, and up to twice as long on a spinning disk when the photos are
+  small. `romeka backup` also checks that an original is not empty, and `romeka media thumbnails` makes an empty
+  thumbnail again.
 
 ### Security
 

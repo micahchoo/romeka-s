@@ -51,12 +51,15 @@ impl Store for Arriving {
     }
 
     fn exists(&self, path: &str) -> Result<bool, StoreError> {
-        let left = self.unseen.load(Ordering::SeqCst);
-        self.unseen.store(left.saturating_sub(1), Ordering::SeqCst);
-        Ok(left == 0 && self.inner.exists(path)?)
+        Ok(self.size(path)?.is_some())
     }
 
     fn size(&self, path: &str) -> Result<Option<u64>, StoreError> {
+        let left = self.unseen.load(Ordering::SeqCst);
+        self.unseen.store(left.saturating_sub(1), Ordering::SeqCst);
+        if left > 0 {
+            return Ok(None);
+        }
         self.inner.size(path)
     }
 

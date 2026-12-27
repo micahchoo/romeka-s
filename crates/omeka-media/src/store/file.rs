@@ -14,6 +14,10 @@ use super::{
 /// in a row, and a folder nobody writes to takes one.
 const FOLDER_ATTEMPTS: usize = 64;
 
+/// How many files [`Store::settle`] waits for at once. The disk writes out together what is asked
+/// for together, so a few files cost little more than one.
+const SETTLED_AT_ONCE: usize = 8;
+
 /// The copy buffer of [`Store::put_stream`]: the most of a stream held at once.
 const STREAM_CHUNK: usize = 256 * 1024;
 
@@ -172,6 +176,34 @@ impl Store for FileStore {
                 source: source_error,
             }),
         }
+    }
+
+    /// The files have their names already: a write ends with the rename. A sync of a renamed file
+    /// keeps the name with the bytes on ext4, XFS and Btrfs, so the folder needs none of its own.
+    fn settle(&self, paths: &[String]) -> Result<(), StoreError> {
+        let settle = |storage_path: &String| {
+            let path = self.local_path(storage_path)?;
+            File::open(&path)
+                .and_then(|file| file.sync_all())
+                .map_err(|source| StoreError::Io { path, source })
+        };
+        for together in paths.chunks(SETTLED_AT_ONCE) {
+            let [only] = together else {
+                std::thread::scope(|scope| {
+                    let settling: Vec<_> = together
+                        .iter()
+                        .map(|path| scope.spawn(move || settle(path)))
+                        .collect();
+                    settling.into_iter().try_for_each(|one| match one.join() {
+                        Ok(settled) => settled,
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    })
+                })?;
+                continue;
+            };
+            settle(only)?;
+        }
+        Ok(())
     }
 
     fn exists(&self, storage_path: &str) -> Result<bool, StoreError> {

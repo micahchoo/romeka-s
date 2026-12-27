@@ -182,6 +182,27 @@ pub trait Store: Send + Sync + std::fmt::Debug {
         Ok(true)
     }
 
+    /// Wait until the files at `paths` are on the disk, their bytes and their names, so that a power
+    /// cut cannot take them back. A record that names a file is written after this, and what a file
+    /// was made from is deleted after this. A store that answers a write only when it keeps the
+    /// file, as an object store does, has nothing to wait for.
+    ///
+    /// # Errors
+    /// A [`StoreError`] when a file is missing or the disk refused its bytes.
+    fn settle(&self, paths: &[String]) -> Result<(), StoreError> {
+        let _ = paths;
+        Ok(())
+    }
+
+    /// Whether the file at `storage_path` is there and holds something. A file that can be made
+    /// again counts as made only then.
+    ///
+    /// # Errors
+    /// A [`StoreError`] when the store cannot answer.
+    fn holds(&self, storage_path: &str) -> Result<bool, StoreError> {
+        Ok(self.size(storage_path)?.is_some_and(|size| size > 0))
+    }
+
     /// Whether a file is stored at `storage_path`.
     ///
     /// # Errors
@@ -279,6 +300,27 @@ pub(crate) fn copy_out<S: Store + ?Sized>(
         file.write_all(&chunk).map_err(unwritable)?;
         copied += chunk.len() as u64;
     }
+}
+
+/// Do `work` while the file at `path` goes to the disk, and answer when both have ended. The wait
+/// for the disk is then hidden behind the work, such as the previews of a photo.
+///
+/// # Errors
+/// As [`Store::settle`]. The work is done then too.
+pub fn settled_beside<T>(
+    store: &dyn Store,
+    path: &str,
+    work: impl FnOnce() -> T,
+) -> Result<T, StoreError> {
+    let paths = [path.to_string()];
+    std::thread::scope(|scope| {
+        let settling = scope.spawn(|| store.settle(&paths));
+        let done = work();
+        match settling.join() {
+            Ok(settled) => settled.map(|()| done),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    })
 }
 
 /// What [`Store::move_all`] does with a `from` whose file is already at `to`.

@@ -19,6 +19,7 @@ use super::{Access, Spare, Store, StoreError};
 pub fn check_store(store: &dyn Store) {
     put_then_read_round_trips(store);
     typed_put_keeps_the_bytes(store);
+    a_written_file_settles_and_an_empty_one_holds_nothing(store);
     exists_and_delete_report_presence(store);
     rename_moves_the_file_once(store);
     copy_leaves_its_source(store);
@@ -43,6 +44,25 @@ pub fn put_then_read_round_trips(store: &dyn Store) {
         store.read("conformance-put/missing.txt").is_err(),
         "reading a missing file is an error"
     );
+}
+
+/// A store can wait until it keeps what it wrote. An empty file is there and holds nothing.
+pub fn a_written_file_settles_and_an_empty_one_holds_nothing(store: &dyn Store) {
+    let paths: Vec<_> = (0..20)
+        .map(|n| format!("conformance-settle/{n}.txt"))
+        .collect();
+    for path in &paths {
+        ok(store.put(b"x", path, None), "put");
+    }
+    ok(store.settle(&paths), "settle");
+    ok(store.settle(&[]), "settle nothing");
+    assert!(ok(store.holds(&paths[0]), "holds"));
+    ok(store.put(b"", &paths[0], None), "put nothing");
+    assert!(!ok(store.holds(&paths[0]), "holds an empty file"));
+    assert!(!ok(
+        store.holds("conformance-settle/none.txt"),
+        "holds no file"
+    ));
 }
 
 /// A put that names a type stores the same bytes; whether the store keeps the

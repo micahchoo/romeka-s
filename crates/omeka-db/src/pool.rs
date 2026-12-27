@@ -33,6 +33,21 @@ impl DbPool {
             Self::MySql(pool) => pool.close().await,
         }
     }
+
+    /// Wait until every transaction committed before this call is on the disk, so that a power
+    /// cut cannot take it back. A SQLite commit alone does not wait (`synchronous=NORMAL`). It is
+    /// for the moment before something is done that no transaction can undo, such as the delete
+    /// of a file. A MySQL server waits at each commit, unless its administrator says otherwise.
+    ///
+    /// # Errors
+    /// [`DbError::Io`] when the disk refused the bytes.
+    pub async fn settle(&self) -> Result<(), DbError> {
+        match self {
+            Self::Sqlite(pool) => crate::settle::log_of(pool).await,
+            #[cfg(feature = "mysql")]
+            Self::MySql(_) => Ok(()),
+        }
+    }
 }
 
 impl From<SqlitePool> for DbPool {

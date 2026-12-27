@@ -360,23 +360,23 @@ fn store_derivatives(
     storage_id: &str,
     derivatives: Vec<(ThumbnailType, Vec<u8>)>,
 ) -> Result<ThumbnailOutcome, StoreError> {
+    let mut written = Vec::new();
     for (kind, bytes) in derivatives {
-        store.put(
-            &bytes,
-            &thumbnail_path(storage_id, kind),
-            Some(THUMBNAIL_MEDIA_TYPE),
-        )?;
+        let path = thumbnail_path(storage_id, kind);
+        store.put(&bytes, &path, Some(THUMBNAIL_MEDIA_TYPE))?;
+        written.push(path);
     }
+    store.settle(&written)?;
     Ok(ThumbnailOutcome::Generated)
 }
 
-/// Whether all three thumbnails of `storage_id` are in the store.
+/// Whether all three thumbnails of `storage_id` are in the store, none of them empty.
 ///
 /// # Errors
 /// A [`StoreError`] when the store cannot answer.
 pub fn thumbnails_stored(store: &dyn Store, storage_id: &str) -> Result<bool, StoreError> {
     for kind in ThumbnailType::ALL {
-        if !store.exists(&thumbnail_path(storage_id, kind))? {
+        if !store.holds(&thumbnail_path(storage_id, kind))? {
             return Ok(false);
         }
     }

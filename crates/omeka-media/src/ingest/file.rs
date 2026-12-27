@@ -6,7 +6,7 @@ use crate::ingest::{ErrorStore, IngestEnv, MediaDraft};
 use crate::media_type::{detected_media_type_of, extension_for_media_type};
 use crate::store::{
     StoreError, StorePrefix, THUMBNAIL_MEDIA_TYPE, extension_from_source_name, new_storage_id,
-    sha256_hex, storage_path,
+    settled_beside, sha256_hex, storage_path,
 };
 use crate::validation::FileRefusal;
 
@@ -177,14 +177,23 @@ pub fn ingest_file(
         draft.row.size = Some(bytes.len() as i64);
     }
 
+    let mut original = None;
     if flags.store_original {
         let path = storage_path(StorePrefix::Original, &storage_id, extension.as_deref());
         env.store.put(&bytes, &path, Some(media_type.as_str()))?;
         draft.row.has_original = true;
+        original = Some(path);
     }
 
+    let make = || match flags.store_thumbnails {
+        true => env.thumbnailer.thumbnails(&bytes, Some(&media_type)),
+        false => Vec::new(),
+    };
+    let thumbnails = match &original {
+        Some(original) => settled_beside(env.store, original, make)?,
+        None => make(),
+    };
     if flags.store_thumbnails {
-        let thumbnails = env.thumbnailer.thumbnails(&bytes, Some(&media_type));
         let mut made = false;
         for (kind, thumbnail) in thumbnails {
             let path = storage_path(StorePrefix::Thumbnail(kind), &storage_id, Some("jpg"));
