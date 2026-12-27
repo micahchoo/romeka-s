@@ -11,8 +11,12 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use super::catalog::Catalog;
 use super::model::{Fate, Flag, Model, NewSet, OwnerRef};
-use super::plan::{Action, FlagPolicy, ImportPlan, NewTypeFrom, RecordKind, SlotName, Term};
+use super::plan::{
+    Action, FlagPolicy, ImportPlan, NewTerm, NewTypeFrom, RecordKind, SlotName, Term,
+};
+use crate::local_fields::{labelled, same_label};
 
 /// What a record does when the run reaches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -59,6 +63,7 @@ pub struct Check {
     pub counts: Vec<Count>,
     pub new_sets: Vec<NewSet>,
     pub new_types: Vec<NewTypeCheck>,
+    /// The fields the run makes. A field of the plan that the archive has already is not here.
     pub new_fields: Vec<NewFieldCheck>,
     /// How many flags each policy applies.
     pub flags: BTreeMap<String, usize>,
@@ -79,7 +84,7 @@ pub struct Check {
 }
 
 #[must_use]
-pub fn check(plan: &ImportPlan, model: &Model) -> Check {
+pub fn check(plan: &ImportPlan, model: &Model, catalog: &Catalog) -> Check {
     let action = plan.action.action;
     let mut counts: Vec<Count> = Vec::new();
     let mut without_template = 0;
@@ -145,14 +150,6 @@ pub fn check(plan: &ImportPlan, model: &Model) -> Check {
                 .unwrap_or_default(),
         })
         .collect();
-    let new_fields = plan
-        .new_terms
-        .iter()
-        .map(|new_term| NewFieldCheck {
-            label: new_term.label.clone(),
-            term: Term::local(&new_term.label),
-        })
-        .collect();
     Check {
         action,
         counts: {
@@ -161,7 +158,7 @@ pub fn check(plan: &ImportPlan, model: &Model) -> Check {
         },
         new_sets: model.new_sets.clone(),
         new_types,
-        new_fields,
+        new_fields: new_fields(plan, catalog),
         flags,
         can_run: blocking.is_empty() && model.kept().next().is_some(),
         blocking,
@@ -171,6 +168,26 @@ pub fn check(plan: &ImportPlan, model: &Model) -> Check {
         deletes,
         digest: model.digest.clone(),
     }
+}
+
+/// What the run's prelude does with each new field of the plan: a delete makes none, and a label
+/// that names a field of the archive, or an earlier one of the plan, fills that field.
+fn new_fields(plan: &ImportPlan, catalog: &Catalog) -> Vec<NewFieldCheck> {
+    let mut new: Vec<NewFieldCheck> = Vec::new();
+    if plan.action.action == Action::Delete {
+        return new;
+    }
+    for NewTerm { label } in &plan.new_terms {
+        if labelled(label, &catalog.local_fields).is_none()
+            && !new.iter().any(|field| same_label(&field.label, label))
+        {
+            new.push(NewFieldCheck {
+                label: label.clone(),
+                term: Term::local(label),
+            });
+        }
+    }
+    new
 }
 
 fn kind_order(kind: RecordKind) -> u8 {
@@ -204,7 +221,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::import::catalog::Catalog;
     use crate::import::derive::{Index, IndexedSource, NoTags, Sheets, derive};
     use crate::import::evidence::{FileEntry, Walk};
     use crate::import::plan::{RelPath, SourceId, SourcePlan, v2_default};
@@ -252,7 +268,7 @@ mod tests {
             &Catalog::default(),
             &NoTags,
         );
-        let check = check(&plan, &model);
+        let check = check(&plan, &model, &Catalog::default());
         let items = check
             .counts
             .iter()
@@ -283,7 +299,7 @@ mod tests {
                 &Catalog::default(),
                 &NoTags,
             );
-            check(&plan, &model).items_without_title
+            check(&plan, &model, &Catalog::default()).items_without_title
         };
         assert_eq!(count(&|_| {}), 3, "no item type requires a title");
         assert_eq!(
@@ -315,7 +331,10 @@ mod tests {
             &Catalog::default(),
             &NoTags,
         );
-        assert!(!check(&empty, &model).can_run, "nothing to write");
+        assert!(
+            !check(&empty, &model, &Catalog::default()).can_run,
+            "nothing to write"
+        );
 
         let unknown = plan(|plan| {
             plan["grouping"]["pattern"] = json!(r"^(?<identifier>[A-Z]\d)\.jpg$");
@@ -329,7 +348,7 @@ mod tests {
             &Catalog::default(),
             &NoTags,
         );
-        let check = check(&unknown, &model);
+        let check = check(&unknown, &model, &Catalog::default());
         assert!(!check.can_run);
         assert_eq!(check.blocking.len(), 1, "{:?}", check.blocking);
     }

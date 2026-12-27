@@ -133,7 +133,7 @@ where
         files,
     )
     .await?;
-    let found = check(&derived.plan, &derived.model);
+    let found = check(&derived.plan, &derived.model, &derived.catalog);
     Ok(Assessed {
         derived,
         check: found,

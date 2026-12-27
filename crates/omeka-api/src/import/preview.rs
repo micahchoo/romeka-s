@@ -349,7 +349,7 @@ pub fn preview(derived: &Derived, request: &PreviewRequest) -> Preview {
                 })
                 .collect()
         }),
-        check: wants(Section::Check).then(|| check(&derived.plan, model)),
+        check: wants(Section::Check).then(|| check(&derived.plan, model, &derived.catalog)),
         shapes: views_for(Section::Shapes)
             .zip(facts.as_ref())
             .map(|(views, facts)| {

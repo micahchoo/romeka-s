@@ -198,6 +198,8 @@ semantic versioning.
   database.
 - `POST /api/items` with files stores the item and its files together, and is not cut off by the request time limit for up
   to an hour. `POST /api/media` does the same for its file.
+- The check before an import lists as new only the fields that the run makes. A field that the archive has already is not
+  listed, also when the header spells it with other capitals or spaces.
 - An import says `done` after it has decided which of its films need a playable copy. Stop works in that time too.
 - The menu of a public site leaves out a link that leads nowhere for the visitor, such as one to a private or deleted page.
   The links below it take its place, and the menu editor still shows it.

@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use omeka_db::rows::PropertyRow;
 use omeka_media::validation::{FileRefusal, FileValidation};
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,6 +28,9 @@ pub struct Catalog {
     pub base_template: Option<i64>,
     /// Every property the install knows, term to label.
     pub properties: BTreeMap<Term, String>,
+    /// The archive's own fields in id order, for [`crate::local_fields::labelled`]: a plan's new
+    /// field that is here exists already.
+    pub local_fields: Vec<PropertyRow>,
     /// Each property label as [`label_key`] folds it, to the first property
     /// the install made with that label: a list column whose header is the
     /// label goes into that field. Two vocabularies can share a label

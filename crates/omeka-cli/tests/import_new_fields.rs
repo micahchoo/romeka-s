@@ -93,6 +93,79 @@ async fn a_second_import_of_the_same_headers_fills_the_same_fields() {
     assert_eq!(item["local:field2"][0]["@value"], "काशी", "{item}");
 }
 
+/// The fields the check step lists as new.
+async fn listed(site: &Site, id: u64) -> Vec<String> {
+    site.check(id).await["newFields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["label"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_check_lists_as_new_the_fields_the_run_makes_and_no_other() {
+    let site = site().await;
+    let plan_of = |headers: &'static [&'static str]| {
+        move |plan: &mut Value| {
+            plan["sheets"] = json!([sheet_plan("books", headers)]);
+            plan["slots"]["item"]["dcterms:title"] =
+                rule(json!([col("books", 0, headers[0])]), "first");
+            plan["newTerms"] = headers[1..]
+                .iter()
+                .map(|label| json!({ "label": label }))
+                .collect();
+        }
+    };
+    site.write(
+        "books.csv",
+        "Title,Shelf mark,लेखक\nGodan,A1,प्रेमचंद\n".as_bytes(),
+    );
+    let first = site.draft(plan_of(&["Title", "Shelf mark", "लेखक"])).await;
+    assert_eq!(listed(&site, first).await, ["Shelf mark", "लेखक"]);
+    let done = site.run(first).await;
+    assert_eq!(done.status, ImportStatus::Done, "{:?}", done.summary);
+    let made = local_fields(&site).await;
+    assert_eq!(made.len(), 2, "{made:?}");
+
+    // The same two headers typed another way, one with a joiner, and one header twice.
+    site.write(
+        "books.csv",
+        "Title,SHELF  mark,ले\u{200d}खक,Binding,Bin\u{200d}ding\nChitra,A2,ठाकुर,Cloth,Red\n"
+            .as_bytes(),
+    );
+    let second = site
+        .draft(plan_of(&[
+            "Title",
+            "SHELF  mark",
+            "ले\u{200d}खक",
+            "Binding",
+            "Bin\u{200d}ding",
+        ]))
+        .await;
+    let new = listed(&site, second).await;
+    let done = site.run(second).await;
+    assert_eq!(done.status, ImportStatus::Done, "{:?}", done.summary);
+    let made: Vec<String> = local_fields(&site)
+        .await
+        .into_iter()
+        .skip(made.len())
+        .map(|(_, label)| label)
+        .collect();
+    assert_eq!(made, ["Binding"]);
+    assert_eq!(new, made);
+
+    // A delete makes no field.
+    let delete = site
+        .draft(|plan| {
+            plan_of(&["Title", "Colour"])(plan);
+            plan["slots"]["item"] = json!({});
+            plan["action"]["action"] = json!("delete");
+        })
+        .await;
+    assert_eq!(listed(&site, delete).await, [""; 0]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_field_with_another_name_is_found_by_its_label_and_filled() {
     let site = site().await;
