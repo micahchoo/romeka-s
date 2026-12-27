@@ -373,6 +373,43 @@ on_both!(
     }
 );
 
+on_both!(
+    a_replace_whose_old_rows_are_not_kept_changes_nothing,
+    |pool| {
+        let (_, media) = item_and_media!(pool, true, true);
+        let repo = MediaAnnotationRepo::<Db>::new(pool);
+        let red = textual("A red square");
+        let blue = textual("A blue square");
+        let new = [cue(0, 400, &blue, "A blue square")];
+        let none = async |_, _| unreachable!("there is nothing to keep");
+        repo.replace_track_kept(media, Some("en"), &[cue(0, 400, &red, "Red")], none)
+            .await
+            .unwrap();
+        let before = repo.cues(media, Some("en")).await.unwrap();
+
+        let refused = repo
+            .replace_track_kept(media, Some("en"), &new, async |old, _| {
+                assert_eq!(old, before);
+                false
+            })
+            .await
+            .unwrap();
+        assert_eq!(refused, TrackOutcome::NotKept);
+        assert_eq!(repo.cues(media, Some("en")).await.unwrap(), before);
+
+        let mut told = 0;
+        repo.replace_track_kept(media, Some("en"), &new, |_, newest| {
+            told = newest;
+            std::future::ready(true)
+        })
+        .await
+        .unwrap();
+        let live = repo.cues(media, Some("en")).await.unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].id, told, "the newest id of the new rows");
+    }
+);
+
 on_both!(an_undo_restores_nothing_after_a_newer_import, |pool| {
     let (_, media) = item_and_media!(pool, true, true);
     let repo = MediaAnnotationRepo::<Db>::new(pool);

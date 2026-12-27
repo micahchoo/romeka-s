@@ -167,6 +167,10 @@ pub(crate) fn wap_error(error: AnnotationError, iris: &Iris) -> Response {
             StatusCode::CONFLICT,
             &AnnotationError::NothingToUndo.to_string(),
         ),
+        AnnotationError::EditionNotKept => error_document(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &AnnotationError::EditionNotKept.to_string(),
+        ),
         AnnotationError::Track(error) => {
             let status = match error {
                 TrackError::TooLarge | TrackError::TooManyCues => StatusCode::PAYLOAD_TOO_LARGE,

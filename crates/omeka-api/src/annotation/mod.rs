@@ -35,6 +35,7 @@ pub use wadm::{Iris, iso, render};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use chrono::NaiveDateTime;
 use futures_util::StreamExt as _;
@@ -246,6 +247,11 @@ pub enum AnnotationError {
         "There is no caption edition to bring back. An undo works once, until the next import of these captions."
     )]
     NothingToUndo,
+    /// A replace whose old captions the store did not take, so nothing was replaced.
+    #[error(
+        "The captions were not replaced, because the ones they replace could not be kept for an undo. Try again; if it happens again, check the disk or the file store."
+    )]
+    EditionNotKept,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -255,6 +261,10 @@ impl From<Problem> for AnnotationError {
         Self::Invalid(problem)
     }
 }
+
+/// How long the store may take to keep a replaced caption edition. No other change can be saved
+/// meanwhile, and a write that waits gives up after five seconds.
+const KEEP_WITHIN: Duration = Duration::from_secs(4);
 
 /// The annotation service for one caller. Every method checks access itself.
 pub struct Annotations<'a> {
@@ -602,8 +612,9 @@ impl<'a> Annotations<'a> {
     /// (contract 6.5). The server is the only cue parser.
     ///
     /// The rows this import replaces are kept as the edition [`Self::undo_track`]
-    /// brings back (G6). They are kept after the rows commit: a store that
-    /// cannot write them costs the undo, never the import.
+    /// brings back (G6). They are kept before the new rows commit: when the store
+    /// cannot write them the import is refused, because a person may have corrected
+    /// them by hand.
     pub async fn import_track(
         &self,
         media: MediaId,
@@ -635,11 +646,14 @@ impl<'a> Annotations<'a> {
             })
             .collect();
         let outcome = with_db!(self.pool, |db| MediaAnnotationRepo::new(db)
-            .replace_track(media, lang.as_deref(), &rows)
+            .replace_track_kept(media, lang.as_deref(), &rows, |old, live_max| {
+                self.keep_edition(media, lang.as_deref(), old, live_max)
+            })
             .await)?;
-        let (replaced, kept, live_max) = match outcome {
-            TrackOutcome::Replaced { kept, live_max, .. } => (!kept.is_empty(), kept, live_max),
-            TrackOutcome::Unchanged { .. } => (false, Vec::new(), 0),
+        let replaced = match outcome {
+            TrackOutcome::Replaced { kept, .. } => !kept.is_empty(),
+            TrackOutcome::Unchanged { .. } => false,
+            TrackOutcome::NotKept => return Err(AnnotationError::EditionNotKept),
         };
         let stored = self.cue_rows(media, lang.as_deref()).await?;
         let ids = if stored.len() > PAGE_SIZE as usize {
@@ -651,10 +665,6 @@ impl<'a> Annotations<'a> {
                 .map(|row| row.id)
                 .collect()
         };
-        if replaced {
-            self.keep_edition(media, lang.as_deref(), &kept, live_max)
-                .await;
-        }
         Ok(TrackImport {
             lang,
             cues: u32::try_from(cues.len()).unwrap_or(u32::MAX),
@@ -663,21 +673,21 @@ impl<'a> Annotations<'a> {
         })
     }
 
-    /// Keep the rows an import replaced as the edition one undo brings back, or
-    /// drop the previous edition when the language held no track row.
+    /// Keep the rows an import replaces as the edition one undo brings back. False when the store
+    /// did not take it in [`KEEP_WITHIN`].
     async fn keep_edition(
         &self,
         media: MediaId,
         lang: Option<&str>,
-        kept: &[MediaAnnotationRow],
+        old: Vec<MediaAnnotationRow>,
         replaced_by: i64,
-    ) {
-        match KeptEdition::of(media, lang, replaced_by, kept) {
-            Some(edition) if !edition.cues.is_empty() => {
-                self.kept.keep(media, lang, &edition).await;
-            }
-            _ => self.kept.forget(media, lang).await,
-        }
+    ) -> bool {
+        let Some(edition) = KeptEdition::of(media, lang, replaced_by, &old) else {
+            return false;
+        };
+        tokio::time::timeout(KEEP_WITHIN, self.kept.keep(media, lang, &edition))
+            .await
+            .unwrap_or(false)
     }
 
     /// Bring back the edition the last import of `lang` replaced, in one
@@ -720,7 +730,11 @@ impl<'a> Annotations<'a> {
             .await)?;
         match outcome {
             UndoOutcome::Restored { cues } => {
-                self.kept.forget(media, lang.as_deref()).await;
+                // The rows are back for good before the only other copy goes. One that stays
+                // brings nothing back: its replacement is gone.
+                if self.pool.settle().await.is_ok() {
+                    self.kept.forget(media, lang.as_deref()).await;
+                }
                 Ok(TrackUndo {
                     lang,
                     cues,
@@ -837,7 +851,9 @@ impl<'a> Annotations<'a> {
                 self.kept.forget(media, lang.as_deref()).await;
                 Ok(())
             }
-            TrackOutcome::Unchanged { .. } => Err(AnnotationError::NotFound),
+            TrackOutcome::Unchanged { .. } | TrackOutcome::NotKept => {
+                Err(AnnotationError::NotFound)
+            }
         }
     }
 

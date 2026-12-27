@@ -420,3 +420,43 @@ async fn only_a_reader_with_the_write_grant_undoes() {
         "the refused call changed nothing"
     );
 }
+
+/// The captions a replace would drop are kept first. When they cannot be, they stay.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replace_that_cannot_keep_the_old_captions_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (pool, seed) = site_pool().await;
+    let media = add_video(&pool, &seed).await.0;
+    let (app, files) = app_with_store(&pool);
+    assert_eq!(import(&app, media, "en", RED).await.status, StatusCode::OK);
+    let allow = |mode| {
+        std::fs::set_permissions(files.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    allow(0o500);
+    let refused = import(&app, media, "en", BLUE).await;
+    allow(0o700);
+
+    assert_eq!(refused.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        refused.body.contains("The captions were not replaced"),
+        "{}",
+        refused.body
+    );
+    let captions = format!("/annotations/media/{media}/captions.vtt?lang=en");
+    assert!(
+        body_of(&app, &captions, true)
+            .await
+            .contains("A red square")
+    );
+
+    assert_eq!(import(&app, media, "en", BLUE).await.status, StatusCode::OK);
+    assert_eq!(undo(&app, media, "en").await.status, StatusCode::OK);
+    assert!(
+        body_of(&app, &captions, true)
+            .await
+            .contains("A red square")
+    );
+}
