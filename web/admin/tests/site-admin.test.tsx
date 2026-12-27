@@ -4,7 +4,7 @@
  * Each page runs through the real client and parsers against a stubbed fetch,
  * so the method, URL and body a form sends are the bytes the server would get.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { isRecord, isUnknownArray, parseUser } from '../src/api/parse';
 import { setSession } from '../src/api/session';
@@ -240,6 +240,29 @@ describe('site hub', () => {
       '#/sites/1/settings',
     );
   });
+});
+
+describe('the frame and the screen of a site', () => {
+  // A screen's module loads after the frame on its first visit, so the second visit is the one counted.
+  it.each(['', 'navigation', 'resources', 'users', 'theme', 'settings'])(
+    'ask for the site once between them (%s)',
+    async (segment) => {
+      const fetchMock = installFetch((url) => siteRoutes(url) ?? usersRoute(url) ?? listResponse([], 0));
+      const open = async (): Promise<() => void> => {
+        const { unmount } = render(<SitesPage param="1" rest={segment === '' ? ['1'] : ['1', segment]} />);
+        await screen.findByText('Loading site...');
+        await waitFor(() => {
+          expect(screen.queryByText('Loading site...')).not.toBeInTheDocument();
+        });
+        return unmount;
+      };
+      (await open())();
+      fetchMock.mockClear();
+      const leave = await open();
+      expect(requestsFor(fetchMock, '/api/sites/1')).toHaveLength(1);
+      leave();
+    },
+  );
 });
 
 describe('site navigation', () => {
