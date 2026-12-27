@@ -16,7 +16,6 @@ use omeka_db::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ValueAnnotationRow
 use omeka_db::with_db;
 use omeka_media::kind::{KindInput, MediaKind};
 use omeka_media::store::{Download, FileKind};
-use omeka_media::thumbnailer::thumbnails_stored;
 
 use super::order::{ResourceSort, order_page};
 use super::paging::{Limit, Window, ordered_page};
@@ -33,6 +32,7 @@ use super::{
     Api, THUMBNAIL_TYPES, db_error, empty_thumbnail_urls, jsonld_date, not_found, parse_id,
     resource_ref, resource_ref_opt, system,
 };
+use crate::derivatives::thumbnails_present;
 use crate::errors::ApiError;
 use crate::read::params::Params;
 use crate::read::response::{ApiResponse, serialize};
@@ -1051,7 +1051,7 @@ impl<'a> Shown<'a> {
         Self {
             media,
             item_is_public,
-            has_thumbnails: has_thumbnails(api, media),
+            has_thumbnails: thumbnails_present(api.store(), media),
         }
     }
 
@@ -1129,25 +1129,6 @@ fn media_kind(shown: Shown<'_>) -> MediaKind {
         extension: row.extension.as_deref(),
         has_thumbnails: shown.has_thumbnails,
     })
-}
-
-/// Whether a media row has thumbnails to show.
-///
-/// Upstream reads the stored `has_thumbnails` column
-/// (`MediaRepresentation::thumbnailUrls`, `Entity\Media::$hasThumbnails`). The
-/// port also treats the three files in the store as proof, so a row whose
-/// thumbnails were generated without the flag still serves the derivatives
-/// instead of the full-size original.
-fn has_thumbnails(api: &Api<'_>, media: &MediaRow) -> bool {
-    if media.has_thumbnails {
-        return true;
-    }
-    let (Some(store), Some(storage_id)) = (api.store(), media.storage_id.as_deref()) else {
-        return false;
-    };
-    // A store that cannot answer leaves the row on its original, as a row
-    // without the flag already is.
-    thumbnails_stored(store.as_ref(), storage_id).unwrap_or(false)
 }
 
 /// `Entity\Media::getFilename`: the storage id plus the extension.

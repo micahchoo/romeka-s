@@ -35,6 +35,7 @@ pub use wadm::{Iris, iso, render};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::NaiveDateTime;
@@ -50,6 +51,7 @@ use omeka_db::repos::{
 use omeka_db::rows::MediaRow;
 use omeka_db::{DbPool, with_db};
 use omeka_media::kind::{Extent, KindInput, MediaKind, Surface};
+use omeka_media::store::Store;
 
 use crate::auth::Actor;
 use crate::read::Api;
@@ -272,6 +274,7 @@ pub struct Annotations<'a> {
     actor: &'a Actor,
     extents: &'a dyn ExtentSource,
     kept: &'a dyn KeptEditions,
+    store: Option<&'a Arc<dyn Store>>,
 }
 
 impl<'a> Annotations<'a> {
@@ -283,6 +286,7 @@ impl<'a> Annotations<'a> {
             actor: api.actor(),
             extents,
             kept: undo::none(),
+            store: api.store(),
         }
     }
 
@@ -297,6 +301,7 @@ impl<'a> Annotations<'a> {
             actor: api.actor(),
             extents,
             kept,
+            store: api.store(),
         }
     }
 
@@ -309,6 +314,7 @@ impl<'a> Annotations<'a> {
             actor,
             extents,
             kept: undo::none(),
+            store: None,
         }
     }
 
@@ -966,7 +972,9 @@ impl<'a> Annotations<'a> {
         &self,
         media: &[MediaId],
     ) -> Result<Vec<(MediaRef, Rights)>, AnnotationError> {
-        let rows = self.readable_rows(media).await?;
+        let rows = self
+            .with_stored_pictures(self.readable_rows(media).await?)
+            .await;
         let measured: Vec<_> = rows
             .iter()
             .map(|(row, _)| self.extents.extent(row))

@@ -21,7 +21,9 @@ use omeka_db::repos::{
     MediaExtentRepo, MediaRepo,
 };
 use omeka_db::rows::{DerivativeKind, DerivativeState, NewDerivative, NewMedia, NewResource};
-use omeka_media::store::FileStore;
+use omeka_media::ThumbnailType;
+use omeka_media::store::{FileStore, Store};
+use omeka_media::thumbnailer::thumbnail_path;
 use serde_json::{Value, json};
 
 const ANNO: &str = "application/ld+json; profile=\"http://www.w3.org/ns/anno.jsonld\"";
@@ -779,6 +781,41 @@ async fn an_images_surface_names_its_upright_size_and_image_service() {
         format!("image; width=80; height=120; service=\"http://localhost/iiif/image/3/{media}\""),
         "image.jpg is landscape pixels with EXIF Orientation 6"
     );
+}
+
+/// The worker stores the three files, then records them on the media row. A page that reads
+/// between the two reads each of these once, so both go by the files.
+#[tokio::test]
+async fn a_picture_whose_preview_reads_ready_takes_regions_before_its_row_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = FileStore::new(dir.path(), "/files");
+    let (pool, seed) = seeded_pool().await;
+    let app = router_with_store(pool.clone(), store.clone());
+    let media = upload_image(&app, &seed).await;
+    let before = send(app.clone(), get(&container(media), true)).await;
+    assert_eq!(header(&before, "romeka-surface"), Some("whole"));
+
+    let uri = format!("/api/media/{media}");
+    let document = send(app.clone(), get(&uri, true)).await.json();
+    let filename = document["o:filename"].as_str().unwrap();
+    let storage_id = filename.strip_suffix(".jpg").unwrap();
+    for kind in ThumbnailType::ALL {
+        let path = thumbnail_path(storage_id, kind);
+        store.put(b"jpeg", &path, None).unwrap();
+    }
+
+    let document = send(app.clone(), get(&uri, true)).await.json();
+    assert_eq!(document["o-module-romeka:preview"]["state"], "ready");
+    let after = send(app.clone(), get(&container(media), true)).await;
+    let surface = header(&after, "romeka-surface").unwrap();
+    assert!(
+        surface.starts_with("image; width=80; height=120;"),
+        "{surface}"
+    );
+    let target = canvas(document["o:item"]["o:id"].as_u64().unwrap(), media);
+    let region = note(&target, "Region", Some(box_selector(0, 0, 10, 10)));
+    let created = create(&app, media, &region, None).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 }
 
 /// `image.jpg` is 120 by 80 with EXIF Orientation 6; the canvas is the upright

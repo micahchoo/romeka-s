@@ -10,7 +10,7 @@
  * A chunk or a table that fails is told in the place of the part, with a way to ask again. It
  * does not go to the page's error boundary, so the page stays with everything typed into it.
  */
-import { Suspense, createContext, lazy, use, useEffect, useReducer } from 'react';
+import { Suspense, createContext, lazy, use, useLayoutEffect, useReducer } from 'react';
 import type { ComponentType, ReactElement, ReactNode } from 'react';
 import { currentLocale, useTranslator } from '../i18n';
 import { loadNamespaces } from '../i18n/namespace';
@@ -22,7 +22,7 @@ const failed = new Set<() => void>();
 
 const PartFailed = ({ onAgain }: { readonly onAgain: () => void }): ReactElement => {
   const { t } = useTranslator(common);
-  useEffect(() => {
+  useLayoutEffect(() => {
     failed.add(onAgain);
     return () => {
       failed.delete(onAgain);
