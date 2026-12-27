@@ -64,6 +64,7 @@ export const mr: ResourcesMessages = {
   'setDelete.itemsMany': '{count} घटक राहतात. ते या संचातून बाहेर पडतात.',
   'setDelete.sitesOne': '1 साइट हा संच दर्शवते. ती हा संच दर्शवणे थांबवते.',
   'setDelete.sitesMany': '{count} साइट्स हा संच दर्शवतात. त्या हा संच दर्शवणे थांबवतात.',
+  'setDelete.termLists': 'ज्या संज्ञा सूची आपल्या संज्ञा या संचातून घेतात, आणि आता त्या दाखवणार नाहीत: {lists}.',
   'itemSets.itemsColumn': 'घटक',
   'itemSets.noCount': 'या संचासाठी कोणतीही संख्या नाही',
   'itemSets.sortMost': 'सर्वाधिक घटक प्रथम',

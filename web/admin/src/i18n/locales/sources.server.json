@@ -33,7 +33,7 @@
  "server.mediaIngesterRequired": "Media must set an ingester.",
  "server.mediaIngesterInvalid": "Media must set a valid ingester.",
  "server.mediaItemRequired": "Media must belong to an item.",
- "server.jobHeldByImport": "This job belongs to an archive import that is running or undoing. Delete it once the import has ended.",
+ "server.jobHeld": "This job belongs to an archive import or a bulk change that is running or undoing. Delete it once that has ended.",
  "server.pageSavedSinceOpened": "Someone saved this page after you opened it.",
  "server.recordKeepsChanging": "Other people are saving this record now. Nothing was saved. Try again.",
  "server.noFileUploaded": "No file was uploaded",

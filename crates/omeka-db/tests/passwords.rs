@@ -146,13 +146,13 @@ async fn a_key_sets_one_password_and_keeps_the_other_columns() {
     users.update(user, &demoted).await.unwrap();
 
     assert!(
-        keys.consume("key-1", user, Some(new_password("hash-1")), None)
+        keys.consume("key-1", user, new_password("hash-1"), None)
             .await
             .unwrap()
     );
     assert!(
         !keys
-            .consume("key-1", user, Some(new_password("hash-2")), Some(true))
+            .consume("key-1", user, new_password("hash-2"), Some(true))
             .await
             .unwrap()
     );

@@ -64,6 +64,7 @@ export const te: ResourcesMessages = {
   'setDelete.itemsMany': '{count} అంశాలు మిగిలి ఉన్నాయి. అవి ఈ సెట్‌ను వదిలివేస్తాయి.',
   'setDelete.sitesOne': '1 సైట్ ఈ సెట్‌ను చూపుతుంది. ఇది ఇకపై దీనిని చూపదు.',
   'setDelete.sitesMany': '{count} సైట్లు ఈ సెట్‌ను చూపుతాయి. అవి ఇకపై దీనిని చూపవు.',
+  'setDelete.termLists': 'ఈ సెట్ నుండి పదాలను తీసుకునే, ఇకపై వాటిని చూపని పదాల జాబితాలు: {lists}.',
   'itemSets.itemsColumn': 'అంశాలు',
   'itemSets.noCount': 'ఈ సెట్ కోసం కౌంట్ లేదు',
   'itemSets.sortMost': 'ఎక్కువ అంశాలు ఉన్నవి మొదట',

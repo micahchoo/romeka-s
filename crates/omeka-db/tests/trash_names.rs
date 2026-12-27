@@ -97,7 +97,10 @@ on_both!(
         // A purge that began still has to delete the files; one that cleared a record is done.
         assert_eq!(bulk.claim_purge(None).await.unwrap(), [run]);
         assert_eq!(bulk.trashed_names().await.unwrap().len(), 101);
-        bulk.clear_trash(run, items[0]).await.unwrap();
+        let (_, _, image) = bulk.purged_trash(None, 1).await.unwrap().remove(0);
+        bulk.clear_trash(run, items[0], &image.unwrap())
+            .await
+            .unwrap();
         assert_eq!(bulk.trashed_names().await.unwrap().len(), 100);
         assert!(named("scan \"0\"", long_ago).await.is_empty());
     }

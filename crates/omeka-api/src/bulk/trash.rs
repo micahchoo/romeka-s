@@ -517,19 +517,21 @@ async fn empty_claimed(
         for (bulk, item, image) in batch {
             after = Some((bulk, item));
             let emptied = match image {
-                Ok(image) => empty_files(pool, store, &image).await?.map(|()| image.kind),
+                Ok(image) => empty_files(pool, store, &image).await?.map(|()| image),
                 Err(unreadable) => Err(unreadable.to_string()),
             };
-            let kind = match emptied {
-                Ok(kind) => kind,
+            let image = match emptied {
+                Ok(image) => image,
                 Err(reason) => {
                     purged.failed += 1;
                     purged.first_failure.get_or_insert(reason);
                     continue;
                 }
             };
-            with_db!(pool, |db| BulkRepo::new(db).clear_trash(bulk, item).await)?;
-            *match kind {
+            with_db!(pool, |db| BulkRepo::new(db)
+                .clear_trash(bulk, item, &image)
+                .await)?;
+            *match image.kind {
                 TrashKind::Item => &mut purged.items,
                 TrashKind::Media => &mut purged.media,
                 TrashKind::ItemSet => &mut purged.item_sets,

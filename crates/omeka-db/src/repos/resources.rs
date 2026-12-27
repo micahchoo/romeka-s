@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::import_writes::ImportWrites;
 use super::item_history::{images_before, record_each};
 use super::query::push_row_visibility;
 use super::rewrites::{lock_item_set, lock_resources, misses_a_lock};
@@ -369,10 +370,13 @@ where
         Ok(true)
     }
 
-    /// Delete an item, its values, its history and every row that cascades from it.
+    /// Delete an item, its values, its history, the values that link to it with their notes, and
+    /// every row that cascades from it.
     pub async fn delete(&self, id: ItemId) -> Result<bool, DbError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         super::item_history::forget_item::<DB>(&mut tx, id).await?;
+        let mut writes = ImportWrites::<DB> { conn: &mut tx };
+        writes.delete_noted_links(id.as_resource()).await?;
         sqlx::query("DELETE FROM value WHERE resource_id = ?")
             .bind(bind_id(id))
             .execute(&mut *tx)
@@ -650,6 +654,8 @@ where
             return Ok(None);
         }
         let before = images_before::<DB>(&mut tx, &touched).await?;
+        let mut writes = ImportWrites::<DB> { conn: &mut tx };
+        writes.delete_noted_links(id.as_resource()).await?;
         sqlx::query("DELETE FROM value WHERE resource_id = ?")
             .bind(bind_id(id))
             .execute(&mut *tx)

@@ -200,7 +200,7 @@ async fn a_job_log_is_text_and_an_author_is_refused_both_routes() {
     }
 }
 
-const JOB_HELD: &str = r#"{"errors":{"error":"This job belongs to an archive import that is running or undoing. Delete it once the import has ended."}}"#;
+const JOB_HELD: &str = r#"{"errors":{"error":"This job belongs to an archive import or a bulk change that is running or undoing. Delete it once that has ended."}}"#;
 
 #[tokio::test]
 async fn deleting_the_job_of_a_running_import_is_409_and_changes_nothing() {

@@ -46,8 +46,8 @@ export const esServer: ServerCatalogue = {
   'server.mediaIngesterRequired': 'Los medios deben tener definida una forma de incorporación.',
   'server.mediaIngesterInvalid': 'Los medios deben incorporarse a través de una forma válida.',
   'server.mediaItemRequired': 'Los medios deben pertenecer a una ficha.',
-  'server.jobHeldByImport':
-    'Esta tarea pertenece a una importación de archivo que se está ejecutando o deshaciendo. Elimínala cuando la importación haya terminado.',
+  'server.jobHeld':
+    'Esta tarea pertenece a una importación de archivo o a un cambio masivo que se está ejecutando o deshaciendo. Elimínala cuando haya terminado.',
   'server.pageSavedSinceOpened': 'Otra persona guardó esta página después de que la abriera.',
   'server.recordKeepsChanging':
     'Otras personas están guardando este registro en este momento. No se guardó nada. Inténtelo de nuevo.',

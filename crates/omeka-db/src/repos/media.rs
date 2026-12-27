@@ -9,6 +9,7 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::import_writes::ImportWrites;
 use super::media_item::{Rows, bind_item_seen};
 use super::query::push_row_visibility;
 use super::resources::{insert_resource, update_resource_columns};
@@ -262,10 +263,13 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
-    /// Delete the media row, its values and its resource row. Site blocks and items that point at
-    /// the media keep their rows and lose the reference (`ON DELETE SET NULL`).
+    /// Delete the media row, its values, its resource row and the values that link to it with their
+    /// notes. Site blocks and items that point at the media keep their rows and lose the reference
+    /// (`ON DELETE SET NULL`).
     pub async fn delete(&self, id: MediaId) -> Result<bool, DbError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        let mut writes = ImportWrites::<DB> { conn: &mut tx };
+        writes.delete_noted_links(id.as_resource()).await?;
         sqlx::query("DELETE FROM value WHERE resource_id = ?")
             .bind(bind_id(id))
             .execute(&mut *tx)
