@@ -288,11 +288,16 @@ jobs:
           cache-from: type=gha,scope=runtime
 
   # The one check to wait for. A job that needs a failed job is skipped, and GitHub shows a
-  # skipped check as passed, so this one always runs and accepts `success` alone. A job
-  # that may be skipped is named below with the reason.
+  # skipped check as passed, so this one also runs after a failure and accepts `success`
+  # alone. A job that may be skipped is named below with the reason.
+  #
+  # A cancelled run ends without it. With `always()` such a run waited for a machine for
+  # this job, and the run of the next push waited behind it. The price: a branch rule that
+  # requires this check would take a run stopped by hand as passed, because the check is
+  # then skipped.
   passed:
     name: ci passed
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [lint, rust, storage, admin, admin-tests, e2e, docs, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
