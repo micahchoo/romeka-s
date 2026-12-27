@@ -23,7 +23,7 @@ services:
       ROMEKA_BASE_URL: ${ROMEKA_BASE_URL:?set ROMEKA_BASE_URL to https:// and the host name}
       ROMEKA_ACME_EMAIL: ${ROMEKA_ACME_EMAIL:?set ROMEKA_ACME_EMAIL to the certificate contact}
       ROMEKA_TRUSTED_PROXIES: ${ROMEKA_TRUSTED_PROXIES:-}
-      # The first administrator, read only when the database is empty. The
+      # The first administrator, read only when the database has no user. The
       # first start stops with a message if the password is empty.
       ROMEKA_ADMIN_EMAIL: ${ROMEKA_ADMIN_EMAIL:-}
       ROMEKA_ADMIN_NAME: ${ROMEKA_ADMIN_NAME:-}

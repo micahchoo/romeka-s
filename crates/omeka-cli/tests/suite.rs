@@ -24,6 +24,7 @@ mod database_url;
 mod default_vocabularies;
 mod files_before_records;
 mod files_of_unsure_writes;
+mod first_start;
 mod fixity;
 mod fulltext_rows;
 mod fulltext_writers;

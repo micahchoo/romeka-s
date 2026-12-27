@@ -31,7 +31,7 @@ services:
       ROMEKA_ACME_EMAIL: ${ROMEKA_ACME_EMAIL:-}
       # Empty trusts no proxy's X-Forwarded-For. Set it only behind another proxy.
       ROMEKA_TRUSTED_PROXIES: ${ROMEKA_TRUSTED_PROXIES:-}
-      # The first administrator, read only when the database is empty.
+      # The first administrator, read only when the database has no user.
       ROMEKA_ADMIN_EMAIL: ${ROMEKA_ADMIN_EMAIL:-}
       ROMEKA_ADMIN_NAME: ${ROMEKA_ADMIN_NAME:-}
       ROMEKA_ADMIN_PASSWORD: ${ROMEKA_ADMIN_PASSWORD:-}

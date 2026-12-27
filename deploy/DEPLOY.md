@@ -82,7 +82,8 @@ present: an empty `ROMEKA_SMTP_HOST` would build a relay at the empty address.
 
    The first start of an empty deployment writes the schema, the four default
    vocabularies, the Base Resource template and the first administrator. It logs
-   `romeka: /db/romeka.db is empty, installing` while it does.
+   `romeka: /db/romeka.db has no user, installing` while it does. If this start is
+   cut short, the next one finishes the installation.
 
 3. Wait for the health check to pass:
 
