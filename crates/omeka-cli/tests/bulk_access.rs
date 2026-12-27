@@ -432,6 +432,32 @@ async fn a_run_is_read_while_another_writer_holds_the_lock() {
     assert_eq!((all, &runs[0]["id"]), (200, &json!(id)), "{runs}");
 }
 
+/// The list deletes an expired preview when no writer is in the way, and leaves it out in any case.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_preview_is_not_listed_while_another_writer_holds_the_lock() {
+    let site = site().await;
+    item(&site, "Letter to Anna", &[]).await;
+    let change = || {
+        let edit = json!({ "kind": "edit", "isPublic": false });
+        preview(&site, json!({ "search": "Letter" }), edit)
+    };
+    let expired = change().await["id"].as_u64().unwrap();
+    let fresh = change().await["id"].as_u64().unwrap();
+    sqlx::query("UPDATE romeka_bulk SET created = '2000-01-01 00:00:00' WHERE id = ?")
+        .bind(expired as i64)
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let writer = site.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+
+    let (status, runs) = admin(&site, "GET", "/api/romeka/bulk", None).await;
+
+    writer.rollback().await.unwrap();
+    assert_eq!(status, 200, "{runs}");
+    let shown: Vec<_> = runs.as_array().unwrap().iter().map(|r| &r["id"]).collect();
+    assert_eq!(shown, [&json!(fresh)]);
+}
+
 /// Reading the list deletes the expired previews and nothing else: a run that was started keeps
 /// its row and its targets however old it is, and so does a fresh preview.
 #[tokio::test(flavor = "multi_thread")]
@@ -455,6 +481,8 @@ async fn the_list_drops_expired_previews_and_keeps_every_other_run() {
         admin(&site, "POST", &format!("/api/romeka/bulk/{ran}/run"), None).await;
     assert_eq!(status, 200, "{started}");
     settled(&site, ran).await;
+    // The job writes its own end after the run's, and a list deletes nothing beside a writer.
+    site.jobs_ended().await;
     sqlx::query("UPDATE romeka_bulk SET created = '2000-01-01 00:00:00' WHERE id IN (?, ?)")
         .bind(ran as i64)
         .bind(expired as i64)
