@@ -887,6 +887,11 @@ fn one_item(items: &[Item], read: Option<&ListRead<'_>>, here: &Here<'_>) -> Opt
     // with no row, when the rows describe items.
     if let Some(read) = read.filter(|read| !read.of_files) {
         let joined: BTreeSet<RecordId> = joins.iter().map(|(_, joining, _)| *joining).collect();
+        let open: Vec<&Item> = keyed
+            .iter()
+            .copied()
+            .filter(|item| !read.rows_on.contains_key(&item.id) && !joined.contains(&item.id))
+            .collect();
         for row in read
             .rows
             .iter()
@@ -894,9 +899,8 @@ fn one_item(items: &[Item], read: Option<&ListRead<'_>>, here: &Here<'_>) -> Opt
         {
             let names = cell_names(row.cell);
             let places: Vec<Vec<String>> = names.iter().map(|name| place_texts(name)).collect();
-            let named: Vec<&&Item> = keyed
+            let named: Vec<&&Item> = open
                 .iter()
-                .filter(|item| !read.rows_on.contains_key(&item.id) && !joined.contains(&item.id))
                 .filter(|item| {
                     places
                         .iter()

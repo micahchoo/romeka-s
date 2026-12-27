@@ -3,7 +3,7 @@
 //! fewest places to the most, and keeps the first cut its counts prove. It
 //! compares places by class and parts by count, never by their text.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use super::folders::FolderSeries;
@@ -196,13 +196,13 @@ impl Grouped<'_> {
     /// Two files of one item with the same parts and the same extension.
     fn collisions(&self) -> impl Iterator<Item = &Part<'_>> {
         self.items.values().flat_map(|parts| {
-            parts.iter().filter(move |part| {
-                parts
-                    .iter()
-                    .filter(|other| other.text == part.text && other.extension == part.extension)
-                    .count()
-                    > 1
-            })
+            let mut held: HashMap<(Option<&str>, Option<&str>), usize> = HashMap::new();
+            for part in parts {
+                *held.entry((part.text, part.extension)).or_default() += 1;
+            }
+            parts
+                .iter()
+                .filter(move |part| held[&(part.text, part.extension)] > 1)
         })
     }
 

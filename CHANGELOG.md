@@ -140,6 +140,8 @@ semantic versioning.
   MariaDB the change no longer fails because of a save at the same moment, and the item history shows that save.
 - A gallery, a timeline and a map read their items and pictures together, not each alone. A page with one saves, previews
   and opens sooner, most of all when the database is on another machine. What is stored and shown does not change.
+- Import, Structure step: an archive of about 10,000 files or more gets each answer sooner. What the step offers does not
+  change.
 - `romeka export jsonld`, `romeka export csv` and the CSV download of items read their records in groups and need much less
   memory. The files are the same. `romeka export jsonld` writes its output only when every record is read, so an export
   that fails while it reads leaves the last one as it was.
