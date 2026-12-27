@@ -24,8 +24,8 @@ use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId};
 use crate::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ResourceRow, ValueRow};
 
-/// Ids per statement in a read of records by id: a page of the public site can ask about every
-/// resource a browse filters.
+/// Ids per statement in a read of records by id. The public site asks about every resource a browse
+/// filters, more ids than one statement may bind.
 const IDS_PER_STATEMENT: usize = 1000;
 
 /// The relations of a page of resources.
@@ -53,14 +53,15 @@ where
 
     /// The items with these ids, in no particular order.
     pub async fn items(&self, ids: &[ItemId]) -> Result<Vec<ItemRow>, DbError> {
-        let rows = self
-            .rows_in(
-                &format!("{ITEM_PROJECTION}{ITEM_FROM} WHERE item.id IN ("),
-                ")",
-                ids.iter().copied().map(bind_id),
-            )
-            .await?;
-        rows.iter().map(ItemRow::from_db_row::<DB>).collect()
+        let head = format!("{ITEM_PROJECTION}{ITEM_FROM} WHERE item.id IN (");
+        let mut items = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let ids = chunk.iter().copied().map(bind_id);
+            for row in &self.rows_in(&head, ")", ids).await? {
+                items.push(ItemRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(items)
     }
 
     /// The item sets with these ids, in no particular order.
@@ -83,9 +84,14 @@ where
         visibility: MediaVisibility,
     ) -> Result<Vec<MediaRow>, DbError> {
         let head = format!("{MEDIA_PROJECTION}{MEDIA_FROM} WHERE media.id IN (");
-        let ids = ids.iter().copied().map(bind_id);
-        let rows = self.seen_rows_in(&head, ids, visibility).await?;
-        rows.iter().map(MediaRow::from_db_row::<DB>).collect()
+        let mut media = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let ids = chunk.iter().copied().map(bind_id);
+            for row in &self.seen_rows_in(&head, ids, visibility).await? {
+                media.push(MediaRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(media)
     }
 
     /// The first media of each item, by position then id, that `visibility` may see. An item
@@ -310,13 +316,11 @@ where
         ids: &[ResourceId],
         visibility: MediaVisibility,
     ) -> Result<Vec<ResourceRow>, DbError> {
+        let head = "SELECT * FROM resource WHERE id IN (";
         let mut seen = Vec::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let ids = chunk.iter().copied().map(bind_id);
-            let rows = self
-                .seen_rows_in("SELECT * FROM resource WHERE id IN (", ids, visibility)
-                .await?;
-            for row in &rows {
+            for row in &self.seen_rows_in(head, ids, visibility).await? {
                 seen.push(ResourceRow::from_db_row::<DB>(row)?);
             }
         }

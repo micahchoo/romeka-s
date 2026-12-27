@@ -520,3 +520,34 @@ on_both!(
         }
     }
 );
+
+on_both!(items_and_media_are_read_from_a_long_list_of_ids, |pool| {
+    let items = ItemRepo::<Db>::new(pool);
+    let reads = RelationRepo::<Db>::new(pool);
+    let first = items.create(&NewItem::default()).await.unwrap().id();
+    let last = items.create(&NewItem::default()).await.unwrap().id();
+    let file = MediaRepo::<Db>::new(pool)
+        .create(&NewMedia {
+            item_id: first,
+            ingester: "html".into(),
+            renderer: "html".into(),
+            ..NewMedia::default()
+        })
+        .await
+        .unwrap()
+        .id();
+
+    let mut ids = vec![first];
+    ids.extend((1_000_000..1_070_000).map(ItemId));
+    ids.push(last);
+    let read: Vec<_> = reads.items(&ids).await.unwrap();
+    assert_eq!(
+        read.iter().map(|row| row.id()).collect::<Vec<_>>(),
+        [first, last]
+    );
+
+    let mut ids: Vec<MediaId> = (1_000_000..1_070_000).map(MediaId).collect();
+    ids.push(file);
+    let read = reads.media(&ids, MediaVisibility::All).await.unwrap();
+    assert_eq!(read.iter().map(|row| row.id()).collect::<Vec<_>>(), [file]);
+});

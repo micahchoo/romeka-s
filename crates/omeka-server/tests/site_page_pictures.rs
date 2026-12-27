@@ -147,3 +147,57 @@ async fn more_pictures_cost_a_save_and_a_preview_no_statement() {
         assert_eq!(counts[1], counts[2], "{path}: 2 and 10 pictures");
     }
 }
+
+/// A body with a gallery and a timeline of these items. Each second item names no picture, so the
+/// gallery shows its main one.
+fn romeka_body(items: RangeInclusive<i64>) -> Value {
+    let block = |name: &str, settings: Value| {
+        json!({"o:layout": "html", "o:data": {},
+               "o:layout_data": {"romeka": {"block": name, "v": 2, "settings": settings}}})
+    };
+    let pictures: Vec<Value> = items
+        .clone()
+        .map(|item| match item % 2 {
+            0 => json!({"item": item}),
+            _ => json!({"item": item, "media": item + 1000}),
+        })
+        .collect();
+    let items: Vec<i64> = items.collect();
+    json!({"o:id": 700, "o:title": "Pictures", "o:slug": "pictures", "o:block": [
+        block("gallery", json!({"source": "media", "media": pictures})),
+        block("timeline", json!({"source": "items", "items": items, "property": "dcterms:title"})),
+    ]})
+}
+
+#[tokio::test]
+async fn more_pictures_cost_a_gallery_and_a_timeline_no_statement() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    let app = router(pool.clone());
+    page(&pool).await;
+    add_pictures(&pool, 5001..=5010).await;
+    let mut counts = Vec::new();
+    // The first round also reads what the server then keeps.
+    for last in [5002, 5002, 5010] {
+        let body = romeka_body(5001..=last).to_string();
+        let mut round = Vec::new();
+        for request in [
+            json_request("PUT", &append_key("/api/site_pages/700"), &body),
+            json_request("POST", &append_key("/s/museum/preview"), &body),
+            get(PAGE, false),
+        ] {
+            STATEMENTS.store(0, Ordering::Relaxed);
+            let answer = send(app.clone(), request).await;
+            round.push(STATEMENTS.load(Ordering::Relaxed));
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            assert!(answer.body.contains(&format!("stored{last}")));
+        }
+        counts.push(round);
+    }
+    assert!(counts[1][0] > 0, "the counter saw no statement");
+    assert_eq!(
+        counts[1], counts[2],
+        "save, preview and view: 2 and 10 pictures"
+    );
+}
