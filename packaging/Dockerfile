@@ -35,14 +35,24 @@ RUN npm run build
 # Stage 2: the Rust release binary.
 FROM rust:1.94-bookworm AS build
 WORKDIR /src
+# The dependencies first, from the manifests and empty sources. This layer changes with a
+# manifest or the lockfile and not with our code, so a builder that starts empty (CI) reads
+# it from its layer cache, where it would lose a cache mount.
 COPY Cargo.toml Cargo.lock ./
 # The flags the bundled SQLite is built with.
 COPY .cargo ./.cargo
+COPY --parents crates/*/Cargo.toml ./
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    set -eux; \
+    for crate in crates/*; do mkdir "$crate/src"; touch "$crate/src/lib.rs"; done; \
+    echo 'fn main() {}' > crates/omeka-cli/src/main.rs; \
+    : "cargo also wants a file for each bench and test that a manifest names"; \
+    awk -F'"' '/^\[/ { dir = /^\[\[bench/ ? "benches/" : /^\[\[test/ ? "tests/" : "" } \
+        dir != "" && /^name/ { path = FILENAME; sub("Cargo.toml", dir, path); print path $2 ".rs" }' \
+        crates/*/Cargo.toml | xargs -r -n 1 install -D -m 0644 /dev/null; \
+    cargo build --release --locked -p omeka-cli
 COPY crates ./crates
-# Cache mounts keep the registry and the compiled dependencies across rebuilds.
-# `--locked` refuses a dependency change that Cargo.lock does not record. The
-# binary is copied out in this same step: a cache mount is not visible to the
-# next one, so an artifact left in target/ would not reach it.
+# `--locked` refuses a dependency change that Cargo.lock does not record.
 #
 # The CLI package's binary is installed under the name this image exports, so
 # the crate's own binary name never has to match it. The loop holds the product's
@@ -53,13 +63,12 @@ COPY crates ./crates
 # The loop also refuses a binary whose SQLite lost the flags in .cargo/config.toml:
 # it would answer correctly, only slower, so nothing else would show it.
 #
-# The target cache is shared by every build of this file, including builds of
-# other checkouts. Cargo trusts an artifact newer than its source's mtime, so a
-# build from an older checkout could leave a crate this tree then reuses
-# (2026-10-21: a deploy failed on fields its own omeka-db had). Touching the
-# copied sources rebuilds the workspace crates every time; dependencies stay cached.
+# Cargo trusts an artifact newer than its source's mtime, and the crates built empty above
+# are newer than a checkout. Touching the copied sources rebuilds the workspace crates.
+#
+# The target folder goes at the end, so this layer holds the binary alone. It is written to
+# the layer cache on every push to main, and what it held changes every time.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
     set -eux; \
     find crates -type f -exec touch {} +; \
     cargo build --release --locked -p omeka-cli; \
@@ -67,7 +76,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         if [ -x "$bin" ]; then \
             grep -aq DEFAULT_MEMSTATUS=0 "$bin" \
                 || { echo "SQLite was built without the flags in .cargo/config.toml" >&2; exit 1; }; \
-            install -D -m 0755 "$bin" /out/romeka; exit 0; \
+            install -D -m 0755 "$bin" /out/romeka; rm -rf target; exit 0; \
         fi; \
     done; \
     echo "no CLI binary at target/release" >&2; exit 1
