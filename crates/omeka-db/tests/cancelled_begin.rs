@@ -24,7 +24,7 @@ fn tries() -> impl Iterator<Item = (usize, usize)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_begin_that_is_dropped_leaves_the_database_writable() {
-    let (pool, path) = common::file("cancelled-begin-lock").await;
+    let (pool, path) = common::file("cancelled-begin").await;
     let other = omeka_db::open_file(&path).await.unwrap();
 
     for (round, polls) in tries() {
@@ -34,19 +34,7 @@ async fn a_begin_that_is_dropped_leaves_the_database_writable() {
             written.is_ok(),
             "round {round}, dropped at poll {polls}: another writer is refused: {written:?}"
         );
-    }
-    pool.close().await;
-    other.close().await;
-    common::remove_db(&path);
-}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_write_answered_after_a_dropped_begin_is_in_the_file() {
-    let (pool, path) = common::file("cancelled-begin-lost").await;
-    let other = omeka_db::open_file(&path).await.unwrap();
-
-    for (round, polls) in tries() {
-        drop_after(pool.begin_with(Sqlite::begin_write()), polls).await;
         settled(&pool).await;
         let name = format!("saved-{round}-{polls}");
         SettingRepo::new(&pool).set(&name, &json!(1)).await.unwrap();
