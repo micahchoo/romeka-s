@@ -1,5 +1,5 @@
-# The product's CI. Six jobs: the Rust workspace, its storage suite on MySQL and MariaDB,
-# the admin SPA, the browser suite that drives the two together, the generated
+# The product's CI: the Rust workspace, its storage suite on MySQL and MariaDB,
+# the admin SPA and its unit tests, the browser suite that drives the two together, the generated
 # documentation, and the container image (not on a push to main, where image.yml builds it).
 name: ci
 
@@ -114,7 +114,7 @@ jobs:
           ROMEKA_MYSQL_URL: mysql://root:ci-only@127.0.0.1:3306
 
   admin:
-    name: admin (typecheck, lint, unit tests, build)
+    name: admin (typecheck, lint, build)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -128,12 +128,40 @@ jobs:
           cache: npm
           cache-dependency-path: web/admin/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
+      # The two read the source and write nothing, so they run at once. Both finish and
+      # both print, whichever fails.
+      - name: typecheck and lint
+        run: |
+          npm run lint > "$RUNNER_TEMP/lint.log" 2>&1 & lint=$!
+          failed=0
+          npm run typecheck || failed=1
+          wait "$lint" || failed=1
+          cat "$RUNNER_TEMP/lint.log"
+          exit "$failed"
       - run: npm run build
       - name: the bundle and the chunk budgets
         run: npm run perf:check
+
+  admin-tests:
+    name: admin unit tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: web/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/admin/package-lock.json
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # Each shard has its own server and database, so the specs in it run in turn and the
   # shards at once. `web/admin/e2e/shard.mjs` divides the spec files by the time they take.
@@ -223,7 +251,7 @@ jobs:
   passed:
     name: ci passed
     if: always()
-    needs: [rust, storage, admin, e2e, docs, image]
+    needs: [rust, storage, admin, admin-tests, e2e, docs, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
