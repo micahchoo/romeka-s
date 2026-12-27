@@ -314,6 +314,17 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
+    /// The runs a job works on now, as their rows say. One whose worker is dead is among them until
+    /// [`Self::settle_dead`] moves it, and one that somebody asked to stop is not.
+    pub async fn working(&self) -> Result<Vec<BulkRow>, DbError> {
+        let rows = sqlx::query(
+            "SELECT * FROM romeka_bulk WHERE status IN ('running', 'undoing') ORDER BY id",
+        )
+        .fetch_all(self.pool)
+        .await?;
+        rows.iter().map(BulkRow::from_db_row::<DB>).collect()
+    }
+
     /// Move every live run whose heartbeat is older than [`DEAD_AFTER`] to the state a dead
     /// worker leaves, and end its job. Each move is guarded by the heartbeat it judged, so a worker
     /// that beats in between keeps its run. Answers the runs it moved. Delete each preview older than

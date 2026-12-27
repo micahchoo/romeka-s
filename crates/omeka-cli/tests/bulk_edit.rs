@@ -610,3 +610,104 @@ async fn a_selection_takes_every_filter_the_admin_sends() {
         }
     }
 }
+
+/// A run that works, its worker then killed: the id, and the job it had.
+async fn cut_run(site: &Site, items: &[u64]) -> (u64, i64) {
+    let change = json!({ "kind": "edit", "isPublic": false });
+    let previewed = preview(site, json!({ "id": items }), change).await;
+    let id = previewed["id"].as_u64().unwrap();
+    start(site, id).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (_, run) = admin(site, "GET", &format!("/api/romeka/bulk/{id}"), None).await;
+        if run["counts"]["done"].as_u64().unwrap() > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the run never began");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    site.jobs.kill().await;
+    (id, job_of(site, id).await)
+}
+
+async fn job_of(site: &Site, id: u64) -> i64 {
+    sqlx::query_scalar("SELECT job_id FROM romeka_bulk WHERE id = ?")
+        .bind(id as i64)
+        .fetch_one(&site.pool)
+        .await
+        .unwrap()
+}
+
+async fn age_heartbeats(site: &Site) {
+    sqlx::query("UPDATE romeka_bulk SET heartbeat = '2000-01-01 00:00:00'")
+        .execute(&site.pool)
+        .await
+        .unwrap();
+}
+
+/// What the server does at its start with the runs it finds at work.
+fn restarted(site: &Site) -> tokio::task::JoinHandle<()> {
+    let (pool, jobs) = (site.pool.clone().into(), site.jobs.clone());
+    tokio::spawn(async move {
+        let jobs: std::sync::Arc<dyn omeka_server::JobDispatch> = jobs;
+        omeka_server::resume_bulk_runs(&pool, &jobs, Duration::from_millis(20)).await;
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_a_restart_cut_short_goes_on_by_itself_once_its_worker_counts_as_dead() {
+    let site = site().await;
+    let items = postcards(&site, &[]).await;
+    let (id, job) = cut_run(&site, &items).await;
+
+    let resuming = restarted(&site);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(job_of(&site, id).await, job, "its worker may still live");
+
+    age_heartbeats(&site).await;
+    resuming.await.unwrap();
+    assert_ne!(job_of(&site, id).await, job);
+    let run = settled(&site, id).await;
+    assert_eq!(run["status"], "done", "{run}");
+    assert_eq!(run["counts"]["done"], items.len(), "{run}");
+}
+
+/// The run then holds its new job, and lets go of the one that died.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_went_on_after_a_restart_keeps_its_new_job_and_not_the_dead_one() {
+    let site = site().await;
+    let items = postcards(&site, &[]).await;
+    let (id, dead) = cut_run(&site, &items).await;
+    let delete = async |job: i64| admin(&site, "DELETE", &format!("/api/jobs/{job}"), None).await;
+    let (status, refused) = delete(dead).await;
+    assert_eq!(status, 409, "its worker may still live: {refused}");
+
+    age_heartbeats(&site).await;
+    restarted(&site).await.unwrap();
+    let working = job_of(&site, id).await;
+    let (status, refused) = delete(working).await;
+    assert_eq!(status, 409, "{refused}");
+    let (status, deleted) = delete(dead).await;
+    assert_eq!(status, 200, "{deleted}");
+
+    let run = settled(&site, id).await;
+    assert_eq!(run["status"], "done", "{run}");
+    assert_eq!(run["counts"]["done"], items.len(), "{run}");
+    site.jobs_ended().await;
+    assert_eq!(delete(working).await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_a_person_stopped_stays_stopped_after_a_restart() {
+    let site = site().await;
+    let items = postcards(&site, &[]).await;
+    let (id, job) = cut_run(&site, &items).await;
+    let (status, _) = admin(&site, "POST", &format!("/api/romeka/bulk/{id}/stop"), None).await;
+    assert_eq!(status, 202);
+    age_heartbeats(&site).await;
+
+    restarted(&site).await.unwrap();
+
+    assert_eq!(job_of(&site, id).await, job);
+    assert_eq!(settled(&site, id).await["status"], "stopped");
+}

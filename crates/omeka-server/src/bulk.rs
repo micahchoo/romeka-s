@@ -24,13 +24,14 @@ use omeka_api::errors::ApiError;
 use omeka_db::DbPool;
 use omeka_db::ids::JobId;
 use omeka_db::repos::{BulkRepo, JobRepo};
+use omeka_db::rows::BulkRow;
 use omeka_db::with_db;
 use omeka_media::store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use crate::AppState;
+use crate::{AppState, JobDispatch};
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -77,8 +78,8 @@ fn log_purged(purged: Purged) {
     }
 }
 
-/// Settle every bulk run whose worker died while the server was down: a run stops, an undo is
-/// left partly undone. Either one goes on with a new click.
+/// Settle every bulk run whose worker died: a run stops, an undo is left partly undone. Either one
+/// goes on with a new click, and by itself after a restart ([`resume_bulk_runs`]).
 pub async fn settle_bulk_runs(pool: &DbPool) {
     match with_db!(pool, |db| BulkRepo::new(db).settle_dead().await) {
         Ok(settled) if !settled.is_empty() => {
@@ -86,6 +87,74 @@ pub async fn settle_bulk_runs(pool: &DbPool) {
         }
         Ok(_) => {}
         Err(error) => tracing::warn!("cannot settle dead bulk runs: {error}"),
+    }
+}
+
+/// Go on with each bulk run that a restart cut short, then return once no run that worked at the
+/// call is still unproven: its worker counts as dead when its heartbeat is old, which takes two
+/// minutes. `every` is how long it waits between looks. A run that somebody stopped stays stopped,
+/// and one that is cut again waits for the next start.
+pub async fn resume_bulk_runs(pool: &DbPool, jobs: &Arc<dyn JobDispatch>, every: Duration) {
+    let mut cut = match with_db!(pool, |db| BulkRepo::new(db).working().await) {
+        Ok(working) => working,
+        Err(error) => {
+            tracing::warn!("cannot read the bulk runs at work: {error}");
+            return;
+        }
+    };
+    while !cut.is_empty() {
+        settle_bulk_runs(pool).await;
+        let mut unproven = Vec::new();
+        for run in cut {
+            match with_db!(pool, |db| BulkRepo::new(db).get(run.id).await) {
+                Ok(Some(now)) if now.job_id == run.job_id && now.status == run.status => {
+                    unproven.push(run);
+                }
+                Ok(Some(now)) if now.job_id == run.job_id && died(pool, &run, &now).await => {
+                    go_on(pool, jobs, &run).await;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(run = run.id.0, "cannot read the bulk run: {error}");
+                    unproven.push(run);
+                }
+            }
+        }
+        cut = unproven;
+        if !cut.is_empty() {
+            tokio::time::sleep(every).await;
+        }
+    }
+}
+
+/// Whether `run` came to rest as `now` because its worker died: its job then ended in an error. A
+/// job that a person stopped ends well.
+async fn died(pool: &DbPool, run: &BulkRow, now: &BulkRow) -> bool {
+    let Some(job) = run
+        .job_id
+        .filter(|_| Some(now.status) == run.status.when_dead())
+    else {
+        return false;
+    };
+    let status = with_db!(pool, |db| JobRepo::new(db).status(job).await);
+    matches!(status, Ok(Some(status)) if status == "error")
+}
+
+async fn go_on(pool: &DbPool, jobs: &Arc<dyn JobDispatch>, run: &BulkRow) {
+    match bulk::go_on(pool, run).await {
+        Ok(Some(job)) => {
+            if let Err(error) = jobs.start(job) {
+                let _ = with_db!(pool, |db| JobRepo::new(db)
+                    .append_log(job, &error.to_string())
+                    .await);
+                let _ = with_db!(pool, |db| JobRepo::new(db).finish(job, "error").await);
+                tracing::warn!(run = run.id.0, "cannot go on with the bulk run: {error}");
+                return;
+            }
+            tracing::info!(run = run.id.0, job = job.0, "went on with the bulk run");
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(run = run.id.0, "cannot go on with the bulk run: {error}"),
     }
 }
 

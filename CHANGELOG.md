@@ -292,6 +292,8 @@ semantic versioning.
   thumbnail again.
 - The files of deleted records move, or go, after the disk has the delete, and an undo puts records back after their
   files.
+- A bulk change, a move to the trash or an undo that a restart cut short goes on by itself about two minutes after the
+  start. One that somebody stopped stays stopped.
 
 ### Security
 
