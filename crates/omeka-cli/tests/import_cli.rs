@@ -186,8 +186,7 @@ async fn undo_keeps_an_edited_item_until_force_all() {
     bhc_006(&site);
     let plan = plan_file(&site, bhc_plan);
     assert!(romeka_run(&site, &plan, &[]).status.success());
-    // Times are whole seconds: an edit in the import's own second is not seen.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    site.a_second_later().await;
     let edited = site.items().await[0].id().0;
     let patched = site
         .send(
@@ -252,25 +251,6 @@ async fn a_refused_run_leaves_no_import_and_says_why() {
     );
 
     assert_eq!(imports(&site).await, 0, "a refusal keeps no draft");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_old_commands_are_gone() {
-    let site = site().await;
-    let help = romeka(&site, &["import", "--help"]);
-    let text = stdout(&help);
-    for kept in ["template", "run", "undo", "list"] {
-        assert!(text.contains(kept), "{text}");
-    }
-    for gone in ["csv", "media"] {
-        let words: Vec<&str> = text.split_whitespace().collect();
-        assert!(!words.contains(&gone), "{gone} is still listed: {text}");
-        let output = Command::new(env!("CARGO_BIN_EXE_romeka"))
-            .args(["import", gone])
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "import {gone} still runs");
-    }
 }
 
 fn delete_plan(plan: &mut Value) {

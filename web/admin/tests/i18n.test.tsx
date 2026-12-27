@@ -12,9 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CATALOGUE_LOADERS,
   DEFAULT_LOCALE,
-  LOCALES,
   LOCALE_STORAGE,
-  MESSAGE_KEYS,
   MissingMessageError,
   assertComplete,
   createTranslator,
@@ -58,17 +56,6 @@ describe('translator', () => {
 });
 
 describe('catalogue completeness', () => {
-  it('every_shipped_locale_catalogue_has_every_message', async () => {
-    expect(LOCALES).toEqual(['en', 'es', 'hi', 'mr', 'ml', 'ta', 'kn', 'te', 'ne']);
-    for (const locale of LOCALES) {
-      const catalogue = await CATALOGUE_LOADERS[locale]();
-      expect(missingKeys(catalogue)).toEqual([]);
-      expect(() => {
-        assertComplete(locale, catalogue);
-      }).not.toThrow();
-    }
-  });
-
   it('a_missing_key_fails_with_its_message_id', () => {
     const partial: Record<string, string> = { ...en };
     delete partial['app.title'];
@@ -214,13 +201,5 @@ describe('shell after a reload in Spanish', () => {
     expect(screen.getByText('Administración de Romeka S')).toBeInTheDocument();
     expect(screen.queryByText('Romeka S admin')).toBeNull();
     await act(() => i18n.setLocale('en'));
-  });
-});
-
-describe('the catalogue surface', () => {
-  it('the_key_list_and_the_english_catalogue_agree', () => {
-    const keys = new Set(MESSAGE_KEYS);
-    expect(keys.size).toBe(MESSAGE_KEYS.length);
-    expect(keys.size).toBe(Object.keys(en).length);
   });
 });

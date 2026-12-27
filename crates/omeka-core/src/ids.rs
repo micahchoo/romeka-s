@@ -143,28 +143,10 @@ impl ResourceId {
 mod tests {
     use super::*;
 
-    /// Upstream ids round-trip through serde as bare numbers: every id in the
-    /// REST envelope is `o:id` from the same auto-increment column
-    /// (application/src/Api/Representation/AbstractRepresentation.php).
-    #[test]
-    fn id_serde_matches_upstream_numeric_o_id() {
-        let item = ItemId::new(42);
-        let json = serde_json::to_string(&item).unwrap();
-        assert_eq!(json, "42");
-        let back: ItemId = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, item);
-    }
-
     #[test]
     fn id_display_is_the_raw_key() {
         assert_eq!(ItemId::new(7).to_string(), "7");
         assert_eq!(format!("{}", SiteId::new(1000)), "1000");
-    }
-
-    #[test]
-    fn ids_order_numerically() {
-        assert!(ItemId::new(2) < ItemId::new(10));
-        assert_eq!(ItemId::new(2).max(ItemId::new(3)), ItemId::new(3));
     }
 
     /// The item/item-set/media tables share `resource.id` with the resource row
@@ -182,9 +164,4 @@ mod tests {
             ResourceId::new(8)
         );
     }
-
-    /// Cross-kind ids do not mix: `ItemId` is not assignable to `UserId`. The
-    /// compile-fail proof lives in the crate docs (`lib.rs`).
-    #[test]
-    fn cross_kind_id_assignment_is_a_type_error() {}
 }

@@ -714,28 +714,6 @@ async fn a_set_deleted_for_good_is_named_only_to_a_caller_from_whom_nothing_is_h
     );
 }
 
-/// What one item save costs over HTTP, entry included, for scale beside the repository
-/// measurement (`omeka-db/tests/item_history.rs`). Run with `cargo test -p omeka-cli --release
-/// --test suite item_history -- --ignored --nocapture`.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement, not a check"]
-async fn measure_a_save_over_http() {
-    const SAVES: u32 = 200;
-    let site = site().await;
-    let date = property_id(&site, "dcterms:date").await;
-    let anna = item(&site, "Letter to Anna", &[]).await;
-    let started = std::time::Instant::now();
-    for n in 0..SAVES {
-        patch(
-            &site,
-            anna,
-            json!({ "dcterms:title": title("Letter to Anna"), "dcterms:date": literal(date, &format!("19{:02}", n % 100)) }),
-        )
-        .await;
-    }
-    println!("PATCH with entry {:?} per save", started.elapsed() / SAVES);
-}
-
 /// What trashing a set of 5000 items costs, one history entry per member included, and its
 /// undo. Run with `cargo test -p omeka-cli --release --test suite measure_trashing --
 /// --ignored --nocapture`.
