@@ -267,6 +267,9 @@ semantic versioning.
 - The logo and the banner picture of a public site show on all its pages: the lists, the records, the searches, the site's
   own index and "Page not found" too. A site with an empty menu marks its "Home" link as the current page only on its own
   index, not on every list and record.
+- A large file added on an item page is copied into the store once, not twice, so a film is there in about half the time
+  after its last byte. The step may take longer than `ROMEKA_REQUEST_TIMEOUT_SECS`, and it goes on when the browser is
+  closed. An upload that was started before the update continues.
 
 ### Security
 

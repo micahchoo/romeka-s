@@ -693,7 +693,7 @@ names a completed upload in `o-module-romeka:upload` first claims it with one
 both ingest the same bytes: the loser is `ClaimError::Busy` and the route answers
 409. The claim is released when the ingest fails and is reclaimable after
 `CLAIM_STALE` (one hour). The bytes then go through `src/import/media_in.rs`'s
-`arrive_stored`; the helper is the import's, called as it is.
+`arrive_read`, which reads the parts once, one after another; nothing joins them first.
 
 `src/media_add.rs` holds the two facts an add panel reads before it sends
 anything: the upload limits (the file size, the validation lists and the media

@@ -30,6 +30,7 @@ fn decodes(
     let store = WatchedStore {
         inner,
         on_read: move |_: &str| on_read(),
+        on_write: None,
     };
     (
         Arc::new(Decodes::with_budget(Arc::new(store), budget_mib)),

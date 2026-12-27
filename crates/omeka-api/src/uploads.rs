@@ -10,9 +10,10 @@
 //! the mechanics in [`crate::import::staging`] serve both.
 //!
 //! A `PATCH` writes its chunk as a part of its own and advances the row only
-//! once the part is whole; the last chunk joins the parts into the file. A
-//! request that breaks off leaves the stored offset where it was, and the next
-//! one starts there. Every byte received moves `expires` 24 hours forward, and
+//! once the part is whole. The parts are not joined: [`bytes`] reads one after
+//! another, so the media create copies them once, into the original. A request
+//! that breaks off leaves the stored offset where it was, and the next one
+//! starts there. Every byte received moves `expires` 24 hours forward, and
 //! [`sweep`] removes a row once the time has passed.
 //!
 //! Every function that takes an upload id expects the caller to hold that
@@ -50,10 +51,16 @@ pub fn folder(user: UserId) -> String {
     format!("uploads/{}", user.0)
 }
 
-/// Where a complete upload's bytes are.
-#[must_use]
-pub fn file_path(user: UserId, upload: &str) -> String {
-    parts::file_path(&folder(user), upload)
+/// The bytes of a complete upload, from its first. An upload that an earlier
+/// version completed is one file; the reader answers that too.
+///
+/// # Errors
+/// [`StoreError`](omeka_media::store::StoreError) when the store cannot answer.
+pub fn bytes<'s>(
+    store: &'s dyn Store,
+    row: &UserUploadRow,
+) -> Result<impl Read + use<'s>, omeka_media::store::StoreError> {
+    parts::whole(store, &folder(row.user_id), &row.id, row.length)
 }
 
 /// One media create's hold on an upload. Only the create that the claim's
@@ -192,8 +199,7 @@ pub struct Appended {
 }
 
 /// Store the bytes `body` yields as the part of `upload` that starts at
-/// `offset`. The part counts only when it was read to its end; the last part
-/// joins every part into the file.
+/// `offset`. The part counts only when it was read to its end.
 ///
 /// Blocking reads of `body` run on the blocking pool.
 ///
@@ -244,19 +250,6 @@ where
         });
     }
     let received = offset + written;
-    if received == row.length {
-        let joined = {
-            let store = Arc::clone(store);
-            let upload = upload.to_string();
-            let root = root.clone();
-            blocking(move || parts::join_parts(store.as_ref(), &root, &upload, row.length)).await?
-        };
-        if let Err(error) = joined {
-            let target = parts::file_path(&root, upload);
-            let _ = blocking_store(store, move |store| store.delete(&target)).await;
-            return Err(error.into());
-        }
-    }
     match repo
         .advance(
             user,
@@ -280,7 +273,6 @@ where
             completed: None,
         });
     }
-    remove_parts(store, &root, upload).await;
     let complete = repo.get(user, upload).await?.ok_or(UploadError::Missing)?;
     Ok(Appended {
         received,

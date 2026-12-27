@@ -36,6 +36,7 @@ fn watched(seed: &IiifSeed, on_original: impl Fn() + Send + Sync + 'static) -> R
                     on_original();
                 }
             },
+            on_write: None,
         }),
     )
 }

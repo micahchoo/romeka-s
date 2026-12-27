@@ -6,7 +6,8 @@
 //! and [`Payload`] turns that failure into the typed document. The timeout is a
 //! layer over the whole router, so it bounds every route including the site
 //! pages. An upload from a signed-in caller gets its time again while it keeps
-//! arriving ([`Arriving`]), so a slow line is not a timeout.
+//! arriving ([`Arriving`]), so a slow line is not a timeout. A media create gets
+//! it again while it copies a staged upload into the store.
 //!
 //! Upstream has no 408 and no 413; both are boundary decisions of the port, so
 //! they carry the port's own sentence in the same `{"errors":{"error":...}}`
@@ -23,6 +24,9 @@ use axum::middleware::Next;
 use axum::response::Response;
 use http_body_util::BodyExt;
 use omeka_api::messages;
+use omeka_api::uploads::CLAIM_STALE;
+use omeka_api::write::media::STAGED_UPLOAD;
+use serde_json::{Map, Value};
 use tokio::time::Instant;
 
 use crate::AppState;
@@ -30,6 +34,9 @@ use crate::AppState;
 /// The bytes that start an upload's time again. A slow line brings them in seconds; a line that has
 /// all but stopped does not.
 const STEP: usize = 64 * 1024;
+
+/// How often [`Arriving::keep`] starts the time again. Shorter than any useful request timeout.
+const LOOK: Duration = Duration::from_millis(200);
 
 /// When the request's time last started, shared with [`timeout_request`]. A handler that takes a
 /// file from a signed-in caller reads the body through [`Arriving::watch`].
@@ -45,6 +52,24 @@ impl Arriving {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn again(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    /// The answer of `work`, with the request's time started again while it runs. `most` bounds
+    /// that, so work that never ends is still a timeout.
+    async fn keep<F: Future>(&self, work: F, most: Duration) -> F::Output {
+        let mut work = pin!(work);
+        let begun = Instant::now();
+        while begun.elapsed() < most {
+            self.again();
+            if let Ok(done) = tokio::time::timeout(LOOK, &mut work).await {
+                return done;
+            }
+        }
+        work.await
+    }
+
     /// `body`, starting the request's time again at every [`STEP`] read from it.
     pub(crate) fn watch(self, body: Body) -> Body {
         let mut step = 0;
@@ -52,7 +77,7 @@ impl Arriving {
             step += frame.data_ref().map_or(0, Bytes::len);
             if step >= STEP {
                 step = 0;
-                *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+                self.again();
             }
             frame
         }))
@@ -61,15 +86,42 @@ impl Arriving {
 
 /// The request body, capped by [`axum::extract::DefaultBodyLimit`] and rejected
 /// with the typed document.
-pub(crate) struct Payload(pub Bytes);
+pub(crate) struct Payload(pub Bytes, Option<Arriving>);
+
+impl Payload {
+    /// Whether the body is JSON that names a staged upload.
+    pub(crate) fn names_upload(&self) -> bool {
+        serde_json::from_slice::<Map<String, Value>>(&self.0)
+            .is_ok_and(|body| body.contains_key(STAGED_UPLOAD))
+    }
+
+    /// The answer of a create that copies a staged upload into the store, which takes as long as
+    /// the disk or the bucket needs. It runs in a task of its own, so it ends the same way when
+    /// the client no longer waits.
+    pub(crate) async fn store_upload<F>(self, create: F) -> Response
+    where
+        F: Future<Output = Response> + Send + 'static,
+    {
+        let create = tokio::spawn(create);
+        let done = match &self.1 {
+            Some(arriving) => {
+                let most = CLAIM_STALE.to_std().unwrap_or_default();
+                arriving.keep(create, most).await
+            }
+            None => create.await,
+        };
+        done.unwrap_or_else(|_| crate::empty_internal_error())
+    }
+}
 
 impl FromRequest<AppState> for Payload {
     type Rejection = Response;
 
     async fn from_request(request: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let arriving = request.extensions().get::<Arriving>().cloned();
         let request = watch_form(request, state).await;
         match Bytes::from_request(request, state).await {
-            Ok(bytes) => Ok(Self(bytes)),
+            Ok(bytes) => Ok(Self(bytes, arriving)),
             Err(rejection) => Err(limit_error(rejection.status())),
         }
     }
@@ -194,6 +246,28 @@ mod tests {
             .body(axum::body::Body::empty())
             .unwrap();
         assert_eq!(app.oneshot(request).await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn work_that_never_ends_gets_more_time_but_not_for_ever() {
+        const MOST: Duration = Duration::from_secs(1);
+        let app = Router::new()
+            .route(
+                "/stuck",
+                get(|request: Request| async move {
+                    let arriving = request.extensions().get::<Arriving>().unwrap().clone();
+                    arriving.keep(std::future::pending::<()>(), MOST).await;
+                }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                MOST / 2,
+                timeout_request,
+            ));
+        let begun = Instant::now();
+        let request = Request::builder().uri("/stuck").body(Body::empty());
+        let answer = app.oneshot(request.unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::REQUEST_TIMEOUT);
+        assert!(begun.elapsed() >= MOST);
     }
 
     /// Work that gives no row before its end: seconds for the first bound, and far

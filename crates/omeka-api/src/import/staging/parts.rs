@@ -120,6 +120,34 @@ pub(crate) fn join_parts(
     Ok(())
 }
 
+/// The bytes of a complete upload of `length` bytes, from its first: its file,
+/// or its parts when nothing joined them. The file goes first, because a join
+/// that was cut short can leave it beside some of its parts.
+///
+/// # Errors
+/// [`StoreError`] when the store cannot answer.
+pub(crate) fn whole<'s>(
+    store: &'s dyn Store,
+    root: &str,
+    upload: &str,
+    length: u64,
+) -> Result<impl Read + use<'s>, StoreError> {
+    let file = file_path(root, upload);
+    let mut paths = Vec::new();
+    if store.size(&file)? != Some(length) {
+        let parts = part_files(store, root, upload)?;
+        paths.extend(parts.into_iter().map(|part| part.storage_path));
+    }
+    if paths.is_empty() {
+        paths.push(file);
+    }
+    Ok(Joined {
+        store,
+        parts: paths.into_iter(),
+        current: None,
+    })
+}
+
 /// Every part, one after another.
 struct Joined<'s, I> {
     store: &'s dyn Store,

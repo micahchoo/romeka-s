@@ -366,7 +366,7 @@ async fn collection(
                 }
                 Err(error) => error_response(error),
             },
-            ApiMethod::Post => write(&state, &resource, None, &headers, &body.0, &uri, false).await,
+            ApiMethod::Post => create(state, resource, headers, body, uri).await,
             // `routes::resolve` answers 405 for every method a collection does
             // not route, so only `Method::Other` reaches here.
             _ => method_not_allowed(routes::COLLECTION_ALLOW),
@@ -393,7 +393,7 @@ async fn member(
                 Ok(api) => finish(api.read_member(&resource, &id).await),
                 Err(error) => error_response(error),
             },
-            ApiMethod::Post => write(&state, &resource, None, &headers, &body.0, &uri, false).await,
+            ApiMethod::Post => create(state, resource, headers, body, uri).await,
             ApiMethod::Put => {
                 write(&state, &resource, Some(&id), &headers, &body.0, &uri, false).await
             }
@@ -404,6 +404,24 @@ async fn member(
             _ => method_not_allowed(routes::MEMBER_ALLOW),
         },
     }
+}
+
+/// A create. One that names a staged upload runs to its end whatever the client does.
+async fn create(
+    state: AppState,
+    resource: String,
+    headers: HeaderMap,
+    body: limits::Payload,
+    uri: Uri,
+) -> Response {
+    if resource != "media" || !body.names_upload() {
+        return write(&state, &resource, None, &headers, &body.0, &uri, false).await;
+    }
+    let bytes = body.0.clone();
+    body.store_upload(
+        async move { write(&state, &resource, None, &headers, &bytes, &uri, false).await },
+    )
+    .await
 }
 
 /// A routed method with no handler of its own. `routes::resolve` already

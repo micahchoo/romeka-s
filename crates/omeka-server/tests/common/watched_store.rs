@@ -1,4 +1,4 @@
-//! A local store that tells a test about each read of a whole file.
+//! A local store that tells a test about each read of a whole file and each write.
 
 use std::io::Read;
 use std::ops::Range;
@@ -10,6 +10,19 @@ use omeka_media::store::{Access, FileStore, ListedFile, Store, StoreError};
 pub struct WatchedStore<F> {
     pub inner: FileStore,
     pub on_read: F,
+    /// Runs with the storage path and the byte count after each write, on the
+    /// writing thread, so it may wait there.
+    pub on_write: Option<OnWrite>,
+}
+
+pub type OnWrite = Box<dyn Fn(&str, u64) + Send + Sync>;
+
+impl<F> WatchedStore<F> {
+    fn wrote(&self, path: &str, bytes: u64) {
+        if let Some(on_write) = &self.on_write {
+            on_write(path, bytes);
+        }
+    }
 }
 
 impl<F> std::fmt::Debug for WatchedStore<F> {
@@ -20,7 +33,9 @@ impl<F> std::fmt::Debug for WatchedStore<F> {
 
 impl<F: Fn(&str) + Send + Sync> Store for WatchedStore<F> {
     fn put(&self, bytes: &[u8], path: &str, media_type: Option<&str>) -> Result<(), StoreError> {
-        self.inner.put(bytes, path, media_type)
+        self.inner.put(bytes, path, media_type)?;
+        self.wrote(path, bytes.len() as u64);
+        Ok(())
     }
 
     fn put_stream(
@@ -30,7 +45,9 @@ impl<F: Fn(&str) + Send + Sync> Store for WatchedStore<F> {
         path: &str,
         media_type: Option<&str>,
     ) -> Result<u64, StoreError> {
-        self.inner.put_stream(reader, size_hint, path, media_type)
+        let bytes = self.inner.put_stream(reader, size_hint, path, media_type)?;
+        self.wrote(path, bytes);
+        Ok(bytes)
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, StoreError> {

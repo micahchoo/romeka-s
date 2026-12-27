@@ -270,7 +270,7 @@ async fn staged(
     validation: FileValidation,
     upload: &str,
 ) -> Result<crate::import::media_in::Arrived, ApiError> {
-    use crate::import::media_in::{ArrivalError, arrive_stored};
+    use crate::import::media_in::{ArrivalError, arrive_read};
 
     let Some(user) = api.actor().user() else {
         return Err(upload_missing(upload));
@@ -285,11 +285,16 @@ async fn staged(
             message: messages::media_upload_incomplete(row.received, row.length),
         });
     }
-    let stored = crate::uploads::file_path(user, &row.id);
-    let name = row.path.clone();
-    let size = row.length;
     let arrived = tokio::task::spawn_blocking(move || {
-        arrive_stored(store.as_ref(), &validation, &stored, size, &name)
+        let body = crate::uploads::bytes(store.as_ref(), &row)
+            .map_err(|error| ArrivalError::Unreadable(error.to_string()))?;
+        arrive_read(
+            store.as_ref(),
+            &validation,
+            Box::new(body),
+            row.length,
+            &row.path,
+        )
     })
     .await
     .map_err(|error| ApiError::internal(format!("the staged upload did not finish: {error}")))?;
