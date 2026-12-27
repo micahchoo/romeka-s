@@ -12,8 +12,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asRecord, isRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
+import { shortWaits } from './import-short-waits';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, listResponse, requestUrl, route } from './stub';
+
+shortWaits();
 
 const PATH = '/api/romeka/imports/1';
 /** The replica's walk: 2,189 files, 6 of them lists. */

@@ -15,11 +15,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { bhc006, IN_USE } from './import-bhc006-lists';
+import { SETTLED_MS, shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import { simpleServer } from './import-simple-server';
 import { loadFixture } from './loadFixture';
 import { flatPlan } from './import-plan-members';
 import { installFetch } from './stub';
+
+shortWaits();
 
 const subscribe = (listener: () => void): (() => void) => {
   window.addEventListener('hashchange', listener);
@@ -69,7 +72,7 @@ describe('Structure, where “What we found” was', () => {
     installFetch(server.handler);
     render(<ImportPage param="1" rest={['1', 'simple', 'found']} />);
     expect(await screen.findByRole('listbox', { name: 'Your archive' }, { timeout: 5000 })).toBeInTheDocument();
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, SETTLED_MS));
     const patterns = server.saved.map((plan) => asRecord(plan['grouping'], [])['pattern']);
     const drafted = flatPlan(asRecord(asRecord(loadFixture('import/import-draft.json'), [])['plan'], []));
     expect(patterns.every((pattern) => pattern === asRecord(drafted['grouping'], [])['pattern'])).toBe(true);

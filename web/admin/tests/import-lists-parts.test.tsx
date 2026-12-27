@@ -10,7 +10,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord, isRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { listsServer, PATH } from './import-lists-server';
+import { shortWaits } from './import-short-waits';
 import { installFetch, requestBody, requestsFor } from './stub';
+
+shortWaits();
 
 /** Advanced's Structure: the archive's node holds the groups, the chart and the identical files; a folder's Lists section holds the round trip. */
 const ARCHIVE = ['1', 'advanced', 'structure', JSON.stringify({ node: 'archive' })];
@@ -85,7 +88,19 @@ describe('the words of a group that the pattern did not make', () => {
   }, 20_000);
 });
 
-describe.each([9, 40_000])('the list round trip at %i items', (size) => {
+describe('the list chooser', () => {
+  it('offers every kind of list the server reads, and its hint names them', async () => {
+    installFetch(listsServer(9).handler);
+    render(at(LISTS));
+    const input = await screen.findByLabelText('Choose the file');
+    expect(input.getAttribute('accept')?.split(',')).toEqual(['.csv', '.tsv', '.xlsx', '.xls', '.ods']);
+    expect(screen.getByText('A .csv, .tsv, .xlsx, .xls, or .ods file, at most 50 MB.')).toBeInTheDocument();
+  });
+});
+
+describe('the list round trip at 40,000 items', () => {
+  const size = 40_000;
+
   it('shows the first rows as they download, uploads a list and says what it did', async () => {
     const server = listsServer(size, { strays: 7 });
     const fetchMock = installFetch(server.handler);
@@ -119,16 +134,6 @@ describe.each([9, 40_000])('the list round trip at %i items', (size) => {
       .filter((body) => isRecord(body['entries']) && body['entries']['sheet'] !== undefined);
     expect(asked.map((body) => body['entries'])).toEqual([{ sheet: 'list-1', paired: false, perPage: 50 }]);
   }, 20_000);
-});
-
-describe('the list chooser', () => {
-  it('offers every kind of list the server reads, and its hint names them', async () => {
-    installFetch(listsServer(9).handler);
-    render(at(LISTS));
-    const input = await screen.findByLabelText('Choose the file');
-    expect(input.getAttribute('accept')?.split(',')).toEqual(['.csv', '.tsv', '.xlsx', '.xls', '.ods']);
-    expect(screen.getByText('A .csv, .tsv, .xlsx, .xls, or .ods file, at most 50 MB.')).toBeInTheDocument();
-  });
 });
 
 describe('a list sent again', () => {

@@ -14,10 +14,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord } from '../src/api/parse';
 import type { ColumnCells, Grain } from '../src/api/import-sections';
 import { ImportPage } from '../src/pages/import/page';
+import { shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import type { Scenario } from './import-simple-scenarios';
 import { simpleServer } from './import-simple-server';
 import { installFetch } from './stub';
+
+shortWaits();
 
 const AF = 'BHC006_GMT_AF.xlsx';
 const COLUMNS = ['Sl No', 'File', 'Keywords', 'Year Of Digitization', 'Digitized by'];
@@ -293,18 +296,19 @@ describe('a column’s first field, on a list whose rows describe files: the pro
     return { plan: last(server.saved), af };
   };
 
-  it.each([SIMPLE_COLUMNS, ADVANCED_LISTS])('%s: Keywords go to the item, with the count still shown', async (screenName) => {
-    const { plan, af } = await placed(screenName, 'Keywords', 'dcterms:subject');
-    expect(sourcesOf(plan, 'item', 'dcterms:subject')).toEqual([fromColumn(KEYWORDS)]);
-    expect(sourcesOf(plan, 'media', 'dcterms:subject')).toBeUndefined();
-    expect(rowOf(af, 'Keywords')).toHaveTextContent(screenName.startsWith('advanced') ? 'Varies in 42 of 251 items.' : 'differs in 42/251');
-  }, 20_000);
-
   // The folder is written as the plan holds it, so the proposer picks nothing for its columns (design open call 3).
-  it.each([SIMPLE_COLUMNS, ADVANCED_LISTS])('%s: a column mapped to Identifier goes on the item when no pick sends it to each file', async (screenName) => {
-    const { plan } = await placed(screenName, 'Digitized by', 'dcterms:identifier');
-    expect(sourcesOf(plan, 'item', 'dcterms:identifier')).toEqual([fromColumn(DIGITIZED)]);
-    expect(sourcesOf(plan, 'media', 'dcterms:identifier')).toBeUndefined();
+  it.each([
+    [SIMPLE_COLUMNS, 'Keywords', 'dcterms:subject', KEYWORDS, 'differs in 42/251'],
+    [ADVANCED_LISTS, 'Keywords', 'dcterms:subject', KEYWORDS, 'Varies in 42 of 251 items.'],
+    [SIMPLE_COLUMNS, 'Digitized by', 'dcterms:identifier', DIGITIZED, null],
+    [ADVANCED_LISTS, 'Digitized by', 'dcterms:identifier', DIGITIZED, null],
+  ] as const)('%s: %s mapped to %s goes on the item when no pick sends it to each file', async (screenName, column, field, index, count) => {
+    const { plan, af } = await placed(screenName, column, field);
+    expect(sourcesOf(plan, 'item', field)).toEqual([fromColumn(index)]);
+    expect(sourcesOf(plan, 'media', field)).toBeUndefined();
+    if (count !== null) {
+      expect(rowOf(af, column)).toHaveTextContent(count);
+    }
   }, 20_000);
 });
 

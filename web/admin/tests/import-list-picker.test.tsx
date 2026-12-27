@@ -15,10 +15,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord, isRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { AF, bhc006, CSV, D, IN_USE, LISTS, ODS, PN, RAO } from './import-bhc006-lists';
+import { shortWaits } from './import-short-waits';
 import type { ScenarioList } from './import-simple-scenarios';
 import { PATH, simpleServer } from './import-simple-server';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, listResponse, route } from './stub';
+
+shortWaits();
 
 const subscribe = (listener: () => void): (() => void) => {
   window.addEventListener('hashchange', listener);

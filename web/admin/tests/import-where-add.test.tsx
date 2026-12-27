@@ -10,10 +10,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { fact } from './fact-rows';
+import { shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import { PATH, simpleServer } from './import-simple-server';
 import { installFetch } from './stub';
 import type { Handler } from './stub';
+
+shortWaits();
 
 const last = (saved: readonly Record<string, unknown>[]): Record<string, unknown> => saved[saved.length - 1] ?? {};
 
@@ -107,6 +110,15 @@ describe('the archive’s own sets, where “Where they go” chose the item set
     expect(await within(sets).findByText('You have no set of your own.')).toBeInTheDocument();
   }, 20_000);
 
+  it('says what a set per value makes: each set with its items', async () => {
+    const { sets } = await open();
+    const row = within(sets).getByText('One set per value of List register, column “Collection”').closest('li');
+    await waitFor(() => {
+      expect(row).toHaveTextContent('Citizen Curators');
+    }, { timeout: 3000 });
+    expect(row).toHaveTextContent('512');
+  }, 20_000);
+
   it('names one new set by its title, and an empty title saves nothing', async () => {
     const { server, sets } = await open();
     const form = within(sets).getByRole('form', { name: 'Add a set' });
@@ -121,15 +133,6 @@ describe('the archive’s own sets, where “Where they go” chose the item set
     await waitFor(() => {
       expect(freeSets(last(server.saved))).toEqual([each(COLUMN), { title: 'Citizen Curators', description: null }]);
     }, { timeout: 3000 });
-  }, 20_000);
-
-  it('says what a set per value makes: each set with its items', async () => {
-    const { sets } = await open();
-    const row = within(sets).getByText('One set per value of List register, column “Collection”').closest('li');
-    await waitFor(() => {
-      expect(row).toHaveTextContent('Citizen Curators');
-    }, { timeout: 3000 });
-    expect(row).toHaveTextContent('512');
   }, 20_000);
 });
 
