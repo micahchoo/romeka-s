@@ -24,6 +24,7 @@ use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id, taken_or_db_error};
 use crate::routes::Operation;
+use crate::write::block_carrier::CarriedBlock;
 use crate::write::body::{self, Payload, php_json, ref_row};
 use crate::write::fulltext;
 use crate::write::resource::decide_and_save;
@@ -342,20 +343,21 @@ fn purify_html_block(layout: &str, data: Value) -> Value {
 }
 
 /// Apply the Romeka carrier rule to every parsed block.
-async fn carry_blocks(api: &Api<'_>, site: SiteId, blocks: &mut [Block]) -> Result<(), ApiError> {
-    for block in blocks.iter_mut() {
-        let (data, layout_data) = super::block_carrier::carry_block(
-            api,
-            Some(site),
-            &block.layout,
-            std::mem::take(&mut block.data),
-            block.layout_data.take(),
-        )
-        .await?;
-        block.data = data;
-        block.layout_data = layout_data;
-    }
-    Ok(())
+pub(super) async fn carry_blocks(
+    api: &Api<'_>,
+    site: SiteId,
+    blocks: &mut [Block],
+) -> Result<(), ApiError> {
+    let mut carried: Vec<CarriedBlock<'_>> = blocks
+        .iter_mut()
+        .map(|block| CarriedBlock {
+            site: Some(site),
+            layout: &block.layout,
+            data: &mut block.data,
+            layout_data: &mut block.layout_data,
+        })
+        .collect();
+    super::block_carrier::carry_blocks(api, &mut carried).await
 }
 
 /// `SitePageAdapter::hydrateAttachments` input: the entries of `o:attachment`,

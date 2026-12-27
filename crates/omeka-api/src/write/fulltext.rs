@@ -19,6 +19,7 @@ use omeka_db::with_db;
 
 use crate::errors::ApiError;
 use crate::read::{Api, db_error};
+use crate::write::block_carrier::html_is_made;
 
 /// Write or refresh the index row for one resource. The resource names are the
 /// ones `FulltextSearchableInterface` covers at this SHA: `ItemAdapter`,
@@ -31,7 +32,7 @@ pub async fn reindex(api: &Api<'_>, resource: &str, id: ResourceId) -> Result<()
         "media" => ImportResource::Media(MediaId(id.0)),
         "site_pages" => {
             return with_db!(api.pool(), |db| FulltextRepo::new(db)
-                .index_page(PageId(id.0))
+                .index_page(PageId(id.0), html_is_made)
                 .await)
             .map_err(db_error);
         }

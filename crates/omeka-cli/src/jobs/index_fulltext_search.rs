@@ -10,6 +10,7 @@
 
 use async_trait::async_trait;
 
+use omeka_api::write::block_carrier::html_is_made;
 use omeka_db::repos::{FulltextRepo, ItemRepo, ItemSetRepo, MediaRepo, Paging, SiteRepo};
 use omeka_db::rows::ImportResource;
 use omeka_db::with_db;
@@ -53,7 +54,7 @@ async fn index_site_pages(context: &JobContext<'_>) -> Result<(), JobError> {
         }
         for page in chunk {
             with_db!(context.pool, |db| FulltextRepo::new(db)
-                .index_page(page.id)
+                .index_page(page.id, html_is_made)
                 .await)?;
         }
     }

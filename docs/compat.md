@@ -197,6 +197,11 @@ Every block this product adds obeys four consequences:
   `o:layout_data.romeka`, which upstream ignores and its admin keeps.
 - The upstream part of the block, such as `o:data.html`, is the plain rendering. Romeka S writes it
   from the block's own renderer on every save, so nobody writes the fallback by hand.
+- The plain rendering names records by their public titles. A read of the page or of an old version
+  through this API makes it from the settings and the records as they are now, and writes nothing. A
+  record that is gone, or a query that is refused, leaves its part out, and a block that this version
+  does not know is answered empty. The full-text index takes the words of such a block from its
+  settings, so a page is not found by the title of an item it shows.
 - `o:layout_data.romeka` records `plain_hash`, a hash of the plain rendering's content: its visible
   text, image sources and alt text, and link targets, in order. Formatting is not hashed, because an
   upstream admin save re-formats the HTML through HTMLPurifier (measured) without changing it. When

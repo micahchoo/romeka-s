@@ -21,6 +21,7 @@ pub mod access;
 mod access_file;
 pub mod assets;
 pub mod block_carrier;
+mod block_source;
 pub mod body;
 pub mod detached;
 pub mod files;

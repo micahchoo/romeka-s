@@ -27,6 +27,7 @@ use crate::read::response::{ApiResponse, serialize};
 use crate::wire::api_resource::ApiResource;
 use crate::wire::site::{SiteItemSet, SitePermission};
 use crate::wire::{JsonLdType, NavLink};
+use crate::write::block_carrier::{CarriedBlock, blocks_now};
 
 // ---------------------------------------------------------------- users
 
@@ -389,13 +390,27 @@ async fn site_page_docs(
             .or_default()
             .push(PageImageBlock { block, attachments });
     }
-    Ok(rows
+    let sites: Vec<SiteId> = rows.iter().map(|row| row.site_id).collect();
+    let mut documents: Vec<_> = rows
         .into_iter()
         .map(|page| {
             let blocks = of_page.remove(&page.id).unwrap_or_default();
             page_document(api.base(), &PageImage { page, blocks })
         })
-        .collect())
+        .collect();
+    let mut blocks: Vec<CarriedBlock<'_>> = documents
+        .iter_mut()
+        .zip(sites)
+        .flat_map(|(page, site)| page.block.iter_mut().map(move |block| (site, block)))
+        .map(|(site, block)| CarriedBlock {
+            site: Some(site),
+            layout: &block.layout,
+            data: &mut block.data,
+            layout_data: &mut block.layout_data,
+        })
+        .collect();
+    blocks_now(api, &mut blocks).await;
+    Ok(documents)
 }
 
 /// The snapshot a page version keeps: the page document as a read answers it at that moment.

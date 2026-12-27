@@ -165,18 +165,27 @@ where
     /// Write the row of a site page: `SitePageAdapter::getFulltextOwner`, `::getFulltextIsPublic`,
     /// `::getFulltextTitle` and `::getFulltextText`. The page is public only when the page and its
     /// site are both public, and the owner is the site's owner. It locks the page as [`Self::index`]
-    /// locks a record.
-    pub async fn index_page(&self, id: PageId) -> Result<(), DbError> {
+    /// locks a record. `is_made` tells a block whose `data` was made from its settings and from
+    /// records; its words are read from the settings alone.
+    pub async fn index_page(
+        &self,
+        id: PageId,
+        is_made: impl Fn(&SiteBlockRow) -> bool,
+    ) -> Result<(), DbError> {
         let mut runs = Runs::default();
         loop {
-            match self.index_page_once(id).await {
+            match self.index_page_once(id, &is_made).await {
                 Err(error) => runs.again(error).await?,
                 done => return done,
             }
         }
     }
 
-    async fn index_page_once(&self, id: PageId) -> Result<(), DbError> {
+    async fn index_page_once(
+        &self,
+        id: PageId,
+        is_made: impl Fn(&SiteBlockRow) -> bool,
+    ) -> Result<(), DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let lock = format!("SELECT * FROM site_page WHERE id = ?{}", DB::for_update());
         let page = sqlx::query(sqlx::AssertSqlSafe(lock))
@@ -207,7 +216,9 @@ where
             // in `omeka-site`, so the port reads every string in the stored `data` and strips
             // markup, which reaches the same words for the text-bearing layouts (html, media
             // caption, table of contents).
-            collect_strings(&block.data, &mut texts);
+            if !is_made(&block) {
+                collect_strings(&block.data, &mut texts);
+            }
             if let Some(layout_data) = &block.layout_data {
                 collect_strings(layout_data, &mut texts);
             }

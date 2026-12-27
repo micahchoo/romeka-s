@@ -242,7 +242,7 @@ that both sides test against.
 
 `blocks::schema::registry` lists the Romeka registry beside the upstream layouts, each entry with its
 carrier, so the admin picker offers them and its form uses the block's own fields. The site write
-(`omeka-api/src/write/site_pages.rs::carry_block`) regenerates the plain rendering from `plain` and
+(`omeka-api/src/write/block_carrier.rs::carry_blocks`) regenerates the plain rendering from `plain` and
 records the hash. `docs/compat.md` states the one-way rule this implements.
 
 ### Resource page blocks

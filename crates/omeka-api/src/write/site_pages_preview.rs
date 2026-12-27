@@ -26,8 +26,8 @@ use crate::routes::Operation;
 use crate::write::body::{Payload, php_json, ref_row};
 use crate::write::resource::not_found as ref_not_found;
 use crate::write::site_pages::{
-    CONTROL, PAGE_CLASS, ResolvedAttachment, parse_blocks, resolve_attachments, slug_or_auto,
-    validate,
+    CONTROL, PAGE_CLASS, ResolvedAttachment, carry_blocks, parse_blocks, resolve_attachments,
+    slug_or_auto, validate,
 };
 
 /// A page assembled from a preview body, with nothing written to storage.
@@ -114,25 +114,18 @@ pub async fn preview(api: &Api<'_>, payload: &Payload, site: SiteId) -> Result<P
     };
 
     let mut blocks = if payload.has("o:block") {
-        let blocks = parse_blocks(payload)?;
+        let mut blocks = parse_blocks(payload)?;
         let attachments = resolve_attachments(api, &blocks).await?;
+        // The same carrier step a write runs, so a preview renders exactly
+        // what a save would store: the plain rendering regenerated from the
+        // block's own renderer, with its hash recorded.
+        carry_blocks(api, site, &mut blocks).await?;
         let mut parsed = Vec::with_capacity(blocks.len());
         for (block, attachments) in blocks.into_iter().zip(attachments) {
-            // The same carrier step a write runs, so a preview renders exactly
-            // what a save would store: the plain rendering regenerated from the
-            // block's own renderer, with its hash recorded.
-            let (data, layout_data) = super::block_carrier::carry_block(
-                api,
-                Some(site),
-                &block.layout,
-                block.data,
-                block.layout_data,
-            )
-            .await?;
             parsed.push(PreviewBlock {
                 layout: block.layout,
-                data,
-                layout_data,
+                data: block.data,
+                layout_data: block.layout_data,
                 attachments,
             });
         }
