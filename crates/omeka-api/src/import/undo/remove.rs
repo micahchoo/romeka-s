@@ -62,8 +62,12 @@ impl Removal for ApiRemoval<'_> {
                 };
             }
             let done = match target {
-                ImportTarget::Item(id) => items::delete(api, &id.0.to_string()).await.map(drop),
-                ImportTarget::Media(id) => media::delete(api, &id.0.to_string()).await.map(drop),
+                ImportTarget::Item(id) => items::remove(api, &id.0.to_string())
+                    .await
+                    .and_then(|(_, files)| files),
+                ImportTarget::Media(id) => media::remove(api, &id.0.to_string())
+                    .await
+                    .and_then(|(_, files)| files),
                 ImportTarget::ItemSet(id) => {
                     item_sets::delete(api, &id.0.to_string()).await.map(drop)
                 }

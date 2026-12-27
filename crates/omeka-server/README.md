@@ -18,7 +18,7 @@ environment, then the arguments `romeka serve` passes.
 | `base_url` | `ROMEKA_BASE_URL` | `http://localhost:8123` | Origin for every JSON-LD `@id` and generated link |
 | `log_level` | `ROMEKA_LOG` | `info` | One of `off`, `error`, `warn`, `info`, `debug`, `trace` |
 | `max_body_bytes` | `ROMEKA_MAX_BODY_BYTES` | `268435456` (256 MiB) | Largest accepted request body |
-| `request_timeout_secs` | `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | Seconds a request may run before the 408; an upload that keeps arriving, and the create that stores it, start them again |
+| `request_timeout_secs` | `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | Seconds a request may run before the 408; an upload that keeps arriving, the create of an item or a media, and a delete start them again |
 | `smtp_host` | `ROMEKA_SMTP_HOST` | unset | SMTP relay host; unset means the log transport |
 | `smtp_port` | `ROMEKA_SMTP_PORT` | the TLS mode's port | SMTP relay port |
 | `smtp_user` | `ROMEKA_SMTP_USER` | unset | SMTP user name |
@@ -533,7 +533,7 @@ sweep job removes it with the import staging area.
 `{"o:ingester": "upload", "o:item": {"o:id": 1}, "o-module-romeka:upload": "<id>"}`.
 It uses the import's streaming path (`omeka_api::import::media_in::arrive_read`),
 so a file above 64 MiB never sits in memory, removes the upload on success and
-keeps it on failure. The create ends even when the client goes away, and the
+keeps it on failure. Like each create of an item or a media, it ends even when the client goes away, and the
 request timeout starts again while it runs, for up to an hour. A create claims the upload in one `UPDATE` before it
 ingests, so a second create for the same upload answers 409 while the first
 holds it; the claim is released when the ingest fails and is reclaimable after

@@ -94,6 +94,7 @@ async fn museum() -> Museum {
     )
     .await;
     let watched = WatchedStore {
+        on_delete: None,
         inner: store.clone(),
         on_write: None,
         on_read: |_: &str| {},

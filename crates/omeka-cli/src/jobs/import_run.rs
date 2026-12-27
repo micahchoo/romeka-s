@@ -15,11 +15,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use omeka_api::import::access_copies;
 use omeka_api::import::preview::Caches;
-use omeka_api::import::run::{RUN_JOB, RunEnd, RunEnv, SiteSync, run_import};
+use omeka_api::import::run::{PlayableCopies, RUN_JOB, RunEnd, RunEnv, SiteSync, run_import};
 use omeka_api::import::scan::{SCAN_JOB, scan_import};
 use omeka_api::import::undo::{ApiRemoval, Force, UNDO_JOB, UndoEnd, undo_import};
 use omeka_api::messages;
@@ -56,20 +57,35 @@ impl Job for ImportRun {
         let interrupt = Arc::new(AtomicBool::new(false));
         let listener = on_term(Arc::clone(&interrupt));
         let outcome = run(context, import, &interrupt).await;
-        if let Some(listener) = listener {
-            listener.abort();
-        }
         if outcome.is_err() {
             // The worker is alive and knows it failed; waiting for a reader
             // to find it dead would hold the install's one run slot.
             end_own(context, import, ImportEnding::RunFailed).await;
         }
         let end = outcome?;
+        // An interrupted run leaves its playable copies to the run that goes
+        // on with it, so the process ends while the TERM's grace lasts.
+        let decided = match &end {
+            RunEnd::Done(_) => true,
+            // What the run wrote stays, so its media get their copies all the same.
+            RunEnd::Failed(summary) if summary.interrupted.is_none() => {
+                let copies = Copies { context };
+                tokio::select! {
+                    () = copies.decide(import) => true,
+                    () = asked_to_end(&interrupt) => false,
+                }
+            }
+            RunEnd::Failed(_) | RunEnd::Lost => false,
+        };
+        if decided {
+            start_worker(context).await?;
+        }
+        if let Some(listener) = listener {
+            listener.abort();
+        }
         if let RunEnd::Failed(summary) = &end
             && let Some(lapsed) = summary.lapsed
         {
-            // What the run wrote stays, so its media get their copies all the same.
-            playable_copies(context, import).await?;
             return Err(JobError::Runtime(format!(
                 "Import {} stopped: {lapsed}. An administrator can run it again.",
                 import.0
@@ -101,13 +117,7 @@ impl Job for ImportRun {
                 import.0
             ),
         };
-        context.log(&line).await?;
-        // An interrupted run leaves its playable copies to the run that goes
-        // on with it, so the process ends while the TERM's grace lasts.
-        if end != RunEnd::Lost && !interrupt.load(Ordering::SeqCst) {
-            playable_copies(context, import).await?;
-        }
-        Ok(())
+        context.log(&line).await
     }
 }
 
@@ -145,23 +155,42 @@ fn on_term(interrupt: Arc<AtomicBool>) -> Option<tokio::task::JoinHandle<()>> {
     }
 }
 
-/// Record the playable-copy decision of each media the import created, then
-/// start the derivative worker. The import has already ended, so neither step
-/// can fail it: a media left without a decision gets a line in this job's log,
-/// and `romeka media derivatives` decides it later.
-async fn playable_copies(context: &JobContext<'_>, import: ImportId) -> Result<(), JobError> {
-    match access_copies::queue(context.pool, &context.env.store, import).await {
-        Ok(queued) => {
-            for (media, reason) in &queued.failures {
-                context
-                    .log(&messages::import_access_failed(media.0, reason))
-                    .await?;
+/// Record the playable-copy decision of each media the import created. It fails no run: a media left
+/// without a decision gets a line in this job's log, and `romeka media derivatives` decides it later.
+struct Copies<'c, 'p> {
+    context: &'c JobContext<'p>,
+}
+
+impl PlayableCopies for Copies<'_, '_> {
+    fn decide<'a>(&'a self, import: ImportId) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let context = self.context;
+            let queue = access_copies::queue(context.pool, &context.env.store, import);
+            let lines: Vec<String> = match queue.await {
+                Ok(queued) => queued
+                    .failures
+                    .iter()
+                    .map(|(media, reason)| messages::import_access_failed(media.0, reason))
+                    .collect(),
+                Err(error) => vec![messages::import_access_unread(error)],
+            };
+            for line in lines {
+                // The run meets the same failure at its next write.
+                let _ = context.log(&line).await;
             }
-        }
-        Err(error) => {
-            context.log(&messages::import_access_unread(error)).await?;
-        }
+        })
     }
+}
+
+/// Answers once `interrupt` is set.
+async fn asked_to_end(interrupt: &AtomicBool) {
+    while !interrupt.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Start the derivative worker, which waits while an import runs.
+async fn start_worker(context: &JobContext<'_>) -> Result<(), JobError> {
     // A process with no command to start a job leaves the worker to the
     // server's hourly sweep, which starts it once rows are queued.
     let Some(command) = &context.env.jobs else {
@@ -195,6 +224,7 @@ async fn run(
     let api = system_api::load_with_store(pool, Arc::clone(&context.env.store)).await?;
     let removal = ApiRemoval { api: &api };
     let caches = Arc::new(Caches::default());
+    let copies = Copies { context };
     let env = RunEnv {
         store: Arc::clone(&context.env.store),
         roots: &context.env.archive_roots,
@@ -204,6 +234,7 @@ async fn run(
             .with_address_policy(policy)
             .with_max_bytes(usize::try_from(max_file).unwrap_or(usize::MAX)),
         sites: &sites,
+        copies: &copies,
         removal: &removal,
         interrupt,
     };

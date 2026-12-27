@@ -15,13 +15,15 @@ use omeka_core::ids::UserId as CoreUserId;
 use omeka_core::permissions::{Action, Context, SubjectKind};
 use omeka_db::DbError;
 use omeka_db::ids::{AssetId, ClassId, PropertyId, TemplateId, UserId};
-use omeka_db::repos::{AssetRepo, ClassRepo, PropertyRepo, TemplateRepo, UserRepo};
-use omeka_db::rows::{ImageValue, NewResource, ResourceRow, ValueTree};
+use omeka_db::repos::{
+    AssetRepo, ClassRepo, ImportTouchRepo, PropertyRepo, Seen, TemplateRepo, UserRepo,
+};
+use omeka_db::rows::{ImageValue, ImportTarget, NewResource, ResourceRow, ValueTree};
 use omeka_db::with_db;
 use serde_json::Value;
 
 use crate::errors::{ApiError, ValidationErrors};
-use crate::read::{Api, ApiResponse, db_error};
+use crate::read::{Api, db_error};
 use crate::write::body::{Payload, ref_row};
 use crate::write::stored::{self, Merged, Stored};
 use crate::write::values::{self, Sent};
@@ -39,14 +41,14 @@ pub struct Hydrated {
     pub read: Option<Vec<ImageValue>>,
 }
 
-/// Decide an update and write it, again when another write changed the record in between: `once`
+/// Decide an update or a delete and write it, again when another write changed the record in between: `once`
 /// answers `None` then, and has written nothing.
 ///
 /// Each run after the first follows a save of somebody else, so the last one is reached only on a
 /// record that many people save without a break.
-pub(crate) async fn decide_and_save<F>(once: impl Fn() -> F) -> Result<ApiResponse, ApiError>
+pub(crate) async fn decide_and_save<F, T>(once: impl Fn() -> F) -> Result<T, ApiError>
 where
-    F: Future<Output = Result<Option<ApiResponse>, ApiError>>,
+    F: Future<Output = Result<Option<T>, ApiError>>,
 {
     const RUNS: usize = 30;
     for _ in 0..RUNS {
@@ -57,6 +59,11 @@ where
     Err(ApiError::Conflict {
         message: crate::messages::RECORD_KEEPS_CHANGING.to_string(),
     })
+}
+
+/// The record as it is now, for a delete that goes on only while it still is that one.
+pub(crate) async fn seen(api: &Api<'_>, target: ImportTarget) -> Result<Seen, ApiError> {
+    with_db!(api.pool(), |db| ImportTouchRepo::new(db).seen(target).await).map_err(db_error)
 }
 
 /// What a save answered, with `None` for a record that changed after it was read.

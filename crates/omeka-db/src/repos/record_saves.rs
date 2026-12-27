@@ -9,13 +9,18 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
 use super::media::{MEDIA_FROM, MEDIA_PROJECTION};
+use super::media_derivatives;
 use super::resources::ITEM_SET_COLUMNS;
+use super::rewrites::lock_resources;
 use super::run_again::{CHANGED, Runs};
 use super::values::replace_values;
 use super::{ItemSetRepo, MediaRepo, bind_id};
 use crate::DbError;
 use crate::backend::Backend;
-use crate::rows::{AsRead, ImportResource, ItemSetRow, MediaRow, NewItemSet, NewMedia, ValueTree};
+use crate::ids::ItemId;
+use crate::rows::{
+    AsRead, ImportResource, ItemSetRow, MediaRow, NewItemSet, NewMedia, NewWholeMedia, ValueTree,
+};
 
 macro_rules! save_record {
     ($repo:ident, $kind:ident, $new:ident, $row:ident, $select:expr, $what:literal) => {
@@ -142,3 +147,77 @@ save_record!(
     format_args!("{MEDIA_PROJECTION}{MEDIA_FROM}"),
     "media"
 );
+
+/// Write one media of `item` with all that belongs to it. The text of the item is then old.
+pub(super) async fn insert_whole<DB: Backend>(
+    conn: &mut DB::Connection,
+    item: ItemId,
+    new: &NewWholeMedia,
+) -> Result<MediaRow, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+{
+    let media = NewMedia {
+        item_id: item,
+        ..new.media.clone()
+    };
+    let row = MediaRepo::<DB>::insert(&mut *conn, &media).await?;
+    replace_values::<DB>(&mut *conn, row.resource.id, &new.values).await?;
+    for derivative in &new.derivatives {
+        media_derivatives::insert::<DB>(&mut *conn, row.id(), derivative).await?;
+    }
+    ImportWrites::<DB> { conn }
+        .index_row(ImportResource::Media(row.id()))
+        .await?;
+    Ok(row)
+}
+
+impl<DB: Backend> MediaRepo<'_, DB>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    usize: ColumnIndex<DB::Row>,
+    for<'x> i64: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> String: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> Vec<u8>: Decode<'x, DB> + Type<DB>,
+    for<'x> Option<Vec<u8>>: Decode<'x, DB> + Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB> + ColumnIndex<DB::Row>,
+    for<'x> f64: Decode<'x, DB> + Type<DB>,
+{
+    /// Create one media of the item it names, with its derivatives and the text of the item. A
+    /// failure stores nothing.
+    pub async fn create_in_item(&self, new: &NewWholeMedia) -> Result<MediaRow, DbError> {
+        let mut runs = Runs::default();
+        loop {
+            match self.create_in_item_once(new).await {
+                Err(error) => runs.again(error).await?,
+                done => return done,
+            }
+        }
+    }
+
+    async fn create_in_item_once(&self, new: &NewWholeMedia) -> Result<MediaRow, DbError> {
+        let item = new.media.item_id;
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        // The text of the item is written from all its media, those of a create that just ended too.
+        lock_resources::<DB>(&mut tx, [item.as_resource()].iter()).await?;
+        let row = insert_whole::<DB>(&mut tx, item, new).await?;
+        ImportWrites::<DB>::new(&mut tx).index_item(item).await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+}

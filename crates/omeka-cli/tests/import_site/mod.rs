@@ -92,9 +92,14 @@ pub struct GatedStore {
     pub keeps_folders: AtomicBool,
     /// Refuse to wait for the disk, as one that is full or broken does.
     pub never_settles: AtomicBool,
+    /// Held in the next read of an original whose name ends so.
+    reading: Mutex<Option<ReadGate>>,
     /// Held in the next wait for the disk.
     settling: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
+
+/// The end of the name it waits for, and the two ends of the gate.
+type ReadGate = (&'static str, mpsc::Sender<()>, mpsc::Receiver<()>);
 
 #[derive(Debug)]
 struct TileGate {
@@ -145,6 +150,27 @@ impl GatedStore {
         let (release, release_rx) = mpsc::channel();
         *self.settling.lock().unwrap() = Some((reached_tx, release_rx));
         GateHandle { reached, release }
+    }
+
+    /// Hold the next read of an original whose name ends with `suffix`, as a film that takes long
+    /// to look at does, until the test sends on `release` or drops it.
+    pub fn hold_read(&self, suffix: &'static str) -> GateHandle {
+        let (reached_tx, reached) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        *self.reading.lock().unwrap() = Some((suffix, reached_tx, release_rx));
+        GateHandle { reached, release }
+    }
+
+    fn reads(&self, path: &str) {
+        let held = self
+            .reading
+            .lock()
+            .unwrap()
+            .take_if(|(suffix, ..)| path.starts_with("original/") && path.ends_with(*suffix));
+        if let Some((_, reached, release)) = held {
+            let _ = reached.send(());
+            let _ = release.recv();
+        }
     }
 
     /// Slow the original put after `after` have passed by `by`, so the run
@@ -248,9 +274,11 @@ impl Store for GatedStore {
         self.inner.put_stream(reader, size_hint, path, media_type)
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, StoreError> {
+        self.reads(path);
         self.inner.read(path)
     }
     fn read_range(&self, path: &str, range: Range<u64>) -> Result<Vec<u8>, StoreError> {
+        self.reads(path);
         self.inner.read_range(path, range)
     }
     fn delete(&self, path: &str) -> Result<bool, StoreError> {
@@ -462,6 +490,7 @@ pub async fn site_that_answers_within(
         tile: Mutex::new(None),
         keeps_folders: AtomicBool::new(false),
         never_settles: AtomicBool::new(false),
+        reading: Mutex::new(None),
         settling: Mutex::new(None),
     });
     let env = JobEnv {
@@ -707,7 +736,7 @@ impl Site {
     }
 
     /// Wait until every job is over. A job still reads and writes after it stored the ending that
-    /// [`Self::ended`] waits for: an import goes on to the playable copies of its files.
+    /// [`Self::ended`] waits for: a stopped import goes on to the playable copies of its files.
     pub async fn jobs_ended(&self) {
         let tasks = std::mem::take(&mut *self.jobs.tasks.lock().unwrap());
         for task in tasks {

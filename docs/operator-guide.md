@@ -47,7 +47,7 @@ itself ([`../crates/omeka-server/src/config.rs`](../crates/omeka-server/src/conf
 | `ROMEKA_BASE_URL` | `http://localhost:8123` | unless `--base-url` overrides it |
 | `ROMEKA_LOG` | `info` | the tracing filter |
 | `ROMEKA_MAX_BODY_BYTES` | `268435456` | the request body cap, 256 MiB |
-| `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | seconds a request may run; an upload that keeps arriving, and the create that stores it, start them again |
+| `ROMEKA_REQUEST_TIMEOUT_SECS` | `30` | seconds a request may run; an upload that keeps arriving, the create of an item or a media, and a delete start them again |
 | `ROMEKA_SMTP_HOST`, `ROMEKA_SMTP_PORT` | none | an SMTP relay. With no host, mail goes to the log |
 | `ROMEKA_SMTP_USER`, `ROMEKA_SMTP_PASSWORD`, `ROMEKA_SMTP_TLS` | none, none, `starttls` | relay credentials and transport security |
 | `ROMEKA_MAIL_FROM` | `no-reply@omeka.invalid` | the envelope sender |
@@ -296,6 +296,9 @@ These rules hold for every import job.
   written and `run_failed` when none was.
 - **Stop** (`POST …/stop`) asks the job to stop after the record in hand. The import ends
   `run_failed`, or `undo_failed` for an undo, so it can be run again or undone.
+- After its last record the run decides which of the new films, sound files and pictures need a copy that a
+  browser can play, and only then the import is `done`. `ffprobe` gets at most 10 seconds for each file.
+  Stop works in that time too: what is decided stays, and the job decides the rest after the import has ended.
 - A run or undo has the rights of the person who started it, as they are now. When that person is no longer
   an administrator, or the account is deactivated or deleted, the job stops after the record in hand and its
   log says why. The import ends as for a stop: an administrator can run it again or undo it. The server does

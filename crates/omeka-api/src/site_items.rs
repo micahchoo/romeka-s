@@ -11,7 +11,7 @@
 //!
 //! **Keep in sync.** A site whose `assign_new_items` is true takes each new item its `o:item_pool`
 //! selects: an item create that names no `o:site` attaches the item to each such site
-//! ([`attach_on_create`]). An edit never attaches, so an item someone removed stays removed, as
+//! (`synced`). An edit never attaches, so an item someone removed stays removed, as
 //! upstream's flag behaves. Upstream attaches every new item to such a site; here the pool narrows
 //! it. The admin writes the pool from the item sets a curator picked (`item_set_id`), and the empty
 //! pool selects every new item, so a site upstream made behaves the same.
@@ -23,7 +23,8 @@
 use std::collections::BTreeSet;
 
 use omeka_db::ids::{ItemId, SiteId};
-use omeka_db::repos::{ItemSiteRepo, Paging, SiteFilter, SiteRepo};
+use omeka_db::repos::{ItemSiteRepo, Paging, QueryFilter, SiteFilter, SitePool, SiteRepo};
+use omeka_db::rows::SiteRow;
 use omeka_db::with_db;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,8 +32,9 @@ use serde_json::Value;
 use crate::errors::ApiError;
 use crate::messages;
 use crate::read::params::Params;
+use crate::read::query::media_visibility;
 use crate::read::response::serialize;
-use crate::read::{Api, ApiResponse, db_error, matching_item_ids, not_found, parse_id};
+use crate::read::{Api, ApiResponse, db_error, item_query, matching_item_ids, not_found, parse_id};
 
 const SITE_CLASS: &str = "Omeka\\Entity\\Site";
 
@@ -210,8 +212,8 @@ pub(crate) fn query_pairs(query: &Value) -> Vec<(String, String)> {
     pairs
 }
 
-/// The sites that keep in sync with their item pool and whose pool selects this item.
-async fn synced_sites_matching(api: &Api<'_>, item: ItemId) -> Result<Vec<SiteId>, ApiError> {
+/// The sites that keep in sync with their item pool, each with the query of its pool.
+async fn synced_sites(api: &Api<'_>) -> Result<Vec<(SiteId, Params)>, ApiError> {
     let sites = with_db!(api.pool(), |db| SiteRepo::new(db)
         .list(
             &SiteFilter {
@@ -222,34 +224,83 @@ async fn synced_sites_matching(api: &Api<'_>, item: ItemId) -> Result<Vec<SiteId
         )
         .await)
     .map_err(db_error)?;
-    let mut matching = Vec::new();
-    for site in sites {
-        let params = Params::from_decoded(query_pairs(&site.item_pool));
-        if !matching_item_ids(api, &params, Some(&[item]))
+    let query = |site: SiteRow| (site.id, Params::from_decoded(query_pairs(&site.item_pool)));
+    Ok(sites.into_iter().map(query).collect())
+}
+
+/// The synced sites, for the create of one item.
+#[derive(Default)]
+pub(crate) struct Synced {
+    /// The save of the item asks these about it and attaches it.
+    pub pools: Vec<SitePool>,
+    /// These search by words, which MySQL and MariaDB find in an item only once it is committed.
+    by_text: Vec<(SiteId, Params)>,
+}
+
+/// Read the synced sites before an item is written.
+pub(crate) async fn synced(api: &Api<'_>) -> Result<Synced, ApiError> {
+    let mut synced = Synced::default();
+    for (site, params) in synced_sites(api).await? {
+        let (filter, search) = item_query(api, &params).await?;
+        if search.fulltext.is_some() {
+            synced.by_text.push((site, params));
+            continue;
+        }
+        let query = QueryFilter {
+            ids: search.ids,
+            visibility: media_visibility(api.actor()),
+            ..search.filter
+        };
+        synced.pools.push(SitePool {
+            site,
+            filter,
+            query,
+        });
+    }
+    Ok(synced)
+}
+
+/// Attach a stored item to the sites whose pool finds it by its words. The item is there whatever
+/// happens here, and a client that gets an error sends it again. So a site that cannot take it is
+/// named in the log, and "add items" on that site attaches it.
+pub(crate) async fn attach_by_text(api: &Api<'_>, synced: &Synced, item: ItemId) {
+    for one in &synced.by_text {
+        if let Err(error) = attach_matching(api, std::slice::from_ref(one), item).await {
+            let (item, site) = (item.0, one.0.0);
+            tracing::warn!("the new item {item} did not join the site {site}: {error}");
+        }
+    }
+}
+
+async fn attach_matching(
+    api: &Api<'_>,
+    sites: &[(SiteId, Params)],
+    item: ItemId,
+) -> Result<(), ApiError> {
+    for (site, params) in sites {
+        if matching_item_ids(api, params, Some(&[item]))
             .await?
             .is_empty()
         {
-            matching.push(site.id);
+            continue;
         }
-    }
-    Ok(matching)
-}
-
-/// Attach a newly created item to every synced site whose pool selects it.
-///
-/// Every path that creates an item calls this once the item, its values and its item sets are
-/// written: the API create, `romeka import csv` and the archive import. No update path calls it.
-///
-/// # Errors
-/// A database error, or the read layer's error for a site's pool.
-pub async fn attach_on_create(api: &Api<'_>, item: ItemId) -> Result<(), ApiError> {
-    for site in synced_sites_matching(api, item).await? {
         with_db!(api.pool(), |db| ItemSiteRepo::new(db)
-            .attach(site, &[item])
+            .attach(*site, &[item])
             .await)
         .map_err(db_error)?;
     }
     Ok(())
+}
+
+/// Attach a newly created item to every synced site whose pool selects it.
+///
+/// `romeka import csv` and the archive import call this once the item, its values and its item sets
+/// are written. The API create does the same with the item (`synced`). No update path calls it.
+///
+/// # Errors
+/// A database error, or the read layer's error for a site's pool.
+pub async fn attach_on_create(api: &Api<'_>, item: ItemId) -> Result<(), ApiError> {
+    attach_matching(api, &synced_sites(api).await?, item).await
 }
 
 /// The body of `POST /api/sites/{id}/items`.

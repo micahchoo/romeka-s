@@ -17,8 +17,47 @@ use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, T
 use crate::DbError;
 use crate::backend::Backend;
 use crate::ids::{JobId, MediaId};
-use crate::rows::{DerivativeKind, DerivativeRow, DerivativeState, NewDerivative};
+use crate::rows::{
+    DerivativeKind, DerivativeRow, DerivativeState, NewDerivative, PlannedDerivative,
+};
 use crate::time;
+
+/// Write one derivative of `media` on the caller's connection, so it can join the media's own create.
+pub(super) async fn insert<DB: Backend>(
+    conn: &mut DB::Connection,
+    media: MediaId,
+    plan: &PlannedDerivative,
+) -> Result<(), DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
+{
+    let queued = time::now();
+    let waits = matches!(
+        plan.state,
+        DerivativeState::Pending | DerivativeState::Running
+    );
+    let finished = (!waits).then_some(queued);
+    sqlx::query::<DB>(
+        "INSERT INTO romeka_media_derivative
+             (media_id, kind, state, reason, progress, tool, queued, started, finished, attempts)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?, 0)",
+    )
+    .bind(super::bind_id(media))
+    .bind(plan.kind.name())
+    .bind(plan.state.name())
+    .bind(plan.reason.clone())
+    .bind(plan.tool.clone())
+    .bind(time::format(queued))
+    .bind(finished.map(time::format))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
 
 /// `romeka_media_derivative` rows.
 pub struct MediaDerivativeRepo<'a, DB: Backend = Sqlite> {
@@ -59,43 +98,18 @@ where
         reason: Option<&str>,
         tool: Option<&str>,
     ) -> Result<bool, DbError> {
-        let queued = time::now();
-        let finished = (!matches!(state, DerivativeState::Pending | DerivativeState::Running))
-            .then_some(queued);
-        let planned = self
-            .insert(new, state, reason, tool, queued, finished)
-            .await;
-        match planned {
+        let plan = PlannedDerivative {
+            kind: new.kind,
+            state,
+            reason: reason.map(str::to_string),
+            tool: tool.map(str::to_string),
+        };
+        let mut conn = self.pool.acquire().await?;
+        match insert::<DB>(&mut conn, new.media_id, &plan).await {
             Ok(()) => Ok(true),
             Err(error) if error.is_unique_violation() => Ok(false),
             Err(error) => Err(error),
         }
-    }
-
-    async fn insert(
-        &self,
-        new: &NewDerivative,
-        state: DerivativeState,
-        reason: Option<&str>,
-        tool: Option<&str>,
-        queued: chrono::NaiveDateTime,
-        finished: Option<chrono::NaiveDateTime>,
-    ) -> Result<(), DbError> {
-        sqlx::query::<DB>(
-            "INSERT INTO romeka_media_derivative
-                 (media_id, kind, state, reason, progress, tool, queued, started, finished, attempts)
-             VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, ?, 0)",
-        )
-        .bind(super::bind_id(new.media_id))
-        .bind(new.kind.name())
-        .bind(state.name())
-        .bind(reason.map(str::to_string))
-        .bind(tool.map(str::to_string))
-        .bind(queued)
-        .bind(finished)
-        .execute(self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Put a failed or skipped row back in the queue. `false` when the row is ready, pending or

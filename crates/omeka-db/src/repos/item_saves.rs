@@ -1,14 +1,16 @@
 //! One item create or update from the API, in one transaction with its history entry.
 //!
 //! The api layer resolves and checks everything the body names first, then hands the whole write
-//! here: the item row, its values, the item sets and sites it joins and leaves. The transaction
+//! here: the item row, its values, the item sets and sites it joins and leaves, and the media of a
+//! new item. The transaction
 //! locks the item, reads its image, writes, and records what changed
 //! ([`ImportWrites::record_history`]), so a failure keeps the stored item and makes no entry.
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Type};
 
 use super::import_writes::ImportWrites;
-use super::resources::{touch_modified, update_resource_columns};
+use super::record_saves::insert_whole;
+use super::resources::{SitePool, selects, touch_modified, update_resource_columns};
 use super::run_again::{CHANGED, Runs};
 use super::values::replace_values;
 use super::{ItemRepo, bind_id, bind_opt_id};
@@ -17,13 +19,19 @@ use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, SiteId};
 use crate::rows::{
     AsRead, BeforeImage, HistoryStamp, ImageMemberships, ImageValue, ImportResource, ItemRow,
-    NewItem, ResourceRow, ValueTree,
+    NewItem, NewWholeMedia, ResourceRow, ValueTree,
 };
 
 /// The row half of a save.
 #[derive(Debug, Clone, Copy)]
 pub enum ItemWrite<'a> {
-    Create(&'a NewItem),
+    Create {
+        new: &'a NewItem,
+        /// Its media, in order. Their `item_id` is ignored.
+        media: &'a [NewWholeMedia],
+        /// The sites it joins when their pool selects it.
+        pools: &'a [SitePool],
+    },
     Update {
         /// What the update was decided from.
         read: &'a AsRead<ItemRow>,
@@ -104,7 +112,7 @@ where
     async fn save_once(&self, save: &ItemSave<'_>) -> Result<Option<ItemRow>, DbError> {
         let mut tx = self.pool.begin_with(DB::begin_write()).await?;
         let (row, before) = match save.write {
-            ItemWrite::Create(new) => (Self::insert_item(&mut tx, new).await?, None),
+            ItemWrite::Create { new, .. } => (Self::insert_item(&mut tx, new).await?, None),
             ItemWrite::Update { read, row } => {
                 let mut stored = ImportWrites::<DB>::new(&mut tx);
                 // The first statement takes the lock.
@@ -152,8 +160,19 @@ where
                 .execute(&mut *tx)
                 .await?;
         }
+        let mut joins = save.sites.add.clone();
+        if let ItemWrite::Create { media, pools, .. } = save.write {
+            for new in media {
+                insert_whole::<DB>(&mut tx, item, new).await?;
+            }
+            for pool in pools {
+                if selects::<DB>(&mut tx, pool, item).await? {
+                    joins.push(pool.site);
+                }
+            }
+        }
         let insert_site = format!("{}(?, ?)", DB::insert_item_site());
-        for site in &save.sites.add {
+        for site in &joins {
             sqlx::query(sqlx::AssertSqlSafe(insert_site.as_str()))
                 .bind(bind_id(item))
                 .bind(bind_id(*site))

@@ -37,6 +37,8 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 thiserror = { workspace = true }
+# A delete whose record is gone and whose files the store kept says so in the log.
+tracing = "0.1"
 # `write::media::prepare` runs the media ingester, which does blocking network
 # and file I/O, on `spawn_blocking`, so a fetch never holds an async worker. The
 # `rt` feature is the minimum the blocking pool needs, `time` lets a file check

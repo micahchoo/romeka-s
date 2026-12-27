@@ -1,8 +1,8 @@
 //! The playable-copy decision for the media an import created.
 //!
 //! An API create records it when the media is written
-//! (`derivatives::enqueue`). A run makes its previews inline and records
-//! nothing, so the run's job asks [`queue`] once the import has ended: each
+//! (`derivatives::planned`). A run makes its previews inline and records
+//! nothing, so the run asks [`queue`] when its last record is written: each
 //! created audio, video or stored image gets the same `access_copy` row an API
 //! create would. A PDF or any other type gets none.
 //!

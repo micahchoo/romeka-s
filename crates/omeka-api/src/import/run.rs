@@ -43,10 +43,12 @@ mod prelude;
 mod units;
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
+use std::time::Duration;
 
 use omeka_db::Backend;
 use omeka_db::DbError;
@@ -85,6 +87,18 @@ pub trait SiteSync: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 }
 
+/// What the run asks for the media it created, before it ends: which of them need a copy that a
+/// browser can play (`import::access_copies::queue`). It reads through a pool of either engine, so
+/// the caller supplies it.
+pub trait PlayableCopies: Send + Sync {
+    /// Each decision is stored by itself, so a caller may drop this at any moment and ask again: what
+    /// was decided stays, and only the rest is decided then.
+    fn decide<'a>(&'a self, import: ImportId) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+}
+
+/// How often a run that decides its playable copies looks whether it may go on.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+
 /// What the run reads besides the database.
 pub struct RunEnv<'a> {
     pub store: Arc<dyn Store>,
@@ -95,6 +109,7 @@ pub struct RunEnv<'a> {
     /// The guarded client every URL ingester fetches through.
     pub http: HttpClient,
     pub sites: &'a dyn SiteSync,
+    pub copies: &'a dyn PlayableCopies,
     /// The API's delete paths, which a `delete` run deletes through.
     pub removal: &'a dyn Removal,
     /// Set when the worker's process is asked to go (a TERM): the run ends
@@ -379,8 +394,33 @@ where
         }
         if !self.summary.ended_early() {
             self.links().await?;
+            // Nothing goes on with an import that is done, so this comes before.
+            if let Next::Lost = self.copies().await? {
+                return Ok(RunEnd::Lost);
+            }
         }
         self.end().await
+    }
+
+    /// Decide which media need a playable copy. Each film is read, which takes its time, so the run
+    /// asks meanwhile what it asks after each record ([`Self::pulse`]).
+    async fn copies(&mut self) -> Result<Next, RunError> {
+        let copies = self.env.copies;
+        let mut decided = copies.decide(self.import);
+        let mut ended = pin!(async {
+            loop {
+                tokio::time::sleep(LOOK_EVERY).await;
+                match self.pulse().await {
+                    Ok(Next::Go) => {}
+                    ended => return ended,
+                }
+            }
+        });
+        poll_fn(|context| match decided.as_mut().poll(context) {
+            Poll::Ready(()) => Poll::Ready(Ok(Next::Go)),
+            Poll::Pending => ended.as_mut().poll(context),
+        })
+        .await
     }
 
     /// Read whether the import is still this job's, the stop request, the TERM

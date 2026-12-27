@@ -181,6 +181,13 @@ semantic versioning.
   `{"mail": false}` for every address, and 204 as before when there is a mail relay.
 - The container restarts a server that stops answering, and its logs have a size limit. The limit is in the compose and
   stack files: a deployment with its own copy takes the `logging` lines.
+- A delete of an item or a media stores its result in one step. When the file store keeps a file, the delete succeeds and
+  the log says so.
+- The migration of an Omeka S database waits for the disk before it reports: first for the copied files, then for the
+  database.
+- `POST /api/items` with files stores the item and its files together, and is not cut off by the request time limit for up
+  to an hour. `POST /api/media` does the same for its file.
+- An import says `done` after it has decided which of its films need a playable copy. Stop works in that time too.
 
 ### Fixed
 

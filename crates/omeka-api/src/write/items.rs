@@ -20,12 +20,12 @@
 //! create, the site assigns new items. Upstream's create that does not name the
 //! member takes every site whose `assign_new_items` is true; here such a create
 //! joins the item to each of those sites whose item pool selects it
-//! (`crate::site_items::attach_on_create`). An update joins no site, as upstream.
+//! (`crate::site_items::synced`). An update joins no site, as upstream.
 //!
-//! Every reference is resolved first; then the item row, its values, its sets
-//! and its sites are written in one transaction (`ItemRepo::save`) with the
-//! item's history entry, so a failed write leaves the item and its history as
-//! they were. Inline media, the search index and the synced sites follow it.
+//! Every reference is resolved and every file of a new item is stored first;
+//! then the item row, its values, its sets, its sites, its media and its search
+//! row are written in one transaction (`ItemRepo::save`) with the item's history
+//! entry, so a failed write leaves the item and its history as they were.
 
 use omeka_core::permissions::SubjectKind;
 use omeka_db::ids::{ItemId, ItemSetId, MediaId, SiteId, UserId};
@@ -35,7 +35,7 @@ use omeka_db::repos::{
 };
 use omeka_db::rows::{
     AsRead, HistorySource, HistoryStamp, ImportTarget, ItemRow, ItemSetRow, MediaRow, NewItem,
-    SiteRow,
+    NewWholeMedia, SiteRow,
 };
 use omeka_db::with_db;
 use omeka_media::ingest::UploadedFiles;
@@ -44,13 +44,12 @@ use serde_json::Value;
 use crate::errors::{ApiError, NestedError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, ApiResponse, db_error, not_found, parse_id};
-use crate::site_items;
+use crate::site_items::{self, Synced};
 use crate::write::access::{self, SiteRole};
 use crate::write::body::{self, Payload, array_key, ref_row};
-use crate::write::fulltext;
+use crate::write::files;
 use crate::write::media;
 use crate::write::resource::{self, not_found as ref_not_found};
-use crate::write::values;
 
 const ITEM_CLASS: &str = "Omeka\\Entity\\Item";
 const OWNED: resource::Owned = resource::Owned::new(SubjectKind::Item);
@@ -83,16 +82,28 @@ pub async fn create(
     let primary = primary_media_on_create(payload)?;
     let item_sets = item_sets(api, payload).await?;
     let sites = sites(api, payload, true, false, &[]).await?;
-    let syncs = !payload.is_array_like("o:site");
+    let synced = if payload.is_array_like("o:site") {
+        Synced::default()
+    } else {
+        site_items::synced(api).await?
+    };
     // Every inline entry is resolved before the item row is written, so a body
     // whose media cannot ingest leaves no item behind.
     let inline = inline_media(api, payload, files, hydrated.resource.owner_id).await?;
+    let (media, stored): (Vec<NewWholeMedia>, Vec<_>) = inline
+        .into_iter()
+        .map(|media| (media.whole, media.stored))
+        .unzip();
     let new = NewItem {
         resource: hydrated.resource,
         primary_media_id: primary,
     };
     let save = ItemSave {
-        write: ItemWrite::Create(&new),
+        write: ItemWrite::Create {
+            new: &new,
+            media: &media,
+            pools: &synced.pools,
+        },
         values: Some(&hydrated.values),
         item_sets: Membership {
             add: item_sets,
@@ -101,25 +112,10 @@ pub async fn create(
         sites: site_membership(sites),
         stamp: edit_stamp(api),
     };
-    let saved = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await)
-        .map_err(db_error)
-        .and_then(|row| row.ok_or_else(|| ApiError::internal("a created item has no row")));
-    let row = match saved {
-        Ok(row) => row,
-        Err(error) => {
-            media::discard(api, &inline);
-            return Err(error);
-        }
-    };
-    let has_files = !inline.is_empty();
-    media::insert_all(api, &row, inline).await?;
-    if has_files {
-        // The row that the item was stored with has no text of its files.
-        fulltext::reindex(api, "items", row.resource.id).await?;
-    }
-    if syncs {
-        site_items::attach_on_create(api, row.id()).await?;
-    }
+    let row = with_db!(api.pool(), |db| ItemRepo::new(db).save(&save).await)
+        .map_err(|error| media::refused(api, error, &stored))?
+        .ok_or_else(|| ApiError::internal("a created item has no row"))?;
+    site_items::attach_by_text(api, &synced, row.id()).await;
     api.read_member("items", &row.resource.id.0.to_string())
         .await
 }
@@ -200,21 +196,32 @@ async fn update_once(
 /// from it.
 ///
 /// `Item::$media` cascades remove (`Entity/Item.php:24`), and every removed
-/// media deletes its files through `Module::deleteMediaFiles`, so the media go
-/// before the item. `item_item_set` and `item_site` go with the database
-/// cascade; a site block attachment and another resource's value keep their row
-/// and lose the reference.
+/// media deletes its files (`Module::deleteMediaFiles`). `item_item_set` and
+/// `item_site` go with the database cascade; a site block attachment and another
+/// resource's value keep their row and lose the reference.
 pub async fn delete(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, ApiError> {
-    let row = deletable(api, raw_id).await?;
-    let answer = crate::read::item_document(api, &row).await?;
-    if let Err(error) = remove_rows(api, &row).await {
-        // The item is still there with the files that are left, so its index row must not
-        // hold the text of those that went. The answer is the first error either way.
-        let _ = fulltext::reindex(api, "items", row.resource.id).await;
-        return Err(error);
-    }
-    fulltext::remove(api, "items", row.resource.id).await?;
+    let (answer, files) = remove(api, raw_id).await?;
+    files::log_kept(files);
     Ok(answer)
+}
+
+/// [`delete`], with what the store said about the files, which are the last to go.
+pub(crate) async fn remove(
+    api: &Api<'_>,
+    raw_id: &str,
+) -> Result<(ApiResponse, Result<(), ApiError>), ApiError> {
+    resource::decide_and_save(|| async {
+        let id = ItemId(parse_id(ITEM_CLASS, raw_id)?);
+        let seen = resource::seen(api, ImportTarget::Item(id)).await?;
+        let row = deletable(api, raw_id).await?;
+        let answer = crate::read::item_document(api, &row).await?;
+        match remove_as_seen(api, id, &seen).await? {
+            (Deletion::Deleted, files) => Ok(Some((answer, files))),
+            (Deletion::Gone, _) => Err(not_found(ITEM_CLASS, raw_id)),
+            (Deletion::Changed, _) => Ok(None),
+        }
+    })
+    .await
 }
 
 /// The item a delete names, once the actor may delete it.
@@ -229,45 +236,37 @@ pub(crate) async fn deletable(api: &Api<'_>, raw_id: &str) -> Result<ItemRow, Ap
     Ok(row)
 }
 
-/// Delete an item that still is as `seen`, with its media: all the rows, then the stored bytes. Bytes
-/// the store refuses to delete are an error, and `romeka media sweep` finds them.
+/// Delete an item that still is as `seen`, with its media. Bytes the store refuses to delete are an
+/// error.
 pub(crate) async fn delete_as_seen(
     api: &Api<'_>,
     id: ItemId,
     seen: &Seen,
 ) -> Result<Deletion, ApiError> {
     deletable(api, &id.0.to_string()).await?;
+    let (done, files) = remove_as_seen(api, id, seen).await?;
+    files.map(|()| done)
+}
+
+/// All the rows of an item that still is as `seen`, then the stored bytes. The second answer is the
+/// store's. `romeka media sweep` finds the bytes it kept.
+async fn remove_as_seen(
+    api: &Api<'_>,
+    id: ItemId,
+    seen: &Seen,
+) -> Result<(Deletion, Result<(), ApiError>), ApiError> {
     // Read after `seen`, so when the item still is as seen these are its media.
-    let files = media_rows(api, id).await?;
+    let media = media_rows(api, id).await?;
     let stamp = edit_stamp(api);
     let done = with_db!(api.pool(), |db| ImportTouchRepo::new(db)
         .delete_as_seen(ImportTarget::Item(id), seen, &stamp)
         .await)
     .map_err(db_error)?;
-    if done == Deletion::Deleted {
-        // The rows are gone for good before the first file is.
-        if !files.is_empty() {
-            api.pool().settle().await.map_err(db_error)?;
-        }
-        // No row names these bytes any more, so one refusal does not keep the others.
-        let mut dropped = Ok(());
-        for file in &files {
-            dropped = dropped.and(media::drop_files(api, file));
-            tokio::task::yield_now().await;
-        }
-        dropped?;
-    }
-    Ok(done)
-}
-
-/// The files of an item one by one, each with its rows, then the rows of the item.
-async fn remove_rows(api: &Api<'_>, row: &ItemRow) -> Result<(), ApiError> {
-    for media in media_rows(api, row.id()).await? {
-        media::remove_with_item(api, &media).await?;
-    }
-    values::clear(api, row.resource.id).await?;
-    with_db!(api.pool(), |db| ItemRepo::new(db).delete(row.id()).await).map_err(db_error)?;
-    Ok(())
+    let files = match done {
+        Deletion::Deleted => files::drop_all(api, &media).await,
+        Deletion::Gone | Deletion::Changed => Ok(()),
+    };
+    Ok((done, files))
 }
 
 /// Every media the item owns, in the order `MediaRepo` stores them.
@@ -354,7 +353,7 @@ async fn inline_media(
                 Ok(media) => prepared.push(media),
                 Err(ApiError::Validation(sub)) => errors.push(NestedError::Errors(sub)),
                 Err(other) => {
-                    media::discard(api, &prepared);
+                    media::discard(api, prepared.iter().map(|media| &media.stored));
                     return Err(other);
                 }
             }
@@ -364,7 +363,7 @@ async fn inline_media(
     if errors.is_empty() {
         Ok(prepared)
     } else {
-        media::discard(api, &prepared);
+        media::discard(api, prepared.iter().map(|media| &media.stored));
         Err(ApiError::MergedValidation {
             key: "o:media".to_string(),
             errors,
@@ -466,7 +465,7 @@ async fn sites(
     }
     // On CREATE without an `o:site` array, upstream takes every site that
     // assigns new items. Those sites sync against their pool once the item is
-    // written (`site_items::attach_on_create`), so the plan attaches none.
+    // written (`site_items::synced`), so the plan attaches none.
     if is_create && !named {
         return Ok(None);
     }

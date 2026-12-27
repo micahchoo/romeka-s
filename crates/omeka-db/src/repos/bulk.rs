@@ -147,21 +147,33 @@ where
         row.as_ref().map(BulkRow::from_db_row::<DB>).transpose()
     }
 
-    /// The newest runs first, of the people `whose` names.
+    /// The newest runs first, of the people `whose` names. A preview older than [`PREVIEW_LASTS`]
+    /// is left out, also while [`Self::settle_dead`] could not delete it.
     pub async fn recent(&self, whose: RunsOf, limit: i64) -> Result<Vec<BulkRow>, DbError> {
+        let expired = time::format(time::now() - PREVIEW_LASTS);
         let rows = match whose {
             RunsOf::Owner(owner) => {
-                sqlx::query("SELECT * FROM romeka_bulk WHERE owner_id = ? ORDER BY id DESC LIMIT ?")
-                    .bind(bind_id(owner))
-                    .bind(limit)
-                    .fetch_all(self.pool)
-                    .await?
+                sqlx::query(
+                    "SELECT * FROM romeka_bulk
+                     WHERE owner_id = ? AND NOT (status = 'previewed' AND created < ?)
+                     ORDER BY id DESC LIMIT ?",
+                )
+                .bind(bind_id(owner))
+                .bind(expired)
+                .bind(limit)
+                .fetch_all(self.pool)
+                .await?
             }
             RunsOf::Everyone => {
-                sqlx::query("SELECT * FROM romeka_bulk ORDER BY id DESC LIMIT ?")
-                    .bind(limit)
-                    .fetch_all(self.pool)
-                    .await?
+                sqlx::query(
+                    "SELECT * FROM romeka_bulk
+                     WHERE NOT (status = 'previewed' AND created < ?)
+                     ORDER BY id DESC LIMIT ?",
+                )
+                .bind(expired)
+                .bind(limit)
+                .fetch_all(self.pool)
+                .await?
             }
         };
         rows.iter().map(BulkRow::from_db_row::<DB>).collect()

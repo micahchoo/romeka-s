@@ -72,7 +72,11 @@ async fn create(pool: &SqlitePool, values: &[ValueTree]) -> ItemRow {
     };
     ItemRepo::new(pool)
         .save(&ItemSave {
-            write: ItemWrite::Create(&new),
+            write: ItemWrite::Create {
+                new: &new,
+                media: &[],
+                pools: &[],
+            },
             values: Some(values),
             item_sets: Membership::default(),
             sites: Membership::default(),

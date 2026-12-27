@@ -37,7 +37,9 @@ pub use bulk::{
     Verdict, Written,
 };
 pub use custom_vocabs::{CustomVocabRow, NewCustomVocab};
-pub use derivatives::{DerivativeKind, DerivativeRow, DerivativeState, NewDerivative};
+pub use derivatives::{
+    DerivativeKind, DerivativeRow, DerivativeState, NewDerivative, PlannedDerivative,
+};
 pub use import_evidence::{EntryRow, NewEntry, NewScan, NewUpload, ScanRow, UploadRow};
 pub use import_writes::{
     AsRead, BeforeImage, ImageMemberships, ImageNote, ImageValue, ImportAction, ImportFields,
@@ -56,7 +58,7 @@ pub use page_versions::{
 pub use publications::{PublicationRow, PublicationTarget, PublicationVersionRow};
 pub use resources::{
     ItemRow, ItemSetRow, MediaRow, NewItem, NewItemSet, NewMedia, NewResource, NewWholeItem,
-    ResourceRow, ValueAnnotationRow, resource_type,
+    NewWholeMedia, ResourceRow, ValueAnnotationRow, resource_type,
 };
 pub use rewrites::{MergeWrite, PromoteList, PromoteWrite, TextValueRow};
 pub use sites::{

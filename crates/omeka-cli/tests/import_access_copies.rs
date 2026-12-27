@@ -11,11 +11,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use import_site::{Site, site};
+use import_site::{GateHandle, Site, site};
 use omeka_db::ids::{ImportId, JobId, MediaId};
 use omeka_db::repos::{JobRepo, MediaDerivativeRepo};
 use omeka_db::rows::{DerivativeKind, DerivativeRow, DerivativeState, ImportStatus, MediaRow};
 use omeka_media::store::Store;
+use serde_json::json;
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
@@ -33,8 +34,7 @@ fn three_kinds(site: &Site) {
     site.write_object("letter.pdf", &fixture("doc.pdf"));
 }
 
-/// Start the run and wait for its job, not only its import, to end: the
-/// decisions are made after the import is done.
+/// Start the run and wait for its job, not only its import, to end.
 async fn run_to_the_end(site: &Site, id: u64) -> (ImportStatus, String) {
     let job = JobId::from(site.start(id).await);
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -99,6 +99,116 @@ async fn a_run_records_a_playable_copy_decision_for_its_video_and_image_only() {
         access_row(&site, pdf.id()).await.is_none(),
         "a PDF gets no access_copy row"
     );
+}
+
+/// Nothing goes on with an import that is done, so a process that ends at any moment before leaves the
+/// decisions to the run that does.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_is_done_only_when_its_video_and_image_are_decided() {
+    let site = site().await;
+    three_kinds(&site);
+    let id = site.draft(|_| {}).await;
+    sqlx::query(
+        "CREATE TRIGGER undecided BEFORE UPDATE ON romeka_import
+         WHEN NEW.status = 'done' AND (SELECT COUNT(*) FROM romeka_media_derivative
+                                       WHERE kind = 'access_copy') < 2
+         BEGIN SELECT RAISE(ABORT, 'a media is not decided'); END",
+    )
+    .execute(&site.pool)
+    .await
+    .unwrap();
+
+    let (status, _) = run_to_the_end(&site, id).await;
+
+    assert_eq!(status, ImportStatus::Done);
+}
+
+/// An import whose records are all written and that is held at the first read of its film.
+async fn held_at_its_film(site: &Site) -> (u64, JobId, GateHandle) {
+    three_kinds(site);
+    let id = site.draft(|_| {}).await;
+    let gate = site.store.hold_read(".mkv");
+    let job = JobId::from(site.start(id).await);
+    let gate = tokio::task::spawn_blocking(move || {
+        let reached = gate.reached.recv_timeout(Duration::from_secs(60));
+        reached.expect("the run looks at its film");
+        gate
+    });
+    let gate = gate.await.unwrap();
+    assert_eq!(site.items().await.len(), 3);
+    (id, job, gate)
+}
+
+/// How many media of the site have their decision.
+async fn decided(site: &Site) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM romeka_media_derivative WHERE kind = 'access_copy'")
+        .fetch_one(&site.pool)
+        .await
+        .unwrap()
+}
+
+async fn heartbeat(site: &Site, id: u64) -> String {
+    let summary = site.row(id).await.summary.unwrap_or_default();
+    summary["heartbeat"].as_str().unwrap_or_default().into()
+}
+
+/// A run counts as dead two minutes after its last heartbeat. A film can take longer than that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_looks_at_a_film_is_alive_and_the_only_one() {
+    let site = site().await;
+    let (id, job, gate) = held_at_its_film(&site).await;
+    let other = site.draft(|_| {}).await;
+    let old = "2000-01-01 00:00:00";
+    sqlx::query("UPDATE romeka_import SET summary = json_set(summary, '$.heartbeat', ?)")
+        .bind(old)
+        .execute(&site.pool)
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while heartbeat(&site, id).await == old {
+        assert!(Instant::now() < deadline, "the run is silent");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Each of these reads ends the runs that are dead.
+    let shown = site
+        .send("GET", &format!("/api/romeka/imports/{id}"), None)
+        .await
+        .json();
+    assert_eq!(shown["status"], "running", "{shown}");
+    for import in [id, other] {
+        let digest = json!({ "digest": site.check(import).await["digest"] });
+        let run = format!("/api/romeka/imports/{import}/run");
+        let second = site.send("POST", &run, Some(digest)).await;
+        assert_eq!(second.status, 409, "{}", second.body);
+    }
+
+    drop(gate);
+    assert_eq!(site.ended(id).await.status, ImportStatus::Done);
+    assert_eq!(site.row(id).await.job_id, Some(job));
+    assert_eq!(decided(&site).await, 2);
+}
+
+/// Stop ends the import while the film is still held. Its media are there, so the job goes on to
+/// decide about them, as after each stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_is_read_while_the_run_looks_at_a_film() {
+    let site = site().await;
+    let (id, _, gate) = held_at_its_film(&site).await;
+    assert_eq!(decided(&site).await, 1, "the picture is decided");
+
+    let stop = format!("/api/romeka/imports/{id}/stop");
+    assert_eq!(site.send("POST", &stop, None).await.status, 202);
+    let ended = site.ended(id).await;
+
+    let summary = ended.summary.unwrap_or_default();
+    assert_eq!(ended.status, ImportStatus::RunFailed, "{summary}");
+    assert_eq!(summary["stopped"], true, "{summary}");
+    assert_eq!(decided(&site).await, 1, "what was decided stays");
+    drop(gate);
+    site.jobs_ended().await;
+    assert_eq!(decided(&site).await, 2);
+    assert_eq!(site.items().await.len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]

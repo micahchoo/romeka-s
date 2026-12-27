@@ -16,14 +16,23 @@ use crate::error::MigrateError;
 ///
 /// The storage path is `asset/<storage_id>[.<extension>]`, which [`storage_path`]
 /// builds. A source asset whose file is not in the source store stops the run by name, because a
-/// silent miss would leave a migrated thumbnail pointing at nothing.
+/// silent miss would leave a migrated thumbnail pointing at nothing. It answers once the files are on
+/// the disk, so the rows that name them can follow.
 pub(crate) fn copy_asset_files(
     assets: &[AssetRow],
     source_root: &Path,
     target_root: &Path,
 ) -> Result<(), MigrateError> {
     let source = FileStore::new(source_root, "/files");
-    let target = FileStore::new(target_root, "/files");
+    copy_into(assets, &source, &FileStore::new(target_root, "/files"))
+}
+
+fn copy_into(
+    assets: &[AssetRow],
+    source: &FileStore,
+    target: &dyn Store,
+) -> Result<(), MigrateError> {
+    let mut copied = Vec::with_capacity(assets.len());
     for asset in assets {
         let storage_path = storage_path(
             StorePrefix::Asset,
@@ -41,7 +50,9 @@ pub(crate) fn copy_asset_files(
             &storage_path,
             Some(&asset.media_type),
         )?;
+        copied.push(storage_path);
     }
+    target.settle(&copied)?;
     Ok(())
 }
 
@@ -60,8 +71,13 @@ pub(crate) fn target_store_root(target_path: &Path, target_files: Option<&Path>)
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Mutex;
+
     use super::*;
     use omeka_db::ids::{AssetId, UserId};
+    use omeka_media::store::{Access, ListedFile, StoreError};
 
     fn asset(id: u64, storage_id: &str) -> AssetRow {
         AssetRow {
@@ -126,5 +142,86 @@ mod tests {
             "the target store was not created"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Lists what it stored and what it was then told to wait for. The disk refuses.
+    #[derive(Debug, Default)]
+    struct BrokenDisk {
+        put: Mutex<Vec<String>>,
+        settled: Mutex<Vec<String>>,
+    }
+
+    impl Store for BrokenDisk {
+        fn put(&self, _: &[u8], path: &str, _: Option<&str>) -> Result<(), StoreError> {
+            self.put.lock().unwrap().push(path.to_string());
+            Ok(())
+        }
+        fn settle(&self, paths: &[String]) -> Result<(), StoreError> {
+            self.settled.lock().unwrap().extend_from_slice(paths);
+            Err(StoreError::Remote {
+                path: paths.join(" "),
+                message: "the disk is broken".to_string(),
+            })
+        }
+        fn put_stream(
+            &self,
+            _: &mut dyn std::io::Read,
+            _: Option<u64>,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<u64, StoreError> {
+            unimplemented!()
+        }
+        fn read(&self, _: &str) -> Result<Vec<u8>, StoreError> {
+            unimplemented!()
+        }
+        fn read_range(&self, _: &str, _: std::ops::Range<u64>) -> Result<Vec<u8>, StoreError> {
+            unimplemented!()
+        }
+        fn delete(&self, _: &str) -> Result<bool, StoreError> {
+            unimplemented!()
+        }
+        fn exists(&self, _: &str) -> Result<bool, StoreError> {
+            unimplemented!()
+        }
+        fn size(&self, _: &str) -> Result<Option<u64>, StoreError> {
+            unimplemented!()
+        }
+        fn list(&self, _: &str) -> Result<Vec<ListedFile>, StoreError> {
+            unimplemented!()
+        }
+        fn list_folders(&self, _: &str) -> Result<Vec<String>, StoreError> {
+            unimplemented!()
+        }
+        fn delete_folder(&self, _: &str) -> Result<(), StoreError> {
+            unimplemented!()
+        }
+        fn url(&self, _: &str, _: Access) -> String {
+            unimplemented!()
+        }
+    }
+
+    /// The rows are written only after a copy that ended well.
+    #[test]
+    fn a_file_the_disk_did_not_take_stops_the_copy() {
+        let root = temp_root("broken-disk");
+        std::fs::create_dir_all(root.join("asset")).expect("create the source store");
+        for name in ["one", "two"] {
+            std::fs::write(root.join(format!("asset/{name}.png")), b"png bytes")
+                .expect("write the source asset");
+        }
+        let target = BrokenDisk::default();
+
+        let copied = copy_into(
+            &[asset(77, "one"), asset(78, "two")],
+            &FileStore::new(&root, "/files"),
+            &target,
+        );
+
+        assert!(matches!(copied, Err(MigrateError::Store(_))), "{copied:?}");
+        let put = target.put.into_inner().unwrap();
+        assert_eq!(put.len(), 2);
+        assert_eq!(target.settled.into_inner().unwrap(), put);
+        std::fs::remove_dir_all(root).expect("clean up");
     }
 }

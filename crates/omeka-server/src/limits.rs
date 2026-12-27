@@ -25,8 +25,6 @@ use axum::response::Response;
 use http_body_util::BodyExt;
 use omeka_api::messages;
 use omeka_api::uploads::CLAIM_STALE;
-use omeka_api::write::media::STAGED_UPLOAD;
-use serde_json::{Map, Value};
 use tokio::time::Instant;
 
 use crate::AppState;
@@ -89,26 +87,20 @@ impl Arriving {
 pub(crate) struct Payload(pub Bytes, Option<Arriving>);
 
 impl Payload {
-    /// Whether the body is JSON that names a staged upload.
-    pub(crate) fn names_upload(&self) -> bool {
-        serde_json::from_slice::<Map<String, Value>>(&self.0)
-            .is_ok_and(|body| body.contains_key(STAGED_UPLOAD))
-    }
-
-    /// The answer of a create that copies a staged upload into the store, which takes as long as
-    /// the disk or the bucket needs. It runs in a task of its own, so it ends the same way when
-    /// the client no longer waits.
-    pub(crate) async fn store_upload<F>(self, create: F) -> Response
+    /// The answer of a write that also moves or deletes files, which takes as long as the disk or
+    /// the bucket needs. It runs in a task of its own, so it ends the same way when the client no
+    /// longer waits.
+    pub(crate) async fn until_done<F>(self, write: F) -> Response
     where
         F: Future<Output = Response> + Send + 'static,
     {
-        let create = tokio::spawn(create);
+        let write = tokio::spawn(write);
         let done = match &self.1 {
             Some(arriving) => {
                 let most = CLAIM_STALE.to_std().unwrap_or_default();
-                arriving.keep(create, most).await
+                arriving.keep(write, most).await
             }
-            None => create.await,
+            None => write.await,
         };
         done.unwrap_or_else(|_| crate::empty_internal_error())
     }

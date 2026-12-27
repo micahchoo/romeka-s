@@ -70,8 +70,8 @@ pub(crate) use meta::{
 };
 pub use meta::{session_user_response, user_response};
 pub(crate) use resources::{
-    item_document, item_set_document, matching_item_count, matching_item_ids, media_document,
-    narrows_items,
+    item_document, item_query, item_set_document, matching_item_count, matching_item_ids,
+    media_document, narrows_items,
 };
 pub(crate) use response::serialize;
 

@@ -177,6 +177,17 @@ fn attempts(value: Option<i64>) -> Result<u32, DbError> {
     })
 }
 
+/// One derivative that a new media needs, decided before the media has a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedDerivative {
+    pub kind: DerivativeKind,
+    pub state: DerivativeState,
+    /// The words a reader shows when there is nothing to make.
+    pub reason: Option<String>,
+    /// The command the row waits for.
+    pub tool: Option<String>,
+}
+
 /// Insert input for one queued derivative.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDerivative {

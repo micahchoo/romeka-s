@@ -3,7 +3,8 @@
 //! An undo reads a record, decides that nobody touched it since the import, and deletes it. Somebody
 //! can change it between the two. So the undo takes a [`Seen`] first and judges after, and the
 //! delete locks the record and reads the same rows again in its own transaction: when one of them
-//! is not as seen, nothing is deleted and the undo judges the record again.
+//! is not as seen, nothing is deleted and the undo judges the record again. The API's delete of an
+//! item or a media is the same delete, of the record as it is when the delete arrives.
 
 use std::collections::BTreeSet;
 
@@ -18,7 +19,7 @@ use super::run_again::Runs;
 use super::values::replace_values;
 use crate::DbError;
 use crate::backend::Backend;
-use crate::ids::ResourceId;
+use crate::ids::{ItemId, ResourceId};
 use crate::rows::{HistoryStamp, ImportTarget};
 
 /// An item goes with its files, so what somebody does to one of them counts for the item. `blocks`
@@ -115,7 +116,7 @@ where
     }
 
     /// Delete `target` with its values and its search row when it still is as `seen`. An item goes
-    /// with its media, all or nothing. An item that loses a set gains a history entry under
+    /// with its media, all or nothing, and the item of a media gets its search row anew. An item that loses a set gains a history entry under
     /// `stamp`. The stored files of a media are the caller's to delete, once this answers
     /// [`Deletion::Deleted`].
     pub async fn delete_as_seen(
@@ -160,6 +161,11 @@ where
             }
             ImportTarget::Media(id) => {
                 delete_resource::<DB>(&mut tx, id.as_resource(), "media").await?;
+                // The text of the item included this media.
+                for item in seen.ids("item") {
+                    let mut writes = ImportWrites::<DB>::new(&mut tx);
+                    writes.index_item(ItemId(item)).await?;
+                }
             }
             ImportTarget::ItemSet(id) => {
                 let others: Vec<ResourceId> = seen
@@ -243,7 +249,12 @@ where
 {
     let rows: Vec<(&str, u64)> = match target {
         ImportTarget::Item(id) => vec![("resource", id.0), ("item", id.0)],
-        ImportTarget::Media(id) => vec![("resource", id.0), ("media", id.0)],
+        // The item too: its text is written from the media that are left.
+        ImportTarget::Media(id) => seen
+            .ids("item")
+            .map(|item| ("resource", item))
+            .chain([("resource", id.0), ("media", id.0)])
+            .collect(),
         ImportTarget::ItemSet(id) => {
             let resources: BTreeSet<ResourceId> = seen
                 .ids("member")

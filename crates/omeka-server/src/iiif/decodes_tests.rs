@@ -28,6 +28,7 @@ fn decodes(
         inner.put(svg, path, None).unwrap();
     }
     let store = WatchedStore {
+        on_delete: None,
         inner,
         on_range: |_| {},
         on_read: move |_: &str| on_read(),

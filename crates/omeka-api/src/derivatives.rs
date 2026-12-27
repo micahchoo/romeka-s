@@ -24,7 +24,8 @@ use std::time::{Duration, Instant};
 use omeka_db::ids::JobId;
 use omeka_db::repos::{ImportRepo, JobRepo, MediaDerivativeRepo, MediaRepo};
 use omeka_db::rows::{
-    DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative, NewJob,
+    DerivativeKind, DerivativeRow, DerivativeState, MediaRow, NewDerivative, NewJob, NewMedia,
+    PlannedDerivative,
 };
 use omeka_db::with_db;
 use omeka_db::{DbPool, LockAttempt};
@@ -69,10 +70,11 @@ impl Thumbnailer for DeferredThumbnails {
 /// a type no decoder or tool here reads: those have no derivative to queue and read as `none`.
 #[must_use]
 pub fn preview_kind(row: &MediaRow) -> Option<DerivativeKind> {
-    let media_type = row.media_type.as_deref()?;
-    if row.storage_id.is_none() || !row.has_original {
-        return None;
-    }
+    kind_of(&Original::of_row(row)?)
+}
+
+fn kind_of(original: &Original) -> Option<DerivativeKind> {
+    let media_type = original.media_type.as_deref()?;
     let readable = SOURCE_MEDIA_TYPES.contains(&media_type) || Still::of(media_type).is_some();
     if !readable {
         return None;
@@ -84,6 +86,35 @@ pub fn preview_kind(row: &MediaRow) -> Option<DerivativeKind> {
     } else {
         DerivativeKind::Thumbnail
     })
+}
+
+/// Decide everything the create of `new` queues, from the original it stored. The caller writes it
+/// with the media, so no reader finds a media that nothing is decided about.
+///
+/// # Errors
+/// A blocking task that did not finish.
+pub(crate) async fn planned(
+    store: &Arc<dyn Store>,
+    new: &NewMedia,
+) -> Result<Vec<PlannedDerivative>, ApiError> {
+    let Some(original) = Original::of_new(new) else {
+        return Ok(Vec::new());
+    };
+    let preview = kind_of(&original).map(|kind| PlannedDerivative {
+        kind,
+        state: DerivativeState::Pending,
+        reason: None,
+        tool: None,
+    });
+    let access = decided(store, original)
+        .await?
+        .map(|decision| PlannedDerivative {
+            kind: DerivativeKind::AccessCopy,
+            state: decision.state,
+            reason: decision.reason,
+            tool: decision.tool,
+        });
+    Ok(preview.into_iter().chain(access).collect())
 }
 
 /// What one media's create queued.
@@ -106,13 +137,14 @@ pub struct AccessDecision {
     pub tool: Option<String>,
 }
 
-/// Queue everything one media's create needs: its preview kind and its access
-/// decision. `None`/`None` when it needs neither.
+/// Queue everything a stored media needs: its preview kind and its access
+/// decision. `None`/`None` when it needs neither. A create decides the same
+/// before it writes the media (`planned`).
 ///
 /// The preview insert leaves an existing row alone, so a media whose row
-/// already reached a state keeps it. The access decision is recomputed for
-/// every create because it is about the file just stored; an access row that
-/// already exists keeps its state too, so a retry starts from the queue.
+/// already reached a state keeps it. The access decision is recomputed each
+/// time, and an access row that already exists keeps its state too, so a retry
+/// starts from the queue.
 ///
 /// # Errors
 /// A database error writing a row, or a blocking task that did not finish.
@@ -159,41 +191,57 @@ pub async fn enqueue_access(
     store: &Arc<dyn Store>,
     row: &MediaRow,
 ) -> Result<Option<AccessDecision>, ApiError> {
-    let Some(source) = access_source(row) else {
+    let Some(original) = Original::of_row(row) else {
         return Ok(None);
     };
-    let store = Arc::clone(store);
-    let decided = tokio::task::spawn_blocking(move || decide(store.as_ref(), &source))
-        .await
-        .map_err(|error| {
-            ApiError::internal(format!("the access decision did not finish: {error}"))
-        })?;
-    let Some((access, queue)) = decided else {
+    let Some(decision) = decided(store, original).await? else {
         return Ok(None);
     };
-    let (state, reason, tool) = recorded(access, queue);
     let new = NewDerivative {
         media_id: row.id(),
         kind: DerivativeKind::AccessCopy,
     };
     let planned = with_db!(pool, |db| MediaDerivativeRepo::new(db)
-        .plan(&new, state, reason.as_deref(), tool.as_deref())
+        .plan(
+            &new,
+            decision.state,
+            decision.reason.as_deref(),
+            decision.tool.as_deref()
+        )
         .await)
     .map_err(db_error)?;
     // The row already existed, so it keeps its words. A row settled before the
     // words named the reader of the original can still be corrected: the
     // decision is about the same file, and only the words changed.
-    if !planned && let Access::Original(reader) = access {
+    if !planned && let Access::Original(reader) = decision.access {
         with_db!(pool, |db| MediaDerivativeRepo::new(db)
             .refresh_original_reason(row.id(), reader.reason())
             .await)
         .map_err(db_error)?;
     }
-    Ok(Some(AccessDecision {
-        access,
-        state,
-        reason,
-        tool,
+    Ok(Some(decision))
+}
+
+/// The decision about one stored original, or `None` when its type has no access rule. The file is
+/// read on the blocking pool.
+async fn decided(
+    store: &Arc<dyn Store>,
+    original: Original,
+) -> Result<Option<AccessDecision>, ApiError> {
+    let store = Arc::clone(store);
+    let decided = tokio::task::spawn_blocking(move || decide(store.as_ref(), &original))
+        .await
+        .map_err(|error| {
+            ApiError::internal(format!("the access decision did not finish: {error}"))
+        })?;
+    Ok(decided.map(|(access, queue)| {
+        let (state, reason, tool) = recorded(access, queue);
+        AccessDecision {
+            access,
+            state,
+            reason,
+            tool,
+        }
     }))
 }
 
@@ -214,14 +262,50 @@ fn recorded(access: Access, queue: Queue) -> (DerivativeState, Option<String>, O
 
 /// The stored original a decision reads, from what the row says about it,
 /// owned so it can travel to the blocking pool.
-struct Source {
+struct Original {
     storage_path: String,
     media_type: Option<String>,
     extension: Option<String>,
     size: Option<u64>,
 }
 
-impl Source {
+impl Original {
+    /// The original `row` names, when it stored one.
+    fn of_row(row: &MediaRow) -> Option<Self> {
+        let storage_id = row.storage_id.as_deref().filter(|_| row.has_original)?;
+        Some(Self::new(
+            storage_id,
+            row.extension.as_deref(),
+            row.media_type.as_deref(),
+            row.size,
+        ))
+    }
+
+    /// [`Self::of_row`], for a media that has no row yet.
+    fn of_new(new: &NewMedia) -> Option<Self> {
+        let storage_id = new.storage_id.as_deref().filter(|_| new.has_original)?;
+        Some(Self::new(
+            storage_id,
+            new.extension.as_deref(),
+            new.media_type.as_deref(),
+            new.size,
+        ))
+    }
+
+    fn new(
+        storage_id: &str,
+        extension: Option<&str>,
+        media_type: Option<&str>,
+        size: Option<i64>,
+    ) -> Self {
+        Self {
+            storage_path: storage_path(StorePrefix::Original, storage_id, extension),
+            media_type: media_type.map(str::to_string),
+            extension: extension.map(str::to_string),
+            size: size.and_then(|size| u64::try_from(size).ok()),
+        }
+    }
+
     fn file(&self) -> StoredFile<'_> {
         StoredFile {
             storage_path: &self.storage_path,
@@ -232,25 +316,11 @@ impl Source {
     }
 }
 
-/// The source one media row names, when it stored an original.
-fn access_source(row: &MediaRow) -> Option<Source> {
-    if !row.has_original {
-        return None;
-    }
-    let storage_id = row.storage_id.as_deref()?;
-    Some(Source {
-        storage_path: storage_path(StorePrefix::Original, storage_id, row.extension.as_deref()),
-        media_type: row.media_type.clone(),
-        extension: row.extension.clone(),
-        size: row.size.and_then(|size| u64::try_from(size).ok()),
-    })
-}
-
 /// The decision and the queue row it records, or `None` when the type has no
 /// access rule.
-fn decide(store: &dyn Store, source: &Source) -> Option<(Access, Queue)> {
+fn decide(store: &dyn Store, original: &Original) -> Option<(Access, Queue)> {
     let tools = Tools::on_path();
-    let facts = access::facts(store, tools, &source.file());
+    let facts = access::facts(store, tools, &original.file());
     let access = Access::of(&facts)?;
     Some((access, access.queue(tools)))
 }

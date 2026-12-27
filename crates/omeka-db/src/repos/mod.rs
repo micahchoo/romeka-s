@@ -111,7 +111,9 @@ pub use publications::{NewPublicationVersion, PublicationRepo};
 pub use query::{Joiner, MatchKind, MediaKindFilter, MediaVisibility, QueryFilter, ValueQuery};
 pub use relations::RelationRepo;
 pub use resource_reads::{ItemPage, ItemWindow, ListOrder};
-pub use resources::{ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, ResourceRepo, SortLabel};
+pub use resources::{
+    ItemFilter, ItemRepo, ItemSetFilter, ItemSetRepo, ResourceRepo, SitePool, SortLabel,
+};
 pub use rewrites::ValueRewriteRepo;
 pub use run_again::Runs;
 pub use sessions::{NewPassword, SessionRepo};

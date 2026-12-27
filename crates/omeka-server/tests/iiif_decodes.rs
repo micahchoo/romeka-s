@@ -29,6 +29,7 @@ fn watched(seed: &IiifSeed, on_original: impl Fn() + Send + Sync + 'static) -> R
     common::router_with_any_store(
         seed.pool.clone(),
         Arc::new(WatchedStore {
+            on_delete: None,
             inner: seed.store.clone(),
             on_range: |_| {},
             on_read: move |path: &str| {
