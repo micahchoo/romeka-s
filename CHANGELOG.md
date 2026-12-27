@@ -134,6 +134,9 @@ semantic versioning.
 - The history of an item states the note of a value after it.
 - Adding or removing many items on a site reads only which sites the items are on, so other saves wait less. On MySQL and
   MariaDB the change no longer fails because of a save at the same moment, and the item history shows that save.
+- `romeka export jsonld`, `romeka export csv` and the CSV download of items read their records in groups and need much less
+  memory. The files are the same. `romeka export jsonld` writes its output only when every record is read, so an export
+  that fails while it reads leaves the last one as it was.
 
 ### Fixed
 

@@ -240,6 +240,27 @@ where
     Ok(rows)
 }
 
+/// [`fetch_rows`], with each row mapped as it arrives. A raw row is several times larger than its
+/// row struct, so a read of a long list keeps one raw row, not all of them.
+pub(crate) async fn fetch_mapped<DB, T>(
+    sql: SqlStr,
+    arguments: DB::Arguments,
+    pool: &Pool<DB>,
+    map: impl Fn(&DB::Row) -> Result<T, DbError> + Send + Sync,
+) -> Result<Vec<T>, DbError>
+where
+    DB: Backend,
+    DB::Arguments: IntoArguments<DB>,
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    T: Send + Unpin,
+{
+    let rows = sqlx::query_with::<DB, _>(sql, arguments)
+        .map(|row: DB::Row| map(&row))
+        .fetch_all(pool)
+        .await?;
+    rows.into_iter().collect()
+}
+
 /// Bind an id as the signed integer both engines store. Every id in this crate came out of an
 /// integer column, so the cast preserves the value.
 pub(crate) fn bind_id(id: impl Into<u64>) -> i64 {

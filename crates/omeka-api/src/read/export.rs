@@ -2,8 +2,8 @@
 //!
 //! The read layer already builds and serializes one document per resource, so
 //! this module does not add a second serializer. It opens the list window so
-//! one call returns every row. [`documents`] reads the served body back and
-//! hands the caller the documents `/api/{resource}` would answer. [`items_csv`]
+//! one call returns every row. [`arrays`] hands the caller the documents
+//! `/api/{resource}` would answer, a group at a time. [`items_csv`]
 //! flattens the values those item documents hold, and builds no document,
 //! because a whole archive of them needs far more memory than the file. The CLI
 //! (`romeka export`) and the admin download (`GET /api/romeka/items.csv`) both
@@ -30,7 +30,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use omeka_db::DbPool;
-use serde_json::Value;
 
 use crate::adapters::ADAPTERS;
 use crate::auth::Actor;
@@ -85,31 +84,29 @@ impl Selection {
     }
 }
 
-/// Every document the list endpoint for `selection.resource` serves.
+/// Every document the list endpoint for `selection.resource` serves, given to
+/// `take` as JSON arrays that follow each other in the endpoint's default order,
+/// `sort_by=id&sort_order=asc`.
 ///
-/// Order is the endpoint's default `sort_by=id&sort_order=asc`.
+/// An error can come after `take` has had some of the arrays, so a caller shows
+/// no result before this returns.
 ///
 /// # Errors
-/// The read layer's errors for the resource, plus an internal error when the
-/// served body is not the JSON array a list endpoint answers.
-pub async fn documents(
+/// The read layer's errors for the resource, and the errors of `take`.
+pub async fn arrays<E: From<ApiError>>(
     pool: &DbPool,
     base: BaseUrl,
     actor: Actor,
     selection: &Selection,
-) -> Result<Vec<Value>, ApiError> {
+    take: impl FnMut(String) -> Result<(), E>,
+) -> Result<(), E> {
     let mut pairs = Vec::new();
     if let Some(id) = selection.item_set {
         pairs.push(("item_set_id".to_string(), id.to_string()));
     }
     let api = Api::load(pool, base, actor).await?;
-    let response = api
-        .search(
-            &selection.resource,
-            &every_row(&Params::from_decoded(pairs)),
-        )
-        .await?;
-    serde_json::from_str(&response.body).map_err(ApiError::internal)
+    let every = every_row(&Params::from_decoded(pairs));
+    api.search_arrays(&selection.resource, &every, take).await
 }
 
 /// The query with its window opened to every row it matches.

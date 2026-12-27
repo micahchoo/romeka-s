@@ -9,6 +9,10 @@
 //! from `--base-url`, because the same document served over HTTP carries the
 //! request's origin.
 //!
+//! The documents wait in a temporary file until the last one is read, so a read
+//! that fails changes nothing at the output, and the command holds a group of
+//! them at a time however many there are.
+//!
 //! ## CSV
 //!
 //! `romeka export csv` writes [`export::items_csv`], the file the admin
@@ -17,6 +21,8 @@
 //! `--columns`, which names the property terms (each one
 //! [`crate::terms::resolve_property`] resolves) in the order given.
 
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use omeka_api::auth::Actor;
@@ -25,6 +31,7 @@ use omeka_api::read::export::{self, Selection};
 use omeka_api::read::{Api, Params};
 use omeka_db::Location;
 use omeka_db::ids::UserId;
+use serde::ser::{SerializeSeq, Serializer};
 
 use crate::error::CliError;
 use crate::terms;
@@ -112,11 +119,24 @@ pub async fn run_jsonld(options: &JsonldOptions) -> Result<JsonldReport, CliErro
         resource: options.resource.clone(),
         item_set: options.item_set,
     };
-    let documents = export::documents(&pool, base, export_actor(), &selection).await?;
-    let per_file = write_documents(&documents, &options.resource, &options.out)?;
+    create_parent(&options.out)?;
+    let mut spool = BufWriter::new(spool_for(&options.out)?);
+    export::arrays(&pool, base, export_actor(), &selection, |array| {
+        // One array per line: JSON escapes a line break inside a string.
+        writeln!(spool, "{array}").map_err(CliError::from)
+    })
+    .await?;
+    let mut spool = spool.into_inner().map_err(|error| error.into_error())?;
+    spool.rewind()?;
+    let per_file = options.out.is_dir();
+    let documents = if per_file {
+        write_files(spool, &options.resource, &options.out)?
+    } else {
+        write_array(spool, &options.out)?
+    };
     Ok(JsonldReport {
         resource: options.resource.clone(),
-        documents: documents.len(),
+        documents,
         out: options.out.clone(),
         per_file,
     })
@@ -154,39 +174,74 @@ pub async fn run_csv(options: &CsvOptions) -> Result<CsvReport, CliError> {
     })
 }
 
-/// Write one array, or one file per document when `out` is a directory.
-fn write_documents(
-    documents: &[serde_json::Value],
-    resource: &str,
-    out: &Path,
-) -> Result<bool, CliError> {
-    if out.is_dir() {
-        for (position, document) in documents.iter().enumerate() {
-            let name = document_name(document, position + 1);
-            let path = out.join(format!("{resource}-{name}.json"));
-            write_json(&path, document)?;
-        }
-        return Ok(true);
+/// A temporary file with no name, on the disk the output goes to: `/tmp` can be a RAM disk. An
+/// output that is no file, such as a pipe, or a folder that takes no new file, leaves `/tmp`.
+fn spool_for(out: &Path) -> std::io::Result<File> {
+    let folder = if out.is_dir() {
+        Some(out)
+    } else if out.exists() && !out.is_file() {
+        None
+    } else {
+        Some(parent_of(out).unwrap_or(Path::new(".")))
+    };
+    match folder.map(tempfile::tempfile_in) {
+        Some(Ok(file)) => Ok(file),
+        _ => tempfile::tempfile(),
     }
-    let array = serde_json::Value::Array(documents.to_vec());
-    write_json(out, &array)?;
-    Ok(false)
 }
 
-fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), CliError> {
-    create_parent(path)?;
-    std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(value)?))?;
-    Ok(())
+/// Give `write` each document of the spool with its position from 1, and answer how many there are.
+fn each_document(
+    spool: File,
+    mut write: impl FnMut(usize, &serde_json::Value) -> Result<(), CliError>,
+) -> Result<usize, CliError> {
+    let mut documents = 0;
+    for array in BufReader::new(spool).lines() {
+        let array: Vec<serde_json::Value> = serde_json::from_str(&array?)?;
+        for document in &array {
+            documents += 1;
+            write(documents, document)?;
+        }
+    }
+    Ok(documents)
+}
+
+/// Write one file per document into `folder`.
+fn write_files(spool: File, resource: &str, folder: &Path) -> Result<usize, CliError> {
+    each_document(spool, |position, document| {
+        let name = document_name(document, position);
+        let path = folder.join(format!("{resource}-{name}.json"));
+        std::fs::write(
+            path,
+            format!("{}\n", serde_json::to_string_pretty(document)?),
+        )?;
+        Ok(())
+    })
+}
+
+/// Write every document as one JSON array.
+fn write_array(spool: File, out: &Path) -> Result<usize, CliError> {
+    let mut file = BufWriter::new(File::create(out)?);
+    let mut json = serde_json::Serializer::pretty(&mut file);
+    let mut array = json.serialize_seq(None)?;
+    let documents = each_document(spool, |_, document| Ok(array.serialize_element(document)?))?;
+    array.end()?;
+    file.write_all(b"\n")?;
+    file.flush()?;
+    Ok(documents)
 }
 
 fn create_parent(path: &Path) -> Result<(), CliError> {
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
+    if let Some(parent) = parent_of(path) {
         std::fs::create_dir_all(parent)?;
     }
     Ok(())
+}
+
+/// The folder a path names, `None` for a bare file name.
+fn parent_of(path: &Path) -> Option<&Path> {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
 }
 
 /// The file stem for one document: its `o:id`, made safe for a file name, and

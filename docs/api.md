@@ -627,7 +627,7 @@ List parameters (`GET /api/media`).
 | `renderer` | string | `media_filter (query.rs)` |
 | `resource_class_id` | list | `media_filter (query.rs)` |
 | `resource_template_id` | list | `media_filter (query.rs)` |
-| `romeka_fixity` | string | `matching_media (resources.rs)`, `search_media (resources.rs)` |
+| `romeka_fixity` | string | `matching_media (resources.rs)`, `media_page (resources.rs)` |
 | `romeka_fixity_job` | string | `matching_media (resources.rs)` |
 | `romeka_item_is_public` | boolean | `media_filter (query.rs)` |
 | `romeka_kind` | list | `media_filter (query.rs)` |

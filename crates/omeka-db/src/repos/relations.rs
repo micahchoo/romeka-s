@@ -24,6 +24,10 @@ use crate::backend::Backend;
 use crate::ids::{ItemId, ItemSetId, MediaId, PropertyId, ResourceId, SiteId, TemplateId};
 use crate::rows::{AssetRow, ItemRow, ItemSetRow, MediaRow, ResourceRow, ValueRow};
 
+/// Ids per statement in a read of records by id: a page of the public site can ask about every
+/// resource a browse filters.
+const IDS_PER_STATEMENT: usize = 1000;
+
 /// The relations of a page of resources.
 pub struct RelationRepo<'a, DB: Backend = Sqlite> {
     pool: &'a Pool<DB>,
@@ -306,11 +310,17 @@ where
         ids: &[ResourceId],
         visibility: MediaVisibility,
     ) -> Result<Vec<ResourceRow>, DbError> {
-        let ids = ids.iter().copied().map(bind_id);
-        let rows = self
-            .seen_rows_in("SELECT * FROM resource WHERE id IN (", ids, visibility)
-            .await?;
-        rows.iter().map(ResourceRow::from_db_row::<DB>).collect()
+        let mut seen = Vec::new();
+        for chunk in ids.chunks(IDS_PER_STATEMENT) {
+            let ids = chunk.iter().copied().map(bind_id);
+            let rows = self
+                .seen_rows_in("SELECT * FROM resource WHERE id IN (", ids, visibility)
+                .await?;
+            for row in &rows {
+                seen.push(ResourceRow::from_db_row::<DB>(row)?);
+            }
+        }
+        Ok(seen)
     }
 
     /// The title each resource shows to `visibility` where its stored `title` came from a value
@@ -328,9 +338,6 @@ where
         if visibility == MediaVisibility::All {
             return Ok(Vec::new());
         }
-        // The public site asks about every resource a browse filters, more ids than one
-        // statement may bind.
-        const IDS_PER_STATEMENT: usize = 1000;
         let mut shown = Vec::new();
         for chunk in ids.chunks(IDS_PER_STATEMENT) {
             let statement = hidden_titles_statement::<DB>(chunk, visibility)?;

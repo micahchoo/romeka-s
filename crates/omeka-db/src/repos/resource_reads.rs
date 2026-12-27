@@ -13,7 +13,7 @@ use super::query::{push_ids, push_row_visibility};
 use super::resources::{ITEM_FROM, ITEM_PROJECTION, push_item_filter};
 use super::{
     ItemFilter, ItemRepo, MediaVisibility, Paging, QueryFilter, ResourceRepo, Statement,
-    fetch_rows, push_paging,
+    fetch_mapped, fetch_rows, push_paging,
 };
 use crate::DbError;
 use crate::backend::Backend;
@@ -106,9 +106,12 @@ where
         statement.push(&format!("resource.id {direction}"));
         push_paging(&mut statement, &Paging::new(limit, offset))?;
         let (sql, arguments) = statement.into_parts();
-        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+        let rows = fetch_mapped(sql, arguments, self.pool, |row| {
+            Ok((DB::int(row, "total")?, ItemRow::from_db_row::<DB>(row)?))
+        })
+        .await?;
         let total = match rows.first() {
-            Some(row) => DB::int(row, "total")?,
+            Some((total, _)) => *total,
             None if offset == 0 && limit > 0 => 0,
             None => {
                 let mut statement = Statement::<DB>::new("SELECT COUNT(*) AS total");
@@ -118,10 +121,7 @@ where
                 rows.first().map_or(Ok(0), |row| DB::int(row, "total"))?
             }
         };
-        let rows = rows
-            .iter()
-            .map(ItemRow::from_db_row::<DB>)
-            .collect::<Result<_, _>>()?;
+        let rows = rows.into_iter().map(|(_, row)| row).collect();
         Ok(ItemPage { total, rows })
     }
 }
