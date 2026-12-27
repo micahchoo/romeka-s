@@ -123,6 +123,32 @@ test('two saves are versions; the first one restores and saves again', async ({ 
   await expect(entries.first()).toContainText('E2E Admin');
 });
 
+test('the heading takes a new title when it is saved, and leaves the focus in the field', async ({ page }) => {
+  const { site, id } = await newPage(page, 'history-heading');
+  await page.goto(`/#/sites/${String(site)}/pages/${String(id)}`);
+  const heading = page.getByRole('main').getByRole('heading', { level: 2 }).first();
+  const crumb = page.getByRole('navigation', { name: 'Breadcrumb' }).locator('[aria-current="page"]');
+  await expect(heading).toHaveText('Opening title');
+
+  const reads: string[] = [];
+  const title = page.getByLabel('Title', { exact: true });
+  await title.fill('Renamed title');
+  await expect(page.getByText('Unsaved changes')).toBeVisible();
+  await expect(heading).toHaveText('Opening title');
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/api/')) {
+      reads.push(request.url());
+    }
+  });
+  await title.press('Control+s');
+
+  await expect(page.getByText('Saved.')).toBeVisible();
+  await expect(heading).toHaveText('Renamed title');
+  await expect(crumb).toHaveText('Renamed title');
+  await expect(title).toBeFocused();
+  expect(reads).toEqual([]);
+});
+
 test('a save over a newer save names who saved, and Keep mine saves over it', async ({ page }) => {
   const { site, id } = await newPage(page, 'history-conflict');
   await page.goto(`/#/sites/${String(site)}/pages/${String(id)}`);

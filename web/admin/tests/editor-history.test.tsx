@@ -119,6 +119,14 @@ const puts = (fetchMock: ReturnType<typeof installFetch>): readonly CapturedRequ
 
 const titleField = (): HTMLElement => screen.getByLabelText('Title');
 
+/** The frame over the editor names the page twice: in its heading and in its breadcrumb. */
+const framedTitles = (): readonly (string | null)[] => [
+  first(screen.getAllByRole('heading', { level: 2 })).textContent,
+  within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText((_, element) =>
+    element?.getAttribute('aria-current') === 'page',
+  ).textContent,
+];
+
 afterEach(() => {
   window.location.hash = '';
 });
@@ -218,9 +226,13 @@ describe('the page history panel', () => {
     expect(titleField()).toHaveValue('Welcome');
     fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
     expect(titleField()).toHaveValue('Old title');
+    expect(framedTitles()).toEqual(['Welcome', 'Welcome']);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(framedTitles()).toEqual(['Old title', 'Old title']);
+    });
     const saved = requestBody(first(puts(fetchMock)));
     expect(saved['o:title']).toBe('Old title');
     expect(saved['o:modified']).toBe(LOADED);
@@ -242,6 +254,29 @@ describe('the page history panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
     expect(titleField()).toHaveValue('Welcome');
     expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+});
+
+describe('the title over the editor', () => {
+  it('follows a save, not the typing, with nothing read again and the focus left alone', async () => {
+    // The server may store another title than the one sent, and the stored one shows.
+    const fetchMock = withHandler({ [`PUT ${PAGE}`]: () => jsonResponse(storedPage('Stored', THEIRS)) });
+    await renderEditor();
+    titleField().focus();
+    fireEvent.change(titleField(), { target: { value: 'Typed' } });
+    expect(framedTitles()).toEqual(['Welcome', 'Welcome']);
+    const reads = (): number =>
+      fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === 'GET').length;
+    const before = reads();
+
+    fireEvent.keyDown(titleField(), { key: 's', ctrlKey: true });
+
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(framedTitles()).toEqual(['Stored', 'Stored']);
+    });
+    expect(titleField()).toHaveFocus();
+    expect(reads()).toBe(before);
   });
 });
 
@@ -281,10 +316,14 @@ describe('a save refused as stale', () => {
     expect(dialog).toHaveTextContent('Saved by Ana at Jan 2, 2024, 11:00 AM since you opened this page');
     expect(await screen.findByText(/Not saved: someone else saved this page first/)).toBeInTheDocument();
     expect(requestBody(first(puts(fetchMock)))['o:modified']).toBe(LOADED);
+    expect(framedTitles()).toEqual(['Welcome', 'Welcome']);
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep mine' }));
 
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(framedTitles()).toEqual(['Mine', 'Mine']);
+    });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     const resent = requestBody(puts(fetchMock)[1] ?? first([]));
     expect(resent['o:title']).toBe('Mine');
@@ -315,6 +354,9 @@ describe('a save refused as stale', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(titleField()).toHaveValue('Mine');
+    await waitFor(() => {
+      expect(framedTitles()).toEqual(['Theirs', 'Theirs']);
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {

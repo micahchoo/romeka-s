@@ -131,6 +131,7 @@ semantic versioning.
 
 ### Fixed
 
+- The heading and the breadcrumb over the page editor show a page's new title as soon as it is saved, not at the next visit.
 - A message under the notes of a media ("Saved.", "Deleted.") stays for its two seconds, also when it follows another
   message.
 - The frame of an embedded media uses the title that the reader may see, as the API does.
