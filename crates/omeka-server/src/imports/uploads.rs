@@ -82,6 +82,7 @@ impl Refusal {
     }
 
     fn into_response(self) -> Response {
+        let failed = self.status.is_server_error().then(|| self.message.clone());
         let mut body = Map::new();
         body.insert("errors".to_string(), json!({ "error": self.message }));
         if let Some(code) = self.code {
@@ -93,9 +94,13 @@ impl Refusal {
         if let Some(offset) = self.offset {
             answer = answer.header("upload-offset", offset);
         }
-        answer
+        let answer = answer
             .body(Body::from(Value::Object(body).to_string()))
-            .unwrap_or_else(|_| crate::empty_internal_error())
+            .unwrap_or_else(|_| crate::empty_internal_error());
+        match failed {
+            Some(reason) => crate::logging::failed(answer, reason),
+            None => answer,
+        }
     }
 }
 

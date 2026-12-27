@@ -451,9 +451,6 @@ fn set_cookie(response: &mut Response, value: &str) {
 }
 
 fn auth_error(error: AuthError) -> Response {
-    if matches!(error, AuthError::Internal { .. }) {
-        tracing::error!(target: "romeka::auth", %error, "the login route failed");
-    }
     let status = error.status();
     let mut response = crate::document_response(status, &error.document());
     if let Some(seconds) = error.retry_after_secs()
@@ -461,14 +458,18 @@ fn auth_error(error: AuthError) -> Response {
     {
         response.headers_mut().insert(RETRY_AFTER, value);
     }
-    response
+    match error {
+        AuthError::Internal { message } => crate::logging::failed(response, message),
+        _ => response,
+    }
 }
 
 fn set_password_error(error: SetPasswordError) -> Response {
-    if matches!(error, SetPasswordError::Internal { .. }) {
-        tracing::error!(target: "romeka::auth", %error, "the set-password route failed");
+    let response = crate::document_response(error.status(), &error.document());
+    match error {
+        SetPasswordError::Internal { message } => crate::logging::failed(response, message),
+        _ => response,
     }
-    crate::document_response(error.status(), &error.document())
 }
 
 #[cfg(test)]

@@ -290,7 +290,10 @@ async fn ready(State(state): State<AppState>) -> Response {
         .await)
     {
         Ok(_) => status_response(StatusCode::OK, "ready"),
-        Err(_) => status_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        Err(error) => logging::failed(
+            status_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+            error,
+        ),
     }
 }
 
@@ -602,7 +605,10 @@ pub(crate) fn error_response(error: ApiError) -> Response {
     if let Some(value) = allow {
         response.headers_mut().insert(header::ALLOW, value);
     }
-    response
+    match &error {
+        ApiError::Internal { message } => logging::failed(response, message),
+        _ => response,
+    }
 }
 
 fn allow_header_value(allow: &[ApiMethod]) -> HeaderValue {
@@ -627,6 +633,11 @@ pub(crate) fn document_response(status: StatusCode, document: &ErrorDocument) ->
             .unwrap_or_else(|_| empty_internal_error()),
         Err(_) => empty_internal_error(),
     }
+}
+
+/// The generic 500, with its reason for the log only.
+pub(crate) fn internal_error(reason: impl std::fmt::Display) -> Response {
+    logging::failed(empty_internal_error(), reason)
 }
 
 pub(crate) fn empty_internal_error() -> Response {

@@ -60,9 +60,9 @@ semantic versioning.
 - The last use of an API key is stored at most once a minute, and the time of a session at most once in five minutes.
   A session can so end up to five minutes before its 14 idle days are over.
 - `/health` and `/ready` are logged at `debug` when they answer 2xx, so the default log no longer shows them.
-  `ROMEKA_LOG=debug` does. A 503 from `/ready` stays at `info`.
+  `ROMEKA_LOG=debug` does. A 503 from `/ready` is logged as an error.
 - The question the proxy asks before each stored file (`GET /api/romeka/files/allow`) is logged at `debug` when the
-  answer is yes. A refusal, an unknown file and an error stay at `info`.
+  answer is yes. A refusal and an unknown file stay at `info`.
 - A check of the stored files writes the lines of its log together, at most every five seconds. On a site where many
   files are missing or have no recorded SHA-256 it ends sooner and writes much less to the disk.
   The files that an unpacked ZIP leaves out or renames are also written to the log together.
@@ -167,6 +167,7 @@ semantic versioning.
   replaced in the `romeka-caddy` volume, about 6 MB each. This starts with the upgrade after the one to this version. A
   deployment with its own copy of `deploy/Caddyfile` takes the new file and restarts the container.
 - A part of a page that does not load says so in its place, with "Try again", and what you typed stays.
+- A request that fails on the server is logged as an error with its reason. What the reason has in quotes is left out.
 
 ### Fixed
 

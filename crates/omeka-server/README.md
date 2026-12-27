@@ -96,7 +96,10 @@ Logs. One `tracing` event per request carries `method`, `path`, `status` and
 `duration_ms`. The path holds no query string, so an API key in `key_credential`
 never reaches the log. The level comes from `log_level`. A request is logged at
 `info`, except `/health` and `/ready` when they answer 2xx: those are logged at
-`debug`, so the default log does not show them. A 503 from `/ready` is at `info`.
+`debug`, so the default log does not show them. A request that ends in a 5xx is at `error`
+with its `reason`, the words of the database or the store without what they put in quotes,
+because a value of a record can stand there. A reader of the public site sees only the
+generic words. A 501 stays at `info`: it names a route that is not built.
 
 Conditional GET. Every read document (an API document, a site page, a theme
 asset) carries a weak `ETag`, a SHA-256 of the body. A request whose

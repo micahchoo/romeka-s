@@ -57,9 +57,10 @@ impl Captured {
             .lines()
             .filter(|line| line.contains(" request method="))
             .map(|line| {
-                let (rest, duration) = line.split_once(" duration_ms=").unwrap();
+                let (start, end) = line.split_once(" duration_ms=").unwrap();
+                let (duration, reason) = end.split_once(' ').unwrap_or((end, ""));
                 duration.parse::<u64>().unwrap();
-                rest.trim_start().to_string()
+                format!("{start} {reason}").trim().to_string()
             })
             .collect()
     }
@@ -86,7 +87,7 @@ async fn a_passing_probe_is_logged_at_debug_only() {
 }
 
 #[tokio::test]
-async fn a_failing_probe_is_logged_at_info() {
+async fn a_failing_probe_is_logged_as_an_error_with_its_reason() {
     let (log, _guard) = Captured::install();
     let (pool, _) = seeded_pool().await;
     let app = router(pool.clone());
@@ -95,7 +96,38 @@ async fn a_failing_probe_is_logged_at_info() {
     assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         log.requests(),
-        ["INFO request method=GET path=/ready status=503"]
+        [
+            "ERROR request method=GET path=/ready status=503 reason=database error: attempted to \
+             acquire a connection on a closed pool"
+        ]
+    );
+}
+
+/// A visitor gets the generic words, so the log alone says what broke, and it does so once.
+#[tokio::test]
+async fn a_request_that_fails_on_the_database_is_logged_with_the_reason() {
+    let (log, _guard) = Captured::install();
+    let (pool, _) = seeded_pool().await;
+    let app = router(pool.clone());
+    sqlx::query("ALTER TABLE site RENAME TO site_gone")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for path in ["/s/any", "/api/sites"] {
+        let answer = send(app.clone(), get(path, false)).await;
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+    }
+    let reason = "error returned from database: (code: 1) no such table: site";
+    assert_eq!(
+        log.requests(),
+        [
+            format!(
+                "ERROR request method=GET path=/s/any status=500 reason=database error: {reason}"
+            ),
+            format!(
+                "ERROR request method=GET path=/api/sites status=500 reason=database error: {reason}"
+            ),
+        ]
     );
 }
 
@@ -152,7 +184,10 @@ async fn a_file_check_is_logged_at_info_only_when_it_does_not_pass() {
             line("DEBUG", 204),
             line("INFO", 404),
             line("INFO", 403),
-            line("INFO", failed.as_u16()),
+            format!(
+                "{} reason=database error: attempted to acquire a connection on a closed pool",
+                line("ERROR", failed.as_u16())
+            ),
         ]
     );
 }

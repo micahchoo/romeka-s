@@ -104,7 +104,7 @@ impl ImportError {
                 members,
             } => (status, message, Some(code), members),
             Self::Internal(message) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, message, None, Map::new())
+                return crate::error_response(omeka_api::errors::ApiError::internal(message));
             }
         };
         let mut body = Map::new();

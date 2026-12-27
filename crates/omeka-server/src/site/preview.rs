@@ -92,7 +92,7 @@ pub(crate) async fn run(
     {
         Ok(Some(row)) => row,
         Ok(None) => return not_found(),
-        Err(_) => return crate::empty_internal_error(),
+        Err(error) => return crate::internal_error(error),
     };
     let api = match crate::open(state, uri, headers).await {
         Ok(api) => api,
@@ -156,7 +156,9 @@ pub(crate) async fn run(
             crate::empty_internal_error()
         }
         Ok(Outcome::NotFound(_)) | Err(SiteError::NotFound) => not_found(),
-        Err(SiteError::Internal(_) | SiteError::Storage(_)) => crate::empty_internal_error(),
+        Err(error @ (SiteError::Internal(_) | SiteError::Storage(_))) => {
+            crate::internal_error(error)
+        }
     }
 }
 
@@ -218,7 +220,9 @@ async fn run_resource(
             crate::empty_internal_error()
         }
         Ok(Outcome::NotFound(_)) | Err(SiteError::NotFound) => not_found(),
-        Err(SiteError::Internal(_) | SiteError::Storage(_)) => crate::empty_internal_error(),
+        Err(error @ (SiteError::Internal(_) | SiteError::Storage(_))) => {
+            crate::internal_error(error)
+        }
     }
 }
 

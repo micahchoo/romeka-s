@@ -179,8 +179,9 @@ pub(crate) fn wap_error(error: AnnotationError, iris: &Iris) -> Response {
             error_document(status, &error.to_string())
         }
         AnnotationError::Db(error) => {
-            tracing::error!(%error, "an annotation route failed on storage");
-            error_document(StatusCode::INTERNAL_SERVER_ERROR, messages::INTERNAL_ERROR)
+            let answer =
+                error_document(StatusCode::INTERNAL_SERVER_ERROR, messages::INTERNAL_ERROR);
+            crate::logging::failed(answer, error)
         }
     }
 }
