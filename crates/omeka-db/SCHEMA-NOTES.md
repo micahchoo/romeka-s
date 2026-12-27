@@ -254,6 +254,9 @@ neither `media` nor `media.data` changes.
 - A media the archive import made has no row here. Its document derives the state from what the
   store holds (`media.has_thumbnails` or the three files), so a row written by a build before this
   table reads the same way, and `romeka media derivatives` queues the ones that are missing.
+- The worker settles a row that made thumbnails and sets `media.has_thumbnails` in one transaction
+  (`finish_with_thumbnails`), after the files are stored. While the row is `running`, no document
+  takes the files as proof, so the API and the readers of the column show them from the same moment.
 - `0009` belongs to another branch (staged uploads). The gap is safe for the reason 0007 states.
 
 The MySQL directory has no `0004`: that migration only makes SQLite's term columns case-sensitive.

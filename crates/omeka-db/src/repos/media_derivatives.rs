@@ -59,6 +59,46 @@ where
     Ok(())
 }
 
+/// Settle a running row on the caller's connection. `false` when it was not running.
+async fn settle<DB: Backend>(
+    conn: &mut DB::Connection,
+    media: MediaId,
+    kind: DerivativeKind,
+    state: DerivativeState,
+    reason: Option<String>,
+    tool: Option<String>,
+) -> Result<bool, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<i64>: Encode<'x, DB> + Type<DB>,
+    for<'x> chrono::NaiveDateTime: Encode<'x, DB> + Type<DB>,
+    for<'x> Option<String>: Encode<'x, DB> + Type<DB>,
+    for<'x> &'x str: Encode<'x, DB> + Type<DB>,
+{
+    let progress: Option<i64> = match state {
+        DerivativeState::Ready => Some(100),
+        _ => None,
+    };
+    let done = sqlx::query::<DB>(
+        "UPDATE romeka_media_derivative
+         SET state = ?, reason = ?, tool = ?, finished = ?,
+             progress = COALESCE(?, progress)
+         WHERE media_id = ? AND kind = ? AND state = 'running'",
+    )
+    .bind(state.name())
+    .bind(reason)
+    .bind(tool)
+    .bind(time::now())
+    .bind(progress)
+    .bind(super::bind_id(media))
+    .bind(kind.name())
+    .execute(&mut *conn)
+    .await?;
+    Ok(DB::rows_affected(&done) > 0)
+}
+
 /// `romeka_media_derivative` rows.
 pub struct MediaDerivativeRepo<'a, DB: Backend = Sqlite> {
     pool: &'a Pool<DB>,
@@ -324,26 +364,27 @@ where
         reason: Option<String>,
         tool: Option<String>,
     ) -> Result<bool, DbError> {
-        let progress: Option<i64> = match state {
-            DerivativeState::Ready => Some(100),
-            _ => None,
-        };
-        let done = sqlx::query::<DB>(
-            "UPDATE romeka_media_derivative
-             SET state = ?, reason = ?, tool = ?, finished = ?,
-                 progress = COALESCE(?, progress)
-             WHERE media_id = ? AND kind = ? AND state = 'running'",
-        )
-        .bind(state.name())
-        .bind(reason)
-        .bind(tool)
-        .bind(time::now())
-        .bind(progress)
-        .bind(super::bind_id(media))
-        .bind(kind.name())
-        .execute(self.pool)
-        .await?;
-        Ok(DB::rows_affected(&done) > 0)
+        let mut conn = self.pool.acquire().await?;
+        settle::<DB>(&mut conn, media, kind, state, reason, tool).await
+    }
+
+    /// [`Self::finish`] as `ready` for a row whose work stored the media's thumbnails, and say so on
+    /// the media in the same transaction. A reader that goes by the media and one that goes by this
+    /// row then start to show the pictures together, and a power cut cannot leave a `ready` row
+    /// beside a media that says it has no picture. The media is marked too when the row was not
+    /// running, because its files are stored.
+    pub async fn finish_with_thumbnails(
+        &self,
+        media: MediaId,
+        kind: DerivativeKind,
+        tool: Option<String>,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin_with(DB::begin_write()).await?;
+        // The media first, as its delete locks it before the rows that cascade.
+        super::media::mark_thumbnails::<DB>(&mut tx, media).await?;
+        let done = settle::<DB>(&mut tx, media, kind, DerivativeState::Ready, None, tool).await?;
+        tx.commit().await?;
+        Ok(done)
     }
 
     /// How many rows a worker with `commands` can claim: every preview row, and an `access_copy`

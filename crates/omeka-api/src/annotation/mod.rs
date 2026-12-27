@@ -974,7 +974,7 @@ impl<'a> Annotations<'a> {
     ) -> Result<Vec<(MediaRef, Rights)>, AnnotationError> {
         let rows = self
             .with_stored_pictures(self.readable_rows(media).await?)
-            .await;
+            .await?;
         let measured: Vec<_> = rows
             .iter()
             .map(|(row, _)| self.extents.extent(row))

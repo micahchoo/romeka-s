@@ -40,6 +40,7 @@ use super::query::{id_filter, id_matches, media_visibility};
 use super::relations::Relations;
 use super::response::link_header;
 use super::{Api, db_error, not_found, parse_id, resources, system};
+use crate::derivatives::Unrecorded;
 use crate::errors::ApiError;
 use crate::read::params::Sort;
 use crate::read::response::{ApiResponse, serialize};
@@ -137,6 +138,7 @@ pub async fn search_resources(api: &Api<'_>, params: &Params) -> Result<ApiRespo
         _ => None,
     });
     relations.load_derivatives(api, media).await?;
+    look_for_thumbnails(api, &mut relations, &page).await?;
     let mut documents = Vec::with_capacity(page.len());
     for row in &page {
         documents.push(render(api, row, &relations)?);
@@ -172,9 +174,28 @@ pub async fn read_resource(api: &Api<'_>, raw_id: &str) -> Result<ApiResponse, A
     if let KindRow::Media(media) = &kind {
         relations.load_derivatives(api, [media.id()]).await?;
     }
+    look_for_thumbnails(api, &mut relations, std::slice::from_ref(&kind)).await?;
     Ok(ApiResponse::document(serialize(&render(
         api, &kind, &relations,
     )?)?))
+}
+
+/// Look for the thumbnails of the media that each row's document shows.
+async fn look_for_thumbnails(
+    api: &Api<'_>,
+    relations: &mut Relations,
+    page: &[KindRow],
+) -> Result<(), ApiError> {
+    let unrecorded = page
+        .iter()
+        .filter_map(|row| match row {
+            KindRow::Item(row) => resources::item_picture(api, relations, row),
+            KindRow::ItemSet(row) => resources::item_set_picture(api, relations, row),
+            KindRow::Media(row) => Unrecorded::of(row),
+            KindRow::Annotation(_) => None,
+        })
+        .collect();
+    relations.look_for_thumbnails(api, unrecorded).await
 }
 
 /// Every resource row, with the kind row that carries its extra columns. The media are those the

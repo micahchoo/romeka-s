@@ -12,28 +12,27 @@ use omeka_media::kind::DISPLAY_IMAGE_MEDIA_TYPES;
 use super::model::{Draft, MediaRef, Problem};
 use super::wadm::{self, Iris};
 use super::{AnnotationError, Annotations, Rights};
-use crate::derivatives::thumbnails_present;
+use crate::derivatives::{Unrecorded, with_unrecorded_thumbnails};
 use crate::wire::media::PreviewState;
 
 impl Annotations<'_> {
-    /// `rows` with each picture whose thumbnails are in the store marked as having them, as its
-    /// media document says. The worker stores the files before it marks the row, and a page that
-    /// reads the document as ready asks for the surface once: it must not hear `whole` then.
+    /// `rows` with each picture that has thumbnails marked as having them, as its media document
+    /// says: a page that reads the document as ready asks for the surface once, and must not hear
+    /// `whole` then.
     pub(super) async fn with_stored_pictures(
         &self,
         mut rows: Vec<(MediaRow, Rights)>,
-    ) -> Vec<(MediaRow, Rights)> {
+    ) -> Result<Vec<(MediaRow, Rights)>, AnnotationError> {
+        let unrecorded = rows
+            .iter()
+            .filter(|(row, _)| is_picture(row))
+            .filter_map(|(row, _)| Unrecorded::of(row))
+            .collect();
+        let pictured = with_unrecorded_thumbnails(self.pool, self.store, unrecorded).await?;
         for (row, _) in &mut rows {
-            if row.has_thumbnails || !is_picture(row) {
-                continue;
-            }
-            let (store, media) = (self.store.cloned(), row.clone());
-            row.has_thumbnails =
-                tokio::task::spawn_blocking(move || thumbnails_present(store.as_ref(), &media))
-                    .await
-                    .unwrap_or(false);
+            row.has_thumbnails |= pictured.contains(&row.id());
         }
-        rows
+        Ok(rows)
     }
 
     /// [`wadm::parse`], with a whole-file refusal on a picture whose preview is coming answered

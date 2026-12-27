@@ -1003,6 +1003,89 @@ async fn a_starting_import_sends_a_running_copy_back_to_the_queue() {
 
 /// A media whose original yielded no poster takes the copy's frame: with no
 /// preview row at all, the access copy's work makes the three thumbnails.
+/// The worker stops between its files and the mark on the media, as in a power cut. The row must
+/// then still ask for the work: a `ready` row is never taken again, and the public page, which goes
+/// by the mark, would have no picture for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_stops_before_the_mark_leaves_its_row_to_do_again() {
+    let harness = harness().await;
+    let (media, _) = insert_media(&harness, "image/png", "png", &png()).await;
+    with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .plan(
+            &NewDerivative {
+                media_id: media,
+                kind: DerivativeKind::Thumbnail,
+            },
+            DerivativeState::Pending,
+            None,
+            None,
+        )
+        .await)
+    .expect("the row");
+    sql(
+        &harness,
+        "CREATE TRIGGER power_cut BEFORE UPDATE OF has_thumbnails ON media
+         BEGIN SELECT RAISE(ABORT, 'power cut'); END",
+    )
+    .await;
+    omeka_api::derivatives::drain(&harness.pool, &harness.store)
+        .await
+        .expect_err("the mark fails");
+    let state = all_rows(&harness).await[0].state;
+    assert_eq!(state, DerivativeState::Running);
+
+    sql(&harness, "DROP TRIGGER power_cut").await;
+    with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .take_back(3, "stopped")
+        .await)
+    .expect("take back");
+    omeka_api::derivatives::drain(&harness.pool, &harness.store)
+        .await
+        .expect("the next worker");
+    let row = with_db!(&harness.pool, |db| MediaRepo::new(db).get(media).await)
+        .expect("media")
+        .expect("the row");
+    assert!(row.has_thumbnails);
+    assert_eq!(all_rows(&harness).await[0].state, DerivativeState::Ready);
+}
+
+/// The same stop, in the poster that a copy makes: the next run finds the files and marks them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_marks_the_poster_that_a_stopped_worker_stored() {
+    if Tools::on_path().ffmpeg().is_none() || Tools::on_path().ffprobe().is_none() {
+        eprintln!("skipping: no ffmpeg or ffprobe on PATH");
+        return;
+    }
+    let harness = harness().await;
+    let (media, storage_id) = insert_media(&harness, "video/x-msvideo", "avi", &avi()).await;
+    with_db!(&harness.pool, |db| MediaDerivativeRepo::new(db)
+        .plan(
+            &NewDerivative {
+                media_id: media,
+                kind: DerivativeKind::AccessCopy,
+            },
+            DerivativeState::Pending,
+            None,
+            Some("ffmpeg"),
+        )
+        .await)
+    .expect("the access row");
+    for kind in ThumbnailType::ALL {
+        let path = thumbnail_path(&storage_id, kind);
+        harness
+            .store
+            .put(b"jpeg", &path, Some("image/jpeg"))
+            .expect("store");
+    }
+    omeka_api::derivatives::drain(&harness.pool, &harness.store)
+        .await
+        .expect("the worker");
+    let row = with_db!(&harness.pool, |db| MediaRepo::new(db).get(media).await)
+        .expect("media")
+        .expect("the row");
+    assert!(row.has_thumbnails, "the stored poster is marked");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_makes_the_poster_when_the_original_yielded_none() {
     if Tools::on_path().ffmpeg().is_none() || Tools::on_path().ffprobe().is_none() {
@@ -2018,16 +2101,21 @@ async fn the_retry_gives_up_on_a_copy_that_failed_every_attempt() {
 /// Run `statement` when a worker writes its summary: after its last look at the
 /// queue and before its row ends, so what it does is in that gap every time.
 async fn at_the_summary(harness: &Harness, statement: &str) {
+    let trigger = format!(
+        "CREATE TRIGGER at_the_summary AFTER UPDATE OF log ON job
+         WHEN NEW.log LIKE '%Derivatives:%' BEGIN {statement}; END"
+    );
+    sql(harness, &trigger).await;
+}
+
+async fn sql(harness: &Harness, statement: &str) {
     let DbPool::Sqlite(sqlite) = &harness.pool else {
         unreachable!("the harness is SQLite");
     };
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "CREATE TRIGGER at_the_summary AFTER UPDATE OF log ON job
-         WHEN NEW.log LIKE '%Derivatives:%' BEGIN {statement}; END"
-    )))
-    .execute(sqlite)
-    .await
-    .expect("trigger");
+    sqlx::query(sqlx::AssertSqlSafe(statement))
+        .execute(sqlite)
+        .await
+        .expect("statement");
 }
 
 /// Run a worker to its end. One that loops for good fails here instead of hanging.
