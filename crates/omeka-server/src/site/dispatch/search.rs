@@ -16,7 +16,7 @@ use omeka_site::search::{
     SearchSection, cross_site_form_action,
 };
 use omeka_site::slug::{resource_action_url, resource_browse_url};
-use omeka_site::view::{NoResources, View};
+use omeka_site::view::View;
 
 use super::super::pages;
 use super::{BrowseScope, Common, Outcome, SiteError, query_usize, refused_search_page};
@@ -331,9 +331,9 @@ fn slice(
         .collect()
 }
 
-/// Render a search view through the bundled theme, with no page and no
-/// provider: the search views read their values from the view itself.
+/// Render a search view through the bundled theme, with no page: the
+/// search views read their values from the view itself.
 fn render(view: &View<'_>, common: &Common<'_>) -> Outcome {
-    let ctx = common.context(None, &NoResources);
+    let ctx = common.context(None, &common.frame);
     Outcome::Html(common.theme.render(view, &ctx))
 }

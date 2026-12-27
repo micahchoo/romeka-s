@@ -8,6 +8,7 @@
 
 use sqlx::{ColumnIndex, Decode, Encode, Executor, IntoArguments, Pool, Sqlite, Type};
 
+use super::relations::push_ids;
 use super::{Paging, Statement, bind_id, bind_opt_id, fetch_rows, insert_id, push_paging};
 use crate::DbError;
 use crate::backend::Backend;
@@ -111,6 +112,19 @@ where
             .fetch_optional(self.pool)
             .await?;
         row.as_ref().map(AssetRow::from_db_row::<DB>).transpose()
+    }
+
+    /// The assets among `ids` that exist, in one statement; none when `ids` is empty.
+    pub async fn get_many(&self, ids: &[AssetId]) -> Result<Vec<AssetRow>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = Statement::<DB>::new("SELECT * FROM asset WHERE id IN (");
+        push_ids(&mut statement, ids)?;
+        statement.push(")");
+        let (sql, arguments) = statement.into_parts();
+        let rows: Vec<DB::Row> = fetch_rows(sql, arguments, self.pool).await?;
+        rows.iter().map(AssetRow::from_db_row::<DB>).collect()
     }
 
     /// The asset with this stored file id. The comparison follows the column's collation, as

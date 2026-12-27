@@ -187,7 +187,7 @@ fn layout(
     // `ctx.nav` is resolved from the pages the caller may see, so a hidden page
     // never reaches the menu. The theme builds the list here so the current
     // page carries `aria-current` and the items carry their own classes.
-    let nav_menu = header_menu(ctx);
+    let nav_menu = header_menu(view, ctx);
     let menu_label = tr.messages().menu;
     let mut theme_assets = String::new();
     for asset in info.assets.iter().filter(|asset| asset.kind.is_head()) {
@@ -319,31 +319,39 @@ fn home_url(ctx: &RenderContext<'_>) -> String {
 
 /// The page the header's own navigation is showing, for `aria-current`.
 ///
-/// A page matches the node whose target page is this page. The site index has
-/// no page, so the home link is current when the request is the site root.
-fn nav_item_is_current(item: &NavItem, ctx: &RenderContext<'_>) -> bool {
-    match ctx.page {
-        Some(page) => item.page == Some(page.id),
-        None => item.page.is_none() && item.url == site_url(&ctx.site.slug),
+/// A page matches the node whose target page is this page, and the site's own
+/// index matches a link to the site's root. The lists, the records and the
+/// error page have no page either, and match no node.
+fn nav_item_is_current(item: &NavItem, view: &View<'_>, ctx: &RenderContext<'_>) -> bool {
+    match (view, ctx.page) {
+        (_, Some(page)) => item.page == Some(page.id),
+        (View::Index, None) => item.page.is_none() && item.url == site_url(&ctx.site.slug),
+        _ => false,
     }
 }
 
 /// The frame's primary navigation: a resolved `<ul>` with the current page
 /// marked and child pages nested one level, the "second row" the header shows
 /// without JavaScript.
-fn header_menu(ctx: &RenderContext<'_>) -> String {
+fn header_menu(view: &View<'_>, ctx: &RenderContext<'_>) -> String {
     if ctx.nav.is_empty() {
         return String::new();
     }
     let mut out = String::from("<ul class=\"navigation\" id=\"top-nav-contents\">");
-    render_nav_items(&ctx.nav, ctx, 0, &mut out);
+    render_nav_items(&ctx.nav, view, ctx, 0, &mut out);
     out.push_str("</ul>");
     out
 }
 
-fn render_nav_items(items: &[NavItem], ctx: &RenderContext<'_>, depth: usize, out: &mut String) {
+fn render_nav_items(
+    items: &[NavItem],
+    view: &View<'_>,
+    ctx: &RenderContext<'_>,
+    depth: usize,
+    out: &mut String,
+) {
     for item in items {
-        let current = nav_item_is_current(item, ctx);
+        let current = nav_item_is_current(item, view, ctx);
         let mut classes = vec!["nav-item"];
         if !item.children.is_empty() {
             classes.push("has-children");
@@ -362,7 +370,7 @@ fn render_nav_items(items: &[NavItem], ctx: &RenderContext<'_>, depth: usize, ou
         out.push_str(&hyperlink(&item.label, Some(&item.url), &attributes));
         if !item.children.is_empty() && depth < 1 {
             out.push_str("<ul class=\"navigation\">");
-            render_nav_items(&item.children, ctx, depth + 1, out);
+            render_nav_items(&item.children, view, ctx, depth + 1, out);
             out.push_str("</ul>");
         }
         out.push_str("</li>");

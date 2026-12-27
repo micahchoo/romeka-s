@@ -260,6 +260,9 @@ semantic versioning.
   new one is ready. The old copy was deleted.
 - Two containers that write the same file at the same moment no longer share a temporary file.
 - `deploy/smoke.sh` runs to its end on a healthy build.
+- The logo and the banner picture of a public site show on all its pages: the lists, the records, the searches, the site's
+  own index and "Page not found" too. A site with an empty menu marks its "Home" link as the current page only on its own
+  index, not on every list and record.
 
 ### Security
 
