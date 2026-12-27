@@ -22,6 +22,7 @@ mod custom_vocabs;
 mod database_ops;
 mod dead_workers;
 mod dropped_read;
+mod gone_records_leave_the_index;
 mod history_beside_a_save;
 mod import_delete;
 mod import_evidence;

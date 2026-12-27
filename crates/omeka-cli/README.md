@@ -513,8 +513,10 @@ synchronous strategy), and records `completed`, `stopped` or `error`. Jobs read
   job acts on the records its owner may open and the values its owner reads; a
   job with no owner acts on all. An
   edited item joins no site, as with an API update.
-- `IndexFulltextSearch`: no arguments. Clears `fulltext_search` and indexes
-  items, item sets, media and site pages, each with the row a save writes.
+- `IndexFulltextSearch`: no arguments. Drops the rows of `fulltext_search` whose
+  record is gone, then writes the row of each item, item set, media and site page
+  again, as a save does. It never empties the index, so search works meanwhile and
+  a job that is cut short loses nothing.
 - `UpdateSiteItems`: `action` (`add`, `replace`, `remove`, `remove_all`) and
   `sites`, an object keyed by site id whose values are item queries or null. The
   query selects what `GET /api/items` lists for a global administrator, because

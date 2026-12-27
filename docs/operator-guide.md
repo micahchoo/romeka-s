@@ -520,7 +520,8 @@ Three things to know before you write one.
 If the version you come from is 0.2.1 or older, rebuild the search index once after the upgrade: tick
 **Rebuild the full-text search index** on the admin's settings page and save, or send
 `PATCH /api/settings` with `{"index_fulltext_search": true}`. The rows written before hold words that
-the index no longer takes. The job clears the index first, so a search finds less until it ends.
+the index no longer takes. Search works while the job runs, and a job that is cut short loses nothing:
+start it again to finish.
 
 A migration that only adds cannot be undone by the old binary, which is why the rollback step is the
 restore and not just an older binary. An older binary does start on a database that a newer one

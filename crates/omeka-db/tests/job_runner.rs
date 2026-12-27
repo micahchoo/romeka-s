@@ -74,7 +74,7 @@ on_both!(a_setting_the_runner_reads_round_trips, |pool| {
     );
 });
 
-on_both!(the_fulltext_rebuild_clears_then_saves, |pool| {
+on_both!(a_second_save_of_a_search_row_replaces_it, |pool| {
     let item = ItemRepo::<Db>::new(pool)
         .create(&NewItem::default())
         .await
@@ -88,15 +88,6 @@ on_both!(the_fulltext_rebuild_clears_then_saves, |pool| {
         title: Some("Letter".into()),
         text: Some(text.into()),
     };
-    index.save(&row("harbour crane")).await.unwrap();
-    index.clear().await.unwrap();
-    assert!(
-        index
-            .search("items", "harbour", MediaVisibility::Actor(None))
-            .await
-            .unwrap()
-            .is_empty()
-    );
     index.save(&row("harbour crane")).await.unwrap();
     index.save(&row("lighthouse keeper")).await.unwrap();
     assert!(
