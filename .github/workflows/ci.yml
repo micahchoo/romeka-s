@@ -128,10 +128,16 @@ jobs:
       - name: the bundle and the chunk budgets
         run: npm run perf:check
 
+  # Each shard has its own server and database, so the specs in it run in turn and the
+  # shards at once. `web/admin/e2e/shard.mjs` divides the spec files by the time they take.
   e2e:
-    name: admin end to end (browser)
+    name: admin end to end (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: web/admin
@@ -142,15 +148,6 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/admin/package-lock.json
-      - run: npm ci
-      - name: install the browser
-        run: npx playwright install --with-deps chromium
-      # The media specs upload real files, and the server needs these for the previews.
-      - name: install the media tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ffmpeg poppler-utils libvips-tools libreoffice-writer-nogui
       # The toolchain and the cache of the `rust` job: the same dependencies, compiled the
       # same way. Only that job saves them, so they are held once.
       - uses: dtolnay/rust-toolchain@1.101.0
@@ -158,9 +155,28 @@ jobs:
         with:
           shared-key: dev-1
           save-if: false
-      # Builds the SPA, installs a temporary database, starts the server and
-      # drives the admin and the public site in a browser.
-      - run: npm run e2e
+      # The compile and the installs wait on different things, so they run at once. The
+      # media specs upload real files, and the server needs the tools for the previews.
+      # `npm run build` would check the types again, which the `admin` job does.
+      - name: build the app and the server, install the browser and the media tools
+        run: |
+          (cd ../.. && cargo build -p omeka-cli) > "$RUNNER_TEMP/build.log" 2>&1 & build=$!
+          failed=0
+          { npm ci && npx vite build &&
+            npx playwright install --with-deps chromium &&
+            sudo apt-get install -y --no-install-recommends \
+              ffmpeg poppler-utils libvips-tools libreoffice-writer-nogui; } || failed=1
+          wait "$build" || failed=1
+          cat "$RUNNER_TEMP/build.log"
+          exit "$failed"
+      # Installs a temporary database, starts the server and drives the admin and the
+      # public site in a browser.
+      - name: npm run e2e
+        run: |
+          specs=$(node e2e/shard.mjs ${{ matrix.shard }}/${{ strategy.job-total }})
+          npm run e2e -- $specs
+        env:
+          ROMEKA_E2E_SKIP_BUILD: '1'
 
   docs:
     name: docs (the generated API reference)
