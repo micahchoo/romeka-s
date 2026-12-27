@@ -249,6 +249,20 @@ jobs:
           npm run e2e -- $specs
         env:
           ROMEKA_E2E_SKIP_BUILD: '1'
+          PW_TRACE: light
+      # A test that fails once cannot be asked again. The data and the accounts in these files
+      # are the ones the harness makes for the run. A trace is about 1 MB and the account has
+      # 500 MB: when much fails at once, the first 15 traces tell enough.
+      - name: keep the first traces of the failed tests
+        if: failure()
+        run: find e2e/test-results -name trace.zip -printf '%T@ %p\n' | sort -n | tail -n +16 | cut -d' ' -f2- | xargs -r -d '\n' rm
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-${{ matrix.shard }}
+          path: web/admin/e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 3
 
   docs:
     name: docs (the generated API reference)

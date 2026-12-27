@@ -666,9 +666,11 @@ npm run e2e -- --headed e2e/specs/query.spec.ts # watch it
 
 Paths are given from `web/admin`. `ROMEKA_E2E_SKIP_BUILD=1` keeps the existing `dist`,
 `ROMEKA_E2E_STATE_DIR` moves the run record, and `ROMEKA_BIN` and `CARGO_TARGET_DIR` choose the binary.
-A failed test leaves its screenshot and error context under `e2e/test-results/`, which is ignored by
+A failed test leaves its screenshot, its failed requests and error context under `e2e/test-results/`, which is ignored by
 git. Traces are off by default; run with `PW_TRACE=1` to record one per failure, which writes the
-trace zip into the same directory.
+trace zip into the same directory. CI runs with `PW_TRACE=light`, which leaves out the page snapshots,
+and keeps the folder of a failed shard for three days as the artifact `e2e-failures-<shard>`:
+`gh run download <run>`, then `npx playwright show-trace <trace.zip>`.
 
 ### Accessibility
 
