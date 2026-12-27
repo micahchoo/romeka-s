@@ -296,15 +296,19 @@ async fn label_taken(api: &Api<'_>, label: &str, self_id: Option<u64>) -> Result
 
 /// The `o:resource_template_property` entries, in list order.
 ///
-/// An entry with no usable property id is skipped; a property id that does not
-/// exist is the 404 `findEntity` throws.
+/// An entry that is no object is refused. One with no usable property id is
+/// skipped; a property id that does not exist is the 404 `findEntity` throws.
+/// A member that is no list is ignored, as upstream does.
 async fn property_inputs(
     api: &Api<'_>,
     payload: &Payload,
 ) -> Result<Vec<TemplatePropertyInput>, ApiError> {
     let mut inputs = Vec::new();
+    if !payload.is_array_like("o:resource_template_property") {
+        return Ok(inputs);
+    }
     let mut position = 1;
-    for entry in payload.entries("o:resource_template_property") {
+    for entry in payload.records("o:resource_template_property")? {
         // `empty($resTemPropData['o:property']['o:id'])` skips a missing, null,
         // empty, zero or false id; every other value is cast with `(int)` and
         // looked up, so `"abc"` reaches `findEntity(0)`.

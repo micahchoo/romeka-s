@@ -163,10 +163,21 @@ impl Payload {
         )
     }
 
-    /// The object entries of a list member (`o:class`, `o:property`,
-    /// `o:resource_template_property`). PHP decodes a JSON list and a JSON
-    /// object both as arrays and `foreach` walks either, so both shapes yield
-    /// their entries, in order. A non-object entry is skipped.
+    /// The entries of a list that the write stores as a whole, as
+    /// [`record_entries`] reads them.
+    pub fn records(&self, key: &str) -> Result<Vec<Self>, ApiError> {
+        let entries = record_entries(self.object.get(key), key)?;
+        Ok(entries
+            .into_iter()
+            .map(|map| Self {
+                object: map.clone(),
+            })
+            .collect())
+    }
+
+    /// The object entries of a list member that is checked elsewhere: an entry
+    /// that is no object is skipped. Read a list that replaces stored rows with
+    /// [`Self::records`], which refuses the entry.
     pub fn entries(&self, key: &str) -> Vec<Self> {
         self.list_values(key)
             .into_iter()
@@ -182,11 +193,10 @@ impl Payload {
     /// Every entry of a list member as it was sent, for a caller that refuses
     /// the ones [`Self::entries`] skips.
     pub fn list_values(&self, key: &str) -> Vec<&Value> {
-        match self.object.get(key) {
-            Some(Value::Array(items)) => items.iter().collect(),
-            Some(Value::Object(map)) => map.values().collect(),
-            _ => Vec::new(),
-        }
+        self.object
+            .get(key)
+            .and_then(list_values)
+            .unwrap_or_default()
     }
 
     /// Every top-level member, in body order.
@@ -219,6 +229,39 @@ impl Payload {
     pub fn truthy(&self, key: &str) -> bool {
         self.object.get(key).is_some_and(|value| !is_empty(value))
     }
+}
+
+/// The entries of a list, in order, or `None` when the value is no list. PHP
+/// decodes a JSON list and a JSON object both as arrays and `foreach` walks
+/// either, so both shapes are lists.
+fn list_values(value: &Value) -> Option<Vec<&Value>> {
+    match value {
+        Value::Array(items) => Some(items.iter().collect()),
+        Value::Object(map) => Some(map.values().collect()),
+        _ => None,
+    }
+}
+
+/// The entries of a list that the write stores as a whole, each an object.
+///
+/// The list says what the record has after the write, so an entry that cannot
+/// be read is refused under `key`, and so is a value that is no list. Upstream
+/// has no such refusal. An absent or null member has no entries.
+pub fn record_entries<'a>(
+    list: Option<&'a Value>,
+    key: &str,
+) -> Result<Vec<&'a Map<String, Value>>, ApiError> {
+    let Some(list) = list.filter(|list| !list.is_null()) else {
+        return Ok(Vec::new());
+    };
+    list_values(list)
+        .and_then(|entries| entries.into_iter().map(Value::as_object).collect())
+        .ok_or_else(|| refused_list(key, messages::LIST_NOT_OBJECTS))
+}
+
+/// The 422 for a list that cannot be stored as it was sent.
+pub fn refused_list(key: &str, message: &str) -> ApiError {
+    ApiError::Validation([(key.to_string(), vec![message.to_string()])].into())
 }
 
 /// `isset($object['o:id'])`: the `o:id` of a JSON object, when it is present

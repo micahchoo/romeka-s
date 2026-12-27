@@ -229,6 +229,13 @@ messages! {
     /// `ResourceTemplateAdapter` for a property listed twice.
     fn duplicate_template_property(id) = "Attempting to add duplicate property with ID {id}";
 
+    // Lists that a write stores as a whole. Each refusal is the port's.
+
+    /// A list whose entries are records, with an entry that is no object.
+    const LIST_NOT_OBJECTS = "This must be a list, and each entry in it must be an object.";
+    /// A site update whose `o:page` entry names no page of the site.
+    const PAGE_NOT_THIS_SITE = "Each entry in the list must name a page of this site by its o:id.";
+
     // Vocabulary import (`Stdlib/RdfImporter`, `Admin/VocabularyController`).
 
     /// `RdfImporter::getMembers` for the file strategy without a file.

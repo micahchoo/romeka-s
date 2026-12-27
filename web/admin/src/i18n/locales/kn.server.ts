@@ -79,6 +79,8 @@ export const knServer: ServerCatalogue = {
   'server.vocabularyRequired': 'ಶಬ್ದಕೋಶವನ್ನು ನಿಗದಿಪಡಿಸಬೇಕು.',
   'server.duplicateTemplateProperty':
     'ಐಡಿ {id} ನೊಂದಿಗೆ ನಕಲಿ ಗುಣಲಕ್ಷಣವನ್ನು ಸೇರಿಸಲು ಪ್ರಯತ್ನಿಸಲಾಗುತ್ತಿದೆ',
+  'server.listNotObjects': 'ಇದು ಒಂದು ಪಟ್ಟಿಯಾಗಿರಬೇಕು, ಮತ್ತು ಅದರ ಪ್ರತಿಯೊಂದು ನಮೂದು ಒಂದು ಆಬ್ಜೆಕ್ಟ್ ಆಗಿರಬೇಕು.',
+  'server.pageNotThisSite': 'ಪಟ್ಟಿಯ ಪ್ರತಿಯೊಂದು ನಮೂದಿನಲ್ಲಿ ಈ ಸೈಟ್‌ನ ಒಂದು ಪುಟದ o:id ಇರಬೇಕು.',
   'server.vocabularyNoFile': 'ಫೈಲ್ ಆಮದು ತಂತ್ರಕ್ಕಾಗಿ ಯಾವುದೇ ಫೈಲ್ ನಿರ್ದಿಷ್ಟಪಡಿಸಿಲ್ಲ.',
   'server.vocabularyNoUrl': 'URL ಆಮದು ತಂತ್ರಕ್ಕಾಗಿ ಯಾವುದೇ URL ನಿರ್ದಿಷ್ಟಪಡಿಸಿಲ್ಲ.',
   'server.vocabularyNotParsed': 'ಶಬ್ದಕೋಶದ ಫೈಲ್ ಅನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.',

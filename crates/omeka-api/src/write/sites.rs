@@ -117,7 +117,7 @@ pub async fn create(api: &Api<'_>, payload: &Payload) -> Result<ApiResponse, Api
     let item_sets = site_item_sets(api, payload, false)
         .await?
         .unwrap_or_default();
-    named_pages(api, payload).await?;
+    named_pages(api, payload, None).await?;
     let mut settings = crate::site_settings::new_site_rows(payload.get("o:site_settings"))?;
     let theme_settings = match payload.get("o:theme_settings") {
         Some(Value::Null) => None,
@@ -187,7 +187,7 @@ pub async fn update(
     let permissions = permissions(api, payload).await?;
     let item_sets = site_item_sets(api, payload, partial).await?;
     let pages = if !partial || payload.has("o:page") {
-        Some(named_pages(api, payload).await?)
+        Some(named_pages(api, payload, Some(row.id)).await?)
     } else {
         None
     };
@@ -301,9 +301,10 @@ async fn permissions(
     api: &Api<'_>,
     payload: &Payload,
 ) -> Result<Option<Vec<(UserId, String)>>, ApiError> {
-    let Some(entries) = payload.get("o:site_permission").and_then(Value::as_array) else {
+    if !payload.is_array_like("o:site_permission") {
         return Ok(None);
-    };
+    }
+    let entries = payload.records("o:site_permission")?;
     let mut wanted = Vec::with_capacity(entries.len());
     for entry in entries {
         let Some(raw_user) = entry.get("o:user").and_then(body::object_id) else {
@@ -373,11 +374,7 @@ async fn site_item_sets(
     if partial && !payload.has("o:site_item_set") {
         return Ok(None);
     }
-    let empty = Vec::new();
-    let entries = payload
-        .get("o:site_item_set")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
+    let entries = payload.records("o:site_item_set")?;
     let mut wanted = Vec::with_capacity(entries.len());
     for entry in entries {
         let Some(raw) = entry.get("o:item_set").and_then(body::object_id) else {
@@ -417,21 +414,35 @@ async fn apply_item_sets(
 
 /// `SiteAdapter::hydrate` for `o:page`, the resolve half: the pages the body
 /// names by `o:id`. An unknown page is the 404 `findEntity` throws.
-async fn named_pages(api: &Api<'_>, payload: &Payload) -> Result<Vec<PageId>, ApiError> {
+///
+/// The list of an update says which pages `site` keeps, so an entry that names
+/// no page of that site is refused; upstream has no such refusal. A create
+/// keeps none, and its body may be a copy of another site's document.
+async fn named_pages(
+    api: &Api<'_>,
+    payload: &Payload,
+    site: Option<SiteId>,
+) -> Result<Vec<PageId>, ApiError> {
+    let not_a_page = || body::refused_list("o:page", messages::PAGE_NOT_THIS_SITE);
     let mut wanted = Vec::new();
-    for entry in payload.entries("o:page") {
+    for entry in payload.records("o:page")? {
         let Some(raw) = entry.id() else {
+            if site.is_some() {
+                return Err(not_a_page());
+            }
             continue;
         };
         let Some(id) = ref_row(raw) else {
             return Err(ref_not_found(PAGE_CLASS, raw));
         };
         let page = PageId(id);
-        if with_db!(api.pool(), |db| SiteRepo::new(db).get_page(page).await)
-            .map_err(db_error)?
-            .is_none()
-        {
+        let Some(row) =
+            with_db!(api.pool(), |db| SiteRepo::new(db).get_page(page).await).map_err(db_error)?
+        else {
             return Err(ref_not_found(PAGE_CLASS, raw));
+        };
+        if site.is_some_and(|site| row.site_id != site) {
+            return Err(not_a_page());
         }
         wanted.push(page);
     }
