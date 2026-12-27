@@ -640,9 +640,9 @@ async fn a_refused_media_create_keeps_the_upload_for_a_retry() {
     assert_eq!(tus.head(&location).await.status, StatusCode::NOT_FOUND);
 }
 
-/// A step after the media row fails: the row stays, and so does the file it names.
+/// A create whose last row is refused stores nothing, and the upload makes a media the next time.
 #[tokio::test]
-async fn a_staged_file_stays_with_its_media_when_a_later_step_fails() {
+async fn a_create_that_is_refused_leaves_its_staged_file_for_the_next_one() {
     let fixture = fixture().await;
     // The trigger is written for SQLite.
     let omeka_db::DbPool::Sqlite(pool) = &fixture.pool else {
@@ -653,6 +653,21 @@ async fn a_staged_file_stays_with_its_media_when_a_later_step_fails() {
     let bytes = photo();
     let location = tus.create("staged.jpg", bytes.len() as u64).await;
     tus.patch(&location, 0, &bytes).await;
+    let body = json!({
+        "o:ingester": "upload",
+        "o:item": {"o:id": item},
+        "o-module-romeka:upload": upload_id(&location),
+        "dcterms:title": [{"property_id": "auto", "type": "literal", "@value": "T"}],
+    });
+    let create = async || fixture.call("POST", "/api/media", Some(&body)).await;
+    let names = async || -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT storage_id || '.' || extension FROM media WHERE source = 'staged.jpg'",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    };
     sqlx::query(
         "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search WHEN NEW.resource = 'items'
          BEGIN SELECT RAISE(ABORT, 'refused'); END",
@@ -660,35 +675,29 @@ async fn a_staged_file_stays_with_its_media_when_a_later_step_fails() {
     .execute(pool)
     .await
     .unwrap();
-    let answer = fixture
-        .call(
-            "POST",
-            "/api/media",
-            Some(&json!({
-                "o:ingester": "upload",
-                "o:item": {"o:id": item},
-                "o-module-romeka:upload": upload_id(&location),
-                "dcterms:title": [{"property_id": "auto", "type": "literal", "@value": "T"}],
-            })),
-        )
-        .await;
+    let refused = create().await;
     assert_eq!(
-        answer.status,
+        refused.status,
         StatusCode::INTERNAL_SERVER_ERROR,
         "{}",
-        answer.body
+        refused.body
     );
-    let name: String = sqlx::query_scalar(
-        "SELECT storage_id || '.' || extension FROM media WHERE source = 'staged.jpg'",
-    )
-    .fetch_one(pool)
-    .await
-    .expect("the media row");
-    let kept = std::fs::read(fixture.files.path().join("original").join(name));
-    assert!(
-        kept.ok() == Some(bytes),
-        "the row names a file that is gone"
-    );
+    assert!(names().await.is_empty());
+    let originals = fixture.files.path().join("original");
+    let stored = || std::fs::read_dir(&originals).map_or(0, Iterator::count);
+    assert_eq!(stored(), 0);
+
+    sqlx::query("DROP TRIGGER refuse")
+        .execute(pool)
+        .await
+        .unwrap();
+    let made = create().await;
+
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let names = names().await;
+    assert_eq!(names.len(), 1);
+    assert!(std::fs::read(originals.join(&names[0])).unwrap() == bytes);
+    assert_eq!(stored(), 1);
 }
 
 /// An inline `o:media` entry cannot name a staged upload. The create that claims

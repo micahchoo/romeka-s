@@ -25,8 +25,6 @@ use axum::response::Response;
 use http_body_util::BodyExt;
 use omeka_api::messages;
 use omeka_api::uploads::CLAIM_STALE;
-use omeka_api::write::media::STAGED_UPLOAD;
-use serde_json::{Map, Value};
 use tokio::time::Instant;
 
 use crate::AppState;
@@ -89,12 +87,6 @@ impl Arriving {
 pub(crate) struct Payload(pub Bytes, Option<Arriving>);
 
 impl Payload {
-    /// Whether the body is JSON that names a staged upload.
-    pub(crate) fn names_upload(&self) -> bool {
-        serde_json::from_slice::<Map<String, Value>>(&self.0)
-            .is_ok_and(|body| body.contains_key(STAGED_UPLOAD))
-    }
-
     /// The answer of a write that also moves or deletes files, which takes as long as the disk or
     /// the bucket needs. It runs in a task of its own, so it ends the same way when the client no
     /// longer waits.

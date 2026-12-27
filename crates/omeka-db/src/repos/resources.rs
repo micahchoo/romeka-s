@@ -272,6 +272,40 @@ where
 pub(super) const ITEM_PROJECTION: &str = "SELECT resource.*, item.primary_media_id";
 pub(super) const ITEM_FROM: &str = " FROM item JOIN resource ON resource.id = item.id";
 
+/// A site that takes each new item its pool selects, and the item query of that pool.
+#[derive(Debug, Clone)]
+pub struct SitePool {
+    pub site: SiteId,
+    pub filter: ItemFilter,
+    /// Its `visibility` is who asks: an item they cannot see is not selected.
+    pub query: QueryFilter,
+}
+
+/// Whether [`ItemRepo::list_filtered`] would answer `item` for the query of `pool`, read on the
+/// caller's connection, so it sees an item that is not committed.
+pub(super) async fn selects<DB: Backend>(
+    conn: &mut DB::Connection,
+    pool: &SitePool,
+    item: ItemId,
+) -> Result<bool, DbError>
+where
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+    DB::Arguments: IntoArguments<DB>,
+    for<'x> i64: Encode<'x, DB> + Type<DB>,
+    for<'x> bool: Encode<'x, DB> + Type<DB>,
+    for<'x> String: Encode<'x, DB> + Type<DB>,
+{
+    let mut statement = Statement::<DB>::new(&format!("SELECT item.id{ITEM_FROM}"));
+    push_item_filter(&mut statement, &pool.filter, &pool.query)?;
+    statement.push(" AND item.id = ").bind(bind_id(item))?;
+    push_row_visibility(&mut statement, pool.query.visibility, "resource")?;
+    let (sql, arguments) = statement.into_parts();
+    let row = sqlx::query_with::<DB, _>(sql, arguments)
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.is_some())
+}
+
 /// `item` rows.
 pub struct ItemRepo<'a, DB: Backend = Sqlite> {
     pub(super) pool: &'a Pool<DB>,

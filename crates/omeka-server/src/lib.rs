@@ -421,7 +421,7 @@ async fn member(
     }
 }
 
-/// A create. One that names a staged upload runs to its end whatever the client does.
+/// A create. One that can store files runs to its end whatever the client does.
 async fn create(
     state: AppState,
     resource: String,
@@ -429,7 +429,7 @@ async fn create(
     body: limits::Payload,
     uri: Uri,
 ) -> Response {
-    if resource != "media" || !body.names_upload() {
+    if !matches!(resource.as_str(), "items" | "media") {
         return write(&state, &resource, None, &headers, &body.0, &uri, false).await;
     }
     let bytes = body.0.clone();

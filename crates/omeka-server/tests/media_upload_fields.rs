@@ -308,17 +308,22 @@ async fn a_refused_file_takes_the_others_with_it() {
     }
 }
 
-/// A database that refuses a row leaves no file behind that no row holds: none when the item is
-/// refused, the first media's when the second is or has a value that is.
+/// A database that refuses one row of an item or of its files keeps none of them, and no file stays
+/// behind that no row holds.
 #[tokio::test]
-async fn a_row_the_database_refuses_leaves_no_file() {
-    for (trigger, left) in [
-        ("BEFORE INSERT ON item", &[][..]),
-        ("BEFORE INSERT ON media WHEN NEW.position = 2", &["a"][..]),
-        ("BEFORE INSERT ON value WHEN NEW.value = 'b'", &["a"][..]),
+async fn a_row_the_database_refuses_leaves_no_record_and_no_file() {
+    for trigger in [
+        "BEFORE INSERT ON item",
+        "BEFORE INSERT ON media WHEN NEW.position = 2",
+        "BEFORE INSERT ON value WHEN NEW.value = 'b'",
+        "BEFORE INSERT ON fulltext_search WHEN NEW.resource = 'items'",
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let (pool, seed) = seeded_pool().await;
+        let (pool, _) = seeded_pool().await;
+        let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM resource")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER refuse {trigger} BEGIN SELECT RAISE(ABORT, 'refused'); END"
         )))
@@ -343,77 +348,41 @@ async fn a_row_the_database_refuses_leaves_no_file() {
             StatusCode::INTERNAL_SERVER_ERROR,
             "{trigger}"
         );
-        assert_eq!(stored(dir.path()), left, "{trigger}");
-        let rows: Vec<String> =
-            sqlx::query_scalar("SELECT source FROM media WHERE id > ? ORDER BY source")
-                .bind(i64::try_from(seed.media.0).unwrap())
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(rows, left, "{trigger}: the rows");
+        assert_eq!(stored(dir.path()), Vec::<String>::new(), "{trigger}");
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM resource")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, before, "{trigger}: the rows");
     }
 }
 
-/// A step after the media row fails, here the index row of the item with its files: the row stays,
-/// so its file stays with it.
+/// The same for a media of an item that is there: the last row of its create is the text of the item.
 #[tokio::test]
-async fn a_media_row_keeps_its_file_when_a_later_step_fails() {
-    let trigger = "fulltext_search WHEN NEW.resource = 'items' \
-         AND EXISTS (SELECT 1 FROM media WHERE item_id = NEW.id AND source = 'b')";
-    for (route, rows) in [
-        ("/api/media", &["b"][..]),
-        ("/api/items", &["a", "b", "c"][..]),
-    ] {
-        let case = format!("{route}, {trigger}");
-        let dir = tempfile::tempdir().unwrap();
-        let (pool, seed) = seeded_pool().await;
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE TRIGGER refuse BEFORE INSERT ON {trigger} \
-                 BEGIN SELECT RAISE(ABORT, 'refused'); END"
-        )))
-        .execute(&pool)
-        .await
-        .unwrap();
-        let app = router_with_store(pool.clone(), FileStore::new(dir.path(), "/files"));
-        let mut entries = [upload(json!(0)), upload(json!(1)), upload(json!(2))];
-        for entry in &mut entries {
-            entry["dcterms:title"] =
-                json!([{"property_id": "auto", "type": "literal", "@value": "T"}]);
-        }
-        let data = if route == "/api/media" {
-            entries[1]["o:item"] = json!({"o:id": seed.item.0});
-            entries[1].clone()
-        } else {
-            json!({"o:media": entries})
-        };
-        let parts = [
-            ("file[0]", "a", "a"),
-            ("file[1]", "b", "b"),
-            ("file[2]", "c", "c"),
-        ];
-        let answer = send(app, form(&append_key(route), &data, &parts)).await;
-        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{case}");
+async fn a_media_whose_item_text_is_refused_leaves_no_record_and_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (pool, seed) = seeded_pool().await;
+    sqlx::query(
+        "CREATE TRIGGER refuse BEFORE INSERT ON fulltext_search WHEN NEW.resource = 'items' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = router_with_store(pool.clone(), FileStore::new(dir.path(), "/files"));
+    let mut data = upload(json!(0));
+    data["o:item"] = json!({"o:id": seed.item.0});
 
-        let media: Vec<(String, String)> = sqlx::query_as(
-            "SELECT source, storage_id || '.' || extension FROM media \
-                 WHERE id > ? AND has_original = 1 ORDER BY source",
-        )
-        .bind(i64::try_from(seed.media.0).unwrap())
-        .fetch_all(&pool)
+    let post = form(&append_key("/api/media"), &data, &[("file[0]", "a", "a")]);
+    let answer = send(app, post).await;
+
+    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    let last: i64 = sqlx::query_scalar("SELECT MAX(id) FROM media")
+        .fetch_one(&pool)
         .await
         .unwrap();
-        let sources: Vec<&str> = media.iter().map(|(source, _)| source.as_str()).collect();
-        assert_eq!(sources, rows, "{case}: the rows");
-        for (source, name) in &media {
-            let text = std::fs::read_to_string(dir.path().join("original").join(name));
-            assert_eq!(
-                text.ok().as_ref(),
-                Some(source),
-                "{case}: a row without its file"
-            );
-        }
-        assert_eq!(stored(dir.path()), rows, "{case}: files no row names");
-    }
+    assert_eq!(last, i64::try_from(seed.media.0).unwrap());
+    assert_eq!(stored(dir.path()), Vec::<String>::new());
 }
 
 /// A caller who may not write stores nothing, on either route.

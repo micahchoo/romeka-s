@@ -104,7 +104,14 @@ on_both!(
             let made = at_once!(pool, NewItem::default(), |db, person, new| {
                 let values = [plain(title, &format!("{round} {person}"))];
                 ItemRepo::<Db>::new(&db)
-                    .save(&save(ItemWrite::Create(&new), &values))
+                    .save(&save(
+                        ItemWrite::Create {
+                            new: &new,
+                            media: &[],
+                            pools: &[],
+                        },
+                        &values,
+                    ))
                     .await
             });
             for (person, row) in made.into_iter().enumerate() {
@@ -388,7 +395,14 @@ on_both!(
         let values = [noted(title, "first")];
         let new = NewItem::default();
         let row = items
-            .save(&save(ItemWrite::Create(&new), &values))
+            .save(&save(
+                ItemWrite::Create {
+                    new: &new,
+                    media: &[],
+                    pools: &[],
+                },
+                &values,
+            ))
             .await
             .unwrap()
             .unwrap();

@@ -46,6 +46,7 @@ mod api_write_vocab;
 mod assets;
 mod class_counts;
 mod creates_whole;
+mod creates_with_files;
 mod dashboard_counts;
 mod dead_jobs;
 mod deletes_whole;

@@ -167,6 +167,15 @@ async fn item_search(api: &Api<'_>, params: &Params) -> Result<SearchQuery, ApiE
     Ok(search)
 }
 
+/// The two halves of an items query as [`matching_item_ids`] reads them, for a caller that asks it
+/// about an item it is writing.
+pub(crate) async fn item_query(
+    api: &Api<'_>,
+    params: &Params,
+) -> Result<(ItemFilter, SearchQuery), ApiError> {
+    Ok((item_filter(params), item_search(api, params).await?))
+}
+
 /// Every item row an items query selects for the caller, in id order, with no
 /// page window: the list endpoint's matching, for a caller that needs the set.
 pub(crate) async fn query_rows(api: &Api<'_>, params: &Params) -> Result<Vec<ItemRow>, ApiError> {

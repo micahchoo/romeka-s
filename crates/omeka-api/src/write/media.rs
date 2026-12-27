@@ -31,7 +31,7 @@ use omeka_core::permissions::SubjectKind;
 use omeka_core::resource::{Media as CoreMedia, Timestamp};
 use omeka_db::ids::{ItemId, MediaId, ResourceId, UserId};
 use omeka_db::repos::{Deletion, ImportTouchRepo, ItemRepo, MediaRepo, Seen, UserUploadRepo};
-use omeka_db::rows::{AsRead, ImportTarget, ItemRow, MediaRow, NewMedia};
+use omeka_db::rows::{AsRead, ImportTarget, ItemRow, MediaRow, NewMedia, NewWholeMedia, ValueTree};
 use omeka_db::with_db;
 use omeka_media::data::MediaData;
 use omeka_media::http_client::HttpClient;
@@ -88,33 +88,20 @@ const CONTROL: &[&str] = &[
 /// The media member that names a staged upload: `{"o-module-romeka:upload": "u_7f3"}`.
 pub const STAGED_UPLOAD: &str = "o-module-romeka:upload";
 
-/// The media columns one create's ingester produced, before a row exists.
+/// One media create with its files stored, before a row exists.
 pub(crate) struct Prepared {
-    hydrated: resource::Hydrated,
-    ingester: String,
-    renderer: String,
-    data: Option<Value>,
-    source: Option<String>,
-    media_type: Option<String>,
-    storage_id: Option<String>,
-    extension: Option<String>,
-    sha256: Option<String>,
-    size: Option<i64>,
-    has_original: bool,
-    has_thumbnails: bool,
-    position: Option<i64>,
-    lang: Option<String>,
-    alt_text: Option<String>,
+    /// The media, its values and its derivatives.
+    pub whole: NewWholeMedia,
     /// The stored paths the ingest made, so a create whose row does not commit
     /// removes them.
-    stored: Vec<String>,
+    pub stored: Vec<String>,
 }
 
-/// Remove the files of media that get no row.
-pub(crate) fn discard(api: &Api<'_>, prepared: &[Prepared]) {
+/// Remove the stored files of media that get no row.
+pub(crate) fn discard<'s>(api: &Api<'_>, stored: impl IntoIterator<Item = &'s Vec<String>>) {
     if let Some(store) = api.store() {
-        for media in prepared {
-            crate::import::media_in::remove(store.as_ref(), &media.stored);
+        for paths in stored {
+            crate::import::media_in::remove(store.as_ref(), paths);
         }
     }
 }
@@ -141,8 +128,9 @@ pub async fn create(
             return Err(error);
         }
     };
-    if prepared.position.is_none() {
-        prepared.position = Some(
+    prepared.whole.media.item_id = item.id();
+    if prepared.whole.media.position.is_none() {
+        prepared.whole.media.position = Some(
             with_db!(api.pool(), |db| MediaRepo::new(db)
                 .next_position(item.id())
                 .await)
@@ -150,7 +138,7 @@ pub async fn create(
         );
     }
     let store = api.store().cloned();
-    let row = match insert(api, &item, prepared).await {
+    let row = match insert(api, prepared).await {
         Ok(row) => row,
         Err(error) => {
             release_upload(api, claim.as_ref()).await;
@@ -169,8 +157,6 @@ pub async fn create(
         )
         .await);
     }
-    // `Module::saveFulltext`'s media branch: the item's text includes its media.
-    fulltext::reindex(api, "items", ResourceId(row.item_id.0)).await?;
     api.read_member("media", &row.resource.id.0.to_string())
         .await
 }
@@ -222,8 +208,11 @@ pub(crate) async fn prepare(
                 messages::MEDIA_UPLOAD_INGESTER,
             ));
         }
-        let arrived = staged(api, store, validation, upload).await?;
-        return prepared_from(payload, &ingester, source, hydrated, arrived, position);
+        let arrived = staged(api, Arc::clone(&store), validation, upload).await?;
+        return prepared_from(
+            &store, payload, &ingester, source, hydrated, arrived, position,
+        )
+        .await;
     }
     let policy = crate::settings::address_policy(api.pool())
         .await
@@ -244,10 +233,11 @@ pub(crate) async fn prepare(
         crate::import::media_in::remove(store.as_ref(), &stored);
         return Err(ingest_errors(&errors));
     }
-    Ok(Prepared {
-        hydrated,
+    let media = NewMedia {
+        resource: hydrated.resource,
+        item_id: ItemId(0),
         data: media_data(payload, &ingester, &draft.data),
-        renderer: draft.row.renderer.clone(),
+        renderer: draft.row.renderer,
         ingester,
         source: draft.row.source,
         media_type: draft.row.media_type,
@@ -260,8 +250,32 @@ pub(crate) async fn prepare(
         position: payload.int_member("position").or(position),
         lang: payload.str_member("o:lang").map(str::to_string),
         alt_text: payload.str_member("o:alt_text").map(str::to_string),
-        stored,
-    })
+    };
+    planned(&store, media, hydrated.values, stored).await
+}
+
+/// Decide the derivatives of a media whose files are stored. The decision reads the file, so it
+/// comes before the write that holds the lock of the database.
+async fn planned(
+    store: &Arc<dyn Store>,
+    media: NewMedia,
+    values: Vec<ValueTree>,
+    stored: Vec<String>,
+) -> Result<Prepared, ApiError> {
+    match crate::derivatives::planned(store, &media).await {
+        Ok(derivatives) => Ok(Prepared {
+            whole: NewWholeMedia {
+                media,
+                values,
+                derivatives,
+            },
+            stored,
+        }),
+        Err(error) => {
+            crate::import::media_in::remove(store.as_ref(), &stored);
+            Err(error)
+        }
+    }
 }
 
 /// Ingest the bytes of the caller's staged upload, through the import's
@@ -343,7 +357,8 @@ fn upload_missing(upload: &str) -> ApiError {
 }
 
 /// The media a staged upload's bytes make, with the request's own values.
-fn prepared_from(
+async fn prepared_from(
+    store: &Arc<dyn Store>,
     payload: &Payload,
     ingester: &str,
     source: Option<String>,
@@ -356,8 +371,9 @@ fn prepared_from(
             "the staged upload produced no stored file",
         ));
     };
-    Ok(Prepared {
-        hydrated,
+    let media = NewMedia {
+        resource: hydrated.resource,
+        item_id: ItemId(0),
         data: arrived.data,
         renderer: arrived.renderer,
         ingester: ingester.to_string(),
@@ -372,8 +388,8 @@ fn prepared_from(
         position: payload.int_member("position").or(position),
         lang: payload.str_member("o:lang").map(str::to_string),
         alt_text: payload.str_member("o:alt_text").map(str::to_string),
-        stored: arrived.stored,
-    })
+    };
+    planned(store, media, hydrated.values, arrived.stored).await
 }
 
 /// Drive one ingester off the async worker.
@@ -432,72 +448,27 @@ fn ingester_name(payload: &Payload) -> Result<String, ApiError> {
     Ok(ingester)
 }
 
-/// Write the prepared media of a new item. When one fails, those after it get no row, so their
-/// files are removed. [`insert`] settles the files of the one that failed.
-pub(crate) async fn insert_all(
-    api: &Api<'_>,
-    item: &ItemRow,
-    prepared: Vec<Prepared>,
-) -> Result<(), ApiError> {
-    let mut rest = prepared.into_iter();
-    while let Some(media) = rest.next() {
-        if let Err(error) = insert(api, item, media).await {
-            discard(api, rest.as_slice());
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-
-/// Write a prepared media under `item`.
+/// Write a prepared media with its derivatives and the text of its item, all or nothing.
 ///
 /// Its files are removed only when the database refused the row. Once the row is there, or may be,
-/// it names them: a later step that fails leaves both, and `romeka media sweep` finds a file that
-/// got no row after all.
-async fn insert(api: &Api<'_>, item: &ItemRow, prepared: Prepared) -> Result<MediaRow, ApiError> {
+/// it names them, and `romeka media sweep` finds a file that got no row after all.
+async fn insert(api: &Api<'_>, prepared: Prepared) -> Result<MediaRow, ApiError> {
     let created = with_db!(api.pool(), |db| MediaRepo::new(db)
-        .create_whole(
-            &NewMedia {
-                resource: prepared.hydrated.resource,
-                item_id: item.id(),
-                ingester: prepared.ingester,
-                renderer: prepared.renderer,
-                data: prepared.data,
-                source: prepared.source,
-                media_type: prepared.media_type,
-                storage_id: prepared.storage_id,
-                extension: prepared.extension,
-                sha256: prepared.sha256,
-                size: prepared.size,
-                has_original: prepared.has_original,
-                has_thumbnails: prepared.has_thumbnails,
-                position: prepared.position,
-                lang: prepared.lang,
-                alt_text: prepared.alt_text,
-            },
-            &prepared.hydrated.values
-        )
+        .create_in_item(&prepared.whole)
         .await);
-    let row = match created {
-        Ok(row) => row,
-        Err(error) => {
-            if error.stored_nothing()
-                && let Some(store) = api.store()
-            {
-                crate::import::media_in::remove(store.as_ref(), &prepared.stored);
-            }
-            return Err(db_error(error));
-        }
-    };
-    // A media this build created outside an import gets its derivatives from
-    // the worker, not from this request. Its access copy is decided from the
-    // file just stored and recorded as a second row, which that worker leaves
-    // alone until D3 and D4 add the one that makes it.
-    let Some(store) = api.store() else {
-        return Err(ApiError::internal("the media write reached no file store"));
-    };
-    crate::derivatives::enqueue(api.pool(), store, &row).await?;
-    Ok(row)
+    created.map_err(|error| refused(api, error, [&prepared.stored]))
+}
+
+/// The answer for media the database did not store. It keeps the files when the rows may be there.
+pub(crate) fn refused<'s>(
+    api: &Api<'_>,
+    error: omeka_db::DbError,
+    stored: impl IntoIterator<Item = &'s Vec<String>>,
+) -> ApiError {
+    if error.stored_nothing() {
+        discard(api, stored);
+    }
+    db_error(error)
 }
 
 /// Whether this create leaves its derivatives to the worker.

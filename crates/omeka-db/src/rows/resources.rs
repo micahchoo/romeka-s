@@ -9,7 +9,7 @@ use crate::backend::Backend;
 use chrono::NaiveDateTime;
 use serde_json::Value;
 
-use super::ValueContent;
+use super::{PlannedDerivative, ValueContent, ValueTree};
 use crate::error::DbError;
 use crate::ids::{
     AnnotationId, AssetId, ClassId, ItemId, ItemSetId, MediaId, ResourceId, TemplateId, UserId,
@@ -221,6 +221,14 @@ pub struct NewMedia {
     pub position: Option<i64>,
     pub lang: Option<String>,
     pub alt_text: Option<String>,
+}
+
+/// Everything one media create writes: the media, its values and the derivatives it waits for.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NewWholeMedia {
+    pub media: NewMedia,
+    pub values: Vec<ValueTree>,
+    pub derivatives: Vec<PlannedDerivative>,
 }
 
 impl Default for NewMedia {

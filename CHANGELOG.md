@@ -185,6 +185,8 @@ semantic versioning.
   the log says so.
 - The migration of an Omeka S database waits for the disk before it reports: first for the copied files, then for the
   database.
+- `POST /api/items` with files stores the item and its files together, and is not cut off by the request time limit for up
+  to an hour. `POST /api/media` does the same for its file.
 
 ### Fixed
 
