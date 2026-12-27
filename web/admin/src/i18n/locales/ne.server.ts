@@ -77,6 +77,7 @@ export const neServer: ServerCatalogue = {
   'server.vocabularyRequired': 'शब्दावली सेट गर्नुपर्छ।',
   'server.duplicateTemplateProperty': 'ID {id} भएको दोहोरिएको प्रोपर्टी थप्ने प्रयास',
   'server.listNotObjects': 'यो एउटा सूची हुनुपर्छ, र यसको प्रत्येक प्रविष्टि एउटा अब्जेक्ट हुनुपर्छ।',
+  'server.listNotReferences': 'यो एउटा सूची हुनुपर्छ, र यसको प्रत्येक प्रविष्टि एउटा अब्जेक्ट वा एउटा id हुनुपर्छ।',
   'server.pageNotThisSite': 'सूचीको प्रत्येक प्रविष्टिमा यो साइटको कुनै पृष्ठको o:id हुनुपर्छ।',
   'server.vocabularyNoFile': 'फाइल आयात रणनीतिका लागि कुनै फाइल निर्दिष्ट गरिएको छैन।',
   'server.vocabularyNoUrl': 'URL आयात रणनीतिका लागि कुनै URL निर्दिष्ट गरिएको छैन।',

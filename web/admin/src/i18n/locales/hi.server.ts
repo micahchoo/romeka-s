@@ -77,6 +77,7 @@ export const hiServer: ServerCatalogue = {
   'server.vocabularyRequired': 'शब्दावली निर्धारित की जानी चाहिए।',
   'server.duplicateTemplateProperty': '{id} ID के साथ डुप्लिकेट प्रॉपर्टी जोड़ने का प्रयास',
   'server.listNotObjects': 'यह एक सूची होनी चाहिए, और इसकी हर प्रविष्टि एक ऑब्जेक्ट होनी चाहिए।',
+  'server.listNotReferences': 'यह एक सूची होनी चाहिए, और इसकी हर प्रविष्टि एक ऑब्जेक्ट या एक id होनी चाहिए।',
   'server.pageNotThisSite': 'सूची की हर प्रविष्टि में इस साइट के किसी पेज का o:id होना चाहिए।',
   'server.vocabularyNoFile': 'फ़ाइल आयात रणनीति के लिए कोई फ़ाइल निर्दिष्ट नहीं है।',
   'server.vocabularyNoUrl': 'URL आयात रणनीति के लिए कोई URL निर्दिष्ट नहीं है।',

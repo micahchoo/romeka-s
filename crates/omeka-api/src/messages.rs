@@ -233,6 +233,9 @@ messages! {
 
     /// A list whose entries are records, with an entry that is no object.
     const LIST_NOT_OBJECTS = "This must be a list, and each entry in it must be an object.";
+    /// A list of references, with an entry that is no object and no id.
+    const LIST_NOT_REFERENCES =
+        "This must be a list, and each entry in it must be an object or an id.";
     /// A site update whose `o:page` entry names no page of the site.
     const PAGE_NOT_THIS_SITE = "Each entry in the list must name a page of this site by its o:id.";
 

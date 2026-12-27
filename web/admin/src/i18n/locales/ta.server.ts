@@ -82,6 +82,7 @@ export const taServer: ServerCatalogue = {
   'server.vocabularyRequired': 'ஒரு சொல்லகராதி அமைக்கப்பட வேண்டும்.',
   'server.duplicateTemplateProperty': 'ஐடி {id} உடன் நகல் பண்பைச் சேர்க்க முயற்சித்தல்',
   'server.listNotObjects': 'இது ஒரு பட்டியலாக இருக்க வேண்டும், அதன் ஒவ்வொரு பதிவும் ஓர் ஆப்ஜெக்ட்டாக இருக்க வேண்டும்.',
+  'server.listNotReferences': 'இது ஒரு பட்டியலாக இருக்க வேண்டும், அதன் ஒவ்வொரு பதிவும் ஓர் ஆப்ஜெக்ட்டாக அல்லது ஓர் id ஆக இருக்க வேண்டும்.',
   'server.pageNotThisSite': 'பட்டியலின் ஒவ்வொரு பதிவிலும் இந்தத் தளத்தின் ஒரு பக்கத்தின் o:id இருக்க வேண்டும்.',
   'server.vocabularyNoFile': 'கோப்பு இறக்குமதி உத்திக்காக எந்தக் கோப்பும் குறிப்பிடப்படவில்லை.',
   'server.vocabularyNoUrl': 'URL இறக்குமதி உத்திக்காக எந்த URL-உம் குறிப்பிடப்படவில்லை.',

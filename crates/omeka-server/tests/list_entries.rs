@@ -11,6 +11,8 @@ use common::{Answer, append_key, get, json_request, send, site_pool};
 use serde_json::{Value, json};
 
 const NOT_OBJECTS: &str = "This must be a list, and each entry in it must be an object.";
+const NOT_REFERENCES: &str =
+    "This must be a list, and each entry in it must be an object or an id.";
 const NOT_A_PAGE: &str = "Each entry in the list must name a page of this site by its o:id.";
 
 async fn call(app: &Router, method: &str, path: &str, body: &Value) -> Answer {
@@ -70,7 +72,9 @@ struct Records {
     site: String,
     page: String,
     template: String,
+    item: String,
     site_id: u64,
+    set_id: u64,
 }
 
 async fn records() -> Records {
@@ -95,7 +99,9 @@ async fn records() -> Records {
         site,
         page,
         template: format!("/api/resource_templates/{}", seed.template.0),
+        item: format!("/api/items/{}", seed.item.0),
         site_id: seed.site,
+        set_id: seed.item_set.0,
     }
 }
 
@@ -240,4 +246,85 @@ async fn a_site_update_refuses_an_entry_that_names_no_page_of_the_site() {
     let copied = call(app, "POST", "/api/sites", &copy).await;
     assert_eq!(copied.status, StatusCode::OK, "{}", copied.body);
     assert_eq!(read(app, &records.site).await, before);
+}
+
+/// The sets and sites of an item may be named by a bare id too.
+#[tokio::test]
+async fn an_item_refuses_a_set_or_site_entry_that_is_no_object_and_no_id() {
+    let records = records().await;
+    let (app, item) = (&records.app, &records.item);
+    let joined = json!({"o:site": [{"o:id": records.site_id}]});
+    let answer = call(app, "PATCH", item, &joined).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    for (key, id) in [("o:item_set", records.set_id), ("o:site", records.site_id)] {
+        let stored = read(app, item).await[key].clone();
+        assert_eq!(stored.as_array().unwrap().len(), 1, "{key}");
+        for list in [
+            json!(["x"]),
+            json!([null]),
+            json!([true]),
+            json!([[]]),
+            json!([{"o:id": id}, "x"]),
+        ] {
+            refused(app, item, (key, &list), (key, NOT_REFERENCES)).await;
+            let create = call(app, "POST", "/api/items", &json!({key: list})).await;
+            assert_eq!(create.status, StatusCode::UNPROCESSABLE_ENTITY, "{list}");
+        }
+        for list in [json!([id]), json!([id.to_string()]), json!([{"o:id": id}])] {
+            let answer = call(app, "PATCH", item, &json!({key: list})).await;
+            assert_eq!(answer.status, StatusCode::OK, "{list}: {}", answer.body);
+            assert_eq!(answer.json()[key], stored, "{list}");
+        }
+    }
+
+    // `o:site` is checked as a list here alone; `o:item_set` has upstream's own refusal.
+    for list in [json!("x"), json!(5)] {
+        refused(app, item, ("o:site", &list), ("o:site", NOT_REFERENCES)).await;
+    }
+    let mut document = read(app, item).await;
+    document["o:site"] = json!({"a": {"o:id": records.site_id}});
+    let answer = call(app, "PUT", item, &document).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.json()["o:site"].as_array().unwrap().len(), 1);
+}
+
+/// A value is an object that names its type and content; text alone states no value.
+#[tokio::test]
+async fn a_record_refuses_a_value_that_is_no_object() {
+    let records = records().await;
+    let app = &records.app;
+    let (item, set) = (&records.item, format!("/api/item_sets/{}", records.set_id));
+    let good = json!({"type": "literal", "property_id": "auto", "@value": "Sample"});
+    for path in [item, &set] {
+        let named = call(app, "PATCH", path, &json!({"dcterms:title": [good]})).await;
+        assert_eq!(named.status, StatusCode::OK, "{}", named.body);
+        for list in wrong_lists(&good) {
+            let sent = ("dcterms:title", &list);
+            refused(app, path, sent, ("dcterms:title", NOT_OBJECTS)).await;
+        }
+        // A value set down without its list.
+        refused(
+            app,
+            path,
+            ("dcterms:title", &good),
+            ("dcterms:title", NOT_OBJECTS),
+        )
+        .await;
+    }
+    let body = json!({"dcterms:title": ["Sample"]});
+    let answer = call(app, "POST", "/api/items", &body).await;
+    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The values of a note are values too.
+    let noted = json!({"dcterms:title": [{
+        "type": "literal", "property_id": "auto", "@value": "Sample",
+        "@annotation": {"dcterms:title": ["note"]},
+    }]});
+    let answer = call(app, "PATCH", item, &noted).await;
+    assert_eq!(
+        answer.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        answer.body
+    );
 }

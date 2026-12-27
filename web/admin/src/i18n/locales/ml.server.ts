@@ -82,6 +82,7 @@ export const mlServer: ServerCatalogue = {
   'server.duplicateTemplateProperty':
     '{id} ഐഡി ഉള്ള ഡ്യൂപ്ലിക്കേറ്റ് പ്രോപ്പർട്ടി ചേർക്കാൻ ശ്രമിക്കുന്നു',
   'server.listNotObjects': 'ഇത് ഒരു ലിസ്റ്റ് ആയിരിക്കണം, അതിലെ ഓരോ എൻട്രിയും ഒരു ഒബ്ജക്റ്റ് ആയിരിക്കണം.',
+  'server.listNotReferences': 'ഇത് ഒരു ലിസ്റ്റ് ആയിരിക്കണം, അതിലെ ഓരോ എൻട്രിയും ഒരു ഒബ്ജക്റ്റോ ഒരു id-യോ ആയിരിക്കണം.',
   'server.pageNotThisSite': 'ലിസ്റ്റിലെ ഓരോ എൻട്രിയിലും ഈ സൈറ്റിലെ ഒരു പേജിന്റെ o:id ഉണ്ടായിരിക്കണം.',
   'server.vocabularyNoFile': 'ഫയൽ ഇംപോർട്ട് സ്ട്രാറ്റജിക്കായി ഫയൽ നൽകിയിട്ടില്ല.',
   'server.vocabularyNoUrl': 'URL ഇംപോർട്ട് സ്ട്രാറ്റജിക്കായി URL നൽകിയിട്ടില്ല.',

@@ -76,6 +76,7 @@ export const esServer: ServerCatalogue = {
   'server.vocabularyRequired': 'Se debe establecer un vocabulario.',
   'server.duplicateTemplateProperty': 'Intentando añadir propiedad duplicada con ID {id}',
   'server.listNotObjects': 'Debe ser una lista y cada entrada debe ser un objeto.',
+  'server.listNotReferences': 'Debe ser una lista y cada entrada debe ser un objeto o un id.',
   'server.pageNotThisSite': 'Cada entrada de la lista debe indicar una página de este sitio por su o:id.',
   'server.vocabularyNoFile': 'No se ha indicado ningún archivo para importar.',
   'server.vocabularyNoUrl': 'No se ha indicado ninguna URL para importar.',

@@ -251,12 +251,31 @@ pub fn record_entries<'a>(
     list: Option<&'a Value>,
     key: &str,
 ) -> Result<Vec<&'a Map<String, Value>>, ApiError> {
-    let Some(list) = list.filter(|list| !list.is_null()) else {
-        return Ok(Vec::new());
-    };
-    list_values(list)
-        .and_then(|entries| entries.into_iter().map(Value::as_object).collect())
-        .ok_or_else(|| refused_list(key, messages::LIST_NOT_OBJECTS))
+    whole_list(list, Value::as_object).ok_or_else(|| refused_list(key, messages::LIST_NOT_OBJECTS))
+}
+
+/// The entries of a list of references that the write stores as a whole: each
+/// is an object or a bare id, the two shapes [`entry_ref`] reads.
+pub fn reference_entries<'a>(
+    list: Option<&'a Value>,
+    key: &str,
+) -> Result<Vec<&'a Value>, ApiError> {
+    whole_list(list, |entry| {
+        (entry.is_object() || is_numeric(entry)).then_some(entry)
+    })
+    .ok_or_else(|| refused_list(key, messages::LIST_NOT_REFERENCES))
+}
+
+/// Every entry of a list as `read` reads it, or `None` when the value is no
+/// list or `read` cannot read an entry.
+fn whole_list<'a, T>(
+    list: Option<&'a Value>,
+    read: impl Fn(&'a Value) -> Option<T>,
+) -> Option<Vec<T>> {
+    match list {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(list) => list_values(list)?.into_iter().map(read).collect(),
+    }
 }
 
 /// The 422 for a list that cannot be stored as it was sent.

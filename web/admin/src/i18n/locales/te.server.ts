@@ -80,6 +80,7 @@ export const teServer: ServerCatalogue = {
   'server.duplicateTemplateProperty':
     'ID {id} తో డూప్లికేట్ ప్రాపర్టీని జోడించడానికి ప్రయత్నిస్తోంది',
   'server.listNotObjects': 'ఇది ఒక జాబితా అయి ఉండాలి, దానిలోని ప్రతి నమోదు ఒక ఆబ్జెక్ట్ అయి ఉండాలి.',
+  'server.listNotReferences': 'ఇది ఒక జాబితా అయి ఉండాలి, దానిలోని ప్రతి నమోదు ఒక ఆబ్జెక్ట్ లేదా ఒక id అయి ఉండాలి.',
   'server.pageNotThisSite': 'జాబితాలోని ప్రతి నమోదులో ఈ సైట్‌లోని ఒక పేజీ o:id ఉండాలి.',
   'server.vocabularyNoFile': 'ఫైల్ ఇంపోర్ట్ స్ట్రాటజీ కోసం ఫైల్ పేర్కొనబడలేదు.',
   'server.vocabularyNoUrl': 'URL ఇంపోర్ట్ స్ట్రాటజీ కోసం URL పేర్కొనబడలేదు.',

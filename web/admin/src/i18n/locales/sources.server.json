@@ -58,6 +58,7 @@
  "server.vocabularyRequired": "A vocabulary must be set.",
  "server.duplicateTemplateProperty": "Attempting to add duplicate property with ID {id}",
  "server.listNotObjects": "This must be a list, and each entry in it must be an object.",
+ "server.listNotReferences": "This must be a list, and each entry in it must be an object or an id.",
  "server.pageNotThisSite": "Each entry in the list must name a page of this site by its o:id.",
  "server.vocabularyNoFile": "No file specified for the file import strategy.",
  "server.vocabularyNoUrl": "No URL specified for the URL import strategy.",

@@ -78,6 +78,7 @@ export const mrServer: ServerCatalogue = {
   'server.vocabularyRequired': 'शब्दसंग्रह सेट करणे आवश्यक आहे.',
   'server.duplicateTemplateProperty': 'आयडी {id} सह डुप्लिकेट प्रॉपर्टी जोडण्याचा प्रयत्न',
   'server.listNotObjects': 'ही एक सूची असावी, आणि तिच्यातील प्रत्येक नोंद एक ऑब्जेक्ट असावी.',
+  'server.listNotReferences': 'ही एक सूची असावी, आणि तिच्यातील प्रत्येक नोंद एक ऑब्जेक्ट किंवा एक id असावी.',
   'server.pageNotThisSite': 'सूचीतील प्रत्येक नोंदीत या साइटच्या एखाद्या पानाचा o:id असावा.',
   'server.vocabularyNoFile': 'फाईल इम्पोर्ट धोरणासाठी कोणतीही फाईल निर्दिष्ट केलेली नाही.',
   'server.vocabularyNoUrl': 'URL इम्पोर्ट धोरणासाठी URL निर्दिष्ट केलेले नाही.',

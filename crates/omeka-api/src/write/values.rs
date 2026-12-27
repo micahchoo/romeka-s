@@ -35,7 +35,7 @@ use serde_json::Value;
 use crate::errors::{ApiError, ValidationErrors};
 use crate::messages;
 use crate::read::{Api, db_error};
-use crate::write::body::{Payload, is_numeric, ref_row};
+use crate::write::body::{self, Payload, is_numeric, ref_row};
 use crate::write::stored;
 
 /// The nesting cap the read side uses for `@annotation` (read/values.rs). A
@@ -135,8 +135,8 @@ enum ValueKind {
 /// Collect every value object in the body for the given resource.
 ///
 /// A top-level key that is not a control member and not a known property term
-/// is a validation error keyed by that member. An array member with no valid
-/// value object contributes nothing.
+/// is a validation error keyed by that member, and so is a term whose content is
+/// no list of objects. A list with no valid value object contributes nothing.
 ///
 /// A resource-valued object is checked against the `resource` table here,
 /// before anything is written. `DataType\Resource\AbstractResource::hydrate`
@@ -174,11 +174,13 @@ pub(crate) async fn parse(
                 .push(messages::property_not_recognized(key));
             continue;
         }
-        let Some(array) = value.as_array() else {
+        // A database may hold a vocabulary whose term is also a name of a read-only
+        // member, and a read then answers that member with text.
+        if READ_ONLY_MEMBERS.contains(&key.as_str()) && !value.is_array() {
             continue;
-        };
-        for item in array {
-            let Some(one) = parse_one(api, &mut lists, key, item, depth).await? else {
+        }
+        for object in body::record_entries(Some(value), key)? {
+            let Some(one) = parse_one(api, &mut lists, key, object, depth).await? else {
                 continue;
             };
             if let Some(id) = one.content.value_resource_id.filter(|_| !one.gone_list) {
@@ -452,12 +454,9 @@ async fn parse_one(
     api: &Api<'_>,
     lists: &mut TermLists,
     term: &str,
-    value: &Value,
+    object: &serde_json::Map<String, Value>,
     depth: u8,
 ) -> Result<Option<Sent>, ApiError> {
-    let Some(object) = value.as_object() else {
-        return Ok(None);
-    };
     let type_name = object.get("type").and_then(Value::as_str).unwrap_or("");
     let list = lists.get(api, type_name).await?;
     let listed = list.is_some();
