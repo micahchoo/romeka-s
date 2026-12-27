@@ -19,6 +19,7 @@ import { loadClassesAndStandards, namedClasses } from '../../app/class-choices';
 import type { NamedClass } from '../../app/class-choices';
 import { useClassNamesOf } from './browse-options';
 import { ownerNameOf, userNames } from './labels';
+import { loadItemOptions } from './form';
 import { ItemValues } from './item-values';
 import { annotateHref, mediaHref } from '../media/annotations/link';
 import { useItemNotes } from './notes/use-item-notes';
@@ -379,6 +380,8 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
   const walk = useWalk(itemId, parseWalk(query));
   const [openedToEdit] = useState(() => query.get('edit') === '1');
   const [editing, setEditing] = useState(openedToEdit);
+  // The form's lists do not depend on the record: a page opened to edit asks for both at once.
+  const optionsState = useAsync(() => (editing ? loadItemOptions() : Promise.resolve(null)), [editing]);
   const [justSaved, setJustSaved] = useState(false);
   const editButton = useRef<HTMLButtonElement>(null);
   const closeEditor = useCallback(() => {
@@ -509,6 +512,7 @@ export const ItemDetail = ({ itemId }: { readonly itemId: ItemId }): ReactElemen
         template={places?.template ?? null}
         dataTypes={reads?.dataTypes ?? NO_DATA_TYPES}
         editing={editing}
+        options={optionsState}
         justSaved={justSaved}
         openedToEdit={openedToEdit}
         onSaved={onEditorSaved}

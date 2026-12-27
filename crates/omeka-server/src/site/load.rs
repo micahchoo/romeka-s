@@ -257,12 +257,17 @@ pub(crate) struct Loader<'a> {
     values: Mutex<HashMap<u64, Arc<[ValueRow]>>>,
     /// The records [`Self::learn_links`] read, `None` for one that is gone or hidden.
     links: Mutex<HashMap<u64, Option<(ResourceKind, ResourceRef)>>>,
+    /// The property that gives an alt text to a media without its own.
+    alt_property: tokio::sync::OnceCell<Option<db::PropertyId>>,
 }
 
-/// The items a page block names that the caller may see, and the media each shows for itself.
+/// The items and the media a page block names that the caller may see, and the media each item
+/// shows for itself.
 pub(crate) struct BlockItems {
     rows: HashMap<db::ItemId, ItemRow>,
     primary: HashMap<db::ItemId, MediaRow>,
+    /// The media the block names, not only those of its items.
+    pub(crate) media: HashMap<db::MediaId, MediaRow>,
     /// `None` for a block that prints no lists.
     lists: Option<ItemLists>,
 }
@@ -326,9 +331,18 @@ pub(crate) async fn show_public_titles<'r>(
     pool: &DbPool,
     rows: impl IntoIterator<Item = &'r mut ResourceRow>,
 ) -> Result<(), DbError> {
+    show_titles(pool, MediaVisibility::Actor(None), rows).await
+}
+
+/// Give each row the title `visibility` is shown, in one query.
+pub(crate) async fn show_titles<'r>(
+    pool: &DbPool,
+    visibility: MediaVisibility,
+    rows: impl IntoIterator<Item = &'r mut ResourceRow>,
+) -> Result<(), DbError> {
     let mut rows: Vec<&mut ResourceRow> = rows.into_iter().collect();
     let ids: Vec<db::ResourceId> = rows.iter().map(|row| row.id).collect();
-    let replaced = replaced_titles(pool, &ids).await?;
+    let replaced = replaced_titles(pool, visibility, &ids).await?;
     for row in &mut rows {
         apply_title(&replaced, row);
     }
@@ -337,10 +351,11 @@ pub(crate) async fn show_public_titles<'r>(
 
 async fn replaced_titles(
     pool: &DbPool,
+    visibility: MediaVisibility,
     ids: &[db::ResourceId],
 ) -> Result<HashMap<u64, Option<String>>, DbError> {
     Ok(with_db!(pool, |db| RelationRepo::new(db)
-        .hidden_titles(ids, MediaVisibility::Actor(None))
+        .hidden_titles(ids, visibility)
         .await)?
     .into_iter()
     .map(|(id, shown)| (id.0, shown))
@@ -422,7 +437,18 @@ impl<'a> Loader<'a> {
             classes: Mutex::default(),
             values: Mutex::default(),
             links: Mutex::default(),
+            alt_property: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// The alt text a visitor is shown for a media.
+    pub(crate) async fn alt_text(&self, media: &MediaRow) -> Result<Option<String>, DbError> {
+        let property = *self
+            .alt_property
+            .get_or_try_init(|| omeka_api::settings::alt_text_property(self.pool, self.catalog))
+            .await?;
+        let visitor = MediaVisibility::Actor(None);
+        omeka_api::settings::media_alt_text_on(self.pool, property, media, visitor).await
     }
 
     /// Learn, in one query, the public title of each resource this render has not asked about.
@@ -440,7 +466,7 @@ impl<'a> Loader<'a> {
         if ids.is_empty() {
             return Ok(());
         }
-        let replaced = replaced_titles(self.pool, &ids).await?;
+        let replaced = replaced_titles(self.pool, MediaVisibility::Actor(None), &ids).await?;
         let mut learned = kept(&self.titles);
         learned.asked.extend(ids.iter().map(|id| id.0));
         learned.replaced.extend(replaced);
@@ -461,8 +487,8 @@ impl<'a> Loader<'a> {
         Ok(())
     }
 
-    /// Read the items a page block names, their main media, and what the block prints of these and
-    /// of `media`, the media it names. `lists` asks for the item sets and the files of each item,
+    /// Read the items and the `media` a page block names, the main media of the items, and what the
+    /// block prints of these. `lists` asks for the item sets and the files of each item,
     /// which one block prints. No block prints the records that link to a resource.
     pub(crate) async fn read_block_items(
         &self,
@@ -475,6 +501,9 @@ impl<'a> Loader<'a> {
         let primary = self
             .primary_media_of(&rows.iter().collect::<Vec<_>>())
             .await?;
+        let seen = with_db!(self.pool, |db| RelationRepo::new(db)
+            .media(media, self.visibility())
+            .await)?;
         let lists = if lists {
             let shown: Vec<db::ItemId> = rows.iter().map(ItemRow::id).collect();
             Some(self.item_lists(&shown).await?)
@@ -484,13 +513,14 @@ impl<'a> Loader<'a> {
         let ids: Vec<db::ResourceId> = rows
             .iter()
             .map(|row| row.resource.id)
-            .chain(media.iter().map(|id| id.as_resource()))
+            .chain(seen.iter().map(|row| row.resource.id))
             .collect();
         let named: Vec<db::ResourceId> = primary.values().map(|media| media.resource.id).collect();
         self.learn_shown(&ids, &named).await?;
         Ok(BlockItems {
             rows: rows.into_iter().map(|row| (row.id(), row)).collect(),
             primary,
+            media: seen.into_iter().map(|row| (row.id(), row)).collect(),
             lists,
         })
     }
@@ -617,6 +647,18 @@ impl<'a> Loader<'a> {
     pub(crate) async fn item_is_public(&self, item: db::ItemId) -> Result<bool, DbError> {
         Ok(with_db!(self.pool, |db| ItemRepo::new(db).get(item).await)?
             .is_some_and(|row| row.resource.is_public))
+    }
+
+    /// [`Self::item_is_public`] with no query for an item the block names.
+    pub(crate) async fn block_item_is_public(
+        &self,
+        items: &BlockItems,
+        item: db::ItemId,
+    ) -> Result<bool, DbError> {
+        match items.rows.get(&item) {
+            Some(row) => Ok(row.resource.is_public),
+            None => self.item_is_public(item).await,
+        }
     }
 
     fn db_site_id(&self) -> db::SiteId {
@@ -962,13 +1004,7 @@ impl<'a> Loader<'a> {
         self.show_public_titles([&mut shown.resource]).await?;
         let row = &shown;
         let media_url = resource_show_url(&self.site.slug, "media", row.id().0);
-        let alt_text = omeka_api::settings::media_alt_text(
-            self.pool,
-            self.catalog,
-            row,
-            omeka_db::repos::MediaVisibility::Actor(None),
-        )
-        .await?;
+        let alt_text = self.alt_text(row).await?;
         // The renderers read `display_title` for the link's `title` and for an
         // iframe's name, so the media value carries the display name rather
         // than the raw title column. `MediaView` then has no fallback of its
@@ -989,10 +1025,15 @@ impl<'a> Loader<'a> {
         let tracks = self.caption_tracks(row, kind).await?;
         // The access copy is read before the view is built, for the same reason
         // the tracks are: nothing may await while a `MediaView` is alive. A
-        // player opens the copy when it is ready, and the original otherwise.
-        let rows = with_db!(&self.pool, |db| MediaDerivativeRepo::new(db)
-            .for_media(row.id())
-            .await)?;
+        // player opens the copy when it is ready, and the original otherwise. A
+        // picture has no player, so its page asks for no copy.
+        let rows = if kind == MediaKind::LocalImage {
+            Vec::new()
+        } else {
+            with_db!(&self.pool, |db| MediaDerivativeRepo::new(db)
+                .for_media(row.id())
+                .await)?
+        };
         let access = match omeka_api::derivatives::access_copy(
             &rows,
             row.storage_id.as_deref(),

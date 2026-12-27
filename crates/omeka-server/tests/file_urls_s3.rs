@@ -45,6 +45,9 @@ fn s3_store() -> Arc<S3Store> {
 
 struct Scene {
     app: Router,
+    pool: sqlx::SqlitePool,
+    page: u64,
+    owner: UserId,
     owner_email: &'static str,
     item: ItemId,
     private_item: ItemId,
@@ -58,12 +61,15 @@ async fn scene() -> Scene {
     let (pool, vis) = visibility_pool().await;
     let media_in_private_item = add_media(&pool, vis.private_item, vis.owner, "dddddddd").await;
     let app = omeka_server::build_router_with_store(
-        pool,
+        pool.clone(),
         BaseUrl::parse("http://localhost").unwrap(),
         s3_store(),
     );
     Scene {
         app,
+        pool,
+        page: vis.public_page,
+        owner: vis.owner,
         owner_email: vis.owner_email,
         item: vis.item,
         private_item: vis.private_item,
@@ -256,4 +262,46 @@ async fn the_site_renders_signed_urls_only_to_a_viewer_who_may_see_the_resource(
             .contains(&format!("{BUCKET_URL}/large/dddddddd.jpg\"")),
         "and never plain"
     );
+}
+
+/// `ResourceVisibilityFilter` hides an attachment whose item or file the reader may not see. A file
+/// is as private as its own item, whichever item the attachment names.
+#[tokio::test]
+async fn a_page_block_signs_the_files_of_private_records_for_who_may_see_them() {
+    let scene = scene().await;
+    let (item, hidden) = (scene.item.0, scene.private_item.0);
+    let (open, private) = (scene.media_public.0, scene.media_private.0);
+    let inside = scene.media_in_private_item.0;
+    let elsewhere = add_media(&scene.pool, scene.private_item, scene.owner, "cccccccc").await;
+    let sql = format!(
+        "INSERT INTO site_page_block (id, page_id, layout, data, position) \
+         VALUES (701, {page}, 'media', '{{}}', 1), (702, {page}, 'media', '{{}}', 2); \
+         INSERT INTO site_block_attachment (block_id, item_id, media_id, caption, position) \
+         VALUES (701, {item}, {open}, '', 1), (701, {item}, {private}, '', 2), \
+         (701, {hidden}, {inside}, '', 3), (702, {item}, {elsewhere}, '', 1)",
+        page = scene.page,
+        elsewhere = elsewhere.0
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&scene.pool)
+        .await
+        .unwrap();
+    let path = "/s/vis-pub/page/vis-pub-public";
+    let thumbnail = |storage: &str, end: &str| format!("{BUCKET_URL}/square/{storage}.jpg{end}");
+
+    let visitor = send(scene.app.clone(), get(path, false)).await;
+    assert_eq!(visitor.status, 200, "{}", visitor.body);
+    assert!(visitor.body.contains(&thumbnail("eeeeeeee", "\"")));
+    for storage in ["ffffffff", "dddddddd", "cccccccc"] {
+        assert!(!visitor.body.contains(storage), "{}", visitor.body);
+    }
+
+    let cookie = login_cookie(scene.app.clone(), scene.owner_email, VISIBILITY_PASSWORD).await;
+    let owner = send(scene.app, get_cookie(path, &cookie)).await;
+    assert_eq!(owner.status, 200, "{}", owner.body);
+    assert!(owner.body.contains(&thumbnail("eeeeeeee", "\"")));
+    for storage in ["ffffffff", "dddddddd", "cccccccc"] {
+        assert!(owner.body.contains(&thumbnail(storage, "?X-Amz-")));
+        assert!(!owner.body.contains(&thumbnail(storage, "\"")));
+    }
 }

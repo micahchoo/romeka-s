@@ -49,7 +49,7 @@
 
 use omeka_db::DbError;
 use omeka_db::DbPool;
-use omeka_db::ids::{JobId, UserId};
+use omeka_db::ids::{JobId, PropertyId, UserId};
 use omeka_db::repos::{JobRepo, MediaVisibility, SettingRepo, UserSettingRepo, ValueRepo};
 use omeka_db::rows::{MediaRow, NewJob};
 use omeka_db::with_db;
@@ -309,19 +309,40 @@ pub async fn media_alt_text(
     media: &MediaRow,
     visibility: MediaVisibility,
 ) -> Result<Option<String>, DbError> {
+    let property = alt_text_property(pool, catalog).await?;
+    media_alt_text_on(pool, property, media, visibility).await
+}
+
+/// The property [`MEDIA_ALT_TEXT_PROPERTY`] names, `None` when it names none.
+///
+/// # Errors
+/// [`DbError`] when the setting cannot be read.
+pub async fn alt_text_property(
+    pool: &DbPool,
+    catalog: &Catalog,
+) -> Result<Option<PropertyId>, DbError> {
+    let term = setting(pool, MEDIA_ALT_TEXT_PROPERTY).await?;
+    Ok(term
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(|term| catalog.property_id(term)))
+}
+
+/// [`media_alt_text`] for a caller with many media, which reads [`alt_text_property`] once.
+///
+/// # Errors
+/// [`DbError`] when a value row cannot be read.
+pub async fn media_alt_text_on(
+    pool: &DbPool,
+    property: Option<PropertyId>,
+    media: &MediaRow,
+    visibility: MediaVisibility,
+) -> Result<Option<String>, DbError> {
     let stored = media.alt_text.clone().filter(|text| !text.is_empty());
     if stored.is_some() {
         return Ok(stored);
     }
-    let term = setting(pool, MEDIA_ALT_TEXT_PROPERTY).await?;
-    let Some(term) = term
-        .as_ref()
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())
-    else {
-        return Ok(media.alt_text.clone());
-    };
-    let Some(property) = catalog.property_id(term) else {
+    let Some(property) = property else {
         return Ok(media.alt_text.clone());
     };
     let values = with_db!(pool, |db| ValueRepo::new(db)

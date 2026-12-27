@@ -27,6 +27,9 @@ semantic versioning.
 - Search results and page blocks on a public site open faster when their items hold many files. The pages do not change.
 - `GET /api/site_pages` reads the blocks of all listed pages together: 10 questions to the database instead of 74 for 14
   pages. The list comes much sooner when the database is on another machine. The answers do not change.
+- A page with many pictures on a public site asks the database far fewer questions: 32 instead of 78 for 8 pictures. The
+  server answers more pages a second when many people visit at once, and a page opens much sooner when the database is on
+  another machine. The pages do not change.
 - An import that lists more than 50 failed records stores that list once a second and at the end, not after each record.
 - The undo of an import stores a report that lists more than 50 records once a second and at the end, not after each
   record.
@@ -93,6 +96,8 @@ semantic versioning.
 - The admin shows each screen up to 0.3 seconds sooner on its first visit, and the first preview of a site's Theme page too.
 - The first opening of a panel, such as the delete question, an item's history or the bulk change panel, is also up to 0.3
   seconds sooner.
+- "Save and next", and an address that opens an item to edit, show the form sooner on a slow connection: they ask for its
+  lists together with the item, not after it. A plain read of an item asks for nothing new.
 - The bulk change panel says that a small change is over as soon as it is, and no longer about 2 seconds later. Stop shows sooner too.
 - For theme and block code in Rust: `View::Item`, `View::ItemSet` and `View::Media` carry a `ShownResource`, and a page
   block's `ResourceView` no longer has `media_embeds`, `site_pages`, `linked_resources`, `share` or `iiif_manifest`.
@@ -120,6 +125,7 @@ semantic versioning.
 
 ### Fixed
 
+- The frame of an embedded media uses the title that the reader may see, as the API does.
 - The undo of a move to the trash puts back the links between the records it restores. When a link stays out, the run
   says why.
 - The undo of a move to the trash writes the search entry of a record together with the record. On MySQL such an undo is
