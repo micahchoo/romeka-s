@@ -58,6 +58,10 @@ export const hiServer: ServerCatalogue = {
   'server.assetNameRequired': 'एसेट का नाम होना चाहिए।',
   'server.classesNotArray': 'क्लासेज एक ऐरे (array) होनी चाहिए',
   'server.propertiesNotArray': 'प्रॉपर्टीज़ एक ऐरे (array) होनी चाहिए',
+  'server.classesNotNamed':
+    'इस शब्दावली में क्लासेज हैं, और अनुरोध में उनके नाम नहीं हैं। उन्हें o:class में लिखें, सभी को हटाने के लिए खाली सूची भेजें, या उन्हें बनाए रखने के लिए PATCH का उपयोग करें।',
+  'server.propertiesNotNamed':
+    'इस शब्दावली में प्रॉपर्टीज़ हैं, और अनुरोध में उनके नाम नहीं हैं। उन्हें o:property में लिखें, सभी को हटाने के लिए खाली सूची भेजें, या उन्हें बनाए रखने के लिए PATCH का उपयोग करें।',
   'server.namespaceUriEmpty': 'नेमस्पेस URI खाली नहीं हो सकता।',
   'server.namespaceUriTaken': 'नेमस्पेस URI "{uri}" पहले से लिया जा चुका है।',
   'server.prefixEmpty': 'प्रीफ़िक्स खाली नहीं हो सकता।',

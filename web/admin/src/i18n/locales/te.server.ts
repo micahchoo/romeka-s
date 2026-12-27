@@ -59,6 +59,10 @@ export const teServer: ServerCatalogue = {
   'server.assetNameRequired': 'అసెట్ తప్పనిస పేరు కలిగి ఉండాలి.',
   'server.classesNotArray': 'క్లాస్‌లు తప్పనిసగా అర్రే అయి ఉండాలి',
   'server.propertiesNotArray': 'ప్రాపర్టీలు తప్పనిసగా అర్రే అయి ఉండాలి',
+  'server.classesNotNamed':
+    'ఈ పదజాలంలో క్లాస్‌లు ఉన్నాయి, కానీ అభ్యర్థనలో వాటి పేర్లు లేవు. వాటిని o:classలో రాయండి, అన్నింటినీ తొలగించడానికి ఖాళీ జాబితాను పంపండి, లేదా వాటిని ఉంచడానికి PATCH ఉపయోగించండి.',
+  'server.propertiesNotNamed':
+    'ఈ పదజాలంలో ప్రాపర్టీలు ఉన్నాయి, కానీ అభ్యర్థనలో వాటి పేర్లు లేవు. వాటిని o:propertyలో రాయండి, అన్నింటినీ తొలగించడానికి ఖాళీ జాబితాను పంపండి, లేదా వాటిని ఉంచడానికి PATCH ఉపయోగించండి.',
   'server.namespaceUriEmpty': 'నేమ్‌స్పేస్ URI ఖాళీగా ఉండకూడదు.',
   'server.namespaceUriTaken': 'నేమ్‌స్పేస్ URI "{uri}" ఇప్పటికే ఉపయోగించబడింది.',
   'server.prefixEmpty': 'ప్రిఫిక్స్ ఖాళీగా ఉండకూడదు.',

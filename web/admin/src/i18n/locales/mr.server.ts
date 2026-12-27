@@ -59,6 +59,10 @@ export const mrServer: ServerCatalogue = {
   'server.assetNameRequired': 'ॲसेटला नाव असणे आवश्यक आहे.',
   'server.classesNotArray': 'क्लासेस ॲरे असणे आवश्यक आहे',
   'server.propertiesNotArray': 'प्रॉपर्टीज ॲरे असणे आवश्यक आहे',
+  'server.classesNotNamed':
+    'या शब्दसंग्रहात क्लासेस आहेत, आणि विनंतीमध्ये त्यांची नावे नाहीत. ती o:class मध्ये लिहा, सर्व काढून टाकण्यासाठी रिकामी सूची पाठवा, किंवा ती कायम ठेवण्यासाठी PATCH वापरा.',
+  'server.propertiesNotNamed':
+    'या शब्दसंग्रहात प्रॉपर्टीज आहेत, आणि विनंतीमध्ये त्यांची नावे नाहीत. ती o:property मध्ये लिहा, सर्व काढून टाकण्यासाठी रिकामी सूची पाठवा, किंवा ती कायम ठेवण्यासाठी PATCH वापरा.',
   'server.namespaceUriEmpty': 'नेमस्पेस URI रिकामे असू शकत नाही.',
   'server.namespaceUriTaken': 'नेमस्पेस URI "{uri}" आधीच वापरले गेले आहे.',
   'server.prefixEmpty': 'प्रीफिक्स रिकामे असू शकत नाही.',

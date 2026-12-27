@@ -62,6 +62,15 @@ impl Member {
             Self::Property => messages::PROPERTIES_NOT_ARRAY,
         }
     }
+
+    /// The message for a full update that leaves out this list while the
+    /// vocabulary has members of this kind.
+    pub fn not_named_message(self) -> &'static str {
+        match self {
+            Self::Class => messages::CLASSES_NOT_NAMED,
+            Self::Property => messages::PROPERTIES_NOT_NAMED,
+        }
+    }
 }
 
 /// The vocabulary a member's validation runs against.

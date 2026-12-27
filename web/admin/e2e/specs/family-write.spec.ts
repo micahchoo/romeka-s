@@ -178,7 +178,7 @@ test('a vocabulary edit keeps the properties it already has', async ({ page, dia
   await expect(page.getByRole('link', { name: propertyLabel })).toBeVisible();
 
   // The edit is a PATCH, so it must not carry the member lists a full PUT
-  // would have to repeat. A full write that omits them removes every member.
+  // would have to repeat.
   await page.getByRole('button', { name: 'Edit this standard' }).click();
   await page.locator('#vocabulary-label').fill('E2E keep vocabulary renamed');
   await page.getByRole('button', { name: 'Save' }).click();

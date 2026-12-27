@@ -5,7 +5,9 @@
 //! `o:label` through `trim`, and carries two lists: `o:class` and `o:property`.
 //! An entry that names an `o:id` is kept as it is; an entry that names none is
 //! created through the member adapter; and every member of the vocabulary the
-//! list does not name is removed (`orphanRemoval` deletes the row).
+//! list does not name is removed (`orphanRemoval` deletes the row). A full
+//! update must carry the list of each kind the vocabulary has members of
+//! ([`require_named_members`]).
 //!
 //! `ResourceClassAdapter::hydrate` and `PropertyAdapter::hydrate` live in
 //! [`super::vocab_member`], which this module reuses for the nested lists.
@@ -116,6 +118,15 @@ pub async fn update_vocabulary(
     let input = hydrate_vocabulary(api, payload, Some(&row), partial).await?;
     let existing_classes = vocab_member::list(api, Member::Class, row.id).await?;
     let existing_properties = vocab_member::list(api, Member::Property, row.id).await?;
+    if !partial {
+        require_named_members(
+            payload,
+            [
+                (Member::Class, &existing_classes),
+                (Member::Property, &existing_properties),
+            ],
+        )?;
+    }
     let classes = plan_members(
         api,
         Member::Class,
@@ -203,6 +214,26 @@ fn validate_request(payload: &Payload) -> Result<(), ApiError> {
         if payload.has(member.list_key()) && !payload.is_array_like(member.list_key()) {
             // Upstream files both under `o:item_set` (`VocabularyAdapter.php:65,71`).
             vocab_member::push(&mut errors, "o:item_set", member.non_array_message());
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(errors))
+    }
+}
+
+/// Refuse a full update that leaves out the list of a kind the vocabulary has
+/// members of. The document a read answers does not carry the lists, so the
+/// client has to say what it wants. Upstream has no such refusal.
+fn require_named_members(
+    payload: &Payload,
+    stored: [(Member, &Vec<MemberRow>); 2],
+) -> Result<(), ApiError> {
+    let mut errors = ValidationErrors::new();
+    for (member, rows) in stored {
+        if !rows.is_empty() && !payload.has(member.list_key()) {
+            vocab_member::push(&mut errors, member.list_key(), member.not_named_message());
         }
     }
     if errors.is_empty() {

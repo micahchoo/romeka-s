@@ -293,11 +293,9 @@ export const encodeSitePage = (write: SitePageWrite): WireBody => ({
 /**
  * `VocabularyAdapter::hydrate`'s scalar members.
  *
- * The `o:class` and `o:property` lists are not sent. A full `PUT` that omits
- * one removes every member of that kind (`AbstractEntityAdapter`'s
- * `orphanRemoval`), so the vocabulary edit is a `PATCH` and each member owns
- * its own form. `o:prefix` follows `VocabularyForm::init`, which adds the field
- * on create only.
+ * The `o:class` and `o:property` lists are not sent. A full `PUT` must carry
+ * them, so the vocabulary edit is a `PATCH` and each member owns its own form.
+ * `o:prefix` follows `VocabularyForm::init`, which adds the field on create only.
  */
 export const encodeVocabulary = (write: VocabularyWrite, mode: WriteMode): WireBody => ({
   'o:namespace_uri': write.namespaceUri,

@@ -59,6 +59,10 @@ export const knServer: ServerCatalogue = {
   'server.assetNameRequired': 'ಆಸ್ತಿಯು ಒಂದು ಹೆಸರನ್ನು ಹೊಂದಿರಬೇಕು.',
   'server.classesNotArray': 'ವರ್ಗಗಳು ಒಂದು ಅರೇ ಆಗಿರಬೇಕು',
   'server.propertiesNotArray': 'ಗುಣಲಕ್ಷಣಗಳು ಒಂದು ಅರೇ ಆಗಿರಬೇಕು',
+  'server.classesNotNamed':
+    'ಈ ಶಬ್ದಕೋಶದಲ್ಲಿ ವರ್ಗಗಳಿವೆ, ಆದರೆ ವಿನಂತಿಯಲ್ಲಿ ಅವುಗಳ ಹೆಸರಿಲ್ಲ. ಅವುಗಳನ್ನು o:class ನಲ್ಲಿ ಬರೆಯಿರಿ, ಎಲ್ಲವನ್ನೂ ತೆಗೆದುಹಾಕಲು ಖಾಲಿ ಪಟ್ಟಿಯನ್ನು ಕಳುಹಿಸಿ, ಅಥವಾ ಅವುಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳಲು PATCH ಬಳಸಿ.',
+  'server.propertiesNotNamed':
+    'ಈ ಶಬ್ದಕೋಶದಲ್ಲಿ ಗುಣಲಕ್ಷಣಗಳಿವೆ, ಆದರೆ ವಿನಂತಿಯಲ್ಲಿ ಅವುಗಳ ಹೆಸರಿಲ್ಲ. ಅವುಗಳನ್ನು o:property ನಲ್ಲಿ ಬರೆಯಿರಿ, ಎಲ್ಲವನ್ನೂ ತೆಗೆದುಹಾಕಲು ಖಾಲಿ ಪಟ್ಟಿಯನ್ನು ಕಳುಹಿಸಿ, ಅಥವಾ ಅವುಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳಲು PATCH ಬಳಸಿ.',
   'server.namespaceUriEmpty': 'ನೇಮ್‌ಸ್ಪೇಸ್ ಯುಆರ್‌ಐ ಖಾಲಿ ಇರಬಾರದು.',
   'server.namespaceUriTaken': 'ನೇಮ್‌ಸ್ಪೇಸ್ ಯುಆರ್‌ಐ "{uri}" ಈಗಾಗಲೇ ಬಳಕೆಯಲ್ಲಿದೆ.',
   'server.prefixEmpty': 'ಪ್ರಿಫಿಕ್ಸ್ ಖಾಲಿ ಇರಬಾರದು.',
