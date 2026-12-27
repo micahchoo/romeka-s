@@ -157,7 +157,7 @@ async fn undo_keeps_an_item_edited_after_the_run_and_force_restores_it() {
     .await;
     let id = previewed["id"].as_u64().unwrap();
     assert_eq!(run(&site, id).await["status"], "done");
-    next_second().await;
+    site.a_second_later().await;
     let (status, patched) = admin(
         &site,
         "PATCH",
@@ -454,32 +454,6 @@ async fn a_selection_by_a_list_of_classes_takes_those_items_alone() {
     assert_eq!(left, [200, 200, 404, 200]);
 }
 
-/// A filter the server does not know would drop out and leave every item selected.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_selection_by_a_name_the_server_does_not_know_is_refused() {
-    let site = site().await;
-    item(&site, "A letter", &[]).await;
-    for change in [
-        json!({ "kind": "edit", "isPublic": false }),
-        json!({ "kind": "delete" }),
-    ] {
-        for query in [
-            json!({ "resource_class": [3] }),
-            json!({ "search": "letter", "itemSetId": 2 }),
-        ] {
-            let body = json!({ "query": query, "change": change });
-            let (status, refused) = admin(&site, "POST", "/api/romeka/bulk", Some(body)).await;
-            assert_eq!(status, 422, "{query}: {refused}");
-            let name = query
-                .as_object()
-                .unwrap()
-                .keys()
-                .find(|key| *key != "search");
-            assert!(refused.to_string().contains(name.unwrap()), "{refused}");
-        }
-    }
-}
-
 /// A filter that is named and gives the items list nothing to narrow by would leave every item
 /// selected. Each case is alone, or beside a filter that works.
 #[tokio::test(flavor = "multi_thread")]
@@ -549,6 +523,9 @@ async fn a_selection_by_a_filter_with_no_usable_value_is_refused() {
             json!({ "property[3][property]": 1, "property[3][type]": "eq" }),
             "property[3]",
         ),
+        // A filter the server does not know would drop out and leave every item selected.
+        (json!({ "resource_class": [3] }), "resource_class[0]"),
+        (json!({ "search": "letter", "itemSetId": 2 }), "itemSetId"),
     ] {
         for change in [
             json!({ "kind": "edit", "isPublic": false }),

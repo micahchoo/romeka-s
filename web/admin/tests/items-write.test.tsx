@@ -2,7 +2,7 @@
  * Item write tests: create through the add form and update through the edit
  * panel of the show page. Both run through the real client and parsers.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { isRecord, isUnknownArray, parseUser } from '../src/api/parse';
 import { setSession } from '../src/api/session';
@@ -434,13 +434,25 @@ describe('item owner select', () => {
     setSession(parseUser(users[index]));
   };
 
-  it('resource_fields_offers_the_owner_to_an_admin_editing_an_item', async () => {
+  it('resource_fields_offers_the_owner_to_an_admin_editing_an_item_and_not_on_a_create', async () => {
     signIn(0);
     try {
       installFetch(detailHandler);
       render(<ItemsPage param="1" />);
       fireEvent.click(await screen.findByText('Edit this item'));
       expect(await screen.findByRole('combobox', { name: 'Owner' })).toHaveValue('3');
+
+      // A create names no owner, even for an admin.
+      cleanup();
+      installFetch((url) => {
+        const handler = optionsRoutes[url.pathname];
+        return handler === undefined
+          ? jsonResponse({ errors: { error: 'unexpected' } }, { status: 404 })
+          : handler();
+      });
+      render(<ItemsPage param="new" />);
+      await screen.findByLabelText('Title');
+      expect(screen.queryByRole('combobox', { name: 'Owner' })).toBeNull();
     } finally {
       setSession(null);
     }
@@ -461,23 +473,6 @@ describe('item owner select', () => {
       expect(screen.queryByRole('combobox', { name: 'Owner' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       expect((await sentBody(fetchMock, '/api/items/1', 'PUT'))['o:owner']).toEqual({ 'o:id': 3 });
-    } finally {
-      setSession(null);
-    }
-  });
-
-  it('resource_fields_offers_no_owner_on_a_create', async () => {
-    signIn(0);
-    try {
-      installFetch((url) => {
-        const handler = optionsRoutes[url.pathname];
-        return handler === undefined
-          ? jsonResponse({ errors: { error: 'unexpected' } }, { status: 404 })
-          : handler();
-      });
-      render(<ItemsPage param="new" />);
-      await screen.findByLabelText('Title');
-      expect(screen.queryByRole('combobox', { name: 'Owner' })).toBeNull();
     } finally {
       setSession(null);
     }

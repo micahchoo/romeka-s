@@ -357,50 +357,43 @@ async fn create_and_update_user() {
 }
 
 #[tokio::test]
-async fn malformed_json_body_is_400() {
-    let (app, _seed) = seeded_router().await;
-    let answer = send(
-        app,
-        json_request("POST", &keyed("/api/items"), "{\"o:is_public\":"),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
-    assert_eq!(answer.body, r#"{"errors":{"error":"JSON: Syntax error"}}"#);
-}
-
-#[tokio::test]
-async fn scalar_json_body_is_400() {
-    let (app, _seed) = seeded_router().await;
-    let answer = send(app, json_request("POST", &keyed("/api/items"), "12")).await;
-    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        answer.body,
-        r#"{"errors":{"error":"JSON: Content must be an object or array."}}"#
-    );
-}
-
-#[tokio::test]
-async fn missing_required_member_is_422() {
+async fn a_refused_create_body_answers_its_status_and_errors() {
     let (app, seed) = seeded_router().await;
-    let body = format!(r#"{{"o:item":{{"o:id":{}}}}}"#, seed.item.0);
-    let answer = send(app, json_request("POST", &keyed("/api/media"), &body)).await;
-    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        answer.body,
-        r#"{"errors":{"o:ingester":["Media must set an ingester."]}}"#
-    );
-}
-
-#[tokio::test]
-async fn unknown_property_is_422() {
-    let (app, _seed) = seeded_router().await;
-    let body = r#"{"dcterms:nonsense":[{"property_id":"auto","@value":"x"}]}"#;
-    let answer = send(app, json_request("POST", &keyed("/api/items"), body)).await;
-    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(
-        answer.body,
-        r#"{"errors":{"dcterms:nonsense":["The property \"dcterms:nonsense\" is not recognized."]}}"#
-    );
+    let media = format!(r#"{{"o:item":{{"o:id":{}}}}}"#, seed.item.0);
+    for (case, route, body, status, errors) in [
+        (
+            "malformed JSON",
+            "/api/items",
+            "{\"o:is_public\":",
+            StatusCode::BAD_REQUEST,
+            r#"{"errors":{"error":"JSON: Syntax error"}}"#,
+        ),
+        (
+            "a scalar body",
+            "/api/items",
+            "12",
+            StatusCode::BAD_REQUEST,
+            r#"{"errors":{"error":"JSON: Content must be an object or array."}}"#,
+        ),
+        (
+            "a media without its ingester",
+            "/api/media",
+            media.as_str(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"errors":{"o:ingester":["Media must set an ingester."]}}"#,
+        ),
+        (
+            "an unknown property",
+            "/api/items",
+            r#"{"dcterms:nonsense":[{"property_id":"auto","@value":"x"}]}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"errors":{"dcterms:nonsense":["The property \"dcterms:nonsense\" is not recognized."]}}"#,
+        ),
+    ] {
+        let answer = send(app.clone(), json_request("POST", &keyed(route), body)).await;
+        assert_eq!(answer.status, status, "{case}");
+        assert_eq!(answer.body, errors, "{case}");
+    }
 }
 
 #[tokio::test]

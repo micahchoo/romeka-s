@@ -83,18 +83,15 @@ describe('site users', () => {
     expect(savedPermissions(fetchMock)).toEqual([[{ 'o:user': { 'o:id': 5 }, 'o:role': 'editor' }]]);
   });
 
-  it('a_row_names_its_user_and_never_offers_a_bare_number', async () => {
-    renderUsers(siteWith([permission(3, 'admin')]));
+  it.each([
+    ['a listed user by name', 3, 'admin', 'Ada Lovelace'],
+    ['a user the list lacks by number with a word', 42, 'viewer', 'User 42'],
+  ] as const)('a_row_names %s, and never offers a bare number', async (name, id, role, shown) => {
+    renderUsers(siteWith([permission(id, role)]));
 
     const user = await screen.findByLabelText('User');
-    expect(user).toHaveDisplayValue('Ada Lovelace');
-    expect(optionNames(user)).not.toContain('3');
-  });
-
-  it('a_row_whose_user_the_list_lacks_names_it_by_number_with_a_word', async () => {
-    renderUsers(siteWith([permission(42, 'viewer')]));
-
-    expect(await screen.findByLabelText('User')).toHaveDisplayValue('User 42');
+    expect(user, name).toHaveDisplayValue(shown);
+    expect(optionNames(user), name).not.toContain(String(id));
   });
 
   it('add_user_offers_only_users_the_site_does_not_list_yet', async () => {

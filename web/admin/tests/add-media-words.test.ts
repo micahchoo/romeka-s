@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { PROBE_INGESTERS } from '../src/api/staged-uploads';
 import type { Ingester } from '../src/api/staged-uploads';
 import { en } from '../src/i18n/namespaces/media-add';
-import { INGESTER_WORD, READING_WORD, SUBMIT_LABEL } from '../src/pages/items/add-media/ingesters';
+import { INGESTER_WORD, SUBMIT_LABEL } from '../src/pages/items/add-media/ingesters';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SERVER = resolve(HERE, '../../../crates/omeka-api/src/media_add.rs');
@@ -37,14 +37,8 @@ const words = (table: Readonly<Record<Ingester, keyof typeof en>>): readonly str
   Object.values(table).map((key) => en[key]);
 
 describe('the reader words', () => {
-  it('covers every reader the server can answer, plus pasted HTML', () => {
+  it('probes for exactly the readers the server can answer', () => {
     expect(serverReaders()).toEqual([...PROBE_INGESTERS].sort());
-    const offered: Ingester[] = [...PROBE_INGESTERS, 'html'];
-    for (const ingester of offered) {
-      expect(INGESTER_WORD[ingester], ingester).toBeDefined();
-      expect(SUBMIT_LABEL[ingester], ingester).toBeDefined();
-      expect(READING_WORD[ingester], ingester).toBeDefined();
-    }
   });
 
   it('names the reader and the press separately, so the button states the effect', () => {

@@ -169,21 +169,13 @@ describe('the file extension a placeholder names', () => {
     expect(fileExtension(media({ filename: 'stored.docx' }))).toBe('DOCX');
   });
 
-  it('comes from the source when the row stores no file name', () => {
-    expect(fileExtension(media({ source: 'https://example.org/a/report.pdf?download=1' }))).toBe(
-      'PDF',
-    );
-  });
-
-  it('is absent for a media an outside service renders', () => {
-    expect(
-      fileExtension(media({ renderer: 'iiif', source: 'https://example.org/iiif/1/info.json' })),
-    ).toBeNull();
-    expect(fileExtension(media({ renderer: 'html', ingester: 'html' }))).toBeNull();
-  });
-
-  it('is absent when the name has none', () => {
-    expect(fileExtension(media({ filename: 'no-extension' }))).toBeNull();
+  it.each([
+    ['comes from the source when the row stores no file name', { source: 'https://example.org/a/report.pdf?download=1' }, 'PDF'],
+    ['is absent for a IIIF service', { renderer: 'iiif', source: 'https://example.org/iiif/1/info.json' }, null],
+    ['is absent for stored HTML', { renderer: 'html', ingester: 'html' }, null],
+    ['is absent when the name has none', { filename: 'no-extension' }, null],
+  ])('%s', (name, row, extension) => {
+    expect(fileExtension(media(row)), name).toBe(extension);
   });
 });
 
@@ -285,6 +277,9 @@ describe('a media with no picture', () => {
     );
 
     expect(screen.getByRole('img', { name: 'A photo' })).toHaveAttribute('src', ORIGINAL);
+    // A picture of an image carries no kind mark.
+    expect(document.querySelector('.media-image-badge')).toBeNull();
+    expect(screen.queryByText('Image')).toBeNull();
   });
 });
 
@@ -301,20 +296,6 @@ describe('a picture of a media that is not an image', () => {
     expect(screen.getByRole('img')).toHaveAttribute('src', THUMBNAIL);
     expect(document.querySelector('[data-kind="video"]')).not.toBeNull();
     expect(screen.getByText('Video')).toBeInTheDocument();
-  });
-
-  it('leaves a picture of an image unmarked', () => {
-    render(
-      <MediaImage
-        media={media({ type: 'image/jpeg', filename: 'photo.jpg' })}
-        url={THUMBNAIL}
-        className="media-card-image"
-      />,
-    );
-
-    expect(screen.getByRole('img')).toHaveAttribute('src', THUMBNAIL);
-    expect(document.querySelector('.media-image-badge')).toBeNull();
-    expect(screen.queryByText('Image')).toBeNull();
   });
 });
 

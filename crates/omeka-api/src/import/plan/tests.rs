@@ -363,11 +363,25 @@ fn a_many_change_and_a_pair_round_trip() {
 }
 
 #[test]
-fn a_many_change_names_at_least_one_entry() {
-    let error =
-        with_decisions(json!([{ "kind": "many", "entries": [], "change": { "kind": "leave" } }]))
-            .expect_err("refused");
-    assert!(matches!(error, PlanError::EmptyMany(0)), "{error:?}");
+fn a_many_change_names_entries_it_can_change() {
+    let cases = [
+        (
+            "no entry",
+            json!({ "kind": "many", "entries": [], "change": { "kind": "leave" } }),
+            "EmptyMany(0)",
+        ),
+        (
+            "a move of a row, which is not a file",
+            json!({ "kind": "many",
+                "entries": [file("a.jpg"), { "row": { "sheet": "register", "key": "1" } }],
+                "change": { "kind": "move", "to": "own" } }),
+            "ManyMovesRow(0)",
+        ),
+    ];
+    for (case, decision, want) in cases {
+        let error = with_decisions(json!([decision])).expect_err(case);
+        assert_eq!(format!("{error:?}"), want, "{case}");
+    }
 }
 
 #[test]
@@ -386,15 +400,6 @@ fn a_many_change_is_one_change_never_another_many() {
 }
 
 #[test]
-fn only_file_entries_move_in_a_many_change() {
-    let error = with_decisions(json!([{ "kind": "many",
-        "entries": [file("a.jpg"), { "row": { "sheet": "register", "key": "1" } }],
-        "change": { "kind": "move", "to": "own" } }]))
-    .expect_err("refused");
-    assert!(matches!(error, PlanError::ManyMovesRow(0)), "{error:?}");
-}
-
-#[test]
 fn a_pair_on_a_sheet_the_plan_lacks_is_kept_for_the_derive_to_orphan() {
     let plan = with_decisions(
         json!([{ "kind": "pair", "row": { "sheet": "gone", "key": "1" },
@@ -405,54 +410,49 @@ fn a_pair_on_a_sheet_the_plan_lacks_is_kept_for_the_derive_to_orphan() {
 }
 
 #[test]
-fn duplicate_source_ids_are_refused() {
-    let error = refused(FULL, |plan| plan["sources"][1]["id"] = json!("s1"));
-    assert!(matches!(error, PlanError::DuplicateSource(id) if id == "s1"));
-}
-
-#[test]
-fn duplicate_sheet_ids_are_refused() {
-    let error = refused(FULL, |plan| plan["sheets"][1]["id"] = json!("register"));
-    assert!(matches!(error, PlanError::DuplicateSheet(id) if id == "register"));
-}
-
-#[test]
-fn a_sheet_in_a_missing_source_is_refused() {
-    let error = refused(FULL, |plan| plan["sheets"][1]["source"] = json!("gone"));
-    assert!(matches!(
-        error,
-        PlanError::MissingSource { sheet, missing } if sheet == "mixed" && missing == "gone"
-    ));
-}
-
-#[test]
-fn a_slot_reading_a_missing_sheet_is_refused() {
-    let error = refused(FULL, |plan| {
-        plan["slots"]["media"]["ingester"]["sources"][0]["sheet"] = json!("gone");
-    });
-    assert!(matches!(error, PlanError::MissingSheet(sheet) if sheet == "gone"));
-}
-
-#[test]
-fn a_slot_reading_an_unmapped_column_is_refused() {
-    let error = refused(FULL, |plan| {
-        plan["slots"]["item"]["dcterms:title"]["sources"][1]["column"]["index"] = json!(9);
-    });
-    assert!(matches!(
-        error,
-        PlanError::MissingColumn { sheet, index: 9 } if sheet == "register"
-    ));
-}
-
-#[test]
-fn a_column_mapped_twice_is_refused() {
-    let error = refused(FULL, |plan| {
-        plan["sheets"][0]["columns"][2]["column"]["index"] = json!(1);
-    });
-    assert!(matches!(
-        error,
-        PlanError::DuplicateColumn { sheet, index: 1 } if sheet == "register"
-    ));
+fn a_reference_that_does_not_resolve_to_one_thing_is_refused() {
+    let cases = [
+        (
+            "two sources with one id",
+            "/sources/1/id",
+            json!("s1"),
+            r#"DuplicateSource("s1")"#,
+        ),
+        (
+            "two sheets with one id",
+            "/sheets/1/id",
+            json!("register"),
+            r#"DuplicateSheet("register")"#,
+        ),
+        (
+            "a sheet in a missing source",
+            "/sheets/1/source",
+            json!("gone"),
+            r#"MissingSource { sheet: "mixed", missing: "gone" }"#,
+        ),
+        (
+            "a slot reading a missing sheet",
+            "/slots/media/ingester/sources/0/sheet",
+            json!("gone"),
+            r#"MissingSheet("gone")"#,
+        ),
+        (
+            "a slot reading an unmapped column",
+            "/slots/item/dcterms:title/sources/1/column/index",
+            json!(9),
+            r#"MissingColumn { sheet: "register", index: 9 }"#,
+        ),
+        (
+            "a column mapped twice",
+            "/sheets/0/columns/2/column/index",
+            json!(1),
+            r#"DuplicateColumn { sheet: "register", index: 1 }"#,
+        ),
+    ];
+    for (case, at, value, want) in cases {
+        let error = refused(FULL, |plan| *plan.pointer_mut(at).expect(at) = value);
+        assert_eq!(format!("{error:?}"), want, "{case}");
+    }
 }
 
 #[test]
@@ -484,20 +484,6 @@ fn slot_rules_on_a_delete_plan_are_refused() {
 }
 
 #[test]
-fn two_new_types_with_one_title_are_refused() {
-    let error = refused(FULL, |plan| {
-        plan["newTypes"][1]["label"] = json!(" ARTIFACT ")
-    });
-    assert!(matches!(error, PlanError::DuplicateNewType(label) if label == " ARTIFACT "));
-}
-
-#[test]
-fn a_new_type_without_a_label_is_refused() {
-    let error = refused(FULL, |plan| plan["newTypes"][0]["label"] = json!("  "));
-    assert!(matches!(error, PlanError::EmptyTypeLabel(_)));
-}
-
-#[test]
 fn a_new_type_with_an_existing_template_label_is_refused() {
     let plan = parse(FULL);
     assert!(
@@ -511,21 +497,47 @@ fn a_new_type_with_an_existing_template_label_is_refused() {
 }
 
 #[test]
-fn new_terms_that_make_one_term_are_refused() {
-    let error = refused(FULL, |plan| {
-        plan["newTerms"][1]["label"] = json!("shelf-MARK");
-    });
-    assert!(matches!(
-        error,
-        PlanError::TermsCollide { first, second, term }
-            if first == "Shelf mark" && second == "shelf-MARK" && term == "local:shelfMark"
-    ));
+fn a_new_type_needs_a_title_of_its_own() {
+    let cases = [
+        (
+            "the title of another, padded and in upper case",
+            "/newTypes/1/label",
+            json!(" ARTIFACT "),
+            r#"DuplicateNewType(" ARTIFACT ")"#,
+        ),
+        (
+            "a label of spaces",
+            "/newTypes/0/label",
+            json!("  "),
+            r#"EmptyTypeLabel("  ")"#,
+        ),
+    ];
+    for (case, at, value, want) in cases {
+        let error = refused(FULL, |plan| *plan.pointer_mut(at).expect(at) = value);
+        assert_eq!(format!("{error:?}"), want, "{case}");
+    }
 }
 
 #[test]
-fn a_new_term_without_letters_is_refused() {
-    let error = refused(FULL, |plan| plan["newTerms"][0]["label"] = json!(" - "));
-    assert!(matches!(error, PlanError::EmptyTermLabel(_)));
+fn a_new_term_needs_a_name_of_its_own() {
+    let cases = [
+        (
+            "two labels that make one term",
+            "/newTerms/1/label",
+            json!("shelf-MARK"),
+            r#"TermsCollide { first: "Shelf mark", second: "shelf-MARK", term: "local:shelfMark" }"#,
+        ),
+        (
+            "a label without letters",
+            "/newTerms/0/label",
+            json!(" - "),
+            r#"EmptyTermLabel(" - ")"#,
+        ),
+    ];
+    for (case, at, value, want) in cases {
+        let error = refused(FULL, |plan| *plan.pointer_mut(at).expect(at) = value);
+        assert_eq!(format!("{error:?}"), want, "{case}");
+    }
 }
 
 #[test]

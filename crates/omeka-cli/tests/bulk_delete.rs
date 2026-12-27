@@ -499,7 +499,7 @@ async fn undo_leaves_out_a_link_from_an_item_edited_since_and_says_so() {
     let previewed = preview(&site, json!({ "id": [anna] }), delete()).await;
     let id = previewed["id"].as_u64().unwrap();
     assert_eq!(run(&site, id).await["status"], "done");
-    next_second().await;
+    site.wait_a_second().await;
     let (status, edited) = admin(
         &site,
         "PATCH",

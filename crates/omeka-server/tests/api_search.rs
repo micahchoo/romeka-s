@@ -125,6 +125,8 @@ async fn items_fulltext_search_returns_only_the_matching_item() {
     let title = title_property(&pool).await;
     let helmet = item_with_value(&pool, title, "Bronze helmet", "Bronze helmet").await;
     let cup = item_with_value(&pool, title, "Silver cup", "Silver cup").await;
+    // Its title holds the word, but it has no index row.
+    item_with_value(&pool, title, "Bronze helmet two", "Bronze helmet two").await;
     index(
         &pool,
         helmet.as_resource(),
@@ -145,38 +147,15 @@ async fn items_fulltext_search_returns_only_the_matching_item() {
     let app = router(pool);
     let answer = send(app.clone(), get("/api/items?fulltext_search=helmet", false)).await;
     assert_eq!(answer.status, reqwest_status_ok());
-    assert_eq!(ids(&answer), vec![helmet.0], "only the helmet matches");
+    assert_eq!(
+        ids(&answer),
+        vec![helmet.0],
+        "only the helmet matches: the index decides membership"
+    );
 
     let answer = send(app, get("/api/items?fulltext_search=absent", false)).await;
     assert!(ids(&answer).is_empty(), "no item holds that word");
     let _ = seed;
-}
-
-#[tokio::test]
-async fn items_fulltext_search_ignores_an_unindexed_item() {
-    let (pool, _seed) = seeded_pool().await;
-    let title = title_property(&pool).await;
-    let indexed = item_with_value(&pool, title, "Bronze helmet", "Bronze helmet").await;
-    item_with_value(&pool, title, "Bronze helmet two", "Bronze helmet two").await;
-    index(
-        &pool,
-        indexed.as_resource(),
-        "items",
-        "Bronze helmet",
-        "Bronze helmet",
-    )
-    .await;
-
-    let answer = send(
-        router(pool),
-        get("/api/items?fulltext_search=helmet", false),
-    )
-    .await;
-    assert_eq!(
-        ids(&answer),
-        vec![indexed.0],
-        "the index decides membership"
-    );
 }
 
 #[tokio::test]
@@ -740,11 +719,6 @@ async fn fulltext_search_returns_nothing_for_a_query_without_words() {
     assert!(ids(&answer).is_empty(), "quotes hold no word");
 }
 
-/// The status code the router answers a create and a read with.
-fn reqwest_status_ok() -> axum::http::StatusCode {
-    axum::http::StatusCode::OK
-}
-
 /// `PropertyAdapter::buildQuery` and `ResourceClassAdapter::buildQuery` filter on
 /// `vocabulary_id` with an `innerJoin` on the vocabulary. The seeded database
 /// holds `dcterms:title` in the Dublin Core vocabulary and `dctype:Image` in the
@@ -820,4 +794,9 @@ async fn the_vocabulary_id_filter_selects_one_vocabularys_members() {
         none.json().as_array().unwrap().is_empty(),
         "dcterms holds no resource class"
     );
+}
+
+/// The status code the router answers a create and a read with.
+fn reqwest_status_ok() -> axum::http::StatusCode {
+    axum::http::StatusCode::OK
 }

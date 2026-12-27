@@ -7,8 +7,6 @@
 
 use crate::common;
 
-use std::time::{Duration, Instant};
-
 use omeka_db::ids::{ImportId, ItemSetId, PropertyId};
 use omeka_db::repos::{
     ImportWrites, ItemHistoryRepo, ItemRepo, ItemSave, ItemSetRepo, ItemWrite, Membership,
@@ -250,106 +248,4 @@ async fn a_runs_second_pass_folds_into_its_entry() {
         1,
         "the import put everything back, so its entry goes"
     );
-}
-
-/// The table's size per 1000 edits, and what the entry adds to one save: the image read before
-/// the write and `record_history` after it, on a file database like a real install. Run with
-/// `cargo test -p omeka-db --test suite item_history -- --ignored --nocapture`.
-#[tokio::test]
-#[ignore = "a measurement, not a check"]
-async fn measure_history_cost() {
-    const EDITS: usize = 1000;
-    let (pool, path) = common::file("history-cost").await;
-    let names = [
-        "title",
-        "creator",
-        "date",
-        "description",
-        "subject",
-        "identifier",
-        "type",
-        "format",
-        "rights",
-        "language",
-    ];
-    let props = properties(&pool, &names).await;
-    let full = |n: usize| -> Vec<ValueTree> {
-        props
-            .iter()
-            .zip(names)
-            .map(|(property, name)| {
-                let text = if name == "date" {
-                    format!("19{:02}", n % 100)
-                } else {
-                    format!("A typical {name} of a catalogue record, about forty letters")
-                };
-                tree(*property, &text)
-            })
-            .collect()
-    };
-    let row = create(&pool, &full(0)).await;
-    let mut saves = Duration::ZERO;
-    for n in 1..=EDITS {
-        let started = Instant::now();
-        update(&pool, &row, &full(n)).await.unwrap();
-        saves += started.elapsed();
-    }
-    let mut history = Duration::ZERO;
-    for n in 1..=EDITS {
-        let mut tx = pool.begin().await.unwrap();
-        let started = Instant::now();
-        let before = ImportWrites::new(&mut tx)
-            .before_image(ImportResource::Item(row.id()))
-            .await
-            .unwrap();
-        history += started.elapsed();
-        sqlx::query("UPDATE value SET value = ? WHERE resource_id = ? AND property_id = ?")
-            .bind(format!("18{:02}", n % 100))
-            .bind(row.id().0 as i64)
-            .bind(props[2].0 as i64)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        let started = Instant::now();
-        ImportWrites::new(&mut tx)
-            .record_history(row.id(), before.as_ref(), &EDIT)
-            .await
-            .unwrap();
-        history += started.elapsed();
-        tx.rollback().await.unwrap();
-    }
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM romeka_item_history")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let json: i64 = sqlx::query_scalar("SELECT SUM(LENGTH(changes)) FROM romeka_item_history")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let settle = |pool: SqlitePool| async move {
-        sqlx::query("VACUUM").execute(&pool).await.unwrap();
-        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(&pool)
-            .await
-            .unwrap();
-    };
-    settle(pool.clone()).await;
-    let with = std::fs::metadata(&path).unwrap().len();
-    sqlx::query("DELETE FROM romeka_item_history")
-        .execute(&pool)
-        .await
-        .unwrap();
-    settle(pool.clone()).await;
-    let without = std::fs::metadata(&path).unwrap().len();
-    println!(
-        "entries {rows}; changes JSON {json} bytes; file {with} with, {without} without, {} bytes per 1000 edits",
-        (with - without) * 1000 / u64::try_from(rows).unwrap()
-    );
-    println!(
-        "save with entry {:?} per save; entry part {:?} per save",
-        saves / EDITS as u32,
-        history / EDITS as u32
-    );
-    pool.close().await;
-    common::remove_db(&path);
 }

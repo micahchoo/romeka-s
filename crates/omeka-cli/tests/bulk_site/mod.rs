@@ -8,9 +8,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 pub use crate::import_site::{Site, site};
-use omeka_db::ids::ItemSetId;
-use omeka_db::repos::{ItemRepo, UserRepo};
-use omeka_db::rows::{NewItem, NewResource, NewUser, NewWholeItem};
+use omeka_db::repos::UserRepo;
+use omeka_db::rows::NewUser;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 pub const PASSWORD: &str = "a long test password";
@@ -233,38 +232,39 @@ pub async fn undo(site: &Site, id: u64, force: bool) -> Value {
     settled(site, id).await
 }
 
-/// Wait out the second the run wrote in: times are whole seconds.
-pub async fn next_second() {
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-}
-
 /// Enough public items that the job is still at work when the test acts on it, written straight
-/// to the store: the API would take too long to make them.
+/// to the store in one transaction: the API would take too long to make them. More than the 500
+/// that a statement of the store takes at once.
 pub async fn postcards(site: &Site, sets: &[u64]) -> Vec<u64> {
-    let mut items = Vec::new();
-    for n in 0..1000 {
-        let new = NewWholeItem {
-            item: NewItem {
-                resource: NewResource {
-                    title: Some(format!("Postcard {n}")),
-                    is_public: true,
-                    ..NewResource::default()
-                },
-                primary_media_id: None,
-            },
-            item_sets: sets.iter().map(|id| ItemSetId(*id)).collect(),
-            ..NewWholeItem::default()
-        };
-        items.push(
-            ItemRepo::new(&site.pool)
-                .create_whole(&new)
+    let mut tx = site.pool.begin().await.unwrap();
+    let items: Vec<i64> = sqlx::query_scalar(
+        "WITH RECURSIVE card (n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM card WHERE n < 599)
+         INSERT INTO resource (title, is_public, created, modified, resource_type)
+         SELECT 'Postcard ' || n, 1, datetime('now'), datetime('now'), 'Omeka\\Entity\\Item'
+         FROM card ORDER BY n
+         RETURNING id",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(items.len(), 600);
+    for id in &items {
+        sqlx::query("INSERT INTO item (id) VALUES (?)")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for set in sets {
+            sqlx::query("INSERT INTO item_item_set (item_id, item_set_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(*set as i64)
+                .execute(&mut *tx)
                 .await
-                .unwrap()
-                .id()
-                .0,
-        );
+                .unwrap();
+        }
     }
-    items
+    tx.commit().await.unwrap();
+    items.into_iter().map(|id| id as u64).collect()
 }
 
 pub async fn start(site: &Site, id: u64) {

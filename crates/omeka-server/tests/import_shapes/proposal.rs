@@ -4,13 +4,11 @@
 
 use serde_json::{Value, json};
 
-use omeka_api::import::placement::differences;
+use omeka_api::import::placement::{Placement, differences};
 use omeka_api::import::plan::ImportPlan;
 
-use super::{add_terms, bhc006, materialize, placement_of, run, v3_plan, v3_plan_of};
+use super::{Shape, add_terms, bhc006, materialize, placement_of, run, v3_plan};
 use crate::imports_fixture::{self, fixture};
-
-const BHC006: &str = include_str!("../../../omeka-api/src/import/fixtures/v3/bhc006.json");
 
 #[tokio::test]
 async fn the_proposal_section_writes_nothing() {
@@ -20,7 +18,7 @@ async fn the_proposal_section_writes_nothing() {
     materialize(&shape, fixture.archive.path());
     let draft = fixture.draft().await;
     let id = draft["id"].clone();
-    let saved = fixture.save(&draft, v3_plan(BHC006)).await;
+    let saved = fixture.save(&draft, v3_plan(bhc006::V3_PLAN)).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let scanned = fixture
         .call("POST", &format!("/api/romeka/imports/{id}/scan"), None)
@@ -76,14 +74,8 @@ async fn the_proposal_section_writes_nothing() {
     );
 }
 
-#[tokio::test]
-async fn placement_of_reads_the_frozen_bhc006_outcome() {
-    let fixture = fixture().await;
-    let shape = bhc006::shape();
-    let preview = run(&fixture, &shape, &bhc006::SLOTS, v3_plan(BHC006)).await;
-    let plan = v3_plan_of(BHC006);
-    let placement = placement_of(&preview, &plan, fixture.archive.path());
-
+/// `placement` is what [`placement_of`] read from `preview`, the run of the frozen v3 plan.
+pub fn placement_of_reads_the_outcome(placement: &Placement, preview: &Value, shape: &Shape) {
     let made = |kind: &str| -> Vec<Value> {
         preview[kind]
             .as_array()
@@ -149,16 +141,11 @@ fn bhc006_edits() -> Value {
     ])
 }
 
-#[tokio::test]
-async fn bhc006_places_as_the_frozen_outcome_after_its_edits() {
-    let shape = bhc006::shape();
-    let frozen = fixture().await;
-    let preview = run(&frozen, &shape, &bhc006::SLOTS, v3_plan(BHC006)).await;
-    let want = placement_of(&preview, &v3_plan_of(BHC006), frozen.archive.path());
-
+/// `want` is the placement of the frozen v3 plan.
+pub async fn the_edited_proposal_places_as_the_frozen_plan(want: &Placement, shape: &Shape) {
     let asked = fixture().await;
     add_terms(&asked, &bhc006::SLOTS).await;
-    materialize(&shape, asked.archive.path());
+    materialize(shape, asked.archive.path());
     let draft = asked.draft().await;
     let id = draft["id"].clone();
     let scanned = asked
@@ -188,13 +175,13 @@ async fn bhc006_places_as_the_frozen_outcome_after_its_edits() {
     let text = confirmed.to_string();
     let plan = ImportPlan::from_json(&text).unwrap();
     let saved = fixture().await;
-    let got_preview = run(&saved, &shape, &bhc006::SLOTS, |draft_plan: &mut Value| {
+    let got_preview = run(&saved, shape, &bhc006::SLOTS, |draft_plan: &mut Value| {
         let mut plan: Value = serde_json::from_str(&text).unwrap();
         plan["sources"] = draft_plan["sources"].clone();
         *draft_plan = plan;
     })
     .await;
     let got = placement_of(&got_preview, &plan, saved.archive.path());
-    let found = differences(&want, &got);
+    let found = differences(want, &got);
     assert!(found.is_empty(), "{} differences: {found:#?}", found.len());
 }

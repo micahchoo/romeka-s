@@ -330,26 +330,6 @@ mod tests {
         );
     }
 
-    /// `Media/FileRenderer/Manager.php` aliases a media type or extension to a
-    /// renderer, so `get('audio/mpeg')` and `get('mp3')` both reach `audio`.
-    #[test]
-    fn registry_resolves_upstream_aliases() {
-        let registry = FileRendererRegistry::with_defaults();
-        assert_eq!(
-            registry.get("audio/mpeg").map(FileRenderer::name),
-            Some("audio")
-        );
-        assert_eq!(registry.get("mp3").map(FileRenderer::name), Some("audio"));
-        assert_eq!(
-            registry.get("video/webm").map(FileRenderer::name),
-            Some("video")
-        );
-        assert_eq!(
-            registry.get("application/ogg").map(FileRenderer::name),
-            Some("video")
-        );
-    }
-
     /// A WMA, an MPEG-2, a DV and every other container the access-copy table
     /// names reaches a player, by type and by extension, so its page opens
     /// either the original or the copy.
@@ -377,18 +357,35 @@ mod tests {
         );
     }
 
-    /// A PDF and a glTF model reach this fork's renderers by media type and by
-    /// extension, so a row that stored no type still gets the reader.
+    /// `Media/FileRenderer/Manager.php` aliases a media type or extension to a
+    /// renderer, so `get('audio/mpeg')` and `get('mp3')` both reach `audio`.
     #[test]
-    fn registry_resolves_the_pdf_and_model_renderers() {
+    fn registry_resolves_media_types_and_extensions() {
         let registry = FileRendererRegistry::with_defaults();
         for (name, renderer) in [
+            ("audio/mpeg", "audio"),
+            ("mp3", "audio"),
+            ("video/webm", "video"),
+            ("application/ogg", "video"),
+            // A PDF and a glTF model reach this fork's renderers by media type
+            // and by extension, so a row that stored no type still gets the
+            // reader.
             ("application/pdf", "pdf"),
             ("pdf", "pdf"),
             ("model/gltf-binary", "model"),
             ("model/gltf+json", "model"),
             ("glb", "model"),
             ("gltf", "model"),
+            // FLAC plays through the audio renderer and Matroska through the
+            // video one, by type and by extension.
+            ("audio/flac", "audio"),
+            ("flac", "audio"),
+            ("opus", "audio"),
+            ("video/x-matroska", "video"),
+            ("mkv", "video"),
+            ("ogv", "video"),
+            ("video/ogg", "video"),
+            ("audio/ogg", "audio"),
         ] {
             assert_eq!(
                 registry.get(name).map(FileRenderer::name),
@@ -416,29 +413,6 @@ mod tests {
                 registry.get(media_type).map(FileRenderer::name),
                 Some("pdf"),
                 "{media_type}"
-            );
-        }
-    }
-
-    /// FLAC plays through the audio renderer and Matroska through the video
-    /// one, by type and by extension.
-    #[test]
-    fn registry_resolves_the_widened_formats() {
-        let registry = FileRendererRegistry::with_defaults();
-        for (name, renderer) in [
-            ("audio/flac", "audio"),
-            ("flac", "audio"),
-            ("opus", "audio"),
-            ("video/x-matroska", "video"),
-            ("mkv", "video"),
-            ("ogv", "video"),
-            ("video/ogg", "video"),
-            ("audio/ogg", "audio"),
-        ] {
-            assert_eq!(
-                registry.get(name).map(FileRenderer::name),
-                Some(renderer),
-                "{name}"
             );
         }
     }

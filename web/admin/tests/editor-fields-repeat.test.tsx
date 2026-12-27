@@ -133,19 +133,6 @@ describe('the page list field control', () => {
     });
   });
 
-  it('adds an empty page node as the stored JSON string', async () => {
-    const { dispatch, key } = renderHarness('listOfPages', { pagelist: '' });
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Add page' }));
-
-    expect(action(dispatch)).toEqual({
-      type: 'setField',
-      blockKey: key,
-      field: 'pagelist',
-      value: '[{"text":"","data":{"id":""},"children":[]}]',
-    });
-  });
-
   it('choosing a page writes its id and its title', async () => {
     installFetch(handler);
     const stored = JSON.stringify([{ text: 'Welcome', data: { id: 1 }, children: [] }]);
@@ -165,20 +152,26 @@ describe('the page list field control', () => {
     });
   });
 
-  it('adds a subpage under a node', async () => {
+  it.each([
+    // A new block stores '', not '[]'.
+    ['an empty page node as the stored JSON string', '', 'Add page', [{ text: '', data: { id: '' }, children: [] }]],
+    [
+      'a subpage under a node',
+      JSON.stringify([{ text: 'Welcome', data: { id: 1 }, children: [] }]),
+      'Add subpage',
+      [{ text: 'Welcome', data: { id: 1 }, children: [{ text: '', data: { id: '' }, children: [] }] }],
+    ],
+  ])('adds %s', async (name, stored, button, tree) => {
     installFetch(handler);
-    const stored = JSON.stringify([{ text: 'Welcome', data: { id: 1 }, children: [] }]);
     const { dispatch, key } = renderHarness('listOfPages', { pagelist: stored });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add subpage' }));
+    fireEvent.click(await screen.findByRole('button', { name: button }));
 
-    expect(action(dispatch)).toEqual({
+    expect(action(dispatch), name).toEqual({
       type: 'setField',
       blockKey: key,
       field: 'pagelist',
-      value: JSON.stringify([
-        { text: 'Welcome', data: { id: 1 }, children: [{ text: '', data: { id: '' }, children: [] }] },
-      ]),
+      value: JSON.stringify(tree),
     });
   });
 

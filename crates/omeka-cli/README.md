@@ -507,8 +507,8 @@ refused.
 
 ## Jobs
 
-`Dispatcher::dispatch(&dyn Job, args)` composes a `job` row, runs it inline (the
-synchronous strategy), and records `completed`, `stopped` or `error`. Jobs read
+The server composes a `job` row and starts `romeka job run <id>` in a process of its
+own, which records `completed`, `stopped` or `error`. Jobs read
 `job.args` and poll `stopping` through `should_stop`.
 
 - `BatchDelete`: `resource` (`items`, `item_sets`, `media`), optional `query`.

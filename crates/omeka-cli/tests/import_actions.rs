@@ -159,11 +159,6 @@ fn originals(site: &Site) -> usize {
         .count()
 }
 
-/// Wait out the second the import wrote in: times are whole seconds.
-async fn next_second() {
-    tokio::time::sleep(Duration::from_millis(1100)).await;
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn s9_update_clears_empty_cells_and_its_undo_restores_exactly() {
     let site = site().await;
@@ -179,7 +174,7 @@ async fn s9_update_clears_empty_cells_and_its_undo_restores_exactly() {
         .await;
     assert_eq!(public.status, 200, "{}", public.body);
     let before = items_shown(&site).await;
-    next_second().await;
+    site.wait_a_second().await;
     site.write(
         "register.csv",
         b"Id,Title,Description,Set\n\
@@ -247,7 +242,7 @@ async fn s9_replace_writes_only_the_slots_keeps_media_and_its_undo_restores_exac
     let artifact = site.item("Artifact 1").await;
     let media = site.media_of(&artifact).await;
     let before = items_shown(&site).await;
-    next_second().await;
+    site.wait_a_second().await;
     let replace = rewrite(
         &site,
         "replace",
@@ -284,7 +279,7 @@ async fn undoing_b_then_a_keeps_nothing_of_a_as_edited() {
     let site = site().await;
     created(&site).await;
     let before = items_shown(&site).await;
-    next_second().await;
+    site.wait_a_second().await;
     let a = rewrite(
         &site,
         "update",
@@ -292,7 +287,7 @@ async fn undoing_b_then_a_keeps_nothing_of_a_as_edited() {
     )
     .await;
     assert_eq!(site.run(a).await.status, ImportStatus::Done);
-    next_second().await;
+    site.wait_a_second().await;
     let b = rewrite(
         &site,
         "update",
@@ -300,7 +295,7 @@ async fn undoing_b_then_a_keeps_nothing_of_a_as_edited() {
     )
     .await;
     assert_eq!(site.run(b).await.status, ImportStatus::Done);
-    next_second().await;
+    site.wait_a_second().await;
 
     let undone_b = undo(&site, b, None).await;
     assert_eq!(
@@ -309,7 +304,7 @@ async fn undoing_b_then_a_keeps_nothing_of_a_as_edited() {
         "{}",
         summary(&undone_b)
     );
-    next_second().await;
+    site.wait_a_second().await;
     let undone_a = undo(&site, a, None).await;
 
     assert_eq!(
@@ -397,7 +392,7 @@ async fn the_undo_preview_answers_what_the_undo_then_does() {
     let site = site().await;
     let id = created(&site).await;
     let edited = site.item("Artifact 2").await.id().0;
-    next_second().await;
+    site.wait_a_second().await;
     let patch = site
         .send(
             "PATCH",

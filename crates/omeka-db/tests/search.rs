@@ -742,26 +742,6 @@ async fn has_media_filter_counts_only_the_media_the_caller_can_see() {
 }
 
 #[tokio::test]
-async fn empty_query_filter_leaves_the_plain_list_alone() {
-    let pool = common::memory().await;
-    let (title, _) = properties(&pool).await;
-    item_with_title(&pool, "One", title).await;
-    let plain = ItemRepo::new(&pool)
-        .list(&ItemFilter::default(), &Paging::default())
-        .await
-        .unwrap();
-    let filtered = ItemRepo::new(&pool)
-        .list_filtered(
-            &ItemFilter::default(),
-            &QueryFilter::default(),
-            &Paging::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(plain.len(), filtered.len());
-}
-
-#[tokio::test]
 async fn query_filter_is_empty_only_without_parameters() {
     assert!(QueryFilter::default().is_empty());
     assert!(

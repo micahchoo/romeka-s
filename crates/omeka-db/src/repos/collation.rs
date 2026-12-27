@@ -139,33 +139,12 @@ mod tests {
     }
 
     #[test]
-    fn leading_zeros_tie_and_long_runs_never_overflow() {
-        assert_eq!(compare_natural("a01", "a1"), Ordering::Equal);
-        assert_eq!(compare_natural("0", "00"), Ordering::Equal);
-        assert_eq!(
-            compare_natural("99999999999999999999999999", "100000000000000000000000000"),
-            Ordering::Less
-        );
-    }
-
-    #[test]
-    fn a_prefix_sorts_before_the_longer_text() {
-        assert_eq!(compare_natural("AF", "AF_1"), Ordering::Less);
-        assert_eq!(compare_natural("AF_1", "AF_1a"), Ordering::Less);
-    }
-
-    #[test]
     fn folds_case_across_the_ascii_gap_like_the_oracle() {
         // Upstream order measured on the oracle, 2026-10-17:
         // `apple` < `Banana` < `Zebra`.
         let mut words = ["Zebra", "apple", "Banana"];
         words.sort_by(|left, right| compare_text_ci(left, right));
         assert_eq!(words, ["apple", "Banana", "Zebra"]);
-    }
-
-    #[test]
-    fn a_case_only_difference_ties() {
-        assert_eq!(compare_text_ci("AnnotATED", "annotated"), Ordering::Equal);
     }
 
     #[test]
@@ -185,7 +164,42 @@ mod tests {
     }
 
     #[test]
-    fn a_longer_string_with_an_equal_prefix_sorts_after_it() {
-        assert_eq!(compare_text_ci("item", "items"), Ordering::Less);
+    fn natural_order_ties_leading_zeros_and_sorts_a_prefix_first() {
+        let cases = [
+            ("a leading zero ties", "a01", "a1", Ordering::Equal),
+            ("zeros alone tie", "0", "00", Ordering::Equal),
+            (
+                "a long run never overflows",
+                "99999999999999999999999999",
+                "100000000000000000000000000",
+                Ordering::Less,
+            ),
+            ("a prefix sorts first", "AF", "AF_1", Ordering::Less),
+            ("a prefix after a number", "AF_1", "AF_1a", Ordering::Less),
+        ];
+        for (case, left, right, want) in cases {
+            assert_eq!(compare_natural(left, right), want, "{case}");
+        }
+    }
+
+    #[test]
+    fn text_order_ignores_case_and_sorts_a_prefix_first() {
+        let cases = [
+            (
+                "a case-only difference ties",
+                "AnnotATED",
+                "annotated",
+                Ordering::Equal,
+            ),
+            (
+                "a longer string with an equal prefix sorts after it",
+                "item",
+                "items",
+                Ordering::Less,
+            ),
+        ];
+        for (case, left, right, want) in cases {
+            assert_eq!(compare_text_ci(left, right), want, "{case}");
+        }
     }
 }

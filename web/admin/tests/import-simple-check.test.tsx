@@ -12,12 +12,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { findFact } from './fact-rows';
+import { SETTLED_MS, shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import type { Scenario } from './import-simple-scenarios';
 import { simpleServer } from './import-simple-server';
 import { loadFixture } from './loadFixture';
 import { flatPlan } from './import-plan-members';
 import { installFetch } from './stub';
+
+shortWaits();
 
 const last = (saved: readonly Record<string, unknown>[]): Record<string, unknown> => saved[saved.length - 1] ?? {};
 
@@ -154,20 +157,20 @@ describe('Check: files that do not fit', () => {
     flags: [],
   };
 
-  it('speaks of how the other files are grouped when nobody marked an example', async () => {
-    openCheck(simpleServer(stray, LISTED));
+  it.each([
+    ['how the others are grouped, when nobody marked an example', { ...LISTED }, 'how the others are grouped'],
+    [
+      'the marked example, when one is marked',
+      { ...LISTED, example: {
+        path: 'a_front.jpg',
+        marks: [{ kind: 'words', words: ['front'], sep: '_' }],
+      } },
+      'the example you marked',
+    ],
+  ])('speaks of %s', async (_case, plan, fit) => {
+    openCheck(simpleServer(stray, plan));
     await inspect('Names that fit no item', /^2 file names/);
-    expect(screen.getByRole('heading', { name: '2 file names do not fit how the others are grouped.' })).toBeInTheDocument();
-  }, 20_000);
-
-  it('speaks of the marked example when one is marked', async () => {
-    const example = {
-      path: 'a_front.jpg',
-      marks: [{ kind: 'words', words: ['front'], sep: '_' }],
-    };
-    openCheck(simpleServer(stray, { ...LISTED, example }));
-    await inspect('Names that fit no item', /^2 file names/);
-    expect(screen.getByRole('heading', { name: '2 file names do not fit the example you marked.' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: `2 file names do not fit ${fit}.` })).toBeInTheDocument();
   }, 20_000);
 });
 
@@ -199,7 +202,7 @@ describe('Add: a title question nobody answered', () => {
     const server = simpleServer(items('3'), { ...LISTED, slots, simple: { answered: ['untitled'] } });
     openAdd(server);
     expect(await findFact('Titles')).toHaveTextContent('From the item code');
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, SETTLED_MS));
     expect(server.saved.map(titleSources).filter((sources) => Array.isArray(sources) && sources.length > 0)).toEqual([]);
   }, 20_000);
 
@@ -208,7 +211,7 @@ describe('Add: a title question nobody answered', () => {
     const server = simpleServer(items('3'), { ...LISTED, ...answered });
     openAdd(server);
     await findFact('What it does');
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, SETTLED_MS));
     expect(screen.queryByText('Titles', { selector: 'dt' })).toBeNull();
     expect(server.saved.map(titleSources).filter((sources) => Array.isArray(sources) && sources.length > 0)).toEqual([]);
   }, 20_000);

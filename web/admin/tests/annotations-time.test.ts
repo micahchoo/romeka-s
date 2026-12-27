@@ -140,26 +140,32 @@ afterEach(() => {
 });
 
 describe('a typed time', () => {
-  it('is the same moment in each of the four forms an editor types', () => {
-    expect(parseClock('62')).toBe(62_000);
-    expect(parseClock('1:02')).toBe(62_000);
-    expect(parseClock('1:02.5')).toBe(62_500);
-    expect(parseClock('1:02:03')).toBe(3_723_000);
-    expect(parseClock('1:02:03.25')).toBe(3_723_250);
-  });
-
-  it('refuses a seconds field of sixty or more after another field', () => {
-    expect(parseClock('1:75')).toBeNull();
-    expect(parseClock('1:02:75')).toBeNull();
-    expect(parseClock('')).toBeNull();
-    expect(parseClock('one minute')).toBeNull();
-  });
-
-  it('is shown back in one decimal, and in hours only when there is one', () => {
-    expect(clockText(62_500)).toBe('1:02.5');
-    expect(clockText(62_000)).toBe('1:02');
-    expect(clockText(1000)).toBe('0:01');
-    expect(clockText(3_723_000)).toBe('1:02:03');
+  it('is read from each form an editor types, and shown back', () => {
+    const read: readonly (readonly [string, number | null])[] = [
+      ['62', 62_000],
+      ['1:02', 62_000],
+      ['1:02.5', 62_500],
+      ['1:02:03', 3_723_000],
+      ['1:02:03.25', 3_723_250],
+      // Sixty seconds or more after another field is refused, as is no time at all.
+      ['1:75', null],
+      ['1:02:75', null],
+      ['', null],
+      ['one minute', null],
+    ];
+    for (const [typed, ms] of read) {
+      expect(parseClock(typed), `reads "${typed}"`).toBe(ms);
+    }
+    // One decimal, and hours only when there is one.
+    const shown: readonly (readonly [number, string])[] = [
+      [62_500, '1:02.5'],
+      [62_000, '1:02'],
+      [1000, '0:01'],
+      [3_723_000, '1:02:03'],
+    ];
+    for (const [ms, text] of shown) {
+      expect(clockText(ms), `shows ${String(ms)} ms`).toBe(text);
+    }
   });
 });
 
@@ -175,24 +181,27 @@ describe('a range the server would refuse', () => {
 });
 
 describe('the rows of the range bar', () => {
-  it('puts overlapping ranges on their own rows and reuses a row once it is free', () => {
-    expect(
-      lanesOf([
+  it.each([
+    [
+      'puts overlapping ranges on their own rows and reuses a row once it is free',
+      [
         { startMs: 0, endMs: 4000 },
         { startMs: 2000, endMs: 9000 },
         { startMs: 6000, endMs: 14000 },
         { startMs: 7000, endMs: 8000 },
-      ]),
-    ).toEqual([0, 1, 0, 2]);
-  });
-
-  it('keeps ranges that only touch on one row', () => {
-    expect(
-      lanesOf([
+      ],
+      [0, 1, 0, 2],
+    ],
+    [
+      'keeps ranges that only touch on one row',
+      [
         { startMs: 0, endMs: 2000 },
         { startMs: 2000, endMs: 4000 },
-      ]),
-    ).toEqual([0, 0]);
+      ],
+      [0, 0],
+    ],
+  ])('%s', (_case, ranges, lanes) => {
+    expect(lanesOf(ranges)).toEqual(lanes);
   });
 });
 

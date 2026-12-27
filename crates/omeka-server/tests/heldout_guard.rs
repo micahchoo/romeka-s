@@ -71,12 +71,6 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) {
     }
 }
 
-fn contains(haystack: &[u8], needle: &str) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle.as_bytes())
-}
-
 #[test]
 fn the_build_tree_names_no_heldout_file() {
     let root = repo();
@@ -99,8 +93,10 @@ fn the_build_tree_names_no_heldout_file() {
             continue;
         }
         let bytes = std::fs::read(root.join(file)).unwrap();
+        // The search of the standard library is compiled with optimization, and a loop here is not.
+        let text = String::from_utf8_lossy(&bytes);
         for name in &names {
-            if contains(file.as_bytes(), name) || contains(&bytes, name) {
+            if file.contains(name.as_str()) || text.contains(name.as_str()) {
                 naming.push(format!("{file}: names a held-out shape"));
             }
         }

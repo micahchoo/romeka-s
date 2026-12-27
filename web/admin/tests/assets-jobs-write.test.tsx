@@ -164,13 +164,6 @@ describe('the asset detail view', () => {
     });
     expect(window.location.hash).toBe('#/assets');
   });
-
-  it('asset_detail_reports_an_unparseable_id', () => {
-    installFetch(withFixture({}));
-    render(<AssetsPage param="abc" />);
-
-    expect(screen.getByRole('alert')).toHaveTextContent('"abc" is not a valid asset id.');
-  });
 });
 
 describe('the job detail view', () => {
@@ -260,23 +253,19 @@ describe('the job detail view', () => {
     }
   });
 
-  it('job_detail_reports_an_unparseable_id', () => {
-    installFetch(withFixture({}));
-    render(<JobsPage param="abc" />);
-
-    expect(screen.getByRole('alert')).toHaveTextContent('"abc" is not a valid job id.');
-  });
-
-  it('job_detail_renders_an_absent_status_and_started', async () => {
-    installFetch(
-      withFixture({
-        '/api/jobs/1': () => jsonResponse(jobNoStatus()),
-      }),
-    );
+  it.each([
+    ['an absent status and started', jobNoStatus, ['[Unknown]', '[Never]'], []],
+    ['an unknown status as upstream labels it', () => Object.assign({}, job(), { 'o:status': 'paused' }), ['[Unknown]'], ['paused']],
+  ])('job_detail_renders %s', async (name, row, shown, absent) => {
+    installFetch(withFixture({ '/api/jobs/1': () => jsonResponse(row()) }));
     render(<JobsPage param="1" />);
 
-    expect(await screen.findByText('[Unknown]')).toBeInTheDocument();
-    expect(screen.getByText('[Never]')).toBeInTheDocument();
+    for (const text of shown) {
+      expect(await screen.findByText(text), name).toBeInTheDocument();
+    }
+    for (const text of absent) {
+      expect(screen.queryByText(text), name).not.toBeInTheDocument();
+    }
   });
 
   // `JobRepresentation::statusLabel` runs the stored status through
@@ -292,14 +281,5 @@ describe('the job detail view', () => {
     } finally {
       await setLocale('en');
     }
-  });
-
-  it('job_detail_labels_an_unknown_status_as_upstream_does', async () => {
-    const odd: unknown = Object.assign({}, job(), { 'o:status': 'paused' });
-    installFetch(withFixture({ '/api/jobs/1': () => jsonResponse(odd) }));
-    render(<JobsPage param="1" />);
-
-    expect(await screen.findByText('[Unknown]')).toBeInTheDocument();
-    expect(screen.queryByText('paused')).not.toBeInTheDocument();
   });
 });

@@ -121,20 +121,26 @@ const MULTIPART_DONE: &str = "<CompleteMultipartUploadResult><Location>http://ex
 
 #[test]
 fn put_object_sends_the_media_type() {
-    let wire = Wire::start(vec![(200, "", "")]);
-    wire.store()
-        .put(b"webm bytes", "original/a.webm", Some("video/webm"))
-        .unwrap();
-    let requests = wire.requests();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].header("content-type"), Some("video/webm"));
-}
-
-#[test]
-fn a_put_without_a_type_sends_no_content_type() {
-    let wire = Wire::start(vec![(200, "", "")]);
-    wire.store().put(b"x", "original/a.bin", None).unwrap();
-    assert_eq!(wire.requests()[0].header("content-type"), None);
+    for (case, bytes, path, media_type) in [
+        (
+            "a type is sent as the content type",
+            &b"webm bytes"[..],
+            "original/a.webm",
+            Some("video/webm"),
+        ),
+        (
+            "no type sends no content type",
+            &b"x"[..],
+            "original/a.bin",
+            None,
+        ),
+    ] {
+        let wire = Wire::start(vec![(200, "", "")]);
+        wire.store().put(bytes, path, media_type).unwrap();
+        let requests = wire.requests();
+        assert_eq!(requests.len(), 1, "{case}");
+        assert_eq!(requests[0].header("content-type"), media_type, "{case}");
+    }
 }
 
 #[test]

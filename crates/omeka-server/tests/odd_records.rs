@@ -455,8 +455,23 @@ fn admin() -> String {
     format!("key_identity={identity}&key_credential={credential}")
 }
 
+// A test for each kind, so that they run side by side: every case is saved sixteen times.
 #[tokio::test]
-async fn an_odd_record_is_saved_as_often_as_it_is_sent() {
+async fn an_odd_item_is_saved_as_often_as_it_is_sent() {
+    save_every_case("items").await;
+}
+
+#[tokio::test]
+async fn an_odd_item_set_is_saved_as_often_as_it_is_sent() {
+    save_every_case("item_sets").await;
+}
+
+#[tokio::test]
+async fn an_odd_media_is_saved_as_often_as_it_is_sent() {
+    save_every_case("media").await;
+}
+
+async fn save_every_case(kind: &str) {
     let (pool, seed, _dir) = damaged_site().await;
     let author = common::author(&pool).await;
     let closed = 900_000;
@@ -471,26 +486,30 @@ async fn an_odd_record_is_saved_as_often_as_it_is_sent() {
     let mut next = 1_000_000;
     let mut refused = Vec::new();
     for (name, plan, may) in CASES {
-        for kind in ["items", "item_sets", "media"] {
-            for (who, key) in [("admin", admin.as_str()), ("author", AUTHOR_KEY)] {
-                for methods in [["PATCH", "PUT"], ["PUT", "PATCH"]] {
-                    let ids = Ids {
-                        record: next,
-                        property,
-                        closed,
-                        note: next + 1,
-                    };
-                    // Room for the notes the saves make, which take the ids after the last.
-                    next += 10_000;
-                    let mut rows = record(kind, &ids, author.0, seed.item.0);
-                    rows.extend(plan(&ids));
-                    plant(&pool, &rows).await;
-                    let uri = format!("/api/{kind}/{}?{key}", ids.record);
-                    for answer in save_as_read(&app, &uri, methods).await {
-                        println!("{name}, {kind}, {who}: {answer}");
-                        if !may.iter().any(|reason| answer.contains(reason)) {
-                            refused.push(format!("{name}, {kind}, {who}: {answer}"));
-                        }
+        for (who, key) in [("admin", admin.as_str()), ("author", AUTHOR_KEY)] {
+            for methods in [["PATCH", "PUT"], ["PUT", "PATCH"]] {
+                let ids = Ids {
+                    record: next,
+                    property,
+                    closed,
+                    note: next + 1,
+                };
+                // Room for the notes the saves make, which take the ids after the last.
+                next += 10_000;
+                // A media of its own item: a save indexes the item with the texts of all its media.
+                let item = ids.record + 5_000;
+                let mut rows = vec![
+                    resource(item, "Item"),
+                    format!("INSERT INTO item (id) VALUES ({item})"),
+                ];
+                rows.extend(record(kind, &ids, author.0, item.unsigned_abs()));
+                rows.extend(plan(&ids));
+                plant(&pool, &rows).await;
+                let uri = format!("/api/{kind}/{}?{key}", ids.record);
+                for answer in save_as_read(&app, &uri, methods).await {
+                    println!("{name}, {kind}, {who}: {answer}");
+                    if !may.iter().any(|reason| answer.contains(reason)) {
+                        refused.push(format!("{name}, {kind}, {who}: {answer}"));
                     }
                 }
             }

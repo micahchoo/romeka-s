@@ -78,23 +78,19 @@ describe('saved lists', () => {
     setSession(null);
   });
 
-  it('lists each saved list under Items, marking the one open', () => {
+  it.each([
+    ['as saved', '/#/items?class=3&page=2'],
+    // The list the screen came from stays marked, by name before query.
+    ['after its filters change', '/#/items?class=3&sort=title&list=Letters'],
+  ])('lists each saved list under Items, marking the one open %s', (name, address) => {
     setSession(researcher([{ name: 'Letters', query: 'class=3' }, { name: 'Undated', query: 'field=7%3Aempty' }]));
-    window.history.replaceState(null, '', '/#/items?class=3&page=2');
+    window.history.replaceState(null, '', address);
     render(<SavedListLinks />);
     const lists = screen.getByRole('list', { name: 'Saved lists' });
     const letters = within(lists).getByRole('link', { name: 'Letters' });
-    expect(letters).toHaveAttribute('href', '#/items?class=3&list=Letters');
-    expect(letters).toHaveAttribute('aria-current', 'true');
-    expect(within(lists).getByRole('link', { name: 'Undated' })).not.toHaveAttribute('aria-current');
-  });
-
-  it('keeps marking the list the screen came from after its filters change', () => {
-    setSession(researcher([{ name: 'Letters', query: 'class=3' }, { name: 'Undated', query: 'field=7%3Aempty' }]));
-    window.history.replaceState(null, '', '/#/items?class=3&sort=title&list=Letters');
-    render(<SavedListLinks />);
-    const lists = screen.getByRole('list', { name: 'Saved lists' });
-    expect(within(lists).getByRole('link', { name: 'Letters' })).toHaveAttribute('aria-current', 'true');
+    expect(letters, name).toHaveAttribute('href', '#/items?class=3&list=Letters');
+    expect(letters, name).toHaveAttribute('aria-current', 'true');
+    expect(within(lists).getByRole('link', { name: 'Undated' }), name).not.toHaveAttribute('aria-current');
   });
 
   it('shows no list for a user with none', () => {

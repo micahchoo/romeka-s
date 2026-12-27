@@ -9,8 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { canonical } from '../src/pages/import/simple/structure-edits';
+import { shortWaits } from './import-short-waits';
 import { loadFixture } from './loadFixture';
 import { jsonResponse, requestUrl } from './stub';
+
+shortWaits();
 
 const PATH = '/api/romeka/imports/1';
 const CHANGED = 'Your files changed. Our new suggestion differs from yours.';

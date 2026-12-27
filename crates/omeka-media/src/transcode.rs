@@ -722,45 +722,59 @@ mod tests {
         }
     }
 
-    /// Without LibreOffice a document's PDF copy is skipped with the reason D2's
-    /// table uses, and the original stays readable as a download.
+    /// Without its tool a copy is skipped with the reason D2's table uses, not
+    /// failed: the install still stores and plays what it can, and the original
+    /// stays readable as a download.
     #[test]
-    fn a_missing_soffice_is_a_typed_skip() {
+    fn a_missing_tool_is_a_typed_skip() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let store = FileStore::new(dir.path(), "/files");
-        let bytes = std::fs::read(corpus("doc.docx")).expect("the fixture");
-        let storage_id = "no-soffice";
-        store
-            .put(
-                &bytes,
-                &storage_path(StorePrefix::Original, storage_id, Some("docx")),
-                Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        for (tool, fixture, extension, media_type, target) in [
+            (
+                "soffice",
+                "doc.docx",
+                "docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                AccessTarget::Pdf,
+            ),
+            (
+                "ffmpeg",
+                "wma.wma",
+                "wma",
+                "audio/x-ms-wma",
+                AccessTarget::M4a,
+            ),
+        ] {
+            let store = FileStore::new(dir.path(), "/files");
+            let bytes = std::fs::read(corpus(fixture)).expect("the fixture");
+            let storage_id = format!("no-{tool}");
+            store
+                .put(
+                    &bytes,
+                    &storage_path(StorePrefix::Original, &storage_id, Some(extension)),
+                    Some(media_type),
+                )
+                .expect("store");
+            let run = Transcode::start(
+                Arc::new(store),
+                Tools::none(),
+                TranscodeSource {
+                    storage_id: storage_id.clone(),
+                    extension: Some(extension.to_string()),
+                    media_type: Some(media_type.to_string()),
+                    has_original: true,
+                },
+                target,
             )
-            .expect("store");
-        let run = Transcode::start(
-            Arc::new(store),
-            Tools::none(),
-            TranscodeSource {
-                storage_id: storage_id.to_string(),
-                extension: Some("docx".to_string()),
-                media_type: Some(
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        .to_string(),
-                ),
-                has_original: true,
-            },
-            AccessTarget::Pdf,
-        )
-        .expect("a worker");
-        let work = run.finish();
-        assert_eq!(work.reason(), Some("toolMissing: soffice"), "{work:?}");
-        assert_eq!(work.tool(), Some("soffice"));
-        assert!(
-            !dir.path()
-                .join(copy_path(storage_id, AccessTarget::Pdf))
-                .exists(),
-            "nothing is stored"
-        );
+            .expect("a worker");
+            let work = run.finish();
+            let reason = format!("toolMissing: {tool}");
+            assert_eq!(work.reason(), Some(reason.as_str()), "{tool}: {work:?}");
+            assert_eq!(work.tool(), Some(tool), "{tool}");
+            assert!(
+                !dir.path().join(copy_path(&storage_id, target)).exists(),
+                "{tool}: nothing is stored"
+            );
+        }
     }
 
     /// A row whose type this worker does not copy is a typed skip, and the store
@@ -779,37 +793,5 @@ mod tests {
         let work = run.finish();
         assert!(matches!(work, TranscodeWork::Skipped { .. }), "{work:?}");
         assert!(work.tool().is_none(), "{work:?}");
-    }
-
-    /// Without `ffmpeg` the copy is skipped with the reason D2's table uses, not
-    /// failed: the install still stores and plays what it can.
-    #[test]
-    fn a_missing_ffmpeg_is_a_typed_skip() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = FileStore::new(dir.path(), "/files");
-        let bytes = std::fs::read(corpus("wma.wma")).expect("the fixture");
-        let storage_id = "no-fmpeg";
-        store
-            .put(
-                &bytes,
-                &storage_path(StorePrefix::Original, storage_id, Some("wma")),
-                Some("audio/x-ms-wma"),
-            )
-            .expect("store");
-        let run = Transcode::start(
-            Arc::new(store),
-            Tools::none(),
-            TranscodeSource {
-                storage_id: storage_id.to_string(),
-                extension: Some("wma".to_string()),
-                media_type: Some("audio/x-ms-wma".to_string()),
-                has_original: true,
-            },
-            AccessTarget::M4a,
-        )
-        .expect("a worker");
-        let work = run.finish();
-        assert_eq!(work.reason(), Some("toolMissing: ffmpeg"), "{work:?}");
-        assert_eq!(work.tool(), Some("ffmpeg"));
     }
 }

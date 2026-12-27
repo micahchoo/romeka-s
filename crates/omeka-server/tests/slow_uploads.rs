@@ -136,11 +136,12 @@ async fn a_form_that_keeps_arriving_outlives_the_request_timeout() {
     let dir = tempfile::tempdir().unwrap();
     let app = server(dir.path()).await;
     let session = login_cookie(app.clone(), EMAIL, PASSWORD).await;
-    for (who, uri, cookie) in [
-        ("an API key", append_key("/api/assets"), None),
-        ("a session", "/api/assets".to_string(), Some(&*session)),
-    ] {
-        let answer = slow_form(&app, &uri, cookie).await;
+    let with_key = append_key("/api/assets");
+    let (key, session) = tokio::join!(
+        slow_form(&app, &with_key, None),
+        slow_form(&app, "/api/assets", Some(&session)),
+    );
+    for (who, answer) in [("an API key", key), ("a session", session)] {
         assert_eq!(answer.status, StatusCode::OK, "{who}: {}", answer.body);
     }
 }
@@ -154,9 +155,12 @@ async fn only_a_signed_in_caller_gets_more_time_for_a_form() {
     with_session(&mut logout, &session);
     let ended = send(app.clone(), logout).await;
     assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.body);
-    for cookie in [None, Some(&*session)] {
-        let answer = slow_form(&app, "/api/assets", cookie).await;
-        assert_eq!(answer.status, StatusCode::REQUEST_TIMEOUT, "{cookie:?}");
+    let (nobody, signed_out) = tokio::join!(
+        slow_form(&app, "/api/assets", None),
+        slow_form(&app, "/api/assets", Some(&session)),
+    );
+    for (who, answer) in [("nobody", nobody), ("a signed-out caller", signed_out)] {
+        assert_eq!(answer.status, StatusCode::REQUEST_TIMEOUT, "{who}");
     }
 }
 
@@ -165,12 +169,15 @@ async fn a_line_that_goes_silent_or_nearly_so_is_408() {
     let dir = tempfile::tempdir().unwrap();
     let app = server(dir.path()).await;
     let length = PIECE * PIECES;
-    for (what, body) in [
-        ("goes silent", slow(vec![b'x'; PIECE], PIECE, true)),
-        ("is nearly silent", slow(vec![b'x'; length], 16, false)),
-    ] {
+    let send = async |body| {
         let upload = create(&app, length).await;
-        let answer = tokio::time::timeout(TIMEOUT * 10, patch(&app, &upload, 0, body)).await;
+        tokio::time::timeout(TIMEOUT * 10, patch(&app, &upload, 0, body)).await
+    };
+    let (silent, nearly) = tokio::join!(
+        send(slow(vec![b'x'; PIECE], PIECE, true)),
+        send(slow(vec![b'x'; length], 16, false)),
+    );
+    for (what, answer) in [("goes silent", silent), ("is nearly silent", nearly)] {
         let answer = answer.unwrap_or_else(|_| panic!("a line that {what} got no answer"));
         assert_eq!(answer.status, StatusCode::REQUEST_TIMEOUT, "{what}");
     }

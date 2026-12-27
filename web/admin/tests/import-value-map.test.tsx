@@ -18,8 +18,11 @@ import type { ImportPlan } from '../src/api/import-plan';
 import { parseImportPlan } from '../src/api/import-plan-tree-read';
 import { ImportPage } from '../src/pages/import/page';
 import { mapOf, withEntry, withMap, withMapped } from '../src/pages/import/value-map-edits';
+import { shortWaits } from './import-short-waits';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, listResponse, route } from './stub';
+
+shortWaits();
 
 const PATH = '/api/romeka/imports/1';
 const importFixture = (name: string): Record<string, unknown> => asRecord(loadFixture(`import/${name}`), []);

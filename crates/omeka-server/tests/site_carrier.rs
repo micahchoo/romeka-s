@@ -318,33 +318,6 @@ async fn clearing_the_hash_restores_the_romeka_plain_rendering() {
     );
 }
 
-/// An `html` block with no carrier is stored exactly as before: the write does
-/// not touch it.
-#[tokio::test]
-async fn an_html_block_without_a_carrier_is_untouched() {
-    let (pool, seed) = seeded_pool().await;
-    let app = router(pool.clone());
-    let body = json!({
-        "o:site": { "o:id": seed.site },
-        "o:title": "Plain page",
-        "o:slug": "plain",
-        "o:block": [
-            { "o:layout": "html", "o:data": { "html": "<p>hand written</p>" } }
-        ],
-    })
-    .to_string();
-    let created = send(
-        app,
-        json_request("POST", &append_key("/api/site_pages"), &body),
-    )
-    .await;
-    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
-    assert_eq!(
-        created.json()["o:block"][0]["o:data"]["html"],
-        "<p>hand written</p>"
-    );
-}
-
 /// The plain rendering resolves the background asset to a relative file URL and
 /// the call to action page to the site's page URL.
 #[tokio::test]
@@ -513,36 +486,45 @@ async fn the_write_keeps_unknown_carrier_keys() {
     );
 }
 
-/// A carrier that names no registered block is an ordinary html block: the
-/// write leaves its stored html alone.
+/// An `html` block with no carrier, or with a carrier that names no registered block, is an
+/// ordinary html block: the write leaves its stored html alone.
 #[tokio::test]
-async fn a_carrier_naming_an_unknown_block_is_untouched() {
-    let (pool, seed) = seeded_pool().await;
-    let app = router(pool.clone());
-    let body = json!({
-        "o:site": { "o:id": seed.site },
-        "o:title": "Unknown",
-        "o:slug": "unknown",
-        "o:block": [{
-            "o:layout": "html",
-            "o:data": { "html": "<p>from another product</p>" },
-            "o:layout_data": { "romeka": { "block": "someFutureBlock", "v": 1 } }
-        }],
-    })
-    .to_string();
-    let created = send(
-        app,
-        json_request("POST", &append_key("/api/site_pages"), &body),
-    )
-    .await;
-    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
-    let block = &created.json()["o:block"][0];
-    assert_eq!(block["o:data"]["html"], "<p>from another product</p>");
-    assert!(
-        block["o:layout_data"]["romeka"]["plain_hash"].is_null(),
-        "{}",
-        block["o:layout_data"]
-    );
+async fn an_html_block_without_a_known_carrier_is_untouched() {
+    for (case, html, layout_data) in [
+        ("no carrier", "<p>hand written</p>", None),
+        (
+            "a carrier naming an unknown block",
+            "<p>from another product</p>",
+            Some(json!({ "romeka": { "block": "someFutureBlock", "v": 1 } })),
+        ),
+    ] {
+        let (pool, seed) = seeded_pool().await;
+        let app = router(pool.clone());
+        let mut block = json!({ "o:layout": "html", "o:data": { "html": html } });
+        if let Some(layout_data) = layout_data {
+            block["o:layout_data"] = layout_data;
+        }
+        let body = json!({
+            "o:site": { "o:id": seed.site },
+            "o:title": "Plain page",
+            "o:slug": "plain",
+            "o:block": [block],
+        })
+        .to_string();
+        let created = send(
+            app,
+            json_request("POST", &append_key("/api/site_pages"), &body),
+        )
+        .await;
+        assert_eq!(created.status, StatusCode::OK, "{case}: {}", created.body);
+        let block = &created.json()["o:block"][0];
+        assert_eq!(block["o:data"]["html"], html, "{case}");
+        assert!(
+            block["o:layout_data"]["romeka"]["plain_hash"].is_null(),
+            "{case}: {}",
+            block["o:layout_data"]
+        );
+    }
 }
 
 /// A stored page with the carrier blocks a test wrote, as an API caller reads it: by id, in the

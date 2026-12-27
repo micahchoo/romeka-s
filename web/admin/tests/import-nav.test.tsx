@@ -10,8 +10,11 @@ import { asRecord } from '../src/api/parse';
 import { setSession } from '../src/api/session';
 import { Shell } from '../src/app/shell';
 import { ImportPage } from '../src/pages/import/page';
+import { shortWaits } from './import-short-waits';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, route, signedIn } from './stub';
+
+shortWaits();
 
 const contentLinks = (): readonly string[] => {
   const nav = screen.getByRole('navigation', { name: 'Admin pages' });
@@ -98,21 +101,6 @@ const stepLinks = (): readonly (readonly [string | null, string | null])[] =>
     .map((link) => [link.textContent, link.getAttribute('aria-current')] as const);
 
 describe('Simple’s steps', () => {
-  it('Simple has three steps: Structure, Check, Add', async () => {
-    draftOf('asFound');
-    const { unmount } = render(<ImportPage param="1" rest={['1']} />);
-    // A draft with files opens on Structure.
-    expect(await screen.findByRole('heading', { name: 'How your archive becomes items and sets' })).toBeInTheDocument();
-    expect(stepLinks()).toEqual([
-      ['Structure', 'step'],
-      ['Check', null],
-      ['Add', null],
-    ]);
-    expect(screen.getByRole('link', { name: 'Next' })).toHaveAttribute('href', '#/import/1/simple/check');
-    expect(screen.queryByRole('link', { name: 'Back' })).not.toBeInTheDocument();
-    unmount();
-  });
-
   const OLD_STEPS = [
     ['found', 'Items', 'Same name up to part 5'],
     ['example', 'Items', 'Same name up to part 5'],
@@ -120,29 +108,24 @@ describe('Simple’s steps', () => {
     ['where', 'Set', 'Artifacts'],
   ] as const;
 
-  it.each(OLD_STEPS)('an old step’s address lands on Structure for a plan of one series too: %s, at the question %s', async (old, question, answer) => {
-    draftOf('asFound');
-    render(<ImportPage param="1" rest={['1', 'simple', old]} />);
-    expect(await screen.findByRole('heading', { name: 'How your archive becomes items and sets' })).toBeInTheDocument();
-    const group = await screen.findByRole('group', { name: question }, { timeout: 5000 });
-    expect(stepLinks()).toEqual([
-      ['Structure', 'step'],
-      ['Check', null],
-      ['Add', null],
-    ]);
-    expect(screen.queryByRole('link', { name: 'Back' })).not.toBeInTheDocument();
-    expect(document.activeElement?.closest('[role="group"]')).toBe(group);
-    expect(document.activeElement?.textContent).toMatch(new RegExp(`^${answer}`));
-  });
-
-  it.each(OLD_STEPS)('lands the old address %s of a plan of several series on Structure, at the question %s', async (old, question, answer) => {
-    draftOf('proposed');
-    render(<ImportPage param="1" rest={['1', 'simple', old]} />);
-    expect(await screen.findByRole('heading', { name: 'How your archive becomes items and sets' })).toBeInTheDocument();
-    const group = await screen.findByRole('group', { name: question }, { timeout: 5000 });
-    expect(stepLinks()[0]).toEqual(['Structure', 'step']);
-    expect(document.activeElement?.closest('[role="group"]')).toBe(group);
-    expect(document.activeElement?.textContent).toMatch(new RegExp(`^${answer}`));
+  describe.each([
+    ['one series', 'asFound'],
+    ['several series', 'proposed'],
+  ] as const)('a plan of %s', (_plan, structure) => {
+    it.each(OLD_STEPS)('lands the old address %s on Structure, at the question %s', async (old, question, answer) => {
+      draftOf(structure);
+      render(<ImportPage param="1" rest={['1', 'simple', old]} />);
+      expect(await screen.findByRole('heading', { name: 'How your archive becomes items and sets' })).toBeInTheDocument();
+      const group = await screen.findByRole('group', { name: question }, { timeout: 5000 });
+      expect(stepLinks()).toEqual([
+        ['Structure', 'step'],
+        ['Check', null],
+        ['Add', null],
+      ]);
+      expect(screen.queryByRole('link', { name: 'Back' })).not.toBeInTheDocument();
+      expect(document.activeElement?.closest('[role="group"]')).toBe(group);
+      expect(document.activeElement?.textContent).toMatch(new RegExp(`^${answer}`));
+    });
   });
 
   it('an old step’s address after another in the same page takes its own question', async () => {

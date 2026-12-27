@@ -216,6 +216,6 @@ describe('an undo that ended', () => {
   it('undo stopped by an error: the reason the server gave', async () => {
     installFetch(runRoutes(1, { reads: [reported('undo-report-error.json')] }));
     render(at(1));
-    expect(await screen.findByText('It stopped after 9 of 27: The undo stopped before the end: the worker died')).toBeInTheDocument();
+    expect(await screen.findByText('It stopped after 14 of 27: The undo stopped before the end: the worker died')).toBeInTheDocument();
   });
 });

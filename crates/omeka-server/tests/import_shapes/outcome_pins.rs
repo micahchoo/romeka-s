@@ -5,11 +5,12 @@
 
 use std::path::Path;
 
-use super::{bhc006, outcome_text, text};
+use serde_json::Value;
 
-#[tokio::test]
-async fn lifted_plans_keep_their_outcome() {
+use super::{outcome_of_records, records_of, text};
+
+pub fn the_v2_plan_keeps_its_outcome(preview: &Value) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/import_shapes/outcome_pins");
-    let outcome = outcome_text(&bhc006::shape(), &bhc006::SLOTS, bhc006::plan_for_bhc006).await;
+    let outcome = outcome_of_records(preview, &records_of(preview));
     text::assert_pinned(&dir, "bhc006", &outcome);
 }

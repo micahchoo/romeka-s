@@ -143,27 +143,43 @@ describe('the asset block', () => {
       { ...slot, caption: 'Last' },
     ]);
   });
-
-  it('offers the columns only for a grid', () => {
-    const block = renderBlock('asset', { attachments: [slot] });
-    expect(screen.queryByLabelText('Columns')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Arrange images'), { target: { value: 'grid' } });
-    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: '4' } });
-    fireEvent.change(screen.getByLabelText('Image shape'), { target: { value: 'contain' } });
-    expect(block().layoutData).toEqual(
-      carrier('asset', { arrangement: 'grid', columns: '4', fit: 'contain' }),
-    );
-  });
 });
 
-describe('the list of pages', () => {
-  it('offers the columns once the pages show as cards', () => {
-    const block = renderBlock('listOfPages', { pagelist: '[]' });
-    expect(screen.queryByLabelText('Columns')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Show pages as'), { target: { value: 'cards' } });
-    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: '3' } });
-    expect(block().data).toEqual({ pagelist: '[]' });
-    expect(block().layoutData).toEqual(carrier('listOfPages', { display: 'cards', columns: '3' }));
+describe('the columns setting', () => {
+  it.each([
+    {
+      name: 'only for an asset grid',
+      layout: 'asset',
+      data: { attachments: [{ id: '', page: '', alt_link_title: '', caption: '' }] },
+      choose: ['Arrange images', 'grid'],
+      columns: '4',
+      more: [['Image shape', 'contain']],
+      settings: { arrangement: 'grid', columns: '4', fit: 'contain' },
+      stored: undefined,
+    },
+    {
+      name: 'once a list of pages shows as cards',
+      layout: 'listOfPages',
+      data: { pagelist: '[]' },
+      choose: ['Show pages as', 'cards'],
+      columns: '3',
+      more: [],
+      settings: { display: 'cards', columns: '3' },
+      // The choice stays out of upstream's `o:data`.
+      stored: { pagelist: '[]' },
+    },
+  ] as const)('is offered $name', ({ name, layout, data, choose, columns, more, settings, stored }) => {
+    const block = renderBlock(layout, data);
+    expect(screen.queryByLabelText('Columns'), name).toBeNull();
+    fireEvent.change(screen.getByLabelText(choose[0]), { target: { value: choose[1] } });
+    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: columns } });
+    for (const [label, value] of more) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    if (stored !== undefined) {
+      expect(block().data, name).toEqual(stored);
+    }
+    expect(block().layoutData, name).toEqual(carrier(layout, settings));
   });
 });
 

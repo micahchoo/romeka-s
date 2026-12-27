@@ -512,7 +512,7 @@ async fn a_link_of_a_record_edited_before_the_other_came_back_stays_out_and_says
     let waits = undo(&site, cards, false).await;
     let away = |item: u64| (item, "linksAway".to_string());
     assert_eq!(notes(&waits), [away(card), away(note)]);
-    next_second().await;
+    site.wait_a_second().await;
     patch(
         &site,
         card,
@@ -552,7 +552,7 @@ async fn a_link_on_an_annotation_goes_by_the_edits_of_the_annotated_record() {
     }
     let run = trashed(&site, &[anna], None).await;
 
-    next_second().await;
+    site.wait_a_second().await;
     patch(
         &site,
         card,
@@ -656,7 +656,7 @@ async fn an_undone_delete_undone_again_puts_back_links_that_are_still_out() {
     assert_eq!(stored(&site).await, before);
 
     // A link that a person took out since does not come back, and nothing is said of it.
-    next_second().await;
+    site.wait_a_second().await;
     patch(&site, card, json!({ "dcterms:relation": [] })).await;
     let edited = stored(&site).await;
     let again = undo(&site, run, false).await;

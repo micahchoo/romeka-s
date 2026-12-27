@@ -136,40 +136,37 @@ mod tests {
     use serde_json::json;
 
     /// `block-layout/page-date-time.phtml`: created and modified rows, each
-    /// labelled and formatted.
+    /// labelled and formatted. A site locale of `es` renders the same block
+    /// with Spanish labels and dates, from the same stored block data.
     #[test]
     fn page_date_time_matches_upstream_block_layout() {
         let site = site();
-        let mut ctx = context(&site, &crate::view::NoResources);
-        ctx.page_created = Some(timestamp());
-        ctx.page_modified = Some(timestamp());
-        let stored = block(
-            "pageDateTime",
-            json!({"display": "created_modified", "date_format": "medium", "time_format": "none"}),
-        );
-        assert_eq!(
-            PageDateTime.render(&stored, &ctx),
-            "<div class=\"page-date-time\"><div class=\"created\"><span class=\"property\">Created</span>: <span class=\"value\">Oct 16, 2026</span></div><div class=\"modified\"><span class=\"property\">Modified</span>: <span class=\"value\">Oct 16, 2026</span></div></div>"
-        );
-    }
-
-    /// A site locale of `es` renders the same block with Spanish labels and
-    /// dates, from the same stored block data.
-    #[test]
-    fn page_date_time_renders_in_the_site_locale() {
-        let site = site();
-        let mut ctx = context(&site, &crate::view::NoResources);
-        ctx.settings.locale = Some("es".to_string());
-        ctx.page_created = Some(timestamp());
-        ctx.page_modified = Some(timestamp());
-        let stored = block(
-            "pageDateTime",
-            json!({"display": "created_modified", "date_format": "long", "time_format": "none"}),
-        );
-        assert_eq!(
-            PageDateTime.render(&stored, &ctx),
-            "<div class=\"page-date-time\"><div class=\"created\"><span class=\"property\">Creado</span>: <span class=\"value\">16 de octubre de 2026</span></div><div class=\"modified\"><span class=\"property\">Modificado</span>: <span class=\"value\">16 de octubre de 2026</span></div></div>"
-        );
+        for (case, locale, date_format, expected) in [
+            (
+                "no locale, medium format",
+                None,
+                "medium",
+                "<div class=\"page-date-time\"><div class=\"created\"><span class=\"property\">Created</span>: <span class=\"value\">Oct 16, 2026</span></div><div class=\"modified\"><span class=\"property\">Modified</span>: <span class=\"value\">Oct 16, 2026</span></div></div>",
+            ),
+            (
+                "locale es, long format",
+                Some("es"),
+                "long",
+                "<div class=\"page-date-time\"><div class=\"created\"><span class=\"property\">Creado</span>: <span class=\"value\">16 de octubre de 2026</span></div><div class=\"modified\"><span class=\"property\">Modificado</span>: <span class=\"value\">16 de octubre de 2026</span></div></div>",
+            ),
+        ] {
+            let mut ctx = context(&site, &crate::view::NoResources);
+            if let Some(locale) = locale {
+                ctx.settings.locale = Some(locale.to_string());
+            }
+            ctx.page_created = Some(timestamp());
+            ctx.page_modified = Some(timestamp());
+            let stored = block(
+                "pageDateTime",
+                json!({"display": "created_modified", "date_format": date_format, "time_format": "none"}),
+            );
+            assert_eq!(PageDateTime.render(&stored, &ctx), expected, "{case}");
+        }
     }
 
     /// A Hindi site renders the block with the Hindi label and CLDR's Hindi

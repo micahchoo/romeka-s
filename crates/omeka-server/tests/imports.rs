@@ -203,38 +203,40 @@ async fn a_job_log_is_text_and_an_author_is_refused_both_routes() {
 const JOB_HELD: &str = r#"{"errors":{"error":"This job belongs to an archive import or a bulk change that is running or undoing. Delete it once that has ended."}}"#;
 
 #[tokio::test]
-async fn deleting_the_job_of_a_running_import_is_409_and_changes_nothing() {
-    let fixture = fixture().await;
-    let (id, job) = fixture.running().await;
+async fn deleting_the_job_of_a_running_or_undoing_import_is_409_and_changes_nothing() {
+    for (case, status) in [
+        ("a running import", ImportStatus::Running),
+        ("an undoing import", ImportStatus::Undoing),
+    ] {
+        let fixture = fixture().await;
+        let (id, mut job) = fixture.running().await;
+        if status == ImportStatus::Undoing {
+            let imports = ImportRepo::new(&fixture.pool);
+            assert!(imports.finish(id, ImportEnding::Done).await.unwrap());
+            assert_eq!(imports.start_undo(id).await.unwrap(), StartOutcome::Started);
+            job = fixture.job("in_progress").await;
+            imports.set_job(id, job).await.unwrap();
+        }
 
-    let refused = fixture.delete_job(job).await;
+        let refused = fixture.delete_job(job).await;
 
-    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
-    assert_eq!(refused.body, JOB_HELD);
-    assert!(
-        JobRepo::new(&fixture.pool)
-            .get(job)
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(fixture.status(id).await, ImportStatus::Running);
-}
-
-#[tokio::test]
-async fn deleting_the_job_of_an_undoing_import_is_409() {
-    let fixture = fixture().await;
-    let (id, _) = fixture.running().await;
-    let imports = ImportRepo::new(&fixture.pool);
-    assert!(imports.finish(id, ImportEnding::Done).await.unwrap());
-    assert_eq!(imports.start_undo(id).await.unwrap(), StartOutcome::Started);
-    let job = fixture.job("in_progress").await;
-    imports.set_job(id, job).await.unwrap();
-
-    let refused = fixture.delete_job(job).await;
-
-    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
-    assert_eq!(refused.body, JOB_HELD);
+        assert_eq!(
+            refused.status,
+            StatusCode::CONFLICT,
+            "{case}: {}",
+            refused.body
+        );
+        assert_eq!(refused.body, JOB_HELD, "{case}");
+        assert!(
+            JobRepo::new(&fixture.pool)
+                .get(job)
+                .await
+                .unwrap()
+                .is_some(),
+            "{case}"
+        );
+        assert_eq!(fixture.status(id).await, status, "{case}");
+    }
 }
 
 #[tokio::test]

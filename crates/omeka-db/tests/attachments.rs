@@ -46,7 +46,7 @@ async fn a_block(pool: &SqlitePool) -> BlockId {
 }
 
 #[tokio::test]
-async fn attachments_round_trip_and_order_by_position() {
+async fn attachments_of_a_block_list_by_position_then_id() {
     let pool = common::memory().await;
     let block = a_block(&pool).await;
     let attachments = SiteBlockAttachmentRepo::new(&pool);
@@ -97,18 +97,6 @@ async fn attachments_round_trip_and_order_by_position() {
         vec![first.id, tied.id, last.id],
         "position ascending, id breaking a tie"
     );
-
-    let mut moved = last.clone();
-    moved.position = 0;
-    moved.caption = "Now first".to_string();
-    assert!(attachments.update(&moved).await.unwrap());
-    let after = attachments.list_for_block(block).await.unwrap();
-    assert_eq!(after[0].id, last.id);
-    assert_eq!(after[0].caption, "Now first");
-
-    assert!(attachments.delete(first.id).await.unwrap());
-    assert_eq!(attachments.get(first.id).await.unwrap(), None);
-    assert!(!attachments.delete(first.id).await.unwrap());
 }
 
 #[tokio::test]

@@ -284,16 +284,4 @@ proptest! {
         prop_assert_eq!(&parsed, &v);
         prop_assert_eq!(serde_json::to_string(&parsed).unwrap(), emitted);
     }
-
-    /// The compact and pretty forms of one document parse to the same value.
-    #[test]
-    fn both_serializer_forms_agree(values in value_map(2)) {
-        let mut item: Item = serde_json::from_str(&read_fixture("item.json")).unwrap();
-        item.values = values;
-        let compact = jsonld::to_string(&item).unwrap();
-        let pretty = jsonld::to_string_pretty(&item).unwrap();
-        let from_compact: Item = serde_json::from_str(&compact).unwrap();
-        let from_pretty: Item = serde_json::from_str(&pretty).unwrap();
-        prop_assert_eq!(from_compact, from_pretty);
-    }
 }

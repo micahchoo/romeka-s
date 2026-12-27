@@ -448,8 +448,8 @@ struct Notes {
     total: Option<u64>,
 }
 
-#[tokio::test]
-async fn the_media_kind_matrix_matches_the_known_red_list() {
+#[test]
+fn the_media_kind_matrix_matches_the_known_red_list() {
     // A poster needs ffmpeg, a PDF page needs pdftoppm, a RAW preview needs
     // exiftool and an office document's copy needs LibreOffice. The runtime
     // image installs the first three (`packaging/Dockerfile`) and the
@@ -467,37 +467,17 @@ async fn the_media_kind_matrix_matches_the_known_red_list() {
             "the matrix needs {tool} on PATH; install ffmpeg, poppler-utils, exiftool and libreoffice"
         );
     }
-    let dir = tempfile::tempdir().expect("tempdir");
-    let store = FileStore::new(dir.path(), "/files");
-    let (pool, seed) = seeded_pool().await;
-    let app = router_with_store(pool.clone(), store.clone());
-
-    let mut observed = Vec::new();
-    for fixture in FIXTURES {
-        observed.push((fixture, upload(&app, &store, &seed, fixture, &pool).await));
-    }
-    // Every item was attached as it was created, so one browse page carries
-    // every card.
-    let browse = send(
-        app.clone(),
-        get(&format!("{SITE}/item?per_page=200"), false),
-    )
-    .await
-    .body;
-    let css = stylesheet(&app, &browse).await;
-
-    let frames = avif_and_heic_decode();
+    // The tools take nearly all the time, so four installations share the corpus.
     let mut rows = Vec::new();
-    for (fixture, seen) in &observed {
-        let cells = CELLS
-            .iter()
-            .map(|cell| judge(fixture, *cell, seen, &browse, &css, &store, frames))
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = FIXTURES
+            .chunks(FIXTURES.len().div_ceil(4))
+            .map(|files| scope.spawn(|| judged(files)))
             .collect();
-        rows.push(Row {
-            file: fixture.file,
-            cells,
-        });
-    }
+        for part in parts {
+            rows.extend(part.join().expect("the judge of one part"));
+        }
+    });
 
     let table = render_table(&rows);
     let actual: BTreeSet<(&str, &str)> = rows
@@ -524,6 +504,43 @@ async fn the_media_kind_matrix_matches_the_known_red_list() {
             "the matrix changed.\nunlisted red cells: {unlisted:?}\nlisted cells that pass: {stale:?}"
         );
     }
+}
+
+/// Upload `files` to an installation of their own and judge every cell of their rows.
+#[tokio::main(flavor = "current_thread")]
+async fn judged(files: &'static [Fixture]) -> Vec<Row> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = FileStore::new(dir.path(), "/files");
+    let (pool, seed) = seeded_pool().await;
+    let app = router_with_store(pool.clone(), store.clone());
+
+    let mut observed = Vec::new();
+    for fixture in files {
+        observed.push((fixture, upload(&app, &store, &seed, fixture, &pool).await));
+    }
+    // Every item was attached as it was created, so one browse page carries
+    // every card.
+    let browse = send(
+        app.clone(),
+        get(&format!("{SITE}/item?per_page=200"), false),
+    )
+    .await
+    .body;
+    let css = stylesheet(&app, &browse).await;
+
+    let frames = avif_and_heic_decode();
+    let mut rows = Vec::new();
+    for (fixture, seen) in &observed {
+        let cells = CELLS
+            .iter()
+            .map(|cell| judge(fixture, *cell, seen, &browse, &css, &store, frames))
+            .collect();
+        rows.push(Row {
+            file: fixture.file,
+            cells,
+        });
+    }
+    rows
 }
 
 /// An item with no file says "No file" where the kind would stand, and an

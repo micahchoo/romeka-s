@@ -1,7 +1,7 @@
 # omeka-core
 
 Romeka S is a fork of Omeka S. This crate holds the domain core: typed entities, value rules, the data type
-registry, slugs, templates, the permission matrix and the HTML purifier, ported from upstream PHP. `src/lib.rs`
+registry, slugs, the permission matrix and the HTML purifier, ported from upstream PHP. `src/lib.rs`
 documents the module map and the upstream file each module mirrors. The crate is pure: no I/O, no async, no
 database, so everything here is a pure-function cost.
 
@@ -13,7 +13,7 @@ database, so everything here is a pure-function cost.
 | --- | --- | --- |
 | `value_rules` | value and language parsing and validation | `src/value.rs` |
 | `datatypes` | the data type registry | `src/datatypes.rs` |
-| `site_rules` | slugs, block layouts, block data, templates | `src/site.rs`, `src/template.rs` |
+| `site_rules` | slugs, block layouts, block data | `src/site.rs` |
 
 Run one target, all of them, or a filtered set:
 
@@ -103,9 +103,6 @@ median. Iterations is the total number of timed units criterion executed, which 
 | `core_site_rules/slugify_long_body` | 172.10 ns | 171.60 ns to 173.18 ns | 3.15 ns | 50 | 11413800 | the same pass over about 230 chars (0.8 ns per char) |
 | `core_site_rules/slugify_non_ascii` | 22.02 ns | 22.00 ns to 22.03 ns | 0.05 ns | 50 | 90763425 | multi-byte chars each become one dash; the pass is over chars |
 | `core_site_rules/slugify_short_title` | 23.67 ns | 23.62 ns to 23.72 ns | 0.17 ns | 50 | 83455125 | one char pass, output `String` with capacity reserved |
-| `core_site_rules/template_missing_required_props` | 9.17 ns | 9.15 ns to 9.18 ns | 0.07 ns | 50 | 214467750 | 10 props tested against 3 present ids |
-| `core_site_rules/template_normalize_data_types_with_duplicates` | 40.27 ns | 40.21 ns to 40.37 ns | 0.29 ns | 50 | 49587300 | trim then a linear `Vec::contains` per entry |
-| `core_site_rules/template_unknown_data_types` | 89.36 ns | 89.07 ns to 92.54 ns | 3.74 ns | 50 | 22538175 | 10 props, 2 names each, against the six-entry registry scan |
 | `core_value_rules/lang_tag_is_valid_en` | 17.33 ns | 17.30 ns to 17.34 ns | 0.17 ns | 50 | 117083250 | one `split('-')` plus the `Vec<&str>`, one subtag |
 | `core_value_rules/lang_tag_is_valid_en-US` | 28.84 ns | 28.78 ns to 28.92 ns | 0.20 ns | 50 | 67917975 | two subtags |
 | `core_value_rules/lang_tag_is_valid_en-US-u-ca-gregory` | 83.29 ns | 83.15 ns to 83.48 ns | 0.94 ns | 50 | 23926650 | five subtags, and `parts.remove(0)` shifts the tail so the walk is quadratic in subtags (inferred from `value.rs`, the scaling is measured) |

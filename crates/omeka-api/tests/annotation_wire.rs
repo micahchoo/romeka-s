@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use omeka_media::kind::{Extent, MediaKind};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -23,7 +24,6 @@ use omeka_db::ids::{ItemId, MediaId, UserId};
 use omeka_db::repos::{ItemRepo, MediaRepo, UserRepo};
 use omeka_db::rows::{MediaRow, NewItem, NewMedia, NewResource, NewUser};
 use omeka_db::{migrate, open_memory};
-use omeka_media::kind::{Extent, MediaKind};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
@@ -543,109 +543,101 @@ async fn a_selector_the_media_cannot_take_is_refused() {
 
     let cases = [
         (
+            "a box outside the image",
             seed.image,
             fragment(&image, "xywh=pixel:3900,2900,200,200"),
             Problem::BoxOutsideCanvas,
         ),
-        (seed.image, fragment(&image, "t=0,1"), Problem::TimeOnImage),
         (
+            "a time on an image",
+            seed.image,
+            fragment(&image, "t=0,1"),
+            Problem::TimeOnImage,
+        ),
+        (
+            "a video box with no time",
             seed.video,
             fragment(&video, "xywh=pixel:0,0,10,10"),
             Problem::VideoShapeNeedsTime,
         ),
         (
+            "a video polygon with no time",
             seed.video,
             svg(&video, "<svg><polygon points=\"0,0 10,0 10,10\"/></svg>"),
             Problem::VideoShapeNeedsTime,
         ),
         (
+            "a box outside the video",
             seed.video,
             fragment(&video, "xywh=pixel:1900,0,40,40&t=0,1"),
             Problem::BoxOutsideCanvas,
         ),
         (
+            "a timed box past the end",
             seed.video,
             fragment(&video, "xywh=pixel:0,0,40,40&t=0,900"),
             Problem::PastDuration,
         ),
         (
+            "a timed box on an image",
             seed.image,
             fragment(&image, "xywh=pixel:0,0,40,40&t=0,1"),
             Problem::TimeOnImage,
         ),
         (
+            "a range past the end",
             seed.video,
             fragment(&video, "t=0,900"),
             Problem::PastDuration,
         ),
         (
+            "an empty range",
             seed.video,
             fragment(&video, "t=2,2"),
             Problem::EmptyTimeRange,
         ),
         (
+            "a box on a PDF",
             seed.pdf,
             fragment(&pdf, "xywh=pixel:0,0,10,10"),
             Problem::WholeFileOnly,
         ),
+        (
+            "a polygon of two points",
+            seed.image,
+            svg(
+                &image,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><polygon points=\"1,2 3,4\"/></svg>",
+            ),
+            Problem::BadSelector,
+        ),
+        (
+            "a polygon outside the image",
+            seed.image,
+            svg(
+                &image,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><polygon points=\"10,10 20,20 5000,30\"/></svg>",
+            ),
+            Problem::BoxOutsideCanvas,
+        ),
+        (
+            "an SVG with no polygon",
+            seed.image,
+            svg(
+                &image,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>",
+            ),
+            Problem::BadSelector,
+        ),
     ];
-    for (media, target, expected) in cases {
+    for (case, media, target, expected) in cases {
         let document = doc("commenting", target, text.clone());
         assert_eq!(
             problem(notes.create(media, &document, &iris, None).await),
-            expected
+            expected,
+            "{case}"
         );
     }
-}
-
-#[tokio::test]
-async fn a_polygon_outside_the_canvas_or_without_enough_points_is_refused() {
-    let seed = seed().await;
-    let api = api(&seed, seed.editor, "editor").await;
-    let extents = FakeExtents::of(&seed);
-    let notes = Annotations::new(&api, &extents);
-    let iris = Iris::new(BASE);
-    let image = canvas(&notes, &iris, seed.image).await;
-    let text = Some(body("A shape"));
-
-    let two_points = doc(
-        "commenting",
-        svg(
-            &image,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"><polygon points=\"1,2 3,4\"/></svg>",
-        ),
-        text.clone(),
-    );
-    assert_eq!(
-        problem(notes.create(seed.image, &two_points, &iris, None).await),
-        Problem::BadSelector
-    );
-
-    let outside = doc(
-        "commenting",
-        svg(
-            &image,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"><polygon points=\"10,10 20,20 5000,30\"/></svg>",
-        ),
-        text.clone(),
-    );
-    assert_eq!(
-        problem(notes.create(seed.image, &outside, &iris, None).await),
-        Problem::BoxOutsideCanvas
-    );
-
-    let no_polygon = doc(
-        "commenting",
-        svg(
-            &image,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>",
-        ),
-        text,
-    );
-    assert_eq!(
-        problem(notes.create(seed.image, &no_polygon, &iris, None).await),
-        Problem::BadSelector
-    );
 }
 
 #[tokio::test]

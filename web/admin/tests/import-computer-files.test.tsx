@@ -9,11 +9,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asRecord } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { LOOK_EVERY_MS } from '../src/pages/import/upload/computer-files';
+import { shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import { PATH, simpleServer } from './import-simple-server';
 import { loadFixture } from './loadFixture';
 import { installFetch, jsonResponse, requestUrl, sentSize } from './stub';
 import type { Handler } from './stub';
+
+shortWaits();
 
 const UPLOADS = `${PATH}/uploads`;
 

@@ -735,8 +735,8 @@ fn proposal_on(structure: serde_json::Value, edits: &[Edit]) -> Proposal {
     let catalog = super::bhc006_tests::install();
     let lists = super::bhc006_tests::lists();
     let evidence = Evidence {
-        index: &index,
-        lists: &lists,
+        index,
+        lists,
         catalog: &catalog,
         sources: &plan.sources,
         structure: &plan.structure,

@@ -24,8 +24,6 @@ mod meta;
 mod order;
 mod paging;
 mod php;
-#[cfg(test)]
-mod probe;
 mod relations;
 mod resources;
 #[cfg(test)]

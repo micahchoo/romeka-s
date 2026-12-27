@@ -16,7 +16,7 @@ import {
 import { at } from './editor-draft-helpers';
 
 describe('the browse query codec', () => {
-  it('reads the pairs PHP parse_str builds, decoding + and %XX', () => {
+  it('reads the pairs PHP parse_str builds, decoding + and %XX, and formats them back', () => {
     const pairs = parseQuery('fulltext_search=cat+dog&item_set_id=3&sort_by=&flag');
     expect(pairs).toEqual([
       { key: 'fulltext_search', value: 'cat dog' },
@@ -24,9 +24,6 @@ describe('the browse query codec', () => {
       { key: 'sort_by', value: '' },
       { key: 'flag', value: '' },
     ]);
-  });
-
-  it('formats the pairs back to the string it read', () => {
     const text = 'fulltext_search=cat%20dog&item_set_id=3&sort_by=title&sort_order=desc';
     expect(formatQuery(parseQuery(text))).toBe(text);
   });

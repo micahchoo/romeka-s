@@ -93,14 +93,18 @@ async fn most_at_once(budget_mib: u32, decode_mib: u64) -> usize {
 
 #[tokio::test]
 async fn pictures_over_the_budget_do_not_decode_together() {
-    assert_eq!(most_at_once(10, 5).await, 1);
-    assert_eq!(most_at_once(12, 5).await, 2, "both fit");
-}
-
-/// A picture that needs more than the whole budget is answered, alone.
-#[tokio::test]
-async fn a_picture_over_the_whole_budget_runs_alone() {
-    assert_eq!(most_at_once(10, 5000).await, 1);
+    for (case, budget_mib, decode_mib, most) in [
+        ("one fits", 10, 5, 1),
+        ("both fit", 12, 5, 2),
+        (
+            "a picture that needs more than the whole budget is answered, alone",
+            10,
+            5000,
+            1,
+        ),
+    ] {
+        assert_eq!(most_at_once(budget_mib, decode_mib).await, most, "{case}");
+    }
 }
 
 /// The pixels hold only their own size of the budget once they are decoded.

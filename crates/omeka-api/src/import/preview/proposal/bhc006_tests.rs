@@ -9,6 +9,9 @@
 
 #![allow(clippy::expect_used)]
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use omeka_media::validation::FileValidation;
 
 use crate::import::catalog::Catalog;
@@ -50,8 +53,14 @@ fn head(path: &str, size: u64) -> &'static [u8] {
     }
 }
 
-/// The replica's one source, as the scan walks it.
-pub fn index() -> Index {
+/// The replica's one source, as the scan walks it. The replica is large, so the tests of this
+/// process share it, its lists and its proposals.
+pub fn index() -> &'static Index {
+    static INDEX: OnceLock<Index> = OnceLock::new();
+    INDEX.get_or_init(walked)
+}
+
+fn walked() -> Index {
     let mut walk = Walk::default();
     for line in LISTING.lines() {
         let (path, size) = line.split_once('\t').expect("a listed file");
@@ -126,7 +135,12 @@ fn catalogue(name: Option<&str>, first: usize) -> String {
 }
 
 /// Every list file of the walk, read as Simple adds one.
-pub fn lists() -> Vec<FoundList> {
+pub fn lists() -> &'static Vec<FoundList> {
+    static LISTS: OnceLock<Vec<FoundList>> = OnceLock::new();
+    LISTS.get_or_init(read_lists)
+}
+
+fn read_lists() -> Vec<FoundList> {
     index().sources[0]
         .walk
         .sheets
@@ -154,35 +168,37 @@ pub fn lists() -> Vec<FoundList> {
 
 /// The proposal for the replica after `edits`, with every list read.
 pub fn proposal_with_lists(edits: &[Edit]) -> Proposal {
-    let index = index();
-    let catalog = install();
-    let plan = draft();
-    let lists = lists();
-    let evidence = Evidence {
-        index: &index,
-        lists: &lists,
-        catalog: &catalog,
-        sources: &plan.sources,
-        structure: &plan.structure,
-        sheets: &Sheets::new(),
-    };
-    propose(&evidence, edits)
+    static KNOWN: Known = Mutex::new(BTreeMap::new());
+    proposed(&KNOWN, lists(), edits)
 }
 
 /// The proposal for the replica after `edits`, with no list read.
 pub fn proposal(edits: &[Edit]) -> Proposal {
-    let index = index();
-    let catalog = install();
-    let plan = draft();
-    let evidence = Evidence {
-        index: &index,
-        lists: &Vec::<FoundList>::new(),
-        catalog: &catalog,
-        sources: &plan.sources,
-        structure: &plan.structure,
-        sheets: &Sheets::new(),
-    };
-    propose(&evidence, edits)
+    static KNOWN: Known = Mutex::new(BTreeMap::new());
+    proposed(&KNOWN, &Vec::new(), edits)
+}
+
+/// The proposals already worked out, by their edits as JSON.
+type Known = Mutex<BTreeMap<String, Arc<OnceLock<Proposal>>>>;
+
+fn proposed(known: &Known, lists: &Vec<FoundList>, edits: &[Edit]) -> Proposal {
+    let key = serde_json::to_string(edits).expect("the edits as JSON");
+    let answer = Arc::clone(known.lock().expect("the proposals").entry(key).or_default());
+    answer
+        .get_or_init(|| {
+            let catalog = install();
+            let plan = draft();
+            let evidence = Evidence {
+                index: index(),
+                lists,
+                catalog: &catalog,
+                sources: &plan.sources,
+                structure: &plan.structure,
+                sheets: &Sheets::new(),
+            };
+            propose(&evidence, edits)
+        })
+        .clone()
 }
 
 /// Where `plan` places the replica's files, each of its lists read as
@@ -199,13 +215,13 @@ fn placed(plan: &ImportPlan) -> Placement {
             Some((sheet.id.clone(), list.sheet.clone()))
         })
         .collect();
-    let model = derive(&index(), &sheets, plan, &install(), &NoTags);
+    let model = derive(index(), &sheets, plan, &install(), &NoTags);
     Placement::of_model(&model, plan, &ListFiles::new(plan, &sheets))
 }
 
 /// The judge of the click meter on the replica: the proposal after some
 /// edits, and how what it places differs from the frozen outcome.
-pub fn judge() -> impl Fn(&[Edit]) -> (Proposal, Vec<Difference>) {
+pub fn judge() -> impl Fn(&[Edit]) -> (Proposal, Vec<Difference>) + Sync {
     let frozen = ImportPlan::from_json(FROZEN).expect("the frozen plan");
     let want = placed(&frozen);
     move |edits| {
@@ -260,8 +276,8 @@ fn marked_by_hand(edits: &[Edit]) -> Proposal {
     let catalog = install();
     let lists = lists();
     let evidence = Evidence {
-        index: &index,
-        lists: &lists,
+        index,
+        lists,
         catalog: &catalog,
         sources: &plan.sources,
         structure: &plan.structure,
@@ -284,7 +300,7 @@ fn marked_by_hand(edits: &[Edit]) -> Proposal {
             Some((sheet.id.clone(), list.sheet.clone()))
         })
         .collect();
-    let model = derive(&index, &sheets, &plan, &catalog, &NoTags);
+    let model = derive(index, &sheets, &plan, &catalog, &NoTags);
     let made = model
         .kept()
         .filter(|record| record.kind == RecordKind::Item && record.series == at)
@@ -329,8 +345,8 @@ fn split_then_own() -> Proposal {
     let catalog = install();
     let lists = lists();
     let evidence = Evidence {
-        index: &index,
-        lists: &lists,
+        index,
+        lists,
         catalog: &catalog,
         sources: &plan.sources,
         structure: &plan.structure,

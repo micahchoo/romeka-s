@@ -19,25 +19,27 @@ use common::{
 };
 
 /// Problem 1: an anonymous `GET /api/site_pages/{id}` must not answer with a
-/// public page of a private site.
+/// public page of a private site, nor with a private page on a public site.
 #[tokio::test]
-async fn api_site_page_read_hides_a_page_of_a_private_site_from_anonymous() {
+async fn api_site_page_read_hides_private_pages_from_anonymous() {
     let (pool, vis) = visibility_pool().await;
     let app = router(pool);
-    let path = format!("/api/site_pages/{}", vis.private_site_public_page);
-    let answer = send(app, get(&path, false)).await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
-}
-
-/// Problem 1: a private page on a public site is also hidden from an anonymous
-/// caller.
-#[tokio::test]
-async fn api_site_page_read_hides_a_private_page_from_anonymous() {
-    let (pool, vis) = visibility_pool().await;
-    let app = router(pool);
-    let path = format!("/api/site_pages/{}", vis.private_page);
-    let answer = send(app, get(&path, false)).await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    for (case, page) in [
+        (
+            "a public page of a private site",
+            vis.private_site_public_page,
+        ),
+        ("a private page of a public site", vis.private_page),
+    ] {
+        let path = format!("/api/site_pages/{page}");
+        let answer = send(app.clone(), get(&path, false)).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{case}: {}",
+            answer.body
+        );
+    }
 }
 
 /// Problem 1: the site owner and a user holding a site permission see both a

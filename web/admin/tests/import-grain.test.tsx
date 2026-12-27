@@ -14,10 +14,13 @@ import { asRecord } from '../src/api/parse';
 import type { Grain } from '../src/api/import-sections';
 import { ImportPage } from '../src/pages/import/page';
 import { fact, findFact } from './fact-rows';
+import { SETTLED_MS, shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import type { Scenario } from './import-simple-scenarios';
 import { simpleServer } from './import-simple-server';
 import { installFetch } from './stub';
+
+shortWaits();
 
 const AF = 'BHC006_GMT_AF.xlsx';
 const COLUMNS = ['File', 'Keywords', 'Year Of Digitization'];
@@ -223,7 +226,7 @@ describe('Add: questions nobody answered in Check', () => {
     expect(titleOf(plan)).toEqual([{ from: 'group', name: 'identifier' }]);
     expect(asRecord(plan['simple'], [])['answered']).toEqual(['untitled', 'duplicate-row']);
     const saves = server.saved.length;
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, SETTLED_MS));
     expect(server.saved).toHaveLength(saves);
   }, 20_000);
 

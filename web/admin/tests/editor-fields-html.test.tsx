@@ -57,7 +57,13 @@ describe('the html field control', () => {
     ]);
   });
 
-  it('bold wraps the selection in strong', () => {
+  it.each([
+    // Bold also checks that the editing surface itself holds what was dispatched.
+    ['bold wraps the selection in strong', 'Bold', '<p><strong>Hello</strong></p>', true],
+    ['italic wraps the selection in em', 'Italic', '<p><em>Hello</em></p>', false],
+    ['a heading wraps the selection in the heading element', 'Heading 2', expect.stringContaining('<h2>'), false],
+    ['a list wraps the selection in a list item', 'Bulleted list', expect.stringContaining('<ul><li>'), false],
+  ])('%s', (name, button, html, onSurface) => {
     const { dispatch } = renderHtml('<p>Hello</p>');
     const paragraph = editor().querySelector('p');
     if (paragraph === null) {
@@ -65,49 +71,12 @@ describe('the html field control', () => {
     }
     selectAll(paragraph);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Bold' }));
+    fireEvent.click(screen.getByRole('button', { name: button }));
 
-    expect(editor().innerHTML).toBe('<p><strong>Hello</strong></p>');
-    expect(dispatchedHtml(dispatch)).toBe('<p><strong>Hello</strong></p>');
-  });
-
-  it('italic wraps the selection in em', () => {
-    const { dispatch } = renderHtml('<p>Hello</p>');
-    const paragraph = editor().querySelector('p');
-    if (paragraph === null) {
-      throw new Error('expected the stored paragraph');
+    if (onSurface) {
+      expect(editor().innerHTML, name).toEqual(html);
     }
-    selectAll(paragraph);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Italic' }));
-
-    expect(dispatchedHtml(dispatch)).toBe('<p><em>Hello</em></p>');
-  });
-
-  it('a heading wraps the selection in the heading element', () => {
-    const { dispatch } = renderHtml('<p>Hello</p>');
-    const paragraph = editor().querySelector('p');
-    if (paragraph === null) {
-      throw new Error('expected the stored paragraph');
-    }
-    selectAll(paragraph);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Heading 2' }));
-
-    expect(dispatchedHtml(dispatch)).toContain('<h2>');
-  });
-
-  it('a list wraps the selection in a list item', () => {
-    const { dispatch } = renderHtml('<p>Hello</p>');
-    const paragraph = editor().querySelector('p');
-    if (paragraph === null) {
-      throw new Error('expected the stored paragraph');
-    }
-    selectAll(paragraph);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Bulleted list' }));
-
-    expect(dispatchedHtml(dispatch)).toContain('<ul><li>');
+    expect(dispatchedHtml(dispatch), name).toEqual(html);
   });
 
   it('the link command wraps the saved selection in an anchor', () => {
@@ -132,7 +101,10 @@ describe('the html field control', () => {
   it('the source view edits the raw HTML', () => {
     const { dispatch, block } = renderHtml('<p>Hello</p>');
 
-    fireEvent.click(screen.getByRole('button', { name: 'HTML source' }));
+    const toggle = screen.getByRole('button', { name: 'HTML source' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
     const textarea = editor();
     expect(textarea.tagName).toBe('TEXTAREA');
     fireEvent.change(textarea, { target: { value: '<p>Raw</p>' } });
@@ -163,15 +135,5 @@ describe('the html field control', () => {
     surface.innerHTML = '<p><br></p>';
     fireEvent.input(surface);
     expect(screen.getByText(HINT)).toBeInTheDocument();
-  });
-
-  it('the source toggle reports its pressed state', () => {
-    renderHtml('<p>Hello</p>');
-    const toggle = screen.getByRole('button', { name: 'HTML source' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(toggle);
-
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
   });
 });

@@ -92,36 +92,6 @@ impl Params {
         &self.raw
     }
 
-    /// The query the `Link` header carries, as `setBrowseDefaults('id', 'asc')`
-    /// leaves it (`Mvc\Controller\Plugin\SetBrowseDefaults`).
-    ///
-    /// `ApiController::getList` calls the plugin before it builds the links, and
-    /// the plugin writes five parameters into the request query:
-    /// `sort_by_default`, `sort_order_default`, `sort_by`, `sort_order` and
-    /// `page`. Every generated link therefore echoes them, in the plugin's
-    /// order, after the parameters the caller sent. The two `_default`
-    /// parameters hold the empty string when the caller did not sort, and are
-    /// left unset (`null`, which `http_build_query` drops) when it did. The
-    /// value of an existing key never changes, so `sort_by=` stays empty.
-    pub fn browse_pairs(&self, page: i64) -> Vec<(String, String)> {
-        let mut pairs = self.raw.clone();
-        let raw_sort_by = self.get("sort_by");
-        let raw_sort_order = self.get("sort_order");
-        let sort_by = raw_sort_by.unwrap_or("id");
-        let sort_order = raw_sort_order.unwrap_or("asc");
-        let sort_by_default = matches!(raw_sort_by, None | Some(""));
-        if sort_by_default {
-            set_or_append(&mut pairs, "sort_by_default", "");
-        }
-        if sort_by_default && matches!(raw_sort_order, None | Some("")) {
-            set_or_append(&mut pairs, "sort_order_default", "");
-        }
-        set_or_append(&mut pairs, "sort_by", sort_by);
-        set_or_append(&mut pairs, "sort_order", sort_order);
-        set_or_append(&mut pairs, "page", &page.to_string());
-        pairs
-    }
-
     /// The decoded name and value pairs, for key authentication.
     pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
         self.decoded
@@ -216,12 +186,6 @@ impl Params {
     pub fn sort_by_is_default(&self) -> bool {
         matches!(self.get("sort_by"), None | Some(""))
     }
-
-    /// `SetBrowseDefaults`'s `sort_order_default`: set only when `sort_by` was
-    /// default too.
-    pub fn sort_order_is_default(&self) -> bool {
-        self.sort_by_is_default() && matches!(self.get("sort_order"), None | Some(""))
-    }
 }
 
 /// Whether `key` is one of the three forms PHP `parse_str` turns into an
@@ -258,17 +222,6 @@ fn bracket_index(key: &str, name: &str) -> Option<(String, String)> {
 
 /// Upstream `Paginator::PER_PAGE`.
 pub const DEFAULT_PER_PAGE: i64 = 25;
-
-/// Set a query parameter in place, or append it when the caller did not send
-/// it. A repeated name keeps its last position, which is the value PHP
-/// `parse_str` would have stored.
-fn set_or_append(pairs: &mut Vec<(String, String)>, name: &str, value: &str) {
-    if let Some((_, existing)) = pairs.iter_mut().rev().find(|(key, _)| key == name) {
-        *existing = value.to_string();
-    } else {
-        pairs.push((name.to_string(), value.to_string()));
-    }
-}
 
 /// Which column a list is ordered by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -360,8 +313,6 @@ mod tests {
         assert!(Params::parse("").sort_by_is_default());
         assert!(Params::parse("sort_by=").sort_by_is_default());
         assert!(!Params::parse("sort_by=title").sort_by_is_default());
-        assert!(Params::parse("sort_by=").sort_order_is_default());
-        assert!(!Params::parse("sort_by=title").sort_order_is_default());
     }
 
     #[test]

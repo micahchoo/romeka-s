@@ -94,17 +94,8 @@ describe('site browse and create', () => {
       'href',
       '#/sites/2',
     );
-  });
-
-  it('sites_browse_names_the_bundled_theme_as_the_hub_does', async () => {
-    installFetch((url) =>
-      url.pathname === '/api/sites'
-        ? jsonResponse(loadFixture('sites-page.json'))
-        : notFound(),
-    );
-    render(<SitesPage />);
-
-    const row = (await screen.findByRole('link', { name: 'My Site' })).closest('tr');
+    // The bundled theme is named as the hub names it.
+    const row = screen.getByRole('link', { name: 'My Site' }).closest('tr');
     if (row === null) {
       throw new Error('the site link sits in a row');
     }

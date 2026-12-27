@@ -67,7 +67,7 @@ pub use action::{
 };
 pub use anomalies::{AnomalyAnswers, IdenticalAnswer, ItemsWithoutRowAnswer, UnmatchedFilesAnswer};
 pub use edits::{CutEdit, Edit, ItemJoin, ListFile, PairRule, RowCell, RowPair, SetFrom};
-pub use flags::{FlagKind, FlagOn, FlagPolicy, PolicyDefault};
+pub use flags::{FlagKind, FlagPolicy, PolicyDefault};
 pub use names::{RecordKind, SheetId, SlotName, SourceId, Term, local_term};
 pub use path::{RelPath, RelPathError};
 pub use sets::{EachSet, EachValue, SetById, SetByTitle, SetNames, SetSource};

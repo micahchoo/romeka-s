@@ -6,15 +6,11 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
-use omeka_cli::jobs::{BatchDelete, Dispatcher, Job};
-use omeka_db::ids::JobId;
-use omeka_db::repos::{ItemRepo, Paging};
-use omeka_db::rows::{NewItem, NewResource};
+use omeka_cli::jobs::{BatchDelete, Job};
 use omeka_db::{migrate, open_file};
 
 /// A migrated SQLite file that lives as long as the value.
@@ -40,26 +36,6 @@ async fn temp_db() -> TempDb {
 
 fn romeka() -> &'static str {
     env!("CARGO_BIN_EXE_romeka")
-}
-
-/// Poll the row until its status is terminal, or fail after 30 seconds.
-async fn wait_for_terminal(pool: &SqlitePool, id: JobId) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let status = omeka_db::repos::JobRepo::new(pool)
-            .get(id)
-            .await
-            .unwrap()
-            .and_then(|row| row.status);
-        if matches!(status.as_deref(), Some("completed" | "stopped" | "error")) {
-            return status;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "job {id} did not end; last status {status:?}"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 #[tokio::test]
@@ -141,42 +117,6 @@ async fn a_failed_job_records_the_reason_and_show_prints_it() {
         stdout.contains("unsupported resource"),
         "show printed the log: {stdout:?}"
     );
-}
-
-#[tokio::test]
-async fn a_dispatched_job_finishes_after_the_client_goes_away() {
-    let db = temp_db().await;
-    let items = ItemRepo::new(&db.pool);
-    for index in 0..50 {
-        items
-            .create(&NewItem {
-                resource: NewResource {
-                    title: Some(format!("item {index}")),
-                    ..NewResource::default()
-                },
-                primary_media_id: None,
-            })
-            .await
-            .unwrap();
-    }
-
-    let id = Dispatcher::with_program(&db.db_pool, &db.path.clone().into(), romeka())
-        .dispatch(&BatchDelete, serde_json::json!({"resource": "items"}))
-        .await
-        .expect("dispatch");
-
-    // The client is done: it drops its pool and never runs the job itself.
-    let path = db.path.clone();
-    drop(db.pool);
-    let reopened = open_file(&path).await.expect("reopen database");
-
-    let status = wait_for_terminal(&reopened, id).await;
-    assert_eq!(status.as_deref(), Some("completed"));
-    let remaining = ItemRepo::new(&reopened)
-        .list(&Default::default(), &Paging::default())
-        .await
-        .unwrap();
-    assert!(remaining.is_empty(), "the child did the work");
 }
 
 #[tokio::test]

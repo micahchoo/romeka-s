@@ -438,9 +438,7 @@ async fn only_the_media_page_names_the_player() {
     assert!(!answer.body.contains("id=\"player\""), "{}", answer.body);
 }
 
-/// A page that shows a thousand cues is still one document find-in-page
-/// searches. The size is recorded here so a change that costs the page bytes
-/// has to say so.
+/// A page that shows a thousand cues is still one document find-in-page searches.
 #[tokio::test]
 async fn a_thousand_cues_are_one_page() {
     let (pool, seed) = site_pool().await;
@@ -476,9 +474,4 @@ async fn a_thousand_cues_are_one_page() {
         "{}",
         &body[..body.len().min(400)]
     );
-    println!("a 1000 cue media page is {} bytes", body.len());
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    std::io::Write::write_all(&mut encoder, body.as_bytes()).unwrap();
-    let gzipped = encoder.finish().unwrap();
-    println!("a 1000 cue media page is {} bytes gzipped", gzipped.len());
 }

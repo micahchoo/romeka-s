@@ -333,19 +333,6 @@ pub trait Ingester {
     );
 }
 
-/// An ingester that also accepts updates
-/// (`Media/Ingester/MutableIngesterInterface.php`).
-pub trait MutableIngester: Ingester {
-    /// Process an update request (`update`).
-    fn update(
-        &self,
-        draft: &mut MediaDraft,
-        request: &IngestRequest,
-        env: &IngestEnv<'_>,
-        errors: &mut ErrorStore,
-    );
-}
-
 /// The ingester registry, mirroring `Media/Ingester/Manager.php`.
 pub struct IngesterRegistry {
     ingesters: BTreeMap<String, Arc<dyn Ingester>>,

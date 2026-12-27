@@ -337,51 +337,27 @@ mod tests {
         );
         let mut ctx = context(&site, &resources);
         ctx.pages = pages();
-        let stored = block(
-            "asset",
-            json!([{"id": 4, "page": 7, "alt_link_title": "", "caption": "A caption"}]),
-        );
-        assert_eq!(
-            Asset.render(&stored, &ctx),
-            "<div class=\"assets\"><div class=\"asset\"><a href=\"/s/main/page/about\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"><span class=\"link-title\">About</span></a><div class=\"caption\">A caption</div></div></div>"
-        );
-    }
-
-    /// An alternative link title replaces the page title, and a slot whose page
-    /// is gone renders the image alone. An empty asset id means no image.
-    #[test]
-    fn asset_uses_alt_link_title_and_skips_missing_pages() {
-        let site = site();
-        let mut resources = TestResources::default();
-        resources.assets.insert(
-            4,
-            AssetView {
-                id: AssetId::new(4),
-                title: "Logo".to_string(),
-                url: None,
-                thumbnail: Some(Thumbnail::new("/files/square/4.jpg", "Logo")),
-                kind: AssetKind::Image,
-                size: None,
-            },
-        );
-        let mut ctx = context(&site, &resources);
-        ctx.pages = pages();
-        let stored = block(
-            "asset",
-            json!([
-                {"id": 4, "page": 7, "alt_link_title": "Read on", "caption": ""},
-                {"id": 4, "page": 99, "alt_link_title": "", "caption": ""}
-            ]),
-        );
-        let out = Asset.render(&stored, &ctx);
-        assert!(
-            out.contains("<a href=\"/s/main/page/about\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"><span class=\"link-title\">Read on</span></a>"),
-            "{out}"
-        );
-        assert_eq!(
-            out,
-            "<div class=\"assets\"><div class=\"asset\"><a href=\"/s/main/page/about\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"><span class=\"link-title\">Read on</span></a></div><div class=\"asset\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"></div></div>"
-        );
+        for (case, slots, expected) in [
+            (
+                "the page title is the link title, with a caption",
+                json!([{"id": 4, "page": 7, "alt_link_title": "", "caption": "A caption"}]),
+                "<div class=\"assets\"><div class=\"asset\"><a href=\"/s/main/page/about\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"><span class=\"link-title\">About</span></a><div class=\"caption\">A caption</div></div></div>",
+            ),
+            (
+                "an alternative link title replaces the page title, and a slot whose page is gone renders the image alone",
+                json!([
+                    {"id": 4, "page": 7, "alt_link_title": "Read on", "caption": ""},
+                    {"id": 4, "page": 99, "alt_link_title": "", "caption": ""}
+                ]),
+                "<div class=\"assets\"><div class=\"asset\"><a href=\"/s/main/page/about\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"><span class=\"link-title\">Read on</span></a></div><div class=\"asset\"><img src=\"/files/square/4.jpg\" alt=\"Logo\"></div></div>",
+            ),
+        ] {
+            assert_eq!(
+                Asset.render(&block("asset", slots), &ctx),
+                expected,
+                "{case}"
+            );
+        }
     }
 
     /// A slot with no asset and no page renders an empty entry, as the template

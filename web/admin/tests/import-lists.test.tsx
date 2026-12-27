@@ -7,11 +7,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { asRecord, isRecord, isUnknownArray } from '../src/api/parse';
+import { shortWaits } from './import-short-waits';
 import { loadFixture } from './loadFixture';
 import { ImportPage } from '../src/pages/import/page';
 import { countOf, hasFile, listsServer, pad, PATH } from './import-lists-server';
 import { installFetch, jsonResponse, requestBody, requestsFor } from './stub';
 import type { Handler } from './stub';
+
+shortWaits();
 
 const at = (...rest: readonly string[]) => <ImportPage param="1" rest={['1', ...rest]} />;
 

@@ -88,28 +88,20 @@ describe('query page', () => {
     '/api/item_sets': () => listResponse(loadFixture('item-sets-page.json'), 2),
   };
 
-  it('query_preview_runs_the_search_and_lists_the_matches', async () => {
+  it.each([
+    ['items', 'cat', 'Fixture Item One', '/api/items'],
+    // Items is the form's default, so the media row is the one that changes the resource type.
+    ['media', 'photo', 'Fixture photo', '/api/media'],
+  ])('query_preview_runs_the_search_and_lists_the_matches: %s', async (resource, term, title, path) => {
     const fetchMock = installFetch(route(queryRoutes));
     render(<QueryPage />);
 
-    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'cat' } });
+    fireEvent.change(screen.getByLabelText('Resource type'), { target: { value: resource } });
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: term } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
 
-    expect(await screen.findByText('Fixture Item One')).toBeInTheDocument();
-    expect(first(urlsFor(fetchMock, '/api/items')).searchParams.get('search')).toBe('cat');
-  });
-
-  it('query_preview_can_target_media', async () => {
-    const fetchMock = installFetch(route(queryRoutes));
-    render(<QueryPage />);
-
-    fireEvent.change(screen.getByLabelText('Resource type'), { target: { value: 'media' } });
-    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'photo' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-
-    expect(await screen.findByText('Fixture photo')).toBeInTheDocument();
-    const mediaUrl = first(urlsFor(fetchMock, '/api/media'));
-    expect(mediaUrl.searchParams.get('search')).toBe('photo');
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(first(urlsFor(fetchMock, path)).searchParams.get('search')).toBe(term);
   });
 });
 

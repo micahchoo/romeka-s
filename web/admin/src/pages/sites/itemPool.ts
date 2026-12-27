@@ -7,17 +7,6 @@
  */
 import type { ItemSetId, JsonValue } from '../../api/types';
 import { formatQuery, parseQuery } from './editor/fields/query';
-import type { QueryPair } from './editor/fields/query';
-
-const scalarText = (value: JsonValue): string | null => {
-  if (value === null) {
-    return null;
-  }
-  if (typeof value === 'boolean') {
-    return value ? '1' : '0';
-  }
-  return typeof value === 'number' ? String(value) : typeof value === 'string' ? value : null;
-};
 
 const entriesOf = (value: JsonValue): readonly (readonly [string, JsonValue])[] | null => {
   if (Array.isArray(value)) {
@@ -27,24 +16,6 @@ const entriesOf = (value: JsonValue): readonly (readonly [string, JsonValue])[] 
     return Object.entries(value);
   }
   return null;
-};
-
-const flatten = (prefix: string, value: JsonValue): readonly QueryPair[] => {
-  const entries = entriesOf(value);
-  if (entries === null) {
-    const text = scalarText(value);
-    return text === null ? [] : [{ key: prefix, value: text }];
-  }
-  return entries.flatMap(([key, entry]) => flatten(`${prefix}[${key}]`, entry));
-};
-
-/** `http_build_query` over the stored pool. */
-export const itemPoolQuery = (pool: JsonValue | null): string => {
-  const entries = pool === null ? null : entriesOf(pool);
-  if (entries === null) {
-    return '';
-  }
-  return formatQuery(entries.flatMap(([key, entry]) => flatten(key, entry)));
 };
 
 /** A `parse_str` node while it is built: a leaf, or keys in insertion order. */

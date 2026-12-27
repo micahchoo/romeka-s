@@ -12,7 +12,7 @@ import { RomkaForm } from '../src/pages/sites/editor/fields/RomkaForm';
 import { draftReducer } from '../src/pages/sites/editor/reducer';
 import { romkaFor } from '../src/pages/sites/editor/romeka';
 import { actionsOf, dispatchSpy, draftFor, schemaForLayout, SITE_ID } from './editor-fields-helpers';
-import { at, find, load, rawBlock } from './editor-draft-helpers';
+import { at } from './editor-draft-helpers';
 import { installFetch, jsonResponse } from './stub';
 
 interface Rendered {
@@ -48,41 +48,50 @@ const renderBlock = (
 };
 
 describe('the block form scalar controls', () => {
-  it('text dispatches setField with the typed value', () => {
-    const block = draftFor('oembed', { url: '' });
-    const dispatch = renderBlock(block, 'oembed').dispatch;
+  it.each([
+    {
+      name: 'text dispatches setField with the typed value',
+      layout: 'oembed',
+      data: { url: '' },
+      label: 'Media URL',
+      typed: ['https://example.org/watch'],
+      field: 'url',
+      values: ['https://example.org/watch'],
+    },
+    {
+      name: 'boolean dispatches setField with the checkbox state',
+      layout: 'iiifImage',
+      data: { show_title: false },
+      label: 'Show title',
+      typed: null,
+      field: 'show_title',
+      values: [true],
+    },
+    {
+      name: 'integer dispatches a number, and a cleared control dispatches null',
+      layout: 'tableOfContents',
+      data: { depth: 1 },
+      label: 'Levels of sub-pages',
+      typed: ['3', ''],
+      field: 'depth',
+      values: [3, null],
+    },
+  ])('$name', ({ name, layout, data, label, typed, field, values }) => {
+    const block = draftFor(layout, data);
+    const dispatch = renderBlock(block, layout).dispatch;
 
-    fireEvent.change(screen.getByLabelText('Media URL'), {
-      target: { value: 'https://example.org/watch' },
-    });
+    const control = screen.getByLabelText(label);
+    if (typed === null) {
+      fireEvent.click(control);
+    } else {
+      for (const value of typed) {
+        fireEvent.change(control, { target: { value } });
+      }
+    }
 
-    expect(actionsOf(dispatch)).toEqual([
-      { type: 'setField', blockKey: block.key, field: 'url', value: 'https://example.org/watch' },
-    ]);
-  });
-
-  it('boolean dispatches setField with the checkbox state', () => {
-    const block = draftFor('iiifImage', { show_title: false });
-    const dispatch = renderBlock(block, 'iiifImage').dispatch;
-
-    fireEvent.click(screen.getByLabelText('Show title'));
-
-    expect(actionsOf(dispatch)).toEqual([
-      { type: 'setField', blockKey: block.key, field: 'show_title', value: true },
-    ]);
-  });
-
-  it('integer dispatches a number, and a cleared control dispatches null', () => {
-    const block = draftFor('tableOfContents', { depth: 1 });
-    const dispatch = renderBlock(block, 'tableOfContents').dispatch;
-
-    fireEvent.change(screen.getByLabelText('Levels of sub-pages'), { target: { value: '3' } });
-    fireEvent.change(screen.getByLabelText('Levels of sub-pages'), { target: { value: '' } });
-
-    expect(actionsOf(dispatch)).toEqual([
-      { type: 'setField', blockKey: block.key, field: 'depth', value: 3 },
-      { type: 'setField', blockKey: block.key, field: 'depth', value: null },
-    ]);
+    expect(actionsOf(dispatch), name).toEqual(
+      values.map((value) => ({ type: 'setField', blockKey: block.key, field, value })),
+    );
   });
 
   it('a single choice dispatches the option value', () => {
@@ -195,15 +204,6 @@ describe('the block form scalar controls', () => {
     expect(options.map((option) => option.getAttribute('value'))).toEqual(
       schemaChoices('lineBreak', 'break_type'),
     );
-  });
-
-  it('an issue for another block does not render', () => {
-    const state = load([rawBlock('oembed', { url: '' }), rawBlock('html', {})]);
-    const block = find(state, 'oembed');
-    const other = find(state, 'html');
-    renderBlock(block, 'oembed', [{ kind: 'required', blockKey: other.key, field: 'url' }]);
-
-    expect(screen.queryByText('This field is required.')).not.toBeInTheDocument();
   });
 
   it('an integer issue renders its bound', () => {

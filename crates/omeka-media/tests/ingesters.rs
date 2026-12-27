@@ -105,35 +105,6 @@ fn html_ingester_registry_path() {
     );
 }
 
-/// `Ingester/Youtube.php` over the fixture request: the id and times are stored
-/// and the requested poster frame is served from the recorded fixture.
-#[test]
-fn youtube_ingester_registry_path() {
-    let poster = include_bytes!("fixtures/ingest/youtube_poster.jpg");
-    let harness = Harness::new("fixture-youtube")
-        .with_body("http://img.youtube.com/vi/dQw4w9WgXcQ/0.jpg", &poster[..]);
-    let registry = IngesterRegistry::with_defaults();
-    let env = harness.env();
-    let request = request(include_str!("fixtures/ingest/youtube_request.json"));
-    let mut draft = MediaDraft::new(media_row(1, "youtube", "youtube"));
-    let mut errors = ErrorStore::default();
-
-    registry
-        .get("youtube")
-        .ingest(&mut draft, &request, &env, &mut errors);
-
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(
-        draft.data.to_value(),
-        serde_json::json!({"id": "dQw4w9WgXcQ", "start": "30", "end": "90"})
-    );
-    assert!(draft.row.has_thumbnails);
-    assert_eq!(
-        harness.http.calls(),
-        ["http://img.youtube.com/vi/dQw4w9WgXcQ/0.jpg"]
-    );
-}
-
 /// `Ingester/OEmbed.php` over the fixture request and the recorded response:
 /// the response is stored whole, and its thumbnail is downloaded.
 #[test]

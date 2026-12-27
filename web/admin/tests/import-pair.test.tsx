@@ -7,7 +7,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it } from 'vitest';
 import { ImportPage } from '../src/pages/import/page';
 import { countOf, hasFile, listsServer, pad, PATH } from './import-lists-server';
+import { shortWaits } from './import-short-waits';
 import { installFetch, requestBody, requestsFor } from './stub';
+
+shortWaits();
 
 afterEach(() => {
   window.location.hash = '';

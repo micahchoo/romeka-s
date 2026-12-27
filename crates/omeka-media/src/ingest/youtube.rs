@@ -201,23 +201,29 @@ mod tests {
     #[test]
     fn youtube_stores_numeric_start_and_end() {
         let harness = Harness::new("youtube-times");
-        let (draft, errors) = run(
-            &harness,
-            serde_json::json!({
-                "o:source": "https://youtu.be/xyz",
-                "start": " 30 ",
-                "end": "later"
-            }),
-        );
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(
-            draft.data,
-            MediaData::Youtube(YoutubeData {
-                id: "xyz".to_string(),
-                start: Some("30".to_string()),
-                end: None,
-            })
-        );
+        for (case, start, end, stored_end) in [
+            ("a non-numeric end is dropped", " 30 ", "later", None),
+            ("a numeric end is stored", "30", "90", Some("90")),
+        ] {
+            let (draft, errors) = run(
+                &harness,
+                serde_json::json!({
+                    "o:source": "https://youtu.be/xyz",
+                    "start": start,
+                    "end": end
+                }),
+            );
+            assert!(errors.is_empty(), "{case}: {errors:?}");
+            assert_eq!(
+                draft.data,
+                MediaData::Youtube(YoutubeData {
+                    id: "xyz".to_string(),
+                    start: Some("30".to_string()),
+                    end: stored_end.map(str::to_string),
+                }),
+                "{case}"
+            );
+        }
     }
 
     /// `Ingester/Youtube.php:49`: a watch URL without `v`, a wrong path, and a

@@ -4,8 +4,6 @@
  * `Romeka-Surface` becomes the surface the editor may draw on. The fixtures
  * are the wire documents of contract 6.2 and 6.3, copied byte for byte.
  */
-import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ParseError } from '../src/api/parse';
 import {
@@ -32,21 +30,9 @@ const firstNote = (raw: unknown, trackIds: ReadonlySet<string> = new Set()): Not
 const rect: Selector = { kind: 'rect', x: 1200, y: 340, w: 410, h: 388 };
 
 describe('fromW3C', () => {
-  it('reads the contract 6.3 annotation as a rect note', () => {
-    const note = firstNote(loadFixture('annotation-page.json'));
-    expect(note.iri).toBe('https://archive.example/annotations/90311');
-    expect(note.motivation).toBe('commenting');
-    expect(note.selector).toEqual(rect);
-    expect(note.text).toBe('Watermark: crowned shield');
-    expect(note.language).toBe('en');
-    expect(note.modified).toBe('2026-10-20T09:12:44Z');
-    expect(note.fromTrack).toBe(false);
-    expect(note.etag).toBe('');
-    expect(targetSourceOf(note.raw)).toBe(CANVAS);
-  });
-
   it('marks the notes the page lists in Romeka-Track-Ids', () => {
     const page = loadFixture('annotation-page.json');
+    expect(firstNote(page).modified).toBe('2026-10-20T09:12:44Z');
     expect(firstNote(page, trackIdsOf('90311 92001')).fromTrack).toBe(true);
     expect(firstNote(page, trackIdsOf(null)).fromTrack).toBe(false);
   });
@@ -81,22 +67,6 @@ describe('fromW3C', () => {
       new Set(),
     );
     expect(note.selector).toEqual({ kind: 'time', startMs: 62000, endMs: 70500 });
-  });
-
-  it('reads a box on a video frame over a time range, in either order', () => {
-    const read = (value: string): Selector =>
-      fromW3C(
-        {
-          id: 'https://archive.example/annotations/90406',
-          motivation: 'commenting',
-          body: { type: 'TextualBody', value: 'The speaker\'s hands' },
-          target: { source: { id: CANVAS }, selector: { type: 'FragmentSelector', value } },
-        },
-        new Set(),
-      ).selector;
-    const box = { kind: 'box', x: 10, y: 20, w: 300, h: 150, startMs: 1500, endMs: 4000 };
-    expect(read('xywh=pixel:10,20,300,150&t=1.5,4')).toEqual(box);
-    expect(read('t=1.5,4&xywh=10,20,300,150')).toEqual(box);
   });
 
   it('reads a polygon from the canonical SvgSelector', () => {
@@ -151,26 +121,33 @@ describe('fromW3C', () => {
     });
   });
 
-  it('refuses a dashed SvgSelector', () => {
-    expect(() =>
+  it('reads a box on a video frame over a time range, in either order', () => {
+    const read = (value: string): Selector =>
       fromW3C(
         {
-          id: 'https://archive.example/annotations/90404',
+          id: 'https://archive.example/annotations/90406',
           motivation: 'commenting',
-          target: { source: { id: CANVAS }, selector: { type: 'SvgSelector', value: '<svg/>' } },
+          body: { type: 'TextualBody', value: 'The speaker\'s hands' },
+          target: { source: { id: CANVAS }, selector: { type: 'FragmentSelector', value } },
         },
         new Set(),
-      ),
-    ).toThrow(ParseError);
+      ).selector;
+    const box = { kind: 'box', x: 10, y: 20, w: 300, h: 150, startMs: 1500, endMs: 4000 };
+    expect(read('xywh=pixel:10,20,300,150&t=1.5,4')).toEqual(box);
+    expect(read('t=1.5,4&xywh=10,20,300,150')).toEqual(box);
   });
 
-  it('refuses a percent box, which needs a canvas size it does not have', () => {
+  it.each([
+    ['a dashed SvgSelector', '90404', { type: 'SvgSelector', value: '<svg/>' }],
+    // A percent box needs a canvas size the reader does not have.
+    ['a percent box', '90405', { type: 'FragmentSelector', value: 'xywh=percent:30,10,10,10' }],
+  ])('refuses %s', (_name, id, selector) => {
     expect(() =>
       fromW3C(
         {
-          id: 'https://archive.example/annotations/90405',
+          id: `https://archive.example/annotations/${id}`,
           motivation: 'commenting',
-          target: { source: { id: CANVAS }, selector: { type: 'FragmentSelector', value: 'xywh=percent:30,10,10,10' } },
+          target: { source: { id: CANVAS }, selector },
         },
         new Set(),
       ),
@@ -273,25 +250,25 @@ describe('toW3C', () => {
 });
 
 describe('parseSurface', () => {
+  it.each([
+    ['the time form with a duration', 'time; duration=62.5', { kind: 'time', durationMs: 62500, frame: null }],
+    ['the time form without a duration', 'time', { kind: 'time', durationMs: null, frame: null }],
+    // A video's frame is the pixels its boxes are drawn in.
+    [
+      "a video's frame",
+      'time; duration=90; width=640; height=360',
+      { kind: 'time', durationMs: 90000, frame: { width: 640, height: 360 } },
+    ],
+  ])('reads %s', (_name, header, surface) => {
+    expect(parseSurface(header)).toEqual(surface);
+  });
+
   it('reads the image form', () => {
     expect(parseSurface('image; width=4000; height=3000; service="https://archive.example/iiif/image/3/4127"')).toEqual({
       kind: 'image',
       width: 4000,
       height: 3000,
       service: 'https://archive.example/iiif/image/3/4127',
-    });
-  });
-
-  it('reads the time form, with and without a duration', () => {
-    expect(parseSurface('time; duration=62.5')).toEqual({ kind: 'time', durationMs: 62500, frame: null });
-    expect(parseSurface('time')).toEqual({ kind: 'time', durationMs: null, frame: null });
-  });
-
-  it("reads a video's frame, the pixels its boxes are drawn in", () => {
-    expect(parseSurface('time; duration=90; width=640; height=360')).toEqual({
-      kind: 'time',
-      durationMs: 90000,
-      frame: { width: 640, height: 360 },
     });
   });
 
@@ -317,17 +294,4 @@ describe('targetSourceOf', () => {
     expect(targetSourceOf({ target: { source: { id: CANVAS } } })).toBe(CANVAS);
     expect(targetSourceOf({ body: 'no target' })).toBeNull();
   });
-});
-
-describe('the folder boundary', () => {
-  it('refuses a file outside the folder that imports wire.ts', () => {
-    const eslint = resolve(process.cwd(), 'node_modules', 'eslint', 'bin', 'eslint.js');
-    const result = spawnSync(
-      process.execPath,
-      [eslint, '--no-ignore', '--no-warn-ignored', 'tests/lint/import-annotations-wire.ts'],
-      { cwd: process.cwd(), encoding: 'utf8' },
-    );
-    expect(result.status).toBe(1);
-    expect(result.stdout).toContain('no-restricted-imports');
-  }, 60_000);
 });

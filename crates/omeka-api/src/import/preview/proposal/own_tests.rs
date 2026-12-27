@@ -36,8 +36,8 @@ fn an_own_series_is_kept_as_written_and_counted() {
     let lists = bhc006_tests::lists();
     let catalog = bhc006_tests::install();
     let evidence = Evidence {
-        index: &index,
-        lists: &lists,
+        index,
+        lists,
         catalog: &catalog,
         sources: &person.sources,
         structure: &person.structure,
@@ -71,7 +71,7 @@ fn an_own_series_is_kept_as_written_and_counted() {
             Some((sheet.id.clone(), list.sheet.clone()))
         })
         .collect();
-    let model = derive(&index, &sheets, &person, &catalog, &NoTags);
+    let model = derive(index, &sheets, &person, &catalog, &NoTags);
     let made = model
         .kept()
         .filter(|record| record.kind == RecordKind::Item && record.series == at)
@@ -130,6 +130,17 @@ fn a_series_written_by_hand_keeps_the_set_levels_around_it() {
     };
     let taken = bhc006_tests::proposal(std::slice::from_ref(&split));
     assert!(taken.edits[0].applied, "the split is offered");
+    let offered = taken
+        .nodes
+        .iter()
+        .find_map(|node| match node {
+            NodeEvidence::Set(set) if set.level.0 == "Documents (D)4" => {
+                Some(set.counts.sets.clone())
+            }
+            _ => None,
+        })
+        .expect("the split's set level, counted");
+    assert_eq!(offered.len(), 2, "name place 4 makes two sets");
     let person = ImportPlan {
         structure: taken.structure,
         ..bhc006_tests::draft()
@@ -137,7 +148,7 @@ fn a_series_written_by_hand_keeps_the_set_levels_around_it() {
     let index = bhc006_tests::index();
     let catalog = bhc006_tests::install();
     let evidence = Evidence {
-        index: &index,
+        index,
         lists: &Vec::new(),
         catalog: &catalog,
         sources: &person.sources,
@@ -168,47 +179,9 @@ fn a_series_written_by_hand_keeps_the_set_levels_around_it() {
         "nothing the person wrote is lost: {:?}",
         proposal.edits
     );
-}
 
-#[test]
-fn a_set_level_kept_around_a_written_series_is_a_node_with_the_sets_it_makes() {
-    // P5 unit C3: the admin draws the kept level as the proposal sends it,
-    // with the sets the split made before Documents was written by hand.
-    let documents = scope("Documents (D)");
-    let split = Edit::AddSet {
-        from: SetFrom::NamePlace {
-            scope: documents.clone(),
-            place: 4,
-        },
-    };
-    let taken = bhc006_tests::proposal(std::slice::from_ref(&split));
-    let offered = taken
-        .nodes
-        .iter()
-        .find_map(|node| match node {
-            NodeEvidence::Set(set) if set.level.0 == "Documents (D)4" => {
-                Some(set.counts.sets.clone())
-            }
-            _ => None,
-        })
-        .expect("the split's set level, counted");
-    assert_eq!(offered.len(), 2, "name place 4 makes two sets");
-    let person = ImportPlan {
-        structure: taken.structure,
-        ..bhc006_tests::draft()
-    };
-    let index = bhc006_tests::index();
-    let catalog = bhc006_tests::install();
-    let evidence = Evidence {
-        index: &index,
-        lists: &Vec::new(),
-        catalog: &catalog,
-        sources: &person.sources,
-        structure: &person.structure,
-        sheets: &Sheets::new(),
-    };
-    let proposal = propose(&evidence, &[split, Edit::Own { scope: documents }]);
-
+    // The admin draws the kept level as the proposal sends it, with the sets
+    // the split made before Documents was written by hand.
     let at = proposal
         .nodes
         .iter()
@@ -219,16 +192,9 @@ fn a_set_level_kept_around_a_written_series_is_a_node_with_the_sets_it_makes() {
     let NodeEvidence::Kept(kept) = &proposal.nodes[at] else {
         unreachable!("found above");
     };
-    let held = serde_json::to_value(&person.structure).expect("json")["levels"]
-        .as_array()
-        .expect("levels")
-        .iter()
-        .find(|level| level["id"] == "Documents (D)4")
-        .map(|level| level["set"].clone())
-        .expect("the plan's level");
     assert_eq!(
         serde_json::to_value(&kept.set).expect("json"),
-        held,
+        before["set"],
         "the set the plan writes"
     );
     assert_eq!(
@@ -276,8 +242,8 @@ fn a_suggested_folder_takes_back_a_list_moved_away_so_move_here_writes_both() {
     let lists = bhc006_tests::lists();
     let catalog = bhc006_tests::install();
     let evidence = Evidence {
-        index: &index,
-        lists: &lists,
+        index,
+        lists,
         catalog: &catalog,
         sources: &person.sources,
         structure: &person.structure,

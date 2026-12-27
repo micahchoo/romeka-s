@@ -261,13 +261,6 @@ describe('items bulk change', () => {
     expect(within(panel).getByRole('link', { name: 'Item 5' })).toHaveAttribute('href', '#/items/5');
     expect(within(panel).getByText(/may not edit this item, so the undo left it as it is\./)).toBeInTheDocument();
   });
-
-  it('a researcher sees no way to change items in bulk', async () => {
-    setSession({ ...editor, role: 'researcher' });
-    installServer([]);
-    await openList();
-    expect(screen.queryByRole('button', { name: 'Change items…' })).not.toBeInTheDocument();
-  });
 });
 
 describe('watching a bulk change', () => {

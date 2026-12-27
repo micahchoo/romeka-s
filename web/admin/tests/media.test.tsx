@@ -28,41 +28,6 @@ const listRoutes = {
 };
 
 describe('media list', () => {
-  it('media_browse_renders_the_original_when_the_row_has_no_thumbnail', async () => {
-    const fetchMock = installFetch(route(listRoutes));
-    render(<MediaPage param={null} />);
-
-    const images = await screen.findAllByRole('img');
-    expect(images).toHaveLength(2);
-
-    const original = first(images);
-    expect(original).toHaveAttribute('src', ORIGINAL);
-    expect(original).toHaveAttribute('loading', 'lazy');
-    expect(original).toHaveAttribute('alt', 'BHC006_GMT_AF_010a.jpg');
-
-    // Untitled media shows its source and links to the media detail route.
-    expect(screen.getByRole('link', { name: 'BHC006_GMT_AF_010a.jpg' })).toHaveAttribute(
-      'href',
-      '#/media/951',
-    );
-
-    const mediaUrl = first(urlsFor(fetchMock, '/api/media'));
-    expect(mediaUrl.searchParams.get('per_page')).toBe('25');
-    expect(mediaUrl.searchParams.get('sort_by')).toBe('id');
-    expect(mediaUrl.searchParams.get('sort_order')).toBe('asc');
-  });
-
-  it('media_browse_prefers_a_thumbnail_over_the_original', async () => {
-    installFetch(route(listRoutes));
-    render(<MediaPage param={null} />);
-
-    const images = await screen.findAllByRole('img');
-    expect(images).toHaveLength(2);
-    expect(first(images)).toHaveAttribute('src', ORIGINAL);
-    expect(images[1]).toHaveAttribute('src', SQUARE_THUMBNAIL);
-    expect(images[1]).toHaveAttribute('alt', 'Thumbnailed photo');
-  });
-
   it('media_row_with_no_file_renders_a_placeholder_not_a_broken_image', async () => {
     installFetch(route(listRoutes));
     render(<MediaPage param={null} />);
@@ -82,6 +47,32 @@ describe('media list', () => {
     render(<MediaPage param={null} />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Server error (HTTP 500)');
+  });
+
+  it('media_browse_renders_the_thumbnail_and_falls_back_to_the_original', async () => {
+    const fetchMock = installFetch(route(listRoutes));
+    render(<MediaPage param={null} />);
+
+    const images = await screen.findAllByRole('img');
+    expect(images).toHaveLength(2);
+
+    const original = first(images);
+    expect(original).toHaveAttribute('src', ORIGINAL);
+    expect(original).toHaveAttribute('loading', 'lazy');
+    expect(original).toHaveAttribute('alt', 'BHC006_GMT_AF_010a.jpg');
+    expect(images[1]).toHaveAttribute('src', SQUARE_THUMBNAIL);
+    expect(images[1]).toHaveAttribute('alt', 'Thumbnailed photo');
+
+    // Untitled media shows its source and links to the media detail route.
+    expect(screen.getByRole('link', { name: 'BHC006_GMT_AF_010a.jpg' })).toHaveAttribute(
+      'href',
+      '#/media/951',
+    );
+
+    const mediaUrl = first(urlsFor(fetchMock, '/api/media'));
+    expect(mediaUrl.searchParams.get('per_page')).toBe('25');
+    expect(mediaUrl.searchParams.get('sort_by')).toBe('id');
+    expect(mediaUrl.searchParams.get('sort_order')).toBe('asc');
   });
 });
 

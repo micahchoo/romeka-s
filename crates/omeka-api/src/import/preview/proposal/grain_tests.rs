@@ -463,34 +463,36 @@ fn shared_values_go_on_the_item_and_disjoint_ones_on_each_file() {
 }
 
 #[test]
-fn a_list_whose_rows_describe_items_has_no_roll_up() {
-    let proposal = proposal_with_lists(&[]);
-    assert!(
-        series(&proposal, "Photo Narratives (PN)")
-            .columns
-            .is_empty()
-    );
-    assert!(!series(&proposal, "Artifacts").columns.is_empty());
-}
-
-#[test]
-fn file_rows_of_items_of_one_file_have_no_roll_up() {
-    let proposal = proposal_with_lists(&[Edit::Grain {
+fn a_list_of_one_file_items_has_no_roll_up_on_either_level() {
+    let file_rows = Edit::Grain {
         list: ListFile {
             source: SourceId("s1".into()),
             file: RelPath::parse("BHC006_GMT_PN.xlsx").expect("a path"),
         },
         describes: RecordKind::Media,
-    }]);
-    let narratives = series(&proposal, "Photo Narratives (PN)");
-    assert_eq!(
-        narratives.grain.as_ref().map(|grain| grain.chosen.value),
-        Some(RecordKind::Media)
-    );
-    assert!(
-        narratives.columns.is_empty(),
-        "each PN item has one file, so a column places alike on either level"
-    );
+    };
+    let cases = [
+        ("its rows describe items", vec![], None),
+        // Each PN item has one file, so a column places alike on either level.
+        (
+            "its rows describe files",
+            vec![file_rows],
+            Some(RecordKind::Media),
+        ),
+    ];
+    for (case, edits, grain) in cases {
+        let proposal = proposal_with_lists(&edits);
+        let narratives = series(&proposal, "Photo Narratives (PN)");
+        if let Some(grain) = grain {
+            assert_eq!(
+                narratives.grain.as_ref().map(|grain| grain.chosen.value),
+                Some(grain),
+                "{case}"
+            );
+        }
+        assert!(narratives.columns.is_empty(), "{case}");
+        assert!(!series(&proposal, "Artifacts").columns.is_empty(), "{case}");
+    }
 }
 
 #[test]

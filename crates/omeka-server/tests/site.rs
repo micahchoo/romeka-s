@@ -454,85 +454,46 @@ async fn item_set_show_renders_the_item_set() {
     );
 }
 
-/// `view/omeka/site/media/show.phtml`: the media view names its parent item.
-#[tokio::test]
-async fn media_show_names_the_parent_item() {
-    let (pool, seed) = site_pool().await;
-    let path = format!("/s/museum/media/{}", seed.media.0);
-    let answer = send(router(pool), get(&path, false)).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert!(
-        answer
-            .body
-            .contains("<p class=\"resource-kind-label\">Media"),
-        "{}",
-        answer.body
-    );
-    assert!(
-        answer.body.contains(&format!(
-            "Part of <a href=\"/s/museum/item/{}\">A picture of a cat</a>",
-            seed.item.0
-        )),
-        "{}",
-        answer.body
-    );
-}
-
-/// `MediaRepresentation::displayTitle`: a media with no title is named by its
-/// source's file name in the heading and in the document title, never
-/// `[Untitled]`.
+/// `MediaRepresentation::displayTitle`: a media with no title is named by its source's file name
+/// in the heading and in the document title, never `[Untitled]`. A source that names its file by a
+/// path is named by the last segment: the heading reads as a file name, not as a directory.
 #[tokio::test]
 async fn media_show_names_a_titleless_file_by_its_source() {
-    let (pool, seed) = site_pool().await;
-    let media = add_file(&pool, seed.item, 2, None, "BHC006_GMT_AF_010a.jpg").await;
-    let path = format!("/s/museum/media/{media}");
-    let answer = send(router(pool), get(&path, false)).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert!(
-        answer
-            .body
-            .contains("<h2 class=\"resource-title\">BHC006_GMT_AF_010a.jpg</h2>"),
-        "{}",
-        answer.body
-    );
-    assert!(
-        answer
-            .body
-            .contains("<title>BHC006_GMT_AF_010a.jpg · Romeka S</title>"),
-        "{}",
-        answer.body
-    );
-    assert!(!answer.body.contains("[Untitled]"), "{}", answer.body);
-}
-
-/// A source that names its file by a path is named by the last segment: the
-/// heading reads as a file name, not as a directory.
-#[tokio::test]
-async fn media_show_names_a_titleless_file_by_its_sources_last_segment() {
-    let (pool, seed) = site_pool().await;
-    let media = add_file(
-        &pool,
-        seed.item,
-        2,
-        None,
-        "https://example.org/scans/BHC006_GMT_PN_215.png",
-    )
-    .await;
-    let path = format!("/s/museum/media/{media}");
-    let answer = send(router(pool), get(&path, false)).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert!(
-        answer
-            .body
-            .contains("<h2 class=\"resource-title\">BHC006_GMT_PN_215.png</h2>"),
-        "{}",
-        answer.body
-    );
-    assert!(
-        !answer.body.contains("https://example.org/scans"),
-        "{}",
-        answer.body
-    );
+    for (case, source, name, unwanted) in [
+        (
+            "a file name",
+            "BHC006_GMT_AF_010a.jpg",
+            "BHC006_GMT_AF_010a.jpg",
+            "[Untitled]",
+        ),
+        (
+            "a path",
+            "https://example.org/scans/BHC006_GMT_PN_215.png",
+            "BHC006_GMT_PN_215.png",
+            "https://example.org/scans",
+        ),
+    ] {
+        let (pool, seed) = site_pool().await;
+        let media = add_file(&pool, seed.item, 2, None, source).await;
+        let path = format!("/s/museum/media/{media}");
+        let answer = send(router(pool), get(&path, false)).await;
+        assert_eq!(answer.status, StatusCode::OK, "{case}");
+        assert!(
+            answer
+                .body
+                .contains(&format!("<h2 class=\"resource-title\">{name}</h2>")),
+            "{case}: {}",
+            answer.body
+        );
+        assert!(
+            answer
+                .body
+                .contains(&format!("<title>{name} · Romeka S</title>")),
+            "{case}: {}",
+            answer.body
+        );
+        assert!(!answer.body.contains(unwanted), "{case}: {}", answer.body);
+    }
 }
 
 /// A media page says which of its item's files this is and links the file
@@ -738,51 +699,39 @@ async fn media_show_ignores_a_t_that_is_not_a_number() {
     }
 }
 
-/// A start past the file's probed run time is held at the run time, so a stale
-/// link plays the last moment instead of nothing.
+/// A start past the file's probed run time is held at the run time, so a stale link plays the
+/// last moment instead of nothing. No extent row is no clamp: the link the visitor followed is the
+/// one the player gets.
 #[tokio::test]
 async fn media_show_clamps_a_t_past_the_duration() {
-    let (pool, seed) = site_pool().await;
-    let media = add_recording(
-        &pool,
-        seed.item,
-        2,
-        "talk.mp4",
-        "video/mp4",
-        "mp4",
-        Some(62_346),
-    )
-    .await;
-    let answer = send(
-        router(pool),
-        get(&format!("/s/museum/media/{media}?t=100"), false),
-    )
-    .await;
-    assert!(
-        answer
-            .body
-            .contains("/files/original/media2.mp4#t=62.346\""),
-        "{}",
-        answer.body
-    );
-}
-
-/// No extent row is no clamp: the link the visitor followed is the one the
-/// player gets.
-#[tokio::test]
-async fn media_show_keeps_a_t_when_the_duration_is_unknown() {
-    let (pool, seed) = site_pool().await;
-    let media = add_recording(&pool, seed.item, 2, "talk.mp4", "video/mp4", "mp4", None).await;
-    let answer = send(
-        router(pool),
-        get(&format!("/s/museum/media/{media}?t=100"), false),
-    )
-    .await;
-    assert!(
-        answer.body.contains("/files/original/media2.mp4#t=100\""),
-        "{}",
-        answer.body
-    );
+    for (case, duration_ms, start) in [
+        ("a probed run time", Some(62_346), "62.346"),
+        ("an unknown run time", None, "100"),
+    ] {
+        let (pool, seed) = site_pool().await;
+        let media = add_recording(
+            &pool,
+            seed.item,
+            2,
+            "talk.mp4",
+            "video/mp4",
+            "mp4",
+            duration_ms,
+        )
+        .await;
+        let answer = send(
+            router(pool),
+            get(&format!("/s/museum/media/{media}?t=100"), false),
+        )
+        .await;
+        assert!(
+            answer
+                .body
+                .contains(&format!("/files/original/media2.mp4#t={start}\"")),
+            "{case}: {}",
+            answer.body
+        );
+    }
 }
 
 /// One media row as a route test needs it: a stored upload with a square
@@ -880,29 +829,20 @@ async fn missing_item_is_404() {
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
 }
 
+/// `routes.config.php`: a controller segment that is not `item`, `item-set` or `media` names no
+/// resource controller.
 #[tokio::test]
-async fn missing_item_set_is_404() {
-    let (pool, _seed) = site_pool().await;
-    let answer = send(router(pool), get("/s/museum/item-set/999999", false)).await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn missing_media_is_404() {
-    let (pool, _seed) = site_pool().await;
-    let answer = send(router(pool), get("/s/museum/media/999999", false)).await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND);
-}
-
-/// `routes.config.php`: a controller segment that is not `item`, `item-set` or
-/// `media` names no resource controller.
-#[tokio::test]
-async fn unknown_controller_is_404() {
+async fn a_missing_resource_or_unknown_controller_is_404() {
     let (pool, _seed) = site_pool().await;
     let app = router(pool);
-    for path in ["/s/museum/nonsense", "/s/museum/nonsense/3"] {
+    for (case, path) in [
+        ("a missing item set", "/s/museum/item-set/999999"),
+        ("a missing media", "/s/museum/media/999999"),
+        ("an unknown controller", "/s/museum/nonsense"),
+        ("a member of an unknown controller", "/s/museum/nonsense/3"),
+    ] {
         let answer = send(app.clone(), get(path, false)).await;
-        assert_eq!(answer.status, StatusCode::NOT_FOUND, "path {path}");
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{case}");
     }
 }
 
@@ -1210,14 +1150,29 @@ async fn item_show_links_uri_and_resource_values() {
     );
 }
 
-/// `media/show.phtml` and the `mediaRender` block: a media page renders the
-/// media's own renderer markup, then its values.
+/// `view/omeka/site/media/show.phtml`: the media view names its parent item. With the
+/// `mediaRender` block, a media page renders the media's own renderer markup, then its values.
 #[tokio::test]
-async fn media_show_renders_the_media_and_its_values() {
+async fn media_show_renders_the_media_its_values_and_its_parent_item() {
     let (pool, seed) = site_pool().await;
     let path = format!("/s/museum/media/{}", seed.media.0);
     let answer = send(router(pool), get(&path, false)).await;
     assert_eq!(answer.status, StatusCode::OK);
+    assert!(
+        answer
+            .body
+            .contains("<p class=\"resource-kind-label\">Media"),
+        "{}",
+        answer.body
+    );
+    assert!(
+        answer.body.contains(&format!(
+            "Part of <a href=\"/s/museum/item/{}\">A picture of a cat</a>",
+            seed.item.0
+        )),
+        "{}",
+        answer.body
+    );
     let body = &answer.body;
     assert!(body.contains("<div class=\"media-render file\">"), "{body}");
     assert!(body.contains("<dt>Title</dt>"), "{body}");

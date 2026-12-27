@@ -570,33 +570,7 @@ describe('the site Theme page', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows the sanitiser errors from the preview and blocks the save', async () => {
-    installFetch((url, init) => {
-      if (url.pathname.endsWith('/preview') && typeof init?.body === 'string' && init.body.includes('@import')) {
-        return jsonResponse(
-          { errors: { 'o:theme_settings': ['Custom CSS: Line 1, column 1: @import is not allowed.'] } },
-          { status: 422 },
-        );
-      }
-      return themeHandler(url);
-    });
-    render(<SitesPage param="1" rest={['1', 'theme']} />);
-
-    fireEvent.click(await screen.findByRole('tab', { name: 'Custom CSS' }));
-    const editor = await screen.findByRole('textbox', { name: 'Custom CSS' });
-    fireEvent.change(editor, { target: { value: "@import 'x.css';" } });
-
-    expect(
-      await screen.findByRole(
-        'button',
-        { name: 'Custom CSS: Line 1, column 1: @import is not allowed.' },
-        { timeout: 3000 },
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-  });
-
-  it('shows a refused @import in spanish and still marks its line', async () => {
+  it('shows a refused @import in spanish, marks its line and blocks the save', async () => {
     await setLocale('es');
     installFetch((url, init) => {
       if (url.pathname.endsWith('/preview') && typeof init?.body === 'string' && init.body.includes('@import')) {
@@ -625,6 +599,7 @@ describe('the site Theme page', () => {
       expect(editor).toHaveFocus();
       expect(editor).toBeInstanceOf(HTMLTextAreaElement);
       expect(editor instanceof HTMLTextAreaElement ? editor.selectionStart : null).toBe('a { color: red }\n'.length);
+      expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
     } finally {
       await setLocale('en');
     }

@@ -180,27 +180,33 @@ mod tests {
 
     #[test]
     fn a_configured_character_class_rule_is_enforced() {
-        let rules = PasswordRules {
+        let every_class = PasswordRules {
             min_lowercase: Some(1),
             min_uppercase: Some(1),
             min_number: Some(1),
             min_symbol: Some(1),
             ..PasswordRules::default()
         };
-        assert!(rules.accepts("aB1!cd"));
-        assert!(!rules.accepts("AB1!CD"));
-        assert!(!rules.accepts("ab1!cd"));
-        assert!(!rules.accepts("aBcd!e"));
-        assert!(!rules.accepts("aB1cde"));
-    }
-
-    #[test]
-    fn an_empty_symbol_list_disables_the_symbol_rule() {
-        let rules = PasswordRules {
+        let no_symbols = PasswordRules {
             min_symbol: Some(1),
             symbol_list: String::new(),
             ..PasswordRules::default()
         };
-        assert!(rules.accepts("plain1"));
+        let cases = [
+            ("every class present", &every_class, "aB1!cd", true),
+            ("no lowercase", &every_class, "AB1!CD", false),
+            ("no uppercase", &every_class, "ab1!cd", false),
+            ("no number", &every_class, "aBcd!e", false),
+            ("no symbol", &every_class, "aB1cde", false),
+            (
+                "an empty symbol list disables the symbol rule",
+                &no_symbols,
+                "plain1",
+                true,
+            ),
+        ];
+        for (case, rules, password, accepted) in cases {
+            assert_eq!(rules.accepts(password), accepted, "{case}");
+        }
     }
 }

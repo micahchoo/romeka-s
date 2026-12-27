@@ -192,13 +192,6 @@ async fn item_filters_and_paging_match_the_upstream_query_parameters() {
         items.list_item_sets(in_set.id()).await.unwrap(),
         vec![item_set.id()]
     );
-    assert!(
-        items
-            .remove_from_item_set(in_set.id(), item_set.id())
-            .await
-            .unwrap()
-    );
-    assert!(items.list_item_sets(in_set.id()).await.unwrap().is_empty());
 }
 
 #[tokio::test]

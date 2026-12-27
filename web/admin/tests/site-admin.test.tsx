@@ -8,7 +8,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it } from 'vitest';
 import { isRecord, isUnknownArray, parseUser } from '../src/api/parse';
 import { setSession } from '../src/api/session';
-import { parseHash } from '../src/app/router';
 import { Shell } from '../src/app/shell';
 import { SitesPage } from '../src/pages/sites/page';
 import { siteSettingDrafts, siteSettingsWire } from '../src/pages/sites/siteSettingsSchema';
@@ -18,6 +17,7 @@ import { sites } from '../src/i18n/namespaces/sites';
 import { LOCALES } from '../src/i18n/locale';
 import { loadFixture } from './loadFixture';
 import { first, installFetch, jsonResponse, listResponse, requestBody, requestsFor, signedIn } from './stub';
+import { parseHash } from '../src/app/router';
 
 const site = (): unknown => loadFixture('site-admin.json');
 
@@ -352,31 +352,29 @@ describe('site navigation', () => {
     ]);
   });
 
-  it('navigation_editor_rejects_a_nested_url_link_with_no_target', async () => {
+  it.each([
+    ['rejects a nested url link with no target', 'Add child link to Browse', null, 'Needs a URL', true],
+    ['names a missing label, not a missing target', 'Add link', 'https://example.org', 'Needs a label', false],
+  ])('navigation_editor %s', async (name, add, address, marker, refused) => {
     const fetchMock = installFetch((url) => siteRoutes(url) ?? notFound());
     render(<SitesPage param="1" rest={['1', 'navigation']} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add child link to Browse' }));
+    fireEvent.click(await screen.findByRole('button', { name: add }));
     fireEvent.change(screen.getByLabelText('Link type'), { target: { value: 'url' } });
-    expect(within(tree()).getByText('Needs a URL')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    if (address !== null) {
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: address } });
+    }
+    expect(within(tree()).getByText(marker), name).toBeInTheDocument();
+    if (refused) {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Some links are not complete. Fix the marked links, then save.',
-    );
-    expect(pagePatch(fetchMock)).toHaveLength(0);
-  });
-
-  it('navigation_editor_names_a_missing_label_not_a_missing_target', async () => {
-    installFetch((url) => siteRoutes(url) ?? notFound());
-    render(<SitesPage param="1" rest={['1', 'navigation']} />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Add link' }));
-    fireEvent.change(screen.getByLabelText('Link type'), { target: { value: 'url' } });
-    fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://example.org' } });
-
-    expect(within(tree()).getByText('Needs a label')).toBeInTheDocument();
-    expect(within(tree()).queryByText('Needs a URL')).toBeNull();
+      expect(await screen.findByRole('alert'), name).toHaveTextContent(
+        'Some links are not complete. Fix the marked links, then save.',
+      );
+      expect(pagePatch(fetchMock), name).toHaveLength(0);
+    } else {
+      expect(within(tree()).queryByText('Needs a URL'), name).toBeNull();
+    }
   });
 
   it('navigation_editor_refuses_a_second_link_to_the_same_page_before_the_server_does', async () => {

@@ -39,10 +39,13 @@ import { importApi } from '../src/api/import-routes';
 import { ImportPage } from '../src/pages/import/page';
 import { listEdit } from '../src/pages/import/simple/list-read';
 import { flatPlan } from './import-plan-members';
+import { shortWaits } from './import-short-waits';
 import { scenario } from './import-simple-scenarios';
 import type { Scenario } from './import-simple-scenarios';
 import { simpleServer } from './import-simple-server';
 import { installFetch } from './stub';
+
+shortWaits();
 
 const subscribe = (listener: () => void): (() => void) => {
   window.addEventListener('hashchange', listener);

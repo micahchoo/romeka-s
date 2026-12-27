@@ -431,13 +431,6 @@ pub trait Renderer {
     fn render(&self, view: &View<'_>, media: &MediaView, options: &RenderOptions) -> String;
 }
 
-/// A renderer that can also supply full-text search text
-/// (`Media/Renderer/FulltextSearchableInterface.php`).
-pub trait FulltextSearchable {
-    /// The plain text of the media.
-    fn fulltext_text(&self, media: &MediaView) -> String;
-}
-
 /// The media renderer registry, mirroring `Media/Renderer/Manager.php`.
 pub struct RendererRegistry {
     renderers: BTreeMap<String, Arc<dyn Renderer>>,

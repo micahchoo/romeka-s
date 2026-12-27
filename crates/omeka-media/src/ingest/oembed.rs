@@ -7,7 +7,7 @@
 use crate::data::MediaData;
 use crate::ingest::{
     ErrorStore, IngestEnv, IngestFile, IngestFlags, IngestRequest, Ingester, MediaDraft,
-    MutableIngester, ingest_file, truthy,
+    ingest_file,
 };
 
 /// The oEmbed ingester.
@@ -61,29 +61,6 @@ impl Ingester for OEmbed {
         }
         draft.data = MediaData::Oembed(oembed);
         draft.row.source = Some(source.to_string());
-    }
-}
-
-impl MutableIngester for OEmbed {
-    /// `Ingester/OEmbed.php:86`: `refresh_oembed` re-fetches the response for
-    /// the media's stored source.
-    fn update(
-        &self,
-        draft: &mut MediaDraft,
-        request: &IngestRequest,
-        env: &IngestEnv<'_>,
-        errors: &mut ErrorStore,
-    ) {
-        let refresh = request.value("refresh_oembed").is_some_and(truthy);
-        if !refresh {
-            return;
-        }
-        let Some(source) = draft.row.source.clone() else {
-            return;
-        };
-        if let Some(oembed) = env.oembed.get_oembed(env.http, &source, errors, "o:source") {
-            draft.data = MediaData::Oembed(oembed);
-        }
     }
 }
 
@@ -146,36 +123,5 @@ mod tests {
         );
         assert!(draft.row.has_thumbnails);
         assert!(!draft.row.has_original);
-    }
-
-    /// `Ingester/OEmbed.php:88`: an update with `refresh_oembed` re-fetches, and
-    /// without it leaves the payload alone.
-    #[test]
-    fn oembed_update_refreshes_only_when_asked() {
-        let harness = Harness::new("oembed-update").with_json(
-            "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dx",
-            serde_json::json!({"type": "video", "title": "Refreshed"}),
-        );
-        let env = harness.env();
-        let mut draft = MediaDraft::new(media_row(1, "oembed", "oembed"));
-        draft.row.source = Some("https://www.youtube.com/watch?v=x".to_string());
-        let mut errors = ErrorStore::default();
-
-        OEmbed.update(
-            &mut draft,
-            &IngestRequest::from_value(serde_json::json!({})),
-            &env,
-            &mut errors,
-        );
-        assert_eq!(draft.data, MediaData::None);
-        assert!(harness.http.calls().is_empty());
-
-        OEmbed.update(
-            &mut draft,
-            &IngestRequest::from_value(serde_json::json!({"refresh_oembed": true})),
-            &env,
-            &mut errors,
-        );
-        assert_eq!(draft.data.to_value()["title"], "Refreshed");
     }
 }

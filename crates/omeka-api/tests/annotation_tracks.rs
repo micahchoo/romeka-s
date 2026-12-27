@@ -255,25 +255,25 @@ fn one_mebibyte_reads_and_one_byte_more_is_refused() {
 
 #[test]
 fn render_orders_cues_and_collapses_a_blank_line() {
-    let rendered = render_vtt(&[(2_000, 3_000, "second"), (0, 1_000, "first\n\nstill first")]);
+    let rendered = render_vtt(&[
+        (3_723_004, 3_724_500, "long"),
+        (2_000, 3_000, "second"),
+        (0, 1_000, "first\n\nstill first"),
+    ]);
     assert_eq!(
         rendered,
         "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nfirst\nstill first\n\n\
-         00:00:02.000 --> 00:00:03.000\nsecond\n"
+         00:00:02.000 --> 00:00:03.000\nsecond\n\n\
+         01:02:03.004 --> 01:02:04.500\nlong\n"
     );
     assert_eq!(
         parse(&rendered, TrackFormat::Vtt).unwrap(),
         vec![
             cue(0, 1_000, "first\nstill first"),
-            cue(2_000, 3_000, "second")
+            cue(2_000, 3_000, "second"),
+            cue(3_723_004, 3_724_500, "long")
         ]
     );
-}
-
-#[test]
-fn render_writes_hours_for_a_long_cue() {
-    let rendered = render_vtt(&[(3_723_004, 3_724_500, "long")]);
-    assert!(rendered.contains("01:02:03.004 --> 01:02:04.500"));
 }
 
 #[test]

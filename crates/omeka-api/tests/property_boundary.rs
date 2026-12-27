@@ -42,25 +42,6 @@ fn plain_value() -> BoxedStrategy<String> {
     .boxed()
 }
 
-/// A `name=value` pair the browse-default plugin also writes.
-const RESERVED: [&str; 5] = [
-    "sort_by",
-    "sort_order",
-    "sort_by_default",
-    "sort_order_default",
-    "page",
-];
-
-/// A pair whose name the plugin never writes, so the plugin's own parameters
-/// can be told apart from the caller's.
-fn plain_foreign_pair() -> BoxedStrategy<(String, String)> {
-    (plain_name(), plain_value())
-        .prop_filter("the plugin writes this name itself", |(name, _)| {
-            !RESERVED.contains(&name.as_str())
-        })
-        .boxed()
-}
-
 fn query_string(pairs: &[(String, String)]) -> String {
     pairs
         .iter()
@@ -161,55 +142,6 @@ proptest! {
             .collect();
         prop_assert_eq!(params.raw_pairs().to_vec(), expected);
         prop_assert!(params.pairs().count() <= params.raw_pairs().len());
-    }
-
-    /// `browse_pairs` adds the five parameters `SetBrowseDefaults` writes,
-    /// leaves the values the plugin computes, and keeps every other pair the
-    /// caller sent, in order.
-    #[test]
-    fn browse_pairs_writes_the_set_browse_defaults(
-        pairs in prop::collection::vec(plain_foreign_pair(), 0..4),
-        page in any::<i64>(),
-    ) {
-        let query = query_string(&pairs);
-        let params = Params::parse(&query);
-        let got = params.browse_pairs(page);
-        let last = |name: &str| {
-            got.iter()
-                .rev()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone())
-        };
-        let count =
-            |name: &str| got.iter().filter(|(key, _)| key == name).count();
-
-        prop_assert_eq!(last("page"), Some(page.to_string()));
-        prop_assert!(count("page") >= 1);
-
-        let sent_sort_by = params.get("sort_by");
-        let sent_sort_order = params.get("sort_order");
-        prop_assert_eq!(
-            last("sort_by"),
-            Some(sent_sort_by.unwrap_or("id").to_string())
-        );
-        prop_assert_eq!(
-            last("sort_order"),
-            Some(sent_sort_order.unwrap_or("asc").to_string())
-        );
-        // The caller never sends a reserved name, so each `_default` parameter
-        // is present exactly when the caller did not sort.
-        prop_assert_eq!(count("sort_by_default") == 1, sent_sort_by.is_none());
-        prop_assert_eq!(
-            count("sort_order_default") == 1,
-            sent_sort_by.is_none() && sent_sort_order.is_none()
-        );
-
-        let foreign = |key: &String| !RESERVED.contains(&key.as_str());
-        let kept: Vec<&(String, String)> =
-            got.iter().filter(|(key, _)| foreign(key)).collect();
-        let sent: Vec<&(String, String)> =
-            pairs.iter().filter(|(key, _)| foreign(key)).collect();
-        prop_assert_eq!(kept, sent);
     }
 
     /// The list window is total for any page and per_page a client can send,

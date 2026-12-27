@@ -4,7 +4,7 @@
  * media page uses, with the notes switch on.
  */
 import type { APIRequestContext } from '@playwright/test';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { expect, expectClean, test } from '../fixtures';
@@ -15,9 +15,6 @@ import { readHarness, REPO_ROOT } from '../harness/state';
 
 const corpus = (name: string): Buffer =>
   readFileSync(join(REPO_ROOT, 'fixtures', 'media-kinds', name));
-
-const SHOTS = join(REPO_ROOT, '.evidence');
-mkdirSync(SHOTS, { recursive: true });
 
 const ANNO = 'application/ld+json; profile="http://www.w3.org/ns/anno.jsonld"';
 
@@ -124,6 +121,5 @@ test('the public item page fills the first file’s notes list', async ({
   // The empty place the theme leaves after the first file stays, and draws nothing.
   await expect(page.locator('.media-embeds > div.annotation-list:empty')).toHaveCount(1);
   await expect(page.locator('.media-embeds > div.annotation-list:empty')).toBeHidden();
-  await page.screenshot({ path: join(SHOTS, 'public-item-notes.png'), fullPage: true });
   await expectClean(diagnostics, 'the public item page and its first file’s notes');
 });

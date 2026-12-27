@@ -16,24 +16,22 @@ import {
 } from '../src/app/reorder/useReorderable';
 
 describe('moveItem', () => {
-  it('moves an entry to a later place', () => {
-    expect(moveItem(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd']);
+  it.each([
+    ['moves an entry to a later place', ['a', 'b', 'c', 'd'], 0, 2, ['b', 'c', 'a', 'd']],
+    ['moves an entry to an earlier place', ['a', 'b', 'c', 'd'], 3, 1, ['a', 'd', 'b', 'c']],
+    ['clamps a target past the end', ['a', 'b', 'c'], 1, 9, ['a', 'c', 'b']],
+    ['clamps a target before the start', ['a', 'b', 'c'], 1, -4, ['b', 'a', 'c']],
+  ])('%s', (name, list, from, to, moved) => {
+    expect(moveItem(list, from, to), name).toEqual(moved);
   });
 
-  it('moves an entry to an earlier place', () => {
-    expect(moveItem(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
-  });
-
-  it('clamps a target past either end', () => {
-    expect(moveItem(['a', 'b', 'c'], 1, 9)).toEqual(['a', 'c', 'b']);
-    expect(moveItem(['a', 'b', 'c'], 1, -4)).toEqual(['b', 'a', 'c']);
-  });
-
-  it('returns the same list when nothing moves', () => {
+  it.each([
+    ['to its own place', 0, 0],
+    ['to a place clamped onto its own', 0, -1],
+    ['from a place past the end', 5, 0],
+  ])('returns the same list when nothing moves: %s', (name, from, to) => {
     const list = ['a', 'b'];
-    expect(moveItem(list, 0, 0)).toBe(list);
-    expect(moveItem(list, 0, -1)).toBe(list);
-    expect(moveItem(list, 5, 0)).toBe(list);
+    expect(moveItem(list, from, to), name).toBe(list);
   });
 });
 

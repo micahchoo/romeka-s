@@ -65,130 +65,86 @@ fn assert_refused(address: &str, range: RefusedRange) {
 }
 
 #[test]
-fn loopback_is_refused() {
-    assert_refused("127.0.0.1", RefusedRange::Loopback);
-    assert_refused("127.8.9.10", RefusedRange::Loopback);
-    assert_refused("::1", RefusedRange::Loopback);
-}
-
-#[test]
-fn ipv4_link_local_and_the_metadata_address_are_refused() {
-    assert_refused("169.254.169.254", RefusedRange::LinkLocal);
-    assert_refused("169.254.0.1", RefusedRange::LinkLocal);
-}
-
-#[test]
-fn rfc1918_private_ranges_are_refused() {
-    assert_refused("10.0.0.1", RefusedRange::Private);
-    assert_refused("172.16.0.1", RefusedRange::Private);
-    assert_refused("172.31.255.255", RefusedRange::Private);
-    assert_refused("192.168.1.1", RefusedRange::Private);
-}
-
-#[test]
-fn cgnat_shared_space_is_refused() {
-    assert_refused("100.64.0.1", RefusedRange::SharedAddressSpace);
-    assert_refused("100.127.255.254", RefusedRange::SharedAddressSpace);
-}
-
-#[test]
-fn ipv6_unique_local_is_refused() {
-    assert_refused("fc00::1", RefusedRange::UniqueLocal);
-    assert_refused("fd12:3456:789a::1", RefusedRange::UniqueLocal);
-}
-
-#[test]
-fn ipv6_link_local_is_refused() {
-    assert_refused("fe80::1", RefusedRange::LinkLocal);
-    assert_refused("febf::1", RefusedRange::LinkLocal);
-}
-
-#[test]
-fn ipv4_mapped_and_compatible_forms_are_refused_as_their_ipv4_range() {
-    assert_refused("::ffff:127.0.0.1", RefusedRange::Loopback);
-    assert_refused("::ffff:169.254.169.254", RefusedRange::LinkLocal);
-    assert_refused("::ffff:10.0.0.1", RefusedRange::Private);
-    assert_refused("::ffff:100.64.0.1", RefusedRange::SharedAddressSpace);
-    assert_refused("::127.0.0.1", RefusedRange::Loopback);
-    assert_refused("::192.168.0.1", RefusedRange::Private);
-}
-
-#[test]
-fn unspecified_is_refused() {
-    assert_refused("0.0.0.0", RefusedRange::Unspecified);
-    assert_refused("0.1.2.3", RefusedRange::Unspecified);
-    assert_refused("::", RefusedRange::Unspecified);
-}
-
-#[test]
-fn multicast_is_refused() {
-    assert_refused("224.0.0.1", RefusedRange::Multicast);
-    assert_refused("239.255.255.250", RefusedRange::Multicast);
-    assert_refused("ff02::1", RefusedRange::Multicast);
-}
-
-#[test]
-fn broadcast_is_refused() {
-    assert_refused("255.255.255.255", RefusedRange::Broadcast);
-}
-
-#[test]
-fn nat64_is_refused_when_the_embedded_ipv4_is() {
-    // RFC 6052 well-known prefix: the IPv4 address sits in the last 32 bits.
-    assert_refused("64:ff9b::7f00:1", RefusedRange::Loopback);
-    assert_refused("64:ff9b::a9fe:a9fe", RefusedRange::LinkLocal);
-    assert_refused("64:ff9b::a00:1", RefusedRange::Private);
-    // RFC 8215 local-use prefix: an operator picks the layout, so either
-    // reading of the address (last 32 bits, or the RFC 6052 /48 layout that
-    // skips bits 64..72) that lands in a refused range refuses the whole.
-    assert_refused("64:ff9b:1:808:8:800:a00:1", RefusedRange::Private);
-    assert_refused("64:ff9b:1:a00:0:100:808:808", RefusedRange::Private);
-    assert_refused("64:ff9b:1:7f00:0:100:808:808", RefusedRange::Loopback);
-}
-
-#[test]
-fn six_to_four_is_refused_when_the_embedded_ipv4_is() {
-    assert_refused("2002:7f00:1::1", RefusedRange::Loopback);
-    assert_refused("2002:a9fe:a9fe::", RefusedRange::LinkLocal);
-    assert_refused("2002:c0a8:101::5", RefusedRange::Private);
-    assert_refused("2002:6440:1::", RefusedRange::SharedAddressSpace);
-}
-
-#[test]
-fn ipv6_site_local_is_refused() {
-    assert_refused("fec0::1", RefusedRange::SiteLocal);
-    assert_refused("feff::1", RefusedRange::SiteLocal);
-}
-
-#[test]
-fn ietf_protocol_assignments_are_refused() {
-    assert_refused("192.0.0.1", RefusedRange::ProtocolAssignment);
-    assert_refused("192.0.0.255", RefusedRange::ProtocolAssignment);
-}
-
-#[test]
-fn benchmarking_range_is_refused() {
-    assert_refused("198.18.0.1", RefusedRange::Benchmarking);
-    assert_refused("198.19.255.255", RefusedRange::Benchmarking);
-}
-
-#[test]
-fn reserved_class_e_is_refused() {
-    assert_refused("240.0.0.1", RefusedRange::Reserved);
-    assert_refused("254.1.2.3", RefusedRange::Reserved);
-    assert_refused("255.255.255.254", RefusedRange::Reserved);
-}
-
-/// The documentation ranges (RFC 5737, RFC 3849) never hold a real host, so
-/// a name that resolves into one is a misconfiguration or a probe.
-#[test]
-fn documentation_ranges_are_refused() {
-    assert_refused("192.0.2.1", RefusedRange::Documentation);
-    assert_refused("198.51.100.7", RefusedRange::Documentation);
-    assert_refused("203.0.113.255", RefusedRange::Documentation);
-    assert_refused("2001:db8::1", RefusedRange::Documentation);
-    assert_refused("2001:db8:ffff::1", RefusedRange::Documentation);
-    assert_refused("::ffff:203.0.113.9", RefusedRange::Documentation);
+fn an_address_in_a_refused_range_is_refused() {
+    for (address, range) in [
+        // Loopback.
+        ("127.0.0.1", RefusedRange::Loopback),
+        ("127.8.9.10", RefusedRange::Loopback),
+        ("::1", RefusedRange::Loopback),
+        // IPv4 link-local, the metadata address included.
+        ("169.254.169.254", RefusedRange::LinkLocal),
+        ("169.254.0.1", RefusedRange::LinkLocal),
+        // RFC 1918 private ranges.
+        ("10.0.0.1", RefusedRange::Private),
+        ("172.16.0.1", RefusedRange::Private),
+        ("172.31.255.255", RefusedRange::Private),
+        ("192.168.1.1", RefusedRange::Private),
+        // Both ends of the CGNAT shared space.
+        ("100.64.0.1", RefusedRange::SharedAddressSpace),
+        ("100.127.255.254", RefusedRange::SharedAddressSpace),
+        // IPv6 unique local.
+        ("fc00::1", RefusedRange::UniqueLocal),
+        ("fd12:3456:789a::1", RefusedRange::UniqueLocal),
+        // IPv6 link-local.
+        ("fe80::1", RefusedRange::LinkLocal),
+        ("febf::1", RefusedRange::LinkLocal),
+        // IPv4-mapped and compatible forms are refused as their IPv4 range.
+        ("::ffff:127.0.0.1", RefusedRange::Loopback),
+        ("::ffff:169.254.169.254", RefusedRange::LinkLocal),
+        ("::ffff:10.0.0.1", RefusedRange::Private),
+        ("::ffff:100.64.0.1", RefusedRange::SharedAddressSpace),
+        ("::127.0.0.1", RefusedRange::Loopback),
+        ("::192.168.0.1", RefusedRange::Private),
+        // Unspecified.
+        ("0.0.0.0", RefusedRange::Unspecified),
+        ("0.1.2.3", RefusedRange::Unspecified),
+        ("::", RefusedRange::Unspecified),
+        // Multicast.
+        ("224.0.0.1", RefusedRange::Multicast),
+        ("239.255.255.250", RefusedRange::Multicast),
+        ("ff02::1", RefusedRange::Multicast),
+        // Broadcast.
+        ("255.255.255.255", RefusedRange::Broadcast),
+        // NAT64 is refused when the embedded IPv4 is.
+        // RFC 6052 well-known prefix: the IPv4 address sits in the last 32 bits.
+        ("64:ff9b::7f00:1", RefusedRange::Loopback),
+        ("64:ff9b::a9fe:a9fe", RefusedRange::LinkLocal),
+        ("64:ff9b::a00:1", RefusedRange::Private),
+        // RFC 8215 local-use prefix: an operator picks the layout, so either
+        // reading of the address (last 32 bits, or the RFC 6052 /48 layout that
+        // skips bits 64..72) that lands in a refused range refuses the whole.
+        ("64:ff9b:1:808:8:800:a00:1", RefusedRange::Private),
+        ("64:ff9b:1:a00:0:100:808:808", RefusedRange::Private),
+        ("64:ff9b:1:7f00:0:100:808:808", RefusedRange::Loopback),
+        // 6to4 is refused when the embedded IPv4 is.
+        ("2002:7f00:1::1", RefusedRange::Loopback),
+        ("2002:a9fe:a9fe::", RefusedRange::LinkLocal),
+        ("2002:c0a8:101::5", RefusedRange::Private),
+        ("2002:6440:1::", RefusedRange::SharedAddressSpace),
+        // IPv6 site-local.
+        ("fec0::1", RefusedRange::SiteLocal),
+        ("feff::1", RefusedRange::SiteLocal),
+        // IETF protocol assignments, 192.0.0.0/24.
+        ("192.0.0.1", RefusedRange::ProtocolAssignment),
+        ("192.0.0.255", RefusedRange::ProtocolAssignment),
+        // Benchmarking, 198.18.0.0/15.
+        ("198.18.0.1", RefusedRange::Benchmarking),
+        ("198.19.255.255", RefusedRange::Benchmarking),
+        // Reserved class E.
+        ("240.0.0.1", RefusedRange::Reserved),
+        ("254.1.2.3", RefusedRange::Reserved),
+        ("255.255.255.254", RefusedRange::Reserved),
+        // The documentation ranges (RFC 5737, RFC 3849) never hold a real host, so
+        // a name that resolves into one is a misconfiguration or a probe.
+        ("192.0.2.1", RefusedRange::Documentation),
+        ("198.51.100.7", RefusedRange::Documentation),
+        ("203.0.113.255", RefusedRange::Documentation),
+        ("2001:db8::1", RefusedRange::Documentation),
+        ("2001:db8:ffff::1", RefusedRange::Documentation),
+        ("::ffff:203.0.113.9", RefusedRange::Documentation),
+    ] {
+        assert_refused(address, range);
+    }
 }
 
 /// The neighbours of each refused range stay fetchable.

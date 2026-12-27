@@ -24,16 +24,49 @@ const parse = (query: string): ItemBrowse => parseBrowse(new URLSearchParams(que
 const PLAIN: ItemBrowse = { filters: NO_FILTERS, sort: 'newest', view: 'table', page: 1, list: null };
 
 describe('items browse URL', () => {
-  it('a full query reads back to the same URL', () => {
-    const query =
-      'q=harbour+map&class=13&set=4&template=2&owner=3&visibility=private&site=7&media=image&sort=title&view=grid&page=3&list=Letters';
-    expect(formatBrowse(parse(query)).toString()).toBe(query);
+  const FULL =
+    'q=harbour+map&class=13&set=4&template=2&owner=3&visibility=private&site=7&media=image&sort=title&view=grid&page=3&list=Letters';
+  const DASHBOARD = 'set=none&template=none&changed=2026-10-20T08%3A30%3A00Z';
+
+  it.each([
+    ['a full query', FULL, {}],
+    ['any site', 'site=any', {}],
+    ['no site', 'site=none', {}],
+    ['any media', 'media=any', {}],
+    ['no media', 'media=none', {}],
+    ['other media', 'media=other', {}],
+    ['a link to a record', 'links=42', {}],
+    ['a link through one field', 'links=42&via=2', { links: { target: 42, via: 2 } }],
+    ['links beside other filters', 'q=map&set=4&links=42&via=2&visibility=private', {}],
+    ['an empty field', 'field=7%3Aempty', { field: { property: 7, presence: 'empty' } }],
+    ['a filled field', 'field=7%3Afilled', { field: { property: 7, presence: 'filled' } }],
+    ['a field beside other filters', 'q=map&links=42&via=2&template=2&field=7%3Aempty', {}],
+    ['no set, no item type and changed by others', DASHBOARD, { itemSetId: 'none', templateId: 'none', changedSince: '2026-10-20T08:30:00Z' }],
+  ])('%s reads back to the same URL', (name, query, filters) => {
+    expect(formatBrowse(parse(query)).toString(), name).toBe(query);
+    expect(parse(query).filters, name).toMatchObject(filters);
   });
 
-  it('each special site and media value reads back', () => {
-    for (const query of ['site=any', 'site=none', 'media=any', 'media=none', 'media=other']) {
-      expect(formatBrowse(parse(query)).toString()).toBe(query);
-    }
+  it.each([
+    ['unknown and malformed values', 'class=abc&set=0&template=-2&owner=1.5&visibility=hidden&site=some&media=photo&sort=random&view=list&page=0&extra=1', PLAIN],
+    ['a blank search', 'q=%20%20', PLAIN],
+    ['a sort with no term name', 'sort=dcterms:', PLAIN],
+    ['a sort with a space', 'sort=no term', PLAIN],
+    ['a sort with two colons', 'sort=a:b:c', PLAIN],
+    ['a link field without a record', 'via=2', PLAIN],
+    ['a malformed link record', 'links=0&via=2', PLAIN],
+    ['a malformed link field', 'links=42&via=x', { ...PLAIN, filters: { ...NO_FILTERS, links: { target: 42, via: null } } }],
+    ['a field with no test', 'field=7', PLAIN],
+    ['an unknown field test', 'field=7:blank', PLAIN],
+    ['a field that is not a number', 'field=x:empty', PLAIN],
+    ['field zero', 'field=0:filled', PLAIN],
+    ['no field', 'field=:empty', PLAIN],
+    ['an exact test without its text part', 'field=7:is', PLAIN],
+    ['an empty exact text', 'field=7:is:', PLAIN],
+    ['a blank exact text', 'field=7:is:%20', PLAIN],
+    ['a changed time that is not a time', 'changed=last-week', PLAIN],
+  ])('drops %s', (name, query, expected) => {
+    expect(parse(query), name).toEqual(expected);
   });
 
   it('the plain list has an empty query', () => {
@@ -41,20 +74,9 @@ describe('items browse URL', () => {
     expect(parse('')).toEqual(PLAIN);
   });
 
-  it('drops unknown and malformed values', () => {
-    const state = parse(
-      'class=abc&set=0&template=-2&owner=1.5&visibility=hidden&site=some&media=photo&sort=random&view=list&page=0&extra=1',
-    );
-    expect(state).toEqual(PLAIN);
-  });
-
   it('takes the remembered view only when the URL names none', () => {
     expect(parseBrowse(new URLSearchParams(''), 'grid').view).toBe('grid');
     expect(parseBrowse(new URLSearchParams('view=table'), 'grid').view).toBe('table');
-  });
-
-  it('a blank search is no search', () => {
-    expect(parse('q=%20%20').filters.search).toBe('');
   });
 });
 
@@ -67,42 +89,38 @@ describe('items browse filters', () => {
 });
 
 describe('browseQuery', () => {
-  it('the plain list asks for a page at the installation page size, 25 unless stored, newest first', () => {
-    expect(browseQuery(PLAIN)).toEqual({ page: 1, perPage: 25, sortBy: 'id', sortOrder: 'desc' });
-  });
-
-  it('every filter becomes its server parameter', () => {
-    const state = parse(
+  it.each([
+    ['the plain list asks for a page at the installation page size, 25 unless stored, newest first', '', 'whole', { page: 1, perPage: 25, sortBy: 'id', sortOrder: 'desc' }],
+    [
+      'every filter becomes its server parameter',
       'q=map&class=13&set=4&template=2&owner=3&visibility=public&site=7&media=image&sort=modified&page=2',
-    );
-    expect(browseQuery(state)).toEqual({
-      page: 2,
-      perPage: 25,
-      sortBy: 'modified',
-      sortOrder: 'desc',
-      search: 'map',
-      resourceClassId: brandId<'ClassId'>(13),
-      itemSetId: brandId<'ItemSetId'>(4),
-      resourceTemplateId: brandId<'TemplateId'>(2),
-      ownerId: brandId<'UserId'>(3),
-      isPublic: 1,
-      siteId: brandId<'SiteId'>(7),
-      hasMediaKind: ['local-image', 'iiif-image'],
-    });
-  });
-
-  it('private, no site and no media are the zero flags', () => {
-    expect(browseQuery(parse('visibility=private&site=none&media=none'))).toMatchObject({
-      isPublic: 0,
-      inSites: 0,
-      hasMedia: 0,
-    });
-    expect(browseQuery(parse('site=any&media=any'))).toMatchObject({ inSites: 1, hasMedia: 1 });
-  });
-
-  it('each sort names its column and order', () => {
-    expect(browseQuery(parse('sort=oldest'))).toMatchObject({ sortBy: 'id', sortOrder: 'asc' });
-    expect(browseQuery(parse('sort=title'))).toMatchObject({ sortBy: 'title', sortOrder: 'asc' });
+      'whole',
+      {
+        page: 2,
+        perPage: 25,
+        sortBy: 'modified',
+        sortOrder: 'desc',
+        search: 'map',
+        resourceClassId: brandId<'ClassId'>(13),
+        itemSetId: brandId<'ItemSetId'>(4),
+        resourceTemplateId: brandId<'TemplateId'>(2),
+        ownerId: brandId<'UserId'>(3),
+        isPublic: 1,
+        siteId: brandId<'SiteId'>(7),
+        hasMediaKind: ['local-image', 'iiif-image'],
+      },
+    ],
+    ['private, no site and no media are the zero flags', 'visibility=private&site=none&media=none', 'part', { isPublic: 0, inSites: 0, hasMedia: 0 }],
+    ['any site and any media are the one flags', 'site=any&media=any', 'part', { inSites: 1, hasMedia: 1 }],
+    ['oldest sorts by id, rising', 'sort=oldest', 'part', { sortBy: 'id', sortOrder: 'asc' }],
+    ['title sorts by title, rising', 'sort=title', 'part', { sortBy: 'title', sortOrder: 'asc' }],
+  ])('%s', (name, query, match, expected) => {
+    const sent = browseQuery(parse(query));
+    if (match === 'whole') {
+      expect(sent, name).toEqual(expected);
+    } else {
+      expect(sent, name).toMatchObject(expected);
+    }
   });
 
   it('a field sort names the term in the URL and sends it as the sort, first to last', () => {
@@ -112,12 +130,6 @@ describe('browseQuery', () => {
     expect(browseQuery(state)).toMatchObject({ sortBy: 'dcterms:identifier', sortOrder: 'asc' });
     expect(everyMatchQuery(state)).toMatchObject({ sortBy: 'dcterms:identifier', sortOrder: 'asc' });
     expect(parse('sort=local:लेखक').sort).toBe('local:लेखक');
-  });
-
-  it('a sort that is neither a column nor a term opens newest first', () => {
-    expect(parse('sort=dcterms:').sort).toBe('newest');
-    expect(parse('sort=no term').sort).toBe('newest');
-    expect(parse('sort=a:b:c').sort).toBe('newest');
   });
 });
 
@@ -140,23 +152,19 @@ describe('the download queries', () => {
 });
 
 describe('the links filter', () => {
-  it('reads back to the same URL, with and without a field, beside the other filters', () => {
-    for (const query of ['links=42', 'links=42&via=2', 'q=map&set=4&links=42&via=2&visibility=private']) {
-      expect(formatBrowse(parse(query)).toString()).toBe(query);
-    }
-    expect(parse('links=42&via=2').filters.links).toEqual({ target: 42, via: 2 });
-  });
-
-  it('drops a field without a record, and a malformed record or field', () => {
-    expect(parse('via=2')).toEqual(PLAIN);
-    expect(parse('links=0&via=2')).toEqual(PLAIN);
-    expect(parse('links=42&via=x').filters.links).toEqual({ target: 42, via: null });
-  });
-
   it('a row of Linked from opens the address the URL reads back', () => {
     const href = linksPlaceHref(brandId<'ItemId'>(42), brandId<'PropertyId'>(2));
     expect(href).toBe('#/items?links=42&via=2');
     expect(parse(href.slice('#/items?'.length)).filters.links).toEqual({ target: 42, via: 2 });
+  });
+
+  it('a bulk change over every match selects through the same search', () => {
+    expect(matchingQuery(browseQuery(parse('set=4&links=42&via=2&page=3')))).toEqual({
+      item_set_id: 4,
+      'property[0][type]': 'res',
+      'property[0][text]': '42',
+      'property[0][property]': '2',
+    });
   });
 
   it('is sent as the res property search, and removing it leaves the plain list', () => {
@@ -169,32 +177,9 @@ describe('the links filter', () => {
     expect(browseQuery(parse('links=42'))).toMatchObject({ 'property[0][property]': '' });
     expect(withoutFilter(parse('links=42&via=2'), 'links')).toEqual(PLAIN);
   });
-
-  it('a bulk change over every match selects through the same search', () => {
-    expect(matchingQuery(browseQuery(parse('set=4&links=42&via=2&page=3')))).toEqual({
-      item_set_id: 4,
-      'property[0][type]': 'res',
-      'property[0][text]': '42',
-      'property[0][property]': '2',
-    });
-  });
 });
 
 describe('the field filter', () => {
-  it('reads back to the same URL, empty and filled, beside the other filters', () => {
-    for (const query of ['field=7%3Aempty', 'field=7%3Afilled', 'q=map&links=42&via=2&template=2&field=7%3Aempty']) {
-      expect(formatBrowse(parse(query)).toString()).toBe(query);
-    }
-    expect(parse('field=7:empty').filters.field).toEqual({ property: 7, presence: 'empty' });
-    expect(parse('field=7:filled').filters.field).toEqual({ property: 7, presence: 'filled' });
-  });
-
-  it('drops a malformed field filter', () => {
-    for (const query of ['field=7', 'field=7:blank', 'field=x:empty', 'field=0:filled', 'field=:empty']) {
-      expect(parse(query)).toEqual(PLAIN);
-    }
-  });
-
   it('is sent as the nex or ex property search, and removing it leaves the plain list', () => {
     expect(browseQuery(parse('field=7:empty'))).toMatchObject({
       'property[1][property]': '7',
@@ -228,12 +213,6 @@ describe('the field filter', () => {
     expect(formatBrowse(parse(query)).toString()).toBe(query);
   });
 
-  it('drops an exact text filter with no text', () => {
-    for (const query of ['field=7:is', 'field=7:is:', 'field=7:is:%20']) {
-      expect(parse(query)).toEqual(PLAIN);
-    }
-  });
-
   it('sends an exact text as the eq property search', () => {
     expect(browseQuery(parse('field=7:is:Bidar'))).toMatchObject({
       'property[1][property]': '7',
@@ -264,19 +243,6 @@ describe('the field filter', () => {
 
 describe('the dashboard filters', () => {
   const query = 'set=none&template=none&changed=2026-10-20T08%3A30%3A00Z';
-
-  it('no set, no item type and changed by others read back to the same URL', () => {
-    expect(formatBrowse(parse(query)).toString()).toBe(query);
-    expect(parse(query).filters).toMatchObject({
-      itemSetId: 'none',
-      templateId: 'none',
-      changedSince: '2026-10-20T08:30:00Z',
-    });
-  });
-
-  it('drops a changed time that is not a time', () => {
-    expect(parse('changed=last-week').filters.changedSince).toBeNull();
-  });
 
   it('each is sent as its server parameter', () => {
     expect(everyMatchQuery(parse(query))).toEqual({

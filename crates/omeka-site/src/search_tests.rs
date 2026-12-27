@@ -3,10 +3,6 @@
 
 use super::*;
 
-fn site() -> Slug {
-    Slug::parse("main").unwrap()
-}
-
 fn query(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
         .iter()
@@ -38,6 +34,10 @@ fn the_resource_table_matches_the_upstream_names() {
     assert_eq!(SearchResource::from_name("media"), None);
     assert_eq!(SearchResource::from_name(""), None);
     assert_eq!(SearchResource::from_controller("cross-site-search"), None);
+}
+
+fn site() -> Slug {
+    Slug::parse("main").unwrap()
 }
 
 /// `index/search.phtml` links a section to the site browse; an absent needle
@@ -95,8 +95,9 @@ fn stored_resource_names_keep_their_order() {
     );
 }
 
-/// `properties.phtml` keeps the rows with text, numbers them from zero and
-/// leaves one empty row when the query carries none.
+/// `properties.phtml` drops the rows whose text is blank, keeps one with no
+/// text, numbers the rows from zero and leaves one empty row when the query
+/// carries none.
 #[test]
 fn property_rows_follow_the_template() {
     let form = AdvancedSearchForm::new(
@@ -108,14 +109,18 @@ fn property_rows_follow_the_template() {
             ("property[0][text]", "cat"),
             ("property[1][property]", "2"),
             ("property[1][text]", "  "),
+            ("property[2][property]", "3"),
+            ("property[2][text]", ""),
         ]),
     );
     let rows = form.property_rows();
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].index, 0);
     assert_eq!(rows[0].property, "1");
     assert_eq!(rows[0].kind, "in");
     assert_eq!(rows[0].text, "cat");
+    assert_eq!((rows[1].index, rows[1].property.as_str()), (1, "3"));
+    assert_eq!(rows[1].text, "");
 
     let empty = AdvancedSearchForm::new(SearchResource::Items, "/s/main/item", Vec::new());
     let rows = empty.property_rows();
@@ -207,12 +212,4 @@ fn search_type_picks_the_form_action() {
         cross_site_form_action(&site()),
         "/s/main/cross-site-search/results"
     );
-}
-
-/// `keeps_row` drops a row whose text is blank and keeps one with no text.
-#[test]
-fn blank_property_text_drops_the_row() {
-    assert!(keeps_row(""));
-    assert!(keeps_row("cat"));
-    assert!(!keeps_row("   "));
 }

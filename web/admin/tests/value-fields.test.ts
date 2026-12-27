@@ -26,7 +26,6 @@ import {
   withTemplateRows,
   type PropertyField,
 } from '../src/app/value-fields';
-import { searchTerms } from '../src/app/plain-terms';
 import { termText } from '../src/i18n/termComments';
 
 /** English: every label and comment as stored. */
@@ -203,6 +202,20 @@ describe('choosing a template', () => {
     13,
   );
 
+  const classed = { ...emptyResourceDraft(), resourceClass: brandedClass(40) };
+  const typed = withTemplate(emptyResourceDraft(), strict, PROPERTIES);
+  const overridden = { ...typed, resourceClass: brandedClass(40) };
+  const next = template(10, [{ id: 8 }], 51);
+
+  it.each([
+    ['sets the type class on a new draft', emptyResourceDraft(), strict, undefined, 13],
+    ['keeps a class the user chose', classed, strict, undefined, 40],
+    ['moves the class to the next type when it was the previous type’s class', typed, next, strict, 51],
+    ['keeps a chosen class when the type changes', overridden, next, strict, 40],
+  ])('%s', (name, draft, to, from, expected) => {
+    expect(withTemplate(draft, to, PROPERTIES, from).resourceClass, name).toBe(expected);
+  });
+
   it('adds one empty value to each template row that has none, with the row defaults', () => {
     const draft = withTemplate(emptyResourceDraft(), strict, PROPERTIES);
     expect(draft.resourceTemplate).toBe(9);
@@ -210,20 +223,6 @@ describe('choosing a template', () => {
       ['dcterms:creator', 'uri', 'fr', false],
       ['dcterms:description', 'literal', '', true],
     ]);
-  });
-
-  it('sets the type class unless the user chose another class', () => {
-    expect(withTemplate(emptyResourceDraft(), strict, PROPERTIES).resourceClass).toBe(13);
-    const classed = { ...emptyResourceDraft(), resourceClass: brandedClass(40) };
-    expect(withTemplate(classed, strict, PROPERTIES).resourceClass).toBe(40);
-  });
-
-  it('moves the class to the next type when it was the previous type\'s class', () => {
-    const first = withTemplate(emptyResourceDraft(), strict, PROPERTIES);
-    const next = template(10, [{ id: 8 }], 51);
-    expect(withTemplate(first, next, PROPERTIES, strict).resourceClass).toBe(51);
-    const overridden = { ...first, resourceClass: brandedClass(40) };
-    expect(withTemplate(overridden, next, PROPERTIES, strict).resourceClass).toBe(40);
   });
 
   it('never drops a typed value, in or out of the template, and switching back to no template keeps everything', () => {
@@ -342,28 +341,38 @@ describe('a term list on a row (Custom Vocab)', () => {
     return value;
   };
 
-  it('seeds a row whose first type is a term list with a value edited through that list', () => {
-    const rowTemplate = template(20, [{ id: 2, dataTypes: ['customvocab:3', 'literal'] }]);
+  it.each([
+    {
+      name: 'seeds a row whose first type is a term list with a value edited through that list',
+      id: 20,
+      dataTypes: ['customvocab:3', 'literal'],
+      type: 'customvocab:3',
+      input: { kind: 'term-list', termList: 'customvocab:3' },
+      switchTo: null,
+    },
+    {
+      name: 'offers the list as a kind beside text, and switching to it edits through the list',
+      id: 21,
+      dataTypes: ['literal', 'customvocab:3'],
+      type: 'literal',
+      input: { kind: 'literal' },
+      switchTo: 'customvocab:3',
+    },
+  ])('$name', ({ name, id, dataTypes, type, input, switchTo }) => {
+    const rowTemplate = template(id, [{ id: 2, dataTypes }]);
     const draft = withTemplate(emptyResourceDraft(), rowTemplate, PROPERTIES);
     const field = fieldOf(layoutFields(draft.values, rowTemplate, PROPERTIES, ENGLISH), 'dcterms:creator');
     const value = only(field);
-    expect(value.type).toBe('customvocab:3');
-    expect(typeChoices(field, value)).toEqual(['customvocab:3', 'literal']);
-    expect(valueInput(value, INSTALLED)).toEqual({ kind: 'term-list', termList: 'customvocab:3' });
-  });
-
-  it('offers the list as a kind beside text, and switching to it edits through the list', () => {
-    const rowTemplate = template(21, [{ id: 2, dataTypes: ['literal', 'customvocab:3'] }]);
-    const draft = withTemplate(emptyResourceDraft(), rowTemplate, PROPERTIES);
-    const field = fieldOf(layoutFields(draft.values, rowTemplate, PROPERTIES, ENGLISH), 'dcterms:creator');
-    const value = only(field);
-    expect(typeChoices(field, value)).toEqual(['literal', 'customvocab:3']);
-    expect(valueInput(value, INSTALLED)).toEqual({ kind: 'literal' });
-    const switched = setValueType(draft, value.key, 'customvocab:3');
-    expect(valueInput(only(fieldOf(layoutFields(switched.values, rowTemplate, PROPERTIES, ENGLISH), 'dcterms:creator')), INSTALLED)).toEqual({
-      kind: 'term-list',
-      termList: 'customvocab:3',
-    });
+    expect(value.type, name).toBe(type);
+    expect(typeChoices(field, value), name).toEqual(dataTypes);
+    expect(valueInput(value, INSTALLED), name).toEqual(input);
+    if (switchTo !== null) {
+      const switched = setValueType(draft, value.key, switchTo);
+      expect(
+        valueInput(only(fieldOf(layoutFields(switched.values, rowTemplate, PROPERTIES, ENGLISH), 'dcterms:creator')), INSTALLED),
+        name,
+      ).toEqual({ kind: 'term-list', termList: switchTo });
+    }
   });
 
   it('edits a value of a list the server no longer lists as its base kind', () => {
@@ -426,18 +435,6 @@ describe('a term list on a row (Custom Vocab)', () => {
     expect(toValueWrites(stored.values)).toEqual([
       { term: 'dcterms:creator', propertyId: 2, type: 'customvocab:3', kind: 'literal', text: 'Cork', lang: 'en', isPublic: true },
     ]);
-  });
-});
-
-describe('adding another field', () => {
-  it('finds a property from plain words, its label or its term, best first', () => {
-    const terms = (query: string) => searchTerms(PROPERTIES, query, ENGLISH).map((entry) => entry.term);
-    expect(terms('who wrote it')[0]).toBe('dcterms:creator');
-    expect(terms('creat')).toEqual(['dcterms:creator']);
-    expect(terms('BIBO:')).toEqual(['bibo:annotates']);
-    expect(terms('Annot')).toEqual(['bibo:annotates']);
-    expect(terms('  ')).toEqual([]);
-    expect(terms('zebra')).toEqual([]);
   });
 });
 

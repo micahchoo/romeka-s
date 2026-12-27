@@ -9,10 +9,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
+use omeka_api::wire::item::Item;
 
 use omeka_api::errors::ApiError;
 use omeka_api::read::export::{self, Selection};
-use omeka_api::wire::item::Item;
 use support::{admin, base, open_seeded};
 
 /// Every document of the arrays an export gives.

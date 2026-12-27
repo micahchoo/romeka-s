@@ -255,6 +255,7 @@ mod tests {
     use crate::view::{RenderContext, Thumbnail, ValueRef};
     use omeka_core::ids::ItemId;
     use omeka_core::site::SiteBlock;
+
     use serde_json::json;
 
     fn spatial(text: &str) -> ValueRef {
@@ -364,31 +365,33 @@ mod tests {
     }
 
     /// With no location field, or no places, the public page shows nothing,
-    /// and the preview's poster says why.
+    /// and the preview's poster says why. The script-free preview shows a
+    /// poster with the places, never the map.
     #[test]
-    fn no_places_render_nothing_publicly_and_a_hint_in_the_preview() {
+    fn a_preview_is_a_poster_and_no_places_render_nothing_publicly() {
         let site = site();
         let resources = resources();
         let unlocated = context(&site, &resources);
         assert_eq!(Map.render(&picked(), &unlocated), "");
-        let mut preview = context(&site, &resources);
-        preview.block_markers = crate::view::BlockMarkers::Preview;
-        let poster = Map.render(&picked(), &preview);
-        assert!(poster.contains("This map has no places yet"), "{poster}");
-        assert!(!poster.contains("data-romeka-map"), "{poster}");
-    }
-
-    /// The script-free preview shows a poster with the places, never the map.
-    #[test]
-    fn preview_shows_a_poster_listing_the_places() {
-        let site = site();
-        let resources = resources();
-        let mut ctx = located(&site, &resources);
-        ctx.block_markers = crate::view::BlockMarkers::Preview;
-        let poster = Map.render(&picked(), &ctx);
-        assert!(!poster.contains("data-romeka-map"), "{poster}");
-        assert!(poster.contains("A map of 2 places."), "{poster}");
-        assert!(poster.contains("Tower Bridge"), "{poster}");
+        for (case, mut preview, says) in [
+            (
+                "no places",
+                context(&site, &resources),
+                &["This map has no places yet"][..],
+            ),
+            (
+                "two places",
+                located(&site, &resources),
+                &["A map of 2 places.", "Tower Bridge"],
+            ),
+        ] {
+            preview.block_markers = crate::view::BlockMarkers::Preview;
+            let poster = Map.render(&picked(), &preview);
+            for said in says {
+                assert!(poster.contains(said), "{case}: {poster}");
+            }
+            assert!(!poster.contains("data-romeka-map"), "{case}: {poster}");
+        }
     }
 
     /// A stored centre starts the map there at the stored zoom; an empty or

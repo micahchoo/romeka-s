@@ -16,8 +16,11 @@ import { setSession } from '../src/api/session';
 import { patternOf } from '../src/pages/import/example';
 import { ImportPage } from '../src/pages/import/page';
 import { advancedServer, PATH } from './import-advanced-server';
+import { shortWaits } from './import-short-waits';
 import { loadFixture } from './loadFixture';
 import { installFetch, requestBody, requestsFor } from './stub';
+
+shortWaits();
 
 vi.mock('../src/pages/import/simple/bodies', async () => {
   const { useDraft } = await import('../src/pages/import/draft-context');
@@ -248,23 +251,17 @@ describe('Advanced, default owner', () => {
     return within(owner).getAllByRole('option').map((option) => option.textContent);
   };
 
-  it('offers a global admin every user', async () => {
-    signIn('global_admin');
+  it.each([
+    [
+      'a global admin every user',
+      'global_admin',
+      ['The person who runs the import', 'Ada Lovelace (ada@example.org)', 'Grace Hopper (grace@example.org)'],
+    ],
+    ['a site admin only themself', 'site_admin', ['The person who runs the import', 'Grace Hopper (grace@example.org)']],
+  ])('offers %s', async (name, role, choices) => {
+    signIn(role);
     try {
-      expect(await ownerChoices()).toEqual([
-        'The person who runs the import',
-        'Ada Lovelace (ada@example.org)',
-        'Grace Hopper (grace@example.org)',
-      ]);
-    } finally {
-      setSession(null);
-    }
-  });
-
-  it('offers a site admin only themself', async () => {
-    signIn('site_admin');
-    try {
-      expect(await ownerChoices()).toEqual(['The person who runs the import', 'Grace Hopper (grace@example.org)']);
+      expect(await ownerChoices(), name).toEqual(choices);
     } finally {
       setSession(null);
     }

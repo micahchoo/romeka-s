@@ -522,8 +522,9 @@ async fn cross_site_search_spans_the_sites() {
     )
     .await;
 
+    let app = router(pool);
     let answer = send(
-        router(pool),
+        app.clone(),
         get(
             "/s/museum/cross-site-search/results?fulltext_search=bronze",
             false,
@@ -549,34 +550,11 @@ async fn cross_site_search_spans_the_sites() {
         "the section links to the action: {}",
         answer.body
     );
-}
 
-/// The `items` action lists the resources across sites, with the advance form
-/// link upstream prints.
-#[tokio::test]
-async fn cross_site_items_action_lists_the_items() {
-    let (pool, _seed) = site_pool().await;
-    let other_site = SiteRepo::new(&pool)
-        .create(&NewSite {
-            slug: "archive".to_string(),
-            theme: "default".to_string(),
-            title: "Archive".to_string(),
-            ..NewSite::default()
-        })
-        .await
-        .unwrap();
-    let elsewhere = item(&pool, "A bronze plate", Some(other_site.id)).await;
-    index(
-        &pool,
-        elsewhere.as_resource(),
-        "items",
-        "A bronze plate",
-        "A bronze plate",
-    )
-    .await;
-
+    // The `items` action lists the resources across sites, with the advance form link upstream
+    // prints.
     let answer = send(
-        router(pool),
+        app,
         get(
             "/s/museum/cross-site-search/items?fulltext_search=bronze",
             false,

@@ -25,7 +25,7 @@ use omeka_db::repos::{
 use omeka_db::rows::{ImportResourceRow, ImportRow, ItemRow, ItemSetRow, MediaRow};
 use omeka_media::store::{Access, FileStore, ListedFile, Spare, Store, StoreError};
 use omeka_server::{Config, DispatchError, JobDispatch, Services};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -458,9 +458,8 @@ pub async fn site_that_answers_within(
     store: impl FnOnce(&Path) -> Arc<dyn Store>,
 ) -> Site {
     let dir = tempfile::tempdir().unwrap();
-    let database = dir.path().join("romeka.db");
     install(&InstallOptions {
-        database: database.clone().into(),
+        database: dir.path().join("romeka.db").into(),
         email: "admin@example.org".to_string(),
         name: "Admin".to_string(),
         password: "a long test password".to_string(),
@@ -470,6 +469,32 @@ pub async fn site_that_answers_within(
     })
     .await
     .expect("install");
+    let mut site = serve_folder(dir, timeout, store).await;
+    let login = site
+        .send(
+            "POST",
+            "/api/login",
+            Some(json!({ "email": "admin@example.org", "password": "a long test password" })),
+        )
+        .await;
+    assert_eq!(login.status, 200, "{}", login.body);
+    site.cookie = login
+        .set_cookie
+        .expect("a session cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    site
+}
+
+/// Serve the installation in `dir`. Nobody is signed in yet.
+async fn serve_folder(
+    dir: tempfile::TempDir,
+    timeout: Duration,
+    store: impl FnOnce(&Path) -> Arc<dyn Store>,
+) -> Site {
+    let database = dir.path().join("romeka.db");
     let archive = dir.path().join("archive");
     std::fs::create_dir_all(&archive).unwrap();
     let archive = archive.canonicalize().unwrap();
@@ -516,7 +541,7 @@ pub async fn site_that_answers_within(
         )
         .await;
     });
-    let mut site = Site {
+    Site {
         dir,
         addr,
         cookie: String::new(),
@@ -525,26 +550,80 @@ pub async fn site_that_answers_within(
         files,
         store,
         jobs,
-    };
-    let login = site
-        .send(
-            "POST",
-            "/api/login",
-            Some(json!({ "email": "admin@example.org", "password": "a long test password" })),
-        )
-        .await;
-    assert_eq!(login.status, 200, "{}", login.body);
-    site.cookie = login
-        .set_cookie
-        .expect("a session cookie")
-        .split(';')
-        .next()
-        .unwrap()
-        .to_string();
-    site
+    }
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
 }
 
 impl Site {
+    /// Another site that starts as this one is now: its records, its files, its archive and who is
+    /// signed in. For a test that needs one start for many cases, because to make it takes longer.
+    pub async fn copy(&self) -> Site {
+        self.jobs_ended().await;
+        let dir = tempfile::tempdir().unwrap();
+        sqlx::query("VACUUM INTO ?")
+            .bind(dir.path().join("romeka.db").to_str().unwrap())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        copy_folder(&self.archive, &dir.path().join("archive"));
+        if self.files.exists() {
+            copy_folder(&self.files, &dir.path().join("files"));
+        }
+        let mut site = serve_folder(dir, Config::default().request_timeout, |files| {
+            Arc::new(FileStore::new(files, omeka_server::FILES_URI))
+        })
+        .await;
+        site.cookie.clone_from(&self.cookie);
+        site
+    }
+
+    /// Make every stored time a second older, as if a second had passed. Times are whole seconds,
+    /// so an edit in the second of the write before it does not read as a later one. Not for a test
+    /// that brings a record back from a stored copy: the copy keeps the times it has inside it.
+    pub async fn a_second_later(&self) {
+        let columns: Vec<(String, String)> = sqlx::query_as(
+            "SELECT t.name, c.name FROM sqlite_master t, pragma_table_info(t.name) c
+             WHERE t.type = 'table' AND c.type = 'TEXT' AND c.name IN
+                 ('created', 'modified', 'started', 'ended', 'written', 'heartbeat', 'purged')",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        assert!(!columns.is_empty(), "the schema has no times");
+        for (table, column) in columns {
+            let aged = format!(
+                r#"UPDATE "{table}" SET {column} = datetime({column}, '-1 second')
+                   WHERE {column} IS NOT NULL"#
+            );
+            sqlx::query(sqlx::AssertSqlSafe(aged))
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// Wait for the next second of the clock, where [`Self::a_second_later`] cannot stand for it.
+    /// Stored times are whole seconds, so what is written then is later than all before it.
+    pub async fn wait_a_second(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let rest = Duration::from_nanos(u64::from(1_000_000_000 - now.subsec_nanos()));
+        tokio::time::sleep(rest + Duration::from_millis(5)).await;
+    }
+
     pub async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
         let body = body.map(|body| body.to_string()).unwrap_or_default();
         self.send_raw(method, path, "application/json", body.as_bytes())
@@ -895,4 +974,71 @@ pub fn zip_of(items: &[(&[u8], &[u8])]) -> Vec<u8> {
     out.extend_from_slice(&at.to_le_bytes());
     out.extend_from_slice(&[0; 2]);
     out
+}
+
+const STEADY_TIME: &str = "2026-10-21T09:00:00+00:00";
+
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_iter()
+                .map(|(key, value)| (key, sorted(value)))
+                .collect::<Map<_, _>>(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        other => other,
+    }
+}
+
+fn steady(value: &mut Value) {
+    match value {
+        Value::Object(members) => {
+            for (key, member) in members.iter_mut() {
+                if ["created", "finished", "died"].contains(&key.as_str()) && member.is_string() {
+                    *member = json!(STEADY_TIME);
+                } else {
+                    steady(member);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(steady),
+        _ => {}
+    }
+}
+
+/// The import's row in the history, which carries no plan and so stays small.
+pub async fn history_row(site: &Site, id: u64) -> Value {
+    let listed = site
+        .send("GET", "/api/romeka/imports?perPage=50", None)
+        .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    listed.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .expect("the import is in the history")
+        .clone()
+}
+
+/// Compare `row` with the fixture `undo-report-<name>.json` the TypeScript client tests read,
+/// or write it when `UPDATE_FIXTURES` is set.
+pub fn record(name: &str, mut row: Value) {
+    steady(&mut row);
+    let text = serde_json::to_string_pretty(&sorted(row)).unwrap() + "\n";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/admin/tests/fixtures/import")
+        .join(format!("undo-report-{name}.json"));
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, text).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(&path).ok().as_deref(),
+            Some(text.as_str()),
+            "{name} is out of date; run with UPDATE_FIXTURES=1"
+        );
+    }
 }

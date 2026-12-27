@@ -183,45 +183,46 @@ afterEach(() => {
 });
 
 describe('the note list', () => {
-  it('orders regions top to bottom then left to right, and numbers them', async () => {
-    const notes = [
-      rect('1', 'Right of the top row', 900, 100),
-      rect('2', 'Left of the top row', 200, 100),
-      rect('3', 'The second row', 50, 500),
-      whole('4', 'The whole file'),
-    ];
-    installFetch(() => answerOf(notes, { surface: IMAGE }));
+  it.each([
+    {
+      order: 'regions top to bottom then left to right, and numbers them',
+      notes: [
+        rect('1', 'Right of the top row', 900, 100),
+        rect('2', 'Left of the top row', 200, 100),
+        rect('3', 'The second row', 50, 500),
+        whole('4', 'The whole file'),
+      ],
+      surface: IMAGE,
+      shown: [
+        ['Region 1', 'Left of the top row'],
+        ['Region 2', 'Right of the top row'],
+        ['Region 3', 'The second row'],
+        ['Whole image', 'The whole file'],
+      ],
+    },
+    {
+      order: 'times by their start and names each range',
+      notes: [timed('1', 'Second', 62, 70.5), timed('2', 'First', 1, 2)],
+      surface: 'time; duration=120',
+      shown: [
+        ['0:01 to 0:02', 'First'],
+        ['1:02 to 1:10.5', 'Second'],
+      ],
+    },
+  ])('orders $order', async ({ notes, surface, shown }) => {
+    installFetch(() => answerOf(notes, { surface }));
 
     render(createElement(MediaNotes, { media }));
     await waitFor(() => {
-      expect(entries()).toHaveLength(4);
+      expect(entries()).toHaveLength(shown.length);
     });
 
     const rows = entries().map((button) => button.textContent);
-    expect(rows[0]).toContain('Region 1');
-    expect(rows[0]).toContain('Left of the top row');
-    expect(rows[1]).toContain('Region 2');
-    expect(rows[1]).toContain('Right of the top row');
-    expect(rows[2]).toContain('Region 3');
-    expect(rows[2]).toContain('The second row');
-    expect(rows[3]).toContain('Whole image');
-    expect(rows[3]).toContain('The whole file');
-  });
-
-  it('orders times by their start and names each range', async () => {
-    const notes = [timed('1', 'Second', 62, 70.5), timed('2', 'First', 1, 2)];
-    installFetch(() => answerOf(notes, { surface: 'time; duration=120' }));
-
-    render(createElement(MediaNotes, { media }));
-    await waitFor(() => {
-      expect(entries()).toHaveLength(2);
-    });
-
-    const rows = entries().map((button) => button.textContent);
-    expect(rows[0]).toContain('0:01 to 0:02');
-    expect(rows[0]).toContain('First');
-    expect(rows[1]).toContain('1:02 to 1:10.5');
-    expect(rows[1]).toContain('Second');
+    for (const [index, texts] of shown.entries()) {
+      for (const text of texts) {
+        expect(rows[index], text).toContain(text);
+      }
+    }
   });
 
   it('counts what the filter keeps and states the total', async () => {

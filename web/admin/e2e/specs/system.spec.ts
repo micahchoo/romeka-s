@@ -52,11 +52,22 @@ test('each old page opens its System tab, and the nav names System once, under A
   await shoot(page, 'modules');
 
   await tabs.getByRole('link', { name: 'Search query' }).click();
+  await page.locator('#query-resource').selectOption('items');
   await page.locator('#query-search').fill('E2E item');
   await page.getByRole('button', { name: 'Preview' }).click();
-  await expect(page.getByRole('cell', { name: ITEM_TITLES[0] ?? 'E2E item 1', exact: true })).toBeVisible();
+  const table = page.locator('table');
+  await expect(table).toBeVisible();
+  for (const title of ITEM_TITLES) {
+    await expect(table.getByRole('cell', { name: title, exact: true })).toBeVisible();
+  }
   await shoot(page, 'query');
   await expectClean(diagnostics, 'system tabs');
+
+  // A query that matches nothing says so instead of showing the last result.
+  await page.locator('#query-search').fill('E2E no such item');
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByText('No resources match the query.')).toBeVisible();
+  await expectClean(diagnostics, 'query miss');
 });
 
 test('a site name on the dashboard opens that site', async ({ page, diagnostics }) => {

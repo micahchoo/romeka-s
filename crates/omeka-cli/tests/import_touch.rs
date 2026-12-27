@@ -108,8 +108,7 @@ async fn imported() -> Imported {
     items.sort_by_key(ItemRow::id);
     assert_eq!(items.len(), 2);
     let set = site.item_sets().await[0].id().0;
-    // Times are whole seconds: a change in the import's own second is not seen.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    site.a_second_later().await;
     Imported {
         site,
         id,

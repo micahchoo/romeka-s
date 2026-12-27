@@ -51,80 +51,69 @@ async fn item_member_carries_media_and_thumbnail_urls() {
     );
 }
 
-/// `MediaRepresentation::thumbnailUrls` with `has_thumbnails` set: three keys,
-/// one file URL per type, all under `<type>/<storage_id>.jpg`.
+/// `MediaRepresentation::thumbnailUrls`: three keys, one file URL per type, all under
+/// `<type>/<storage_id>.jpg`, when the row says it has thumbnails or the store holds them.
+/// Without either, upstream answers the PHP empty array, which serializes as `[]`, not `{}`.
 #[tokio::test]
-async fn media_member_emits_the_three_thumbnail_urls_when_the_row_has_them() {
-    let (app, seed) = seeded_engine_router().await;
-    let answer = send(app, get(&format!("/api/media/{}", seed.media.0), false)).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    let urls = &answer.json()["o:thumbnail_urls"];
-    for kind in ["large", "medium", "square"] {
-        assert_eq!(
-            urls[kind],
-            format!("http://localhost/files/{kind}/{}.jpg", storage_id())
-        );
-    }
-}
-
-/// The same document with no thumbnails: upstream answers the PHP empty array,
-/// which serializes as `[]`, not `{}`.
-#[tokio::test]
-async fn media_member_emits_an_empty_thumbnail_urls_without_files() {
-    let (pool, seed) = seeded_engine_pool().await;
-    let mut row = with_db!(&pool, |db| MediaRepo::new(db).get(seed.media).await)
-        .unwrap()
-        .unwrap();
-    row.has_thumbnails = false;
-    with_db!(&pool, |db| MediaRepo::new(db).update(&row).await).unwrap();
-
-    let root = temp_store_root("empty");
-    let answer = send(
-        router_with_store(pool, FileStore::new(&root, "/files")),
-        get(&format!("/api/media/{}", seed.media.0), false),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.json()["o:thumbnail_urls"], serde_json::json!([]));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// The files in the store are proof of their own: a row whose flag is false but
-/// whose three derivatives exist still serves them instead of the original.
-#[tokio::test]
-async fn media_member_emits_the_three_thumbnail_urls_from_the_store_files() {
-    let (pool, seed) = seeded_engine_pool().await;
-    let mut row = with_db!(&pool, |db| MediaRepo::new(db).get(seed.media).await)
-        .unwrap()
-        .unwrap();
-    row.has_thumbnails = false;
-    with_db!(&pool, |db| MediaRepo::new(db).update(&row).await).unwrap();
-
-    let root = temp_store_root("present");
-    let store = FileStore::new(&root, "/files");
-    for kind in ["large", "medium", "square"] {
-        store
-            .put(
-                b"jpeg",
-                &format!("{kind}/{}.jpg", storage_id()),
-                Some("image/jpeg"),
-            )
+async fn media_member_emits_thumbnail_urls_from_the_flag_or_the_store() {
+    for (case, tag, has_thumbnails, stored, served) in [
+        (
+            "the row says so and no file is stored",
+            "flag",
+            true,
+            false,
+            true,
+        ),
+        ("no flag and no files", "empty", false, false, false),
+        // The files in the store are proof of their own.
+        (
+            "no flag but all three files stored",
+            "present",
+            false,
+            true,
+            true,
+        ),
+    ] {
+        let (pool, seed) = seeded_engine_pool().await;
+        let mut row = with_db!(&pool, |db| MediaRepo::new(db).get(seed.media).await)
+            .unwrap()
             .unwrap();
+        row.has_thumbnails = has_thumbnails;
+        with_db!(&pool, |db| MediaRepo::new(db).update(&row).await).unwrap();
+
+        let root = temp_store_root(tag);
+        let store = FileStore::new(&root, "/files");
+        if stored {
+            for kind in ["large", "medium", "square"] {
+                store
+                    .put(
+                        b"jpeg",
+                        &format!("{kind}/{}.jpg", storage_id()),
+                        Some("image/jpeg"),
+                    )
+                    .unwrap();
+            }
+        }
+        let answer = send(
+            router_with_store(pool, store),
+            get(&format!("/api/media/{}", seed.media.0), false),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{case}");
+        let urls = &answer.json()["o:thumbnail_urls"];
+        if served {
+            for kind in ["large", "medium", "square"] {
+                assert_eq!(
+                    urls[kind],
+                    format!("http://localhost/files/{kind}/{}.jpg", storage_id()),
+                    "{case}"
+                );
+            }
+        } else {
+            assert_eq!(*urls, serde_json::json!([]), "{case}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
-    let answer = send(
-        router_with_store(pool, store),
-        get(&format!("/api/media/{}", seed.media.0), false),
-    )
-    .await;
-    assert_eq!(answer.status, StatusCode::OK);
-    let urls = &answer.json()["o:thumbnail_urls"];
-    for kind in ["large", "medium", "square"] {
-        assert_eq!(
-            urls[kind],
-            format!("http://localhost/files/{kind}/{}.jpg", storage_id())
-        );
-    }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A temporary store root unique to one test process and tag.
@@ -357,28 +346,20 @@ async fn a_private_item_is_invisible_to_anonymous_requests() {
 // The field-level assertions live in `api_read_gaps.rs`.
 
 #[tokio::test]
-async fn jobs_search_needs_an_admin_key_and_has_no_repository_yet() {
+async fn job_asset_and_annotation_searches_answer_by_caller() {
     let (app, _seed) = seeded_engine_router().await;
-    let anonymous = send(app.clone(), get("/api/jobs", false)).await;
-    assert_eq!(anonymous.status, StatusCode::FORBIDDEN);
-    let keyed = send(app, get("/api/jobs", true)).await;
-    assert_eq!(keyed.status, StatusCode::OK);
-}
-
-#[tokio::test]
-async fn assets_search_has_no_repository_yet() {
-    let (app, _seed) = seeded_engine_router().await;
-    let answer = send(app, get("/api/assets", false)).await;
-    assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.json().as_array().unwrap().len(), 0);
-}
-
-#[tokio::test]
-async fn value_annotations_search_has_no_repository_yet() {
-    let (app, _seed) = seeded_engine_router().await;
-    let anonymous = send(app.clone(), get("/api/value_annotations", false)).await;
-    assert_eq!(anonymous.status, StatusCode::FORBIDDEN);
-    let keyed = send(app, get("/api/value_annotations", true)).await;
-    assert_eq!(keyed.status, StatusCode::OK);
-    assert_eq!(keyed.json().as_array().unwrap().len(), 1);
+    for (path, keyed, status, length) in [
+        ("/api/jobs", false, StatusCode::FORBIDDEN, None),
+        ("/api/jobs", true, StatusCode::OK, None),
+        ("/api/assets", false, StatusCode::OK, Some(0)),
+        ("/api/value_annotations", false, StatusCode::FORBIDDEN, None),
+        ("/api/value_annotations", true, StatusCode::OK, Some(1)),
+    ] {
+        let case = format!("{path}, keyed: {keyed}");
+        let answer = send(app.clone(), get(path, keyed)).await;
+        assert_eq!(answer.status, status, "{case}");
+        if let Some(length) = length {
+            assert_eq!(answer.json().as_array().unwrap().len(), length, "{case}");
+        }
+    }
 }

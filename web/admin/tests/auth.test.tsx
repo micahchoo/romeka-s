@@ -25,7 +25,6 @@ import { ItemsList } from '../src/pages/items/list';
 import { loadFixture } from './loadFixture';
 import {
   detached,
-  first,
   installFetch,
   jsonResponse,
   listResponse,
@@ -65,7 +64,7 @@ const apiRoutes = (): Readonly<Record<string, Handler>> => ({
 /** Every request the four builders send: a list, one row, a write, a delete. */
 const runEveryBuilder = async (): Promise<void> => {
   await api.getApiInfo();
-  await api.listItems({ search: 'cat' });
+  await api.listItems({ search: 'cat', perPage: 10 });
   await api.getUser(mustId(userIdFromParam(String(USER_ID))));
   await api.createUser({
     name: 'Ada',
@@ -117,6 +116,12 @@ describe('api key on the wire', () => {
       expect(url.searchParams.get(KEY_IDENTITY_PARAM)).toBe(IDENTITY);
       expect(url.searchParams.get(KEY_CREDENTIAL_PARAM)).toBe(CREDENTIAL);
     }
+    // A request's own query parameters stay beside the key.
+    const listed = new URL(
+      fetchMock.mock.calls.map(([input]) => requestUrl(input).href).find((href) => href.includes('/api/items')) ?? '',
+    );
+    expect(listed.searchParams.get('search')).toBe('cat');
+    expect(listed.searchParams.get('per_page')).toBe('10');
   });
 
   it('no_api_request_carries_a_key_parameter_when_signed_out', async () => {
@@ -130,18 +135,6 @@ describe('api key on the wire', () => {
       expect(url.searchParams.get(KEY_IDENTITY_PARAM)).toBeNull();
       expect(url.searchParams.get(KEY_CREDENTIAL_PARAM)).toBeNull();
     }
-  });
-
-  it('a_request_keeps_its_own_query_parameters_alongside_the_key', async () => {
-    signIn({ identity: IDENTITY, credential: CREDENTIAL });
-    const fetchMock = installFetch(route(apiRoutes()));
-
-    await api.listItems({ search: 'cat', perPage: 10 });
-
-    const url = requestUrl(first(fetchMock.mock.calls)[0]);
-    expect(url.searchParams.get('search')).toBe('cat');
-    expect(url.searchParams.get('per_page')).toBe('10');
-    expect(url.searchParams.get(KEY_IDENTITY_PARAM)).toBe(IDENTITY);
   });
 });
 
@@ -228,19 +221,15 @@ describe('sign-in form', () => {
 });
 
 describe('a refused page load', () => {
-  it('a_403_load_offers_the_sign_in_form_beside_the_message', async () => {
-    installFetch(() => jsonResponse({ errors: { error: 'Permission denied' } }, { status: 403 }));
+  it.each([
+    ['a 403 offers the sign-in form beside the message', 403, 'Permission denied', true],
+    ['a 500 shows the message alone', 500, 'Server error', false],
+  ])('%s', async (name, status, error, offersSignIn) => {
+    installFetch(() => jsonResponse({ errors: { error } }, { status }));
     render(<ItemsList />);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Permission denied (HTTP 403)');
-    expect(screen.getByRole('form', { name: 'Sign in with an API key' })).toBeInTheDocument();
-  });
-
-  it('a_500_load_shows_the_message_alone', async () => {
-    installFetch(() => jsonResponse({ errors: { error: 'Server error' } }, { status: 500 }));
-    render(<ItemsList />);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Server error (HTTP 500)');
-    expect(screen.queryByRole('form')).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert'), name).toHaveTextContent(`${error} (HTTP ${String(status)})`);
+    const form = screen.queryByRole('form', offersSignIn ? { name: 'Sign in with an API key' } : undefined);
+    expect(form !== null, name).toBe(offersSignIn);
   });
 });

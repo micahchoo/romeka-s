@@ -6,7 +6,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asRecord } from '../src/api/parse';
+import { asRecord, isUnknownArray } from '../src/api/parse';
 import { ImportPage } from '../src/pages/import/page';
 import { loadFixture } from './loadFixture';
 import { first, installFetch, jsonResponse, requestBody, requestsFor, route } from './stub';
@@ -115,7 +115,11 @@ describe('Where are your files', () => {
 
 describe('Past imports', () => {
   it('shows each status in plain words, a copy for each, and Try again for the stopped run', async () => {
-    installFetch(route({ '/api/romeka/archive': archive, '/api/romeka/imports': () => jsonResponse(fixture('history.json')) }));
+    const history = fixture('history.json');
+    // An undone run that kept some items, listed after the fixture's three.
+    const kept = { ...fixture('undo-report-kept.json'), id: 7 };
+    const items = [...(isUnknownArray(history.items) ? history.items : []), kept];
+    installFetch(route({ '/api/romeka/archive': archive, '/api/romeka/imports': () => jsonResponse({ ...history, total: 4, items }) }));
     render(<ImportPage param={null} />);
     await screen.findByRole('region', { name: 'Past imports' });
     const rows = within(pastTable()).getAllByRole('row').slice(1);
@@ -123,28 +127,16 @@ describe('Past imports', () => {
       'Undoing',
       'Not added yet',
       'Stopped before the end',
+      'Partly undone: some items were kept',
     ]);
     expect(rows.map((row) => within(row).queryByRole('link', { name: 'Try again' })?.getAttribute('href') ?? null)).toEqual([
       null,
       null,
       '#/import/1/simple/add',
+      null,
     ]);
     expect(rows.every((row) => within(row).queryByRole('button', { name: 'Make a copy' }) !== null)).toBe(true);
     expect(within(first(rows)).getByRole('link', { name: 'All of archive' })).toHaveAttribute('href', '#/import/6');
-  });
-
-  it('says in plain words that an undo kept some items', async () => {
-    const kept = fixture('undo-report-kept.json');
-    installFetch(
-      route({
-        '/api/romeka/archive': archive,
-        '/api/romeka/imports': () => jsonResponse({ total: 1, page: 1, perPage: 25, items: [kept] }),
-      }),
-    );
-    render(<ImportPage param={null} />);
-    await screen.findByRole('region', { name: 'Past imports' });
-    const row = within(pastTable()).getAllByRole('row')[1] ?? document.body;
-    expect(within(row).getAllByRole('cell')[1]?.textContent).toBe('Partly undone: some items were kept');
   });
 
   it('copies an import into a new draft and opens it', async () => {

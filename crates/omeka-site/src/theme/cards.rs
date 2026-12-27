@@ -537,7 +537,9 @@ mod tests {
     }
 
     /// A picture of a non-image file carries the kind in a corner badge, with
-    /// the run time only when an extent row recorded one.
+    /// the run time only when an extent row recorded one. An image card's
+    /// picture is its cue: no badge, but the server's kind is still on the card
+    /// for the matrix and for a style hook.
     #[test]
     fn a_card_with_a_picture_badges_its_kind_and_run_time() {
         let site = site();
@@ -547,40 +549,38 @@ mod tests {
         video.thumbnail = Some(Thumbnail::new("/files/square/8.jpg", ""));
         video.media_kind = Some(cue("video", "Video", MediaIcon::Video));
         video.duration_ms = Some(222_000);
-        let card = resource_card(
-            ResourceKind::Item,
-            &video,
-            &ctx,
-            CardParts::all(CardStyle::Caption),
-        );
-        assert!(card.contains("data-media-kind=\"video\""), "{card}");
-        assert!(
-            card.contains(
-                "<span class=\"resource-badge\"><span aria-hidden=\"true\">▶</span> \
-                 Video · 3:42</span>"
-            ),
-            "{card}"
-        );
-    }
-
-    /// An image card's picture is its cue: no badge, but the server's kind is
-    /// still on the card for the matrix and for a style hook.
-    #[test]
-    fn an_image_card_has_no_badge() {
-        let site = site();
-        let resources = TestResources::default();
-        let ctx = context(&site, &resources);
         let mut image = item(9, "Portrait", "/s/main/item/9");
         image.thumbnail = Some(Thumbnail::new("/files/square/9.jpg", ""));
         image.media_kind = Some(cue("local-image", "Image", MediaIcon::Image));
-        let card = resource_card(
-            ResourceKind::Item,
-            &image,
-            &ctx,
-            CardParts::all(CardStyle::Caption),
-        );
-        assert!(card.contains("data-media-kind=\"local-image\""), "{card}");
-        assert!(!card.contains("resource-badge"), "{card}");
+        for (case, resource, kind, badge) in [
+            (
+                "a video is badged with its run time",
+                &video,
+                "data-media-kind=\"video\"",
+                Some(
+                    "<span class=\"resource-badge\"><span aria-hidden=\"true\">▶</span> \
+                     Video · 3:42</span>",
+                ),
+            ),
+            (
+                "an image card has no badge",
+                &image,
+                "data-media-kind=\"local-image\"",
+                None,
+            ),
+        ] {
+            let card = resource_card(
+                ResourceKind::Item,
+                resource,
+                &ctx,
+                CardParts::all(CardStyle::Caption),
+            );
+            assert!(card.contains(kind), "{case}: {card}");
+            match badge {
+                Some(badge) => assert!(card.contains(badge), "{case}: {card}"),
+                None => assert!(!card.contains("resource-badge"), "{case}: {card}"),
+            }
+        }
     }
 
     /// An item with no file says so where the kind would stand, so it cannot

@@ -187,14 +187,6 @@ where
         Ok(DB::rows_affected(&done) > 0)
     }
 
-    pub async fn delete(&self, id: ValueId) -> Result<bool, DbError> {
-        let done = sqlx::query("DELETE FROM value WHERE id = ?")
-            .bind(bind_id(id))
-            .execute(self.pool)
-            .await?;
-        Ok(DB::rows_affected(&done) > 0)
-    }
-
     /// Every value on a resource, in upstream's order.
     pub async fn list_for_resource(
         &self,

@@ -293,35 +293,58 @@ async fn a_public_file_is_served_to_anyone_and_not_marked_private() {
 #[tokio::test]
 async fn a_204_names_the_stored_type_and_the_download_name() {
     let app = files_router().await;
-    for (path, content_type, disposition) in [
+    let owner = common::login_cookie(app.clone(), OWNER_EMAIL, PASSWORD).await;
+    // `private` asks as the owner, and the answer must then be marked private.
+    for (path, private, content_type, disposition) in [
         (
             "/files/original/publicmedia.png",
+            false,
             Some("image/png"),
             Some("inline; filename=\"Public Photo.png\""),
         ),
         (
             "/files/original/talk.webm",
+            false,
             Some("video/webm"),
             Some("inline; filename=\"A Talk.webm\""),
         ),
         (
             "/files/original/odd.webm",
+            false,
             Some("video/webm"),
             Some(
                 "inline; filename=\"say \\\"hi\\\" caf_.webm\"; \
                  filename*=UTF-8''say%20%22hi%22%20caf%C3%A9.webm",
             ),
         ),
-        ("/files/large/publicmedia.jpg", Some("image/jpeg"), None),
-        ("/files/asset/siteasset.png", Some("image/png"), None),
+        (
+            "/files/large/publicmedia.jpg",
+            false,
+            Some("image/jpeg"),
+            None,
+        ),
+        ("/files/asset/siteasset.png", false, Some("image/png"), None),
         (
             "/files/original/bare",
+            false,
             None,
             Some("inline; filename=\"bare\""),
         ),
+        (
+            "/files/original/privatemedia.jpg",
+            true,
+            Some("image/jpeg"),
+            Some("inline; filename=\"Private Photo.jpg\""),
+        ),
     ] {
-        let answer = common::send(app.clone(), allow(path, None)).await;
+        let cookie = private.then_some(owner.as_str());
+        let answer = common::send(app.clone(), allow(path, cookie)).await;
         assert_eq!(answer.status, StatusCode::NO_CONTENT, "{path}");
+        assert_eq!(
+            common::header(&answer, "x-romeka-private"),
+            private.then_some("1"),
+            "{path}"
+        );
         assert_eq!(
             common::header(&answer, "x-romeka-content-type"),
             content_type,
@@ -333,23 +356,6 @@ async fn a_204_names_the_stored_type_and_the_download_name() {
             "{path}"
         );
     }
-}
-
-#[tokio::test]
-async fn a_private_files_answer_carries_the_type_too() {
-    let app = files_router().await;
-    let owner = common::login_cookie(app.clone(), OWNER_EMAIL, PASSWORD).await;
-    let answer = common::send(app, allow("/files/original/privatemedia.jpg", Some(&owner))).await;
-    assert_eq!(answer.status, StatusCode::NO_CONTENT);
-    assert_eq!(common::header(&answer, "x-romeka-private"), Some("1"));
-    assert_eq!(
-        common::header(&answer, "x-romeka-content-type"),
-        Some("image/jpeg")
-    );
-    assert_eq!(
-        common::header(&answer, "x-romeka-content-disposition"),
-        Some("inline; filename=\"Private Photo.jpg\"")
-    );
 }
 
 #[tokio::test]
