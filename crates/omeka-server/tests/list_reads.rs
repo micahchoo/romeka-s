@@ -1,7 +1,7 @@
 //! A list reads the rows it shows, not every row it matches.
 //!
 //! A browse and an item list by site or date are cut by the database. A fulltext search reads the
-//! rows its hits name.
+//! rows its hits name, and a list by id the rows its ids name.
 //!
 //! The index answers first, so a search with no hit reads no list row and a search with a few
 //! reads those. What a search answers does not change: the named ids, a property row joined with
@@ -125,6 +125,30 @@ async fn a_fulltext_search_reads_as_many_rows_as_it_has_hits() {
         "/s/museum/item?fulltext_search=nosuchword",
         "/s/museum/item?fulltext_search=bronze",
         "/s/museum/index/search?fulltext_search=nosuchword",
+    ];
+    let mut before = Vec::new();
+    for uri in uris {
+        before.push(rows_read(&pool, uri).await);
+    }
+    shelve(&pool, 2001, 2200, "pewter").await;
+    for (uri, before) in uris.into_iter().zip(before) {
+        assert_eq!(rows_read(&pool, uri).await, before, "{uri}");
+    }
+}
+
+/// The page editor asks for the media of its blocks by id. The Items screen downloads the ticked
+/// items as CSV, in the order on the screen.
+#[tokio::test]
+async fn a_list_by_id_reads_the_rows_it_names_however_long_the_list_is() {
+    let _gate = GATE.lock().await;
+    install_counter();
+    let (pool, _) = site_pool().await;
+    shelve(&pool, 1001, 1003, "bronze").await;
+    let uris = [
+        "/api/media?id=501001,501003",
+        "/api/media?id[]=501001&id[]=501003&is_public=1&sort_by=title",
+        "/api/items?id=1001,1003&sort_by=title&sort_order=desc",
+        "/api/romeka/items.csv?id=1001,1003",
     ];
     let mut before = Vec::new();
     for uri in uris {

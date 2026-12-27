@@ -145,6 +145,8 @@ semantic versioning.
 - `romeka export jsonld`, `romeka export csv` and the CSV download of items read their records in groups and need much less
   memory. The files are the same. `romeka export jsonld` writes its output only when every record is read, so an export
   that fails while it reads leaves the last one as it was.
+- A list that names up to 1,000 media or items by id reads those records only, also in the order of a title and as CSV. On
+  a large archive the pictures on the cards of the page editor and Site check come sooner. The answers do not change.
 
 ### Fixed
 

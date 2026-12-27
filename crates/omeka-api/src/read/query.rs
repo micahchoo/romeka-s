@@ -369,11 +369,11 @@ pub async fn fulltext_matches(
     ))
 }
 
-/// The most ids a fulltext search hands to the database as an `id` filter. A search with more hits
-/// reads the list without one: every id is one bound parameter.
-const HITS_AS_IDS: usize = 1000;
+/// The most ids a list hands to the database as an `id` filter. A list that names or finds more
+/// reads without one: every id is one bound parameter.
+const MOST_IDS_READ: usize = 1000;
 
-/// The rows a list with some fulltext hits has to read.
+/// The rows a list has to read when its ids are known before it reads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reach {
     /// No row can match, so there is nothing to read.
@@ -384,28 +384,28 @@ pub enum Reach {
     Filter,
 }
 
-/// What a list has to read when it keeps only `hits` and, when the query names ids, only `named`.
+/// What a list has to read when it keeps only the `hits` of its fulltext search and the ids its
+/// query `named`. Either is `None` when the query has none.
 ///
 /// This narrows the read and does not decide the answer. [`Reach::Filter`] names no id, and the item
 /// set kind renders none, so the caller keeps its own test of each row.
 pub fn reach(hits: Option<&BTreeMap<u64, f64>>, named: Option<&[i64]>) -> Reach {
-    let Some(hits) = hits else {
-        return Reach::Filter;
-    };
-    let ids: Vec<i64> = match named {
-        Some(named) => named
+    let ids: Vec<i64> = match (hits, named) {
+        (None, None) => return Reach::Filter,
+        (None, Some(named)) => named.to_vec(),
+        (Some(hits), Some(named)) => named
             .iter()
             .copied()
             .filter(|id| u64::try_from(*id).is_ok_and(|id| hits.contains_key(&id)))
             .collect(),
-        None => hits
+        (Some(hits), None) => hits
             .keys()
             .filter_map(|id| i64::try_from(*id).ok())
             .collect(),
     };
     match ids.len() {
         0 => Reach::Nothing,
-        1..=HITS_AS_IDS => Reach::Ids(ids),
+        1..=MOST_IDS_READ => Reach::Ids(ids),
         _ => Reach::Filter,
     }
 }
