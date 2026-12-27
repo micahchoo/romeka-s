@@ -506,7 +506,7 @@ export const PageEditor = ({
               <HistoryPanel
                 pageId={pageId}
                 registry={draft.registry}
-                savedAt={saving.loadedModified}
+                stored={saving.stored}
                 viewing={history.viewing?.summary.version ?? null}
                 onView={(version) => {
                   setHistory({ kind: 'open', viewing: version });
