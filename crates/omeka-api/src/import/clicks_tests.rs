@@ -8,8 +8,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use serde_json::json;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::clicks::{Click, Metered, meter, meter_first_phase};
+use super::clicks::{Click, Metered, meter, meter_first_phase, offered};
 use super::derive::tests::proposal_shapes::{judge, pinned};
 use super::derive::tests::scenarios::S1_TO_S8;
 use super::derive::tests::support;
@@ -23,20 +25,60 @@ use super::preview::proposal::fixes_tests as open;
 use super::preview::proposal::{Evidence, FoundList, Proposal, RollUp, bhc006_tests, propose};
 use super::sheet;
 
+/// What a judge answers.
+type Judged = (Proposal, Vec<Difference>);
+
+/// The answers of `judge` to each of `asked`, from as many threads as the machine has.
+fn side_by_side(asked: &[Vec<Edit>], judge: &(impl Fn(&[Edit]) -> Judged + Sync)) -> Vec<Judged> {
+    let next = AtomicUsize::new(0);
+    let answers: Vec<OnceLock<Judged>> = asked.iter().map(|_| OnceLock::new()).collect();
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(asked.len()) {
+            scope.spawn(|| {
+                while let Some((edits, answer)) = {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    asked.get(at).zip(answers.get(at))
+                } {
+                    let _ = answer.set(judge(edits));
+                }
+            });
+        }
+    });
+    answers
+        .into_iter()
+        .map(|answer| answer.into_inner().expect("each was judged"))
+        .collect()
+}
+
 #[test]
 fn bhc006_needs_two_offered_clicks() {
-    // Judging this archive is nearly all the time of this crate's tests, and the two meters ask
-    // about the same edits, so one judge answers both and keeps its answers.
+    // Judging this archive is nearly all the time of this crate's tests. The two meters ask about
+    // the same edits, so one judge answers both and keeps its answers, and the edits a proposal
+    // offers, which the meter tries one after the other, are judged side by side.
     let judge = bhc006_tests::judge();
-    let known = RefCell::new(HashMap::new());
+    let known = RefCell::new(HashMap::<String, Judged>::new());
+    let key = |edits: &[Edit]| serde_json::to_string(edits).expect("the edits as JSON");
     let remembering = |edits: &[Edit]| {
-        let key = serde_json::to_string(edits).expect("the edits as JSON");
-        if let Some(answer) = known.borrow().get(&key) {
+        if let Some(answer) = known.borrow().get(&key(edits)) {
             return Clone::clone(answer);
         }
-        let answer: (Proposal, Vec<Difference>) = judge(edits);
-        known.borrow_mut().insert(key, answer.clone());
-        answer
+        let mut asked = vec![edits.to_vec()];
+        if let Some((_, before)) = edits.split_last()
+            && let Some((proposal, _)) = known.borrow().get(&key(before))
+        {
+            asked.extend(offered(proposal).into_iter().map(|edit| {
+                let mut tried = before.to_vec();
+                tried.push(edit);
+                tried
+            }));
+            asked.retain(|tried| !known.borrow().contains_key(&key(tried)));
+        }
+        let answers = side_by_side(&asked, &judge);
+        known
+            .borrow_mut()
+            .extend(asked.iter().map(|tried| key(tried)).zip(answers));
+        Clone::clone(&known.borrow()[&key(edits)])
     };
     let metered = meter(remembering);
     let extras = Edit::LeaveOut {
@@ -60,6 +102,7 @@ fn bhc006_needs_two_offered_clicks() {
     );
     assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
     phase_one_is_todays("bhc006", &remembering);
+
     // The memory would hide a judge that answers the same edits in two ways.
     let taken: Vec<Edit> = metered
         .clicks
@@ -264,56 +307,106 @@ fn taken(metered: &Metered) -> Vec<(&'static str, usize)> {
 
 /// An open scenario through the meter: its differences as found, then the
 /// corrections it takes after today's clicks and the gaps they leave.
-fn metered(scenario: &open::Scenario, as_found: &[(&'static str, usize)]) -> Metered {
-    assert_eq!(scenario.as_found(), as_found.iter().copied().collect());
+fn metered(case: &str, scenario: &open::Scenario, as_found: &[(&'static str, usize)]) -> Metered {
+    assert_eq!(
+        scenario.as_found(),
+        as_found.iter().copied().collect(),
+        "{case}"
+    );
     meter(scenario.judge())
 }
 
 #[test]
-fn parts_named_by_the_whole_are_one_item() {
-    let metered = metered(&open::parts_named_by_the_whole(), &[("filesSplit", 2)]);
-    assert_eq!(metered.clicks, []);
-    assert_eq!(taken(&metered), [("oneItem", 3)]);
-    assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
-}
-
-#[test]
-fn a_range_part_joins_its_object() {
-    let metered = metered(&open::a_range_part(), &[("filesSplit", 3)]);
-    // Today's loop first takes the cut at three places: it joins 2019.4.2
-    // and 2019.4.5 with their parts, and leaves the two names of two places
-    // out. That leaves fewer differences than the join offer alone would,
-    // and no correction makes a left-out file an item again.
-    assert_eq!(
-        metered.clicks,
-        [Click::Edit(Edit::Items {
-            scope: open::scope(""),
-            cut: CutEdit::Places { places: 3 },
-        })]
-    );
-    assert_eq!(taken(&metered), []);
-    assert_eq!(
-        metered.gaps(),
-        [("leftOut", 2)].into(),
-        "{:#?}",
-        metered.left
-    );
-}
-
-#[test]
-fn a_row_one_typo_from_a_file_pairs_it() {
-    let metered = metered(
-        &open::a_row_one_typo_from_a_file(),
-        &[("row", 1), ("rowItem", 1)],
-    );
-    assert_eq!(metered.clicks, []);
-    assert_eq!(taken(&metered), [("rowIs", 1)]);
-    assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
+fn an_open_scenario_takes_its_clicks_and_corrections() {
+    let cases = [
+        (
+            "parts named by the whole are one item",
+            open::parts_named_by_the_whole(),
+            &[("filesSplit", 2)][..],
+            vec![],
+            &[("oneItem", 3)][..],
+            &[][..],
+        ),
+        // Today's loop first takes the cut at three places: it joins 2019.4.2
+        // and 2019.4.5 with their parts, and leaves the two names of two places
+        // out. That leaves fewer differences than the join offer alone would,
+        // and no correction makes a left-out file an item again.
+        (
+            "a range part joins its object",
+            open::a_range_part(),
+            &[("filesSplit", 3)],
+            vec![Click::Edit(Edit::Items {
+                scope: open::scope(""),
+                cut: CutEdit::Places { places: 3 },
+            })],
+            &[],
+            &[("leftOut", 2)],
+        ),
+        (
+            "a row one typo from a file pairs it",
+            open::a_row_one_typo_from_a_file(),
+            &[("row", 1), ("rowItem", 1)],
+            vec![],
+            &[("rowIs", 1)],
+            &[],
+        ),
+        (
+            "rows for things never digitized leave",
+            open::rows_for_things_never_digitized(),
+            &[("row", 2), ("rowItem", 2)],
+            vec![],
+            &[("describesNothing", 2)],
+            &[],
+        ),
+        (
+            "a row naming a part pairs that file",
+            open::a_row_naming_a_part(),
+            &[("row", 2)],
+            vec![],
+            &[("rowIs", 2)],
+            &[],
+        ),
+        // The join keeps the key of the item it joins, so the register row
+        // does not pair by its join: it then points at the joined item, one
+        // character from its file. The join alone changes the count of
+        // differences by nothing, so the meter takes the two together.
+        (
+            "one row for two parts joins them",
+            open::one_row_for_two_parts(),
+            &[("filesSplit", 1), ("rowItem", 1)],
+            vec![],
+            &[("oneItem", 1), ("rowIs", 1)],
+            &[],
+        ),
+        (
+            "a typo and a split need two corrections",
+            open::a_typo_and_a_split(),
+            &[("filesSplit", 2), ("row", 1), ("rowItem", 1)],
+            vec![],
+            &[("oneItem", 3), ("rowIs", 1)],
+            &[],
+        ),
+    ];
+    for (case, scenario, as_found, clicks, corrections, gaps) in cases {
+        let metered = metered(case, &scenario, as_found);
+        assert_eq!(metered.clicks, clicks, "{case}");
+        assert_eq!(taken(&metered), corrections, "{case}");
+        assert_eq!(
+            metered.gaps(),
+            gaps.iter().copied().collect(),
+            "{case}: {:#?}",
+            metered.left
+        );
+    }
 }
 
 #[test]
 fn an_ambiguous_row_is_not_offered() {
-    let metered = metered(&open::an_ambiguous_row(), &[("row", 1), ("rowItem", 1)]);
+    let metered = metered(
+        "an ambiguous row",
+        &open::an_ambiguous_row(),
+        &[("row", 1), ("rowItem", 1)],
+    );
     assert_eq!(metered.clicks, []);
     assert_eq!(taken(&metered), [], "a guess between two files is no click");
     assert_eq!(
@@ -321,51 +414,6 @@ fn an_ambiguous_row_is_not_offered() {
         [("row", 1), ("rowItem", 1)].into(),
         "the row stays a gap: only the person knows its file"
     );
-}
-
-#[test]
-fn rows_for_things_never_digitized_leave() {
-    let metered = metered(
-        &open::rows_for_things_never_digitized(),
-        &[("row", 2), ("rowItem", 2)],
-    );
-    assert_eq!(metered.clicks, []);
-    assert_eq!(taken(&metered), [("describesNothing", 2)]);
-    assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
-}
-
-#[test]
-fn a_row_naming_a_part_pairs_that_file() {
-    let metered = metered(&open::a_row_naming_a_part(), &[("row", 2)]);
-    assert_eq!(metered.clicks, []);
-    assert_eq!(taken(&metered), [("rowIs", 2)]);
-    assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
-}
-
-#[test]
-fn one_row_for_two_parts_joins_them() {
-    let metered = metered(
-        &open::one_row_for_two_parts(),
-        &[("filesSplit", 1), ("rowItem", 1)],
-    );
-    // The join keeps the key of the item it joins, so the register row
-    // does not pair by its join: it then points at the joined item, one
-    // character from its file. The join alone changes the count of
-    // differences by nothing, so the meter takes the two together.
-    assert_eq!(metered.clicks, []);
-    assert_eq!(taken(&metered), [("oneItem", 1), ("rowIs", 1)]);
-    assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
-}
-
-#[test]
-fn a_typo_and_a_split_need_two_corrections() {
-    let metered = metered(
-        &open::a_typo_and_a_split(),
-        &[("filesSplit", 2), ("row", 1), ("rowItem", 1)],
-    );
-    assert_eq!(metered.clicks, []);
-    assert_eq!(taken(&metered), [("oneItem", 3), ("rowIs", 1)]);
-    assert_eq!(metered.gaps(), [].into(), "{:#?}", metered.left);
 }
 
 /// A meter's judge, as the tests hand it over.
@@ -420,6 +468,7 @@ fn phase_one_is_todays_meter() {
 #[test]
 fn the_held_out_line_counts_corrections_among_the_clicks() {
     let metered = metered(
+        "a typo and a split",
         &open::a_typo_and_a_split(),
         &[("filesSplit", 2), ("row", 1), ("rowItem", 1)],
     );

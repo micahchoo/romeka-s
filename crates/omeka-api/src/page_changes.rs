@@ -236,27 +236,53 @@ mod tests {
     }
 
     #[test]
-    fn an_identical_save_changes_nothing() {
-        let state = page("Intro", &[html("a"), hero("Welcome")]);
-        let changes = changes(&state, &state);
-        assert_eq!(counts(&changes), [0, 0, 0, 0]);
-        assert_eq!(changes.title, None);
-        assert!(!changes.settings_changed);
-        assert!(changes.changed_blocks.is_empty());
-    }
-
-    #[test]
-    fn a_block_inserted_at_the_top_is_one_added_and_nothing_moved() {
-        let before = page("Intro", &[html("a"), html("b")]);
-        let after = page("Intro", &[html("new"), html("a"), html("b")]);
-        assert_eq!(counts(&changes(&before, &after)), [1, 0, 0, 0]);
-    }
-
-    #[test]
-    fn a_deleted_block_is_one_removed() {
-        let before = page("Intro", &[html("a"), html("b"), html("c")]);
-        let after = page("Intro", &[html("a"), html("c")]);
-        assert_eq!(counts(&changes(&before, &after)), [0, 1, 0, 0]);
+    fn blocks_are_counted_as_added_removed_or_moved() {
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(html);
+        let rule = html("rule");
+        // Each row: the blocks before and after, then added, removed, changed, moved.
+        let cases = [
+            (
+                "an identical save",
+                vec![a.clone(), hero("Welcome")],
+                vec![a.clone(), hero("Welcome")],
+                [0, 0, 0, 0],
+            ),
+            (
+                "a block inserted at the top, nothing moved",
+                vec![a.clone(), b.clone()],
+                vec![html("new"), a.clone(), b.clone()],
+                [1, 0, 0, 0],
+            ),
+            (
+                "a deleted block",
+                vec![a.clone(), b.clone(), c.clone()],
+                vec![a.clone(), c.clone()],
+                [0, 1, 0, 0],
+            ),
+            (
+                "a block moved from the end to the top",
+                vec![a.clone(), b.clone(), c.clone(), d.clone()],
+                vec![d, a.clone(), b.clone(), c],
+                [0, 0, 0, 1],
+            ),
+            (
+                "repeated equal blocks pair in order",
+                vec![rule.clone(), rule.clone()],
+                vec![rule.clone(), b, rule],
+                [1, 0, 0, 0],
+            ),
+            (
+                "a block pairs only with a block of its own kind",
+                vec![a],
+                vec![hero("a")],
+                [1, 1, 0, 0],
+            ),
+        ];
+        for (case, before, after, want) in cases {
+            let changes = changes(&page("Intro", &before), &page("Intro", &after));
+            assert_eq!(counts(&changes), want, "{case}");
+            assert!(changes.changed_blocks.is_empty(), "{case}");
+        }
     }
 
     #[test]
@@ -279,27 +305,6 @@ mod tests {
         let before = page("Intro", &[html("a"), html("b"), html("c")]);
         let after = page("Intro", &[html("b"), html("a"), html("c")]);
         assert_eq!(counts(&changes(&before, &after)), [0, 0, 0, 1]);
-    }
-
-    #[test]
-    fn a_block_moved_from_the_end_to_the_top_is_one_moved() {
-        let before = page("Intro", &[html("a"), html("b"), html("c"), html("d")]);
-        let after = page("Intro", &[html("d"), html("a"), html("b"), html("c")]);
-        assert_eq!(counts(&changes(&before, &after)), [0, 0, 0, 1]);
-    }
-
-    #[test]
-    fn repeated_equal_blocks_pair_in_order() {
-        let before = page("Intro", &[html("rule"), html("rule")]);
-        let after = page("Intro", &[html("rule"), html("b"), html("rule")]);
-        assert_eq!(counts(&changes(&before, &after)), [1, 0, 0, 0]);
-    }
-
-    #[test]
-    fn a_changed_block_pairs_only_with_a_block_of_its_own_kind() {
-        let before = page("Intro", &[html("a")]);
-        let after = page("Intro", &[hero("a")]);
-        assert_eq!(counts(&changes(&before, &after)), [1, 1, 0, 0]);
     }
 
     #[test]

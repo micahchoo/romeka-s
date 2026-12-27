@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn attempts_older_than_the_window_are_forgotten() {
         let limiter = Limiter::new(RateLimits {
-            login_email: short(2),
+            login_email: short(1),
             ..RateLimits::default()
         });
         let start = Instant::now();

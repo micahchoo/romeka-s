@@ -88,10 +88,6 @@ mod tests {
     use super::*;
     use http::HeaderValue;
 
-    fn base() -> BaseUrl {
-        BaseUrl::parse("https://museum.example").unwrap()
-    }
-
     fn headers(origin: Option<&str>, referer: Option<&str>) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(origin) = origin {
@@ -103,6 +99,10 @@ mod tests {
         headers
     }
 
+    fn base() -> BaseUrl {
+        BaseUrl::parse("https://museum.example").unwrap()
+    }
+
     #[test]
     fn an_origin_matching_the_base_url_is_accepted() {
         assert!(is_same_origin(
@@ -112,71 +112,34 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_default_port_matches_its_absence() {
-        assert!(is_same_origin(
-            &headers(Some("https://museum.example:443"), None),
-            &base()
-        ));
-        let plain = BaseUrl::parse("http://localhost:80").unwrap();
-        assert!(is_same_origin(
-            &headers(Some("http://localhost"), None),
-            &plain
-        ));
-    }
-
-    #[test]
-    fn another_origin_is_refused() {
-        assert!(!is_same_origin(
-            &headers(Some("https://evil.example"), None),
-            &base()
-        ));
-        assert!(!is_same_origin(
-            &headers(Some("https://museum.example.evil.example"), None),
-            &base()
-        ));
-        assert!(!is_same_origin(
-            &headers(Some("http://museum.example"), None),
-            &base()
-        ));
-        assert!(!is_same_origin(
-            &headers(Some("https://museum.example:8443"), None),
-            &base()
-        ));
-    }
-
-    #[test]
-    fn a_null_or_absent_origin_is_refused() {
-        assert!(!is_same_origin(&headers(Some("null"), None), &base()));
-        assert!(!is_same_origin(&headers(Some(""), None), &base()));
-        assert!(!is_same_origin(&headers(None, None), &base()));
-    }
-
-    #[test]
-    fn the_referer_is_the_fallback_when_no_origin_arrives() {
-        assert!(is_same_origin(
-            &headers(None, Some("https://museum.example/admin/#/users")),
-            &base()
-        ));
-        assert!(!is_same_origin(
-            &headers(None, Some("https://evil.example/admin")),
-            &base()
-        ));
-        // An `Origin` that is present but wrong is not rescued by a referer.
-        assert!(!is_same_origin(
-            &headers(
-                Some("https://evil.example"),
-                Some("https://museum.example/x")
-            ),
-            &base()
-        ));
-    }
-
-    #[test]
-    fn a_base_url_carrying_a_path_still_matches_its_origin() {
-        let nested = BaseUrl::parse("https://museum.example/omeka").unwrap();
-        assert!(is_same_origin(
-            &headers(Some("https://museum.example"), None),
-            &nested
-        ));
+    fn only_the_base_origin_is_the_same_origin() {
+        const BASE: &str = "https://museum.example";
+        const OWN: Option<&str> = Some("https://museum.example");
+        const EVIL: Option<&str> = Some("https://evil.example");
+        #[rustfmt::skip]
+        let cases = [
+            ("an explicit default port", BASE, Some("https://museum.example:443"), None, true),
+            ("a default port only in the base", "http://localhost:80", Some("http://localhost"), None, true),
+            ("another host", BASE, EVIL, None, false),
+            ("the host as a prefix", BASE, Some("https://museum.example.evil.example"), None, false),
+            ("another scheme", BASE, Some("http://museum.example"), None, false),
+            ("another port", BASE, Some("https://museum.example:8443"), None, false),
+            ("a null origin", BASE, Some("null"), None, false),
+            ("an empty origin", BASE, Some(""), None, false),
+            ("neither header", BASE, None, None, false),
+            ("our referer and no origin", BASE, None, Some("https://museum.example/admin/#/users"), true),
+            ("another referer and no origin", BASE, None, Some("https://evil.example/admin"), false),
+            // An `Origin` that is present but wrong is not rescued by a referer.
+            ("a wrong origin with our referer", BASE, EVIL, Some("https://museum.example/x"), false),
+            ("a base URL carrying a path", "https://museum.example/omeka", OWN, None, true),
+        ];
+        for (case, base, origin, referer, want) in cases {
+            let base = BaseUrl::parse(base).unwrap();
+            assert_eq!(
+                is_same_origin(&headers(origin, referer), &base),
+                want,
+                "{case}"
+            );
+        }
     }
 }

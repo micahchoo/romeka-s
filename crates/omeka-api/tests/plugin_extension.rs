@@ -201,15 +201,6 @@ async fn a_request_for_the_plugin_resource_is_served_by_the_plugin() {
     let document: Value = serde_json::from_str(&member.body).unwrap();
     assert_eq!(document["o:id"], "7");
     assert_eq!(document["o:label"], "a widget");
-}
-
-#[tokio::test]
-async fn a_declined_request_falls_through_to_the_port() {
-    let pool = pool().await;
-    let db = omeka_db::DbPool::from(pool.clone());
-    let api = Api::load_with_plugins(&db, base(), Actor::anonymous(), registry())
-        .await
-        .unwrap();
 
     let error = api.read_member("widgets", "0").await.unwrap_err();
     assert!(

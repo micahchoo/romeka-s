@@ -389,32 +389,34 @@ mod tests {
         assert_eq!(value, "b:c/d?e@f!g$h'i(j)k*l,m~n_o-p.q%26r%3Ds%2Bt%23u%25v");
     }
 
-    /// `http_build_query` adds an already-ordered list in place, so a repeated
-    /// family keeps the position of its first element and the scalar that
-    /// follows a list keeps its own.
     #[test]
     fn entries_keep_the_position_of_their_first_key() {
-        assert_eq!(
-            encoded(&[("a[]", "1"), ("b", "2"), ("a[]", "3")]),
-            vec![
-                ("a%5B0%5D".to_string(), "1".to_string()),
-                ("a%5B1%5D".to_string(), "3".to_string()),
-                ("b".to_string(), "2".to_string()),
-            ]
-        );
-    }
-
-    /// An explicit index is kept as written, and an out-of-order index keeps the
-    /// arrival order.
-    #[test]
-    fn an_explicit_index_is_kept() {
-        assert_eq!(
-            encoded(&[("a[1]", "x"), ("a[0]", "y")]),
-            vec![
-                ("a%5B1%5D".to_string(), "x".to_string()),
-                ("a%5B0%5D".to_string(), "y".to_string()),
-            ]
-        );
+        type Pairs = &'static [(&'static str, &'static str)];
+        let cases: [(&str, Pairs, Pairs); 2] = [
+            // `http_build_query` adds an already-ordered list in place, so a repeated
+            // family keeps the position of its first element and the scalar that
+            // follows a list keeps its own.
+            (
+                "a repeated family",
+                &[("a[]", "1"), ("b", "2"), ("a[]", "3")],
+                &[("a%5B0%5D", "1"), ("a%5B1%5D", "3"), ("b", "2")],
+            ),
+            // An explicit index is kept as written, and an out-of-order index keeps
+            // the arrival order.
+            (
+                "an explicit index",
+                &[("a[1]", "x"), ("a[0]", "y")],
+                &[("a%5B1%5D", "x"), ("a%5B0%5D", "y")],
+            ),
+        ];
+        for (case, pairs, want) in cases {
+            let got = encoded(pairs);
+            let got: Vec<(&str, &str)> = got
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            assert_eq!(got, want, "{case}");
+        }
     }
 
     /// The five browse-default parameters are appended after the caller's, and

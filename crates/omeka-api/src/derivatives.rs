@@ -1083,13 +1083,14 @@ async fn mark_thumbnails(pool: &DbPool, media: omeka_db::ids::MediaId) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::media::PreviewState;
     use chrono::NaiveDateTime;
     use omeka_db::ids::{ItemId, MediaId, ResourceId};
     use omeka_db::rows::{
         DerivativeKind, DerivativeRow, DerivativeState, ResourceRow, resource_type,
     };
 
-    use crate::wire::media::PreviewState;
+    use crate::wire::media::MediaPreview;
 
     fn derivative(
         state: DerivativeState,
@@ -1142,18 +1143,45 @@ mod tests {
         }
     }
 
-    /// The archive import writes no derivative row: its document reads what the
-    /// store holds, so every media reads the same way.
     #[test]
-    fn a_media_with_files_and_no_row_reads_ready() {
-        let preview = preview(&[], true);
-        assert_eq!(preview.state, PreviewState::Ready);
-        assert!(preview.reason.is_none());
-    }
-
-    #[test]
-    fn a_media_with_no_files_and_no_row_reads_none() {
-        assert_eq!(preview(&[], false).state, PreviewState::None);
+    fn the_preview_reads_from_the_stored_files_and_then_the_row() {
+        let failure = "the pdftoppm command failed: exit status 1";
+        let cases = [
+            // The archive import writes no derivative row: its document reads what the
+            // store holds, so every media reads the same way.
+            ("files and no row", vec![], true, MediaPreview::ready()),
+            (
+                "no files and no row",
+                vec![],
+                false,
+                MediaPreview::none(None),
+            ),
+            (
+                "a claimed row, with its progress",
+                vec![derivative(DerivativeState::Running, None, Some(40))],
+                false,
+                MediaPreview::pending(Some(40)),
+            ),
+            (
+                "a failed row, with the tool reason",
+                vec![derivative(DerivativeState::Failed, Some(failure), None)],
+                false,
+                MediaPreview::failed(Some(failure.to_string())),
+            ),
+            (
+                "a skipped row, with its reason",
+                vec![derivative(
+                    DerivativeState::None,
+                    Some("toolMissing: pdftoppm"),
+                    None,
+                )],
+                false,
+                MediaPreview::none(Some("toolMissing: pdftoppm".to_string())),
+            ),
+        ];
+        for (case, rows, has_original, want) in cases {
+            assert_eq!(preview(&rows, has_original), want, "{case}");
+        }
     }
 
     #[test]
@@ -1161,47 +1189,6 @@ mod tests {
         let preview = preview(&[derivative(DerivativeState::Pending, None, None)], false);
         assert_eq!(preview.state, PreviewState::Pending);
         assert!(preview.progress.is_none());
-    }
-
-    #[test]
-    fn a_claimed_row_reads_pending_with_its_progress() {
-        let preview = preview(
-            &[derivative(DerivativeState::Running, None, Some(40))],
-            false,
-        );
-        assert_eq!(preview.state, PreviewState::Pending);
-        assert_eq!(preview.progress, Some(40));
-    }
-
-    #[test]
-    fn a_failed_row_carries_the_tool_reason() {
-        let preview = preview(
-            &[derivative(
-                DerivativeState::Failed,
-                Some("the pdftoppm command failed: exit status 1"),
-                None,
-            )],
-            false,
-        );
-        assert_eq!(preview.state, PreviewState::Failed);
-        assert_eq!(
-            preview.reason.as_deref(),
-            Some("the pdftoppm command failed: exit status 1")
-        );
-    }
-
-    #[test]
-    fn a_skipped_row_reads_none_with_its_reason() {
-        let preview = preview(
-            &[derivative(
-                DerivativeState::None,
-                Some("toolMissing: pdftoppm"),
-                None,
-            )],
-            false,
-        );
-        assert_eq!(preview.state, PreviewState::None);
-        assert_eq!(preview.reason.as_deref(), Some("toolMissing: pdftoppm"));
     }
 
     #[test]

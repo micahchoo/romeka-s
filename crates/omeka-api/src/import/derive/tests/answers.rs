@@ -150,12 +150,8 @@ fn listed(answer: &str) -> Model {
 }
 
 #[test]
-fn items_without_a_row_are_kept_by_default() {
-    assert_eq!(item_keys(&listed("keep")).len(), 3);
-}
-
-#[test]
-fn leave_leaves_out_the_items_no_row_joined_and_their_media() {
+fn only_leave_leaves_out_the_items_no_row_joined_and_their_media() {
+    assert_eq!(item_keys(&listed("keep")).len(), 3, "keep, the default");
     let model = listed("leave");
     assert_eq!(item_keys(&model), ["group:A1"]);
     let b2 = model

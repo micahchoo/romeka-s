@@ -666,36 +666,36 @@ mod tests {
         assert_eq!(store.list("original").expect("list").len(), 0);
     }
 
-    /// A video over the streaming limit gets the poster an upload gets.
+    /// A file over the streaming limit gets the thumbnails an upload gets.
     #[test]
-    fn a_streamed_video_from_a_folder_gets_its_poster() {
-        let video = fixture("video.mp4");
-        let (arrived, store, _dir) = arrive("interview.mp4", &video);
+    fn a_streamed_file_with_a_still_gets_its_thumbnails() {
+        let cases = [
+            // A video gets its poster.
+            ("video.mp4", "interview.mp4", "video/mp4"),
+            // A PDF gets its first page.
+            ("doc.pdf", "report.pdf", "application/pdf"),
+        ];
+        for (source, name, media_type) in cases {
+            let (arrived, store, _dir) = arrive(name, &fixture(source));
 
-        let file = arrived.file.expect("file");
-        assert_eq!(file.media_type.as_deref(), Some("video/mp4"));
-        assert!(file.has_thumbnails, "a poster was made");
-        for kind in ThumbnailType::ALL {
-            assert!(
-                store
-                    .exists(&thumbnail_path(&file.storage_id, kind))
-                    .expect("exists"),
-                "{kind:?} stored"
-            );
-            assert!(
-                arrived
-                    .stored
-                    .contains(&thumbnail_path(&file.storage_id, kind))
-            );
+            let file = arrived.file.expect("file");
+            assert_eq!(file.media_type.as_deref(), Some(media_type), "{name}");
+            assert!(file.has_thumbnails, "{name}: a thumbnail was made");
+            for kind in ThumbnailType::ALL {
+                assert!(
+                    store
+                        .exists(&thumbnail_path(&file.storage_id, kind))
+                        .expect("exists"),
+                    "{name}: {kind:?} stored"
+                );
+                assert!(
+                    arrived
+                        .stored
+                        .contains(&thumbnail_path(&file.storage_id, kind)),
+                    "{name}: {kind:?}"
+                );
+            }
         }
-    }
-
-    /// A PDF over the limit gets its first page.
-    #[test]
-    fn a_streamed_pdf_from_a_folder_gets_its_first_page() {
-        let (arrived, _store, _dir) = arrive("report.pdf", &fixture("doc.pdf"));
-
-        assert!(arrived.file.expect("file").has_thumbnails);
     }
 
     /// A video the tool cannot read still imports: the original stays, with
