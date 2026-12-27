@@ -415,17 +415,7 @@ async fn load_image(
         };
         loaded.images.push((
             id,
-            Thumbnail::new(
-                url,
-                omeka_api::settings::media_alt_text(
-                    loader.pool(),
-                    loader.catalog(),
-                    &media,
-                    omeka_db::repos::MediaVisibility::Actor(None),
-                )
-                .await?
-                .unwrap_or_default(),
-            ),
+            Thumbnail::new(url, loader.alt_text(&media).await?.unwrap_or_default()),
         ));
     }
     Ok(())
@@ -455,10 +445,7 @@ async fn load_attachments(
         let item_id = pending.item;
         let media_id = pending.media;
         let media_row = match media_id {
-            Some(id) => match with_db!(loader.pool(), |db| MediaRepo::new(db)
-                .get_visible(id, loader.visibility())
-                .await)?
-            {
+            Some(id) => match items.media.get(&id) {
                 Some(media) => Some(media),
                 None => continue,
             },
@@ -474,8 +461,10 @@ async fn load_attachments(
             let kept = keep_item(loaded, id, view);
             loader.show_block_lists(&items, id, kept);
         }
-        if let Some(media_row) = &media_row {
-            let item_is_public = loader.item_is_public(media_row.item_id).await?;
+        if let Some(media_row) = media_row {
+            let item_is_public = loader
+                .block_item_is_public(&items, media_row.item_id)
+                .await?;
             let media_ref = loader
                 .media_ref(media_row, &item_url, item_is_public, options)
                 .await?;
