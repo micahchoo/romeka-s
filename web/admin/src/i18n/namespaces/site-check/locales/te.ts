@@ -37,6 +37,9 @@ export const te: SiteCheckMessages = {
     '{count} బ్లాక్‌లు ప్రైవేట్ అంశాలు లేదా మీడియాను సూచిస్తాయి, {pages} పబ్లిక్ పేజీలలో',
   'siteCheck.privateNote':
     'సందర్శకులు ప్రైవేట్ అంశాలు లేదా మీడియాను, లేదా ప్రైవేట్ అంశంలోని మీడియాను చూడలేరు.',
+  'siteCheck.goneOne': '1 బ్లాక్ తొలగించిన అంశాలను సూచిస్తుంది, 1 పబ్లిక్ పేజీలో',
+  'siteCheck.goneOnePage': '{count} బ్లాక్‌లు తొలగించిన అంశాలను సూచిస్తాయి, 1 పబ్లిక్ పేజీలో',
+  'siteCheck.gone': '{count} బ్లాక్‌లు తొలగించిన అంశాలను సూచిస్తాయి, {pages} పబ్లిక్ పేజీలలో',
   'siteCheck.outsideMenuOne': '1 పబ్లిక్ పేజీ మెనూలో లేదు',
   'siteCheck.outsideMenu': '{count} పబ్లిక్ పేజీలు మెనూలో లేవు',
   'siteCheck.outsideMenuNote':

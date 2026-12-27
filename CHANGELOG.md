@@ -22,6 +22,7 @@ semantic versioning.
 - The dashboard tells administrators when the last backup failed or is over 8 days old, when stored files are missing,
   and when a job failed. The System page shows all three, and `romeka check` prints them. An archive that is saved
   another way says so once on the System page.
+- Site check names page blocks whose items were deleted.
 
 ### Changed
 

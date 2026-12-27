@@ -40,6 +40,9 @@ export const hi: SiteCheckMessages = {
     '{count} ब्लॉक निजी वस्तुओं या मीडिया की ओर संकेत करते हैं, {pages} सार्वजनिक पृष्ठों पर',
   'siteCheck.privateNote':
     'आगंतुक निजी वस्तुओं या मीडिया को, या निजी वस्तु के मीडिया को नहीं देख पाते।',
+  'siteCheck.goneOne': '1 ब्लॉक हटाई गई वस्तुओं की ओर संकेत करता है, 1 सार्वजनिक पृष्ठ पर',
+  'siteCheck.goneOnePage': '{count} ब्लॉक हटाई गई वस्तुओं की ओर संकेत करते हैं, 1 सार्वजनिक पृष्ठ पर',
+  'siteCheck.gone': '{count} ब्लॉक हटाई गई वस्तुओं की ओर संकेत करते हैं, {pages} सार्वजनिक पृष्ठों पर',
   'siteCheck.outsideMenuOne': '1 सार्वजनिक पृष्ठ मेनू में नहीं है',
   'siteCheck.outsideMenu': '{count} सार्वजनिक पृष्ठ मेनू में नहीं हैं',
   'siteCheck.outsideMenuNote':
