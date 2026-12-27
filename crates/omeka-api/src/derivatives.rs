@@ -118,15 +118,6 @@ pub(crate) async fn planned(
     Ok(preview.into_iter().chain(access).collect())
 }
 
-/// What one media's create queued.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Enqueued {
-    /// The preview kind this media makes, when it makes one.
-    pub preview: Option<DerivativeKind>,
-    /// The access decision this media recorded, when its type has a rule.
-    pub access: Option<AccessDecision>,
-}
-
 /// The access decision one create recorded in `romeka_media_derivative`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessDecision {
@@ -136,27 +127,6 @@ pub struct AccessDecision {
     pub reason: Option<String>,
     /// The command the copy waits for, or the one a missing install needs.
     pub tool: Option<String>,
-}
-
-/// Queue everything a stored media needs: its preview kind and its access
-/// decision. `None`/`None` when it needs neither. A create decides the same
-/// before it writes the media (`planned`).
-///
-/// The preview insert leaves an existing row alone, so a media whose row
-/// already reached a state keeps it. The access decision is recomputed each
-/// time, and an access row that already exists keeps its state too, so a retry
-/// starts from the queue.
-///
-/// # Errors
-/// A database error writing a row, or a blocking task that did not finish.
-pub async fn enqueue(
-    pool: &DbPool,
-    store: &Arc<dyn Store>,
-    row: &MediaRow,
-) -> Result<Enqueued, ApiError> {
-    let preview = enqueue_preview(pool, row).await.map_err(db_error)?;
-    let access = enqueue_access(pool, store, row).await?;
-    Ok(Enqueued { preview, access })
 }
 
 /// Queue the preview kind `row` needs, or `None` when no decoder or tool here
