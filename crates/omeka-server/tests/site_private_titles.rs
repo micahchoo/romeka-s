@@ -391,3 +391,25 @@ async fn a_download_name_never_carries_a_private_title() {
         Some("attachment; filename=\"[Untitled].pdf\"; filename*=UTF-8''%5BUntitled%5D.pdf")
     );
 }
+
+/// The plain text stored for a timeline uses the public title of every item.
+#[tokio::test]
+async fn the_plain_text_of_a_timeline_uses_public_titles() {
+    let world = world().await;
+    let site: i64 = sqlx::query_scalar("SELECT id FROM site WHERE slug = 'museum'")
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    let settings = serde_json::json!({"source": "items", "property": "dcterms:date",
+        "items": [world.titled.0, world.titled.0]});
+    let body = serde_json::json!({"o:title": "Dates", "o:slug": "dates",
+        "o:site": {"o:id": site}, "o:block": [{"o:layout": "html", "o:data": {},
+        "o:layout_data": {"romeka": {"block": "timeline", "v": 2, "settings": settings}}}]});
+    let path = common::append_key("/api/site_pages");
+    let request = common::json_request("POST", &path, &body.to_string());
+    let saved = send(router(world.pool.clone()), request).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let html = saved.json()["o:block"][0]["o:data"]["html"].to_string();
+    assert_eq!(html.matches("Shown title").count(), 2, "{html}");
+    assert!(!html.contains(SECRETS[0]), "{html}");
+}

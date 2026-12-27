@@ -314,7 +314,7 @@ async fn plain_items(
         .take(ItemSelection::LIMIT)
         .collect();
     let ids: Vec<ResourceId> = rows.iter().map(|row| row.resource.id).collect();
-    let mut replaced: HashMap<ResourceId, Option<String>> =
+    let replaced: HashMap<ResourceId, Option<String>> =
         with_db!(api.pool(), |db| RelationRepo::new(db)
             .hidden_titles(&ids, MediaVisibility::Actor(None))
             .await)
@@ -323,8 +323,8 @@ async fn plain_items(
         .collect();
     let mut items = Vec::new();
     for row in &mut rows {
-        if let Some(public) = replaced.remove(&row.resource.id) {
-            row.resource.title = public;
+        if let Some(public) = replaced.get(&row.resource.id) {
+            row.resource.title.clone_from(public);
         }
         items.push(plain_item(api, site_slug, row, location).await?);
     }

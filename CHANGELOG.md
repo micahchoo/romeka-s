@@ -137,6 +137,8 @@ semantic versioning.
 
 ### Fixed
 
+- The plain text stored for a timeline or map uses the public title of every item. The text is written when a page is
+  saved; save a page with a timeline or map again to renew it.
 - The History list of a page shows every save. It missed one that came in the same second as the save before it.
 - A media opened at the moment its pictures were stored could stay without its poster or first page until a reload. The
   API then said that the preview was ready and named no picture; now each answer says one or the other.
